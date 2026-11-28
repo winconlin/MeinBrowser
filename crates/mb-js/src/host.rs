@@ -10,7 +10,8 @@
 //! sowie HostGetImportMetaProperties und HostFinalizeImportMeta (Abschnitte
 //! 13.3.12.1.1 und 13.3.12.1.2). Dazu kommt, was die
 //! Spezifikation für `Date` der Umgebung überlässt: die aktuelle Zeit und
-//! die Zeitzone (SystemTimeZoneIdentifier, Abschnitt 21.4.1.24). Ohne Host
+//! die Zeitzone (SystemTimeZoneIdentifier, Abschnitt 21.4.1.24), und die
+//! Uhr für die Zeitgeber von `Atomics.waitAsync`. Ohne Host
 //! gelten dieselben Vorgaben wie für einen Host, der sie nicht ändert.
 //!
 //! HostEnqueuePromiseJob (Abschnitt 9.5.5) ist kein Hook: Jobs halten Werte
@@ -29,6 +30,7 @@
 #![forbid(unsafe_code)]
 
 use std::any::Any;
+use std::time::Instant;
 
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::date::{self, TimeZone};
@@ -95,6 +97,19 @@ pub trait Host: Any {
     /// Abstand wie *"+01:00"*.
     fn time_zone(&self) -> TimeZone {
         TimeZone::Utc
+    }
+
+    /// Die monotone Uhr für die Zeitgeber von `Atomics.waitAsync`: DoWait
+    /// (Abschnitt 25.4.3.14) rechnet [[TimeoutTime]] von der aktuellen
+    /// Zeit an, und der Zeitgeber läuft ab, wenn diese Uhr sie erreicht
+    /// ([`Agent::next_timer`]). Die Vorgabe ist die Uhr des Systems. Ein
+    /// Host mit eigener Uhr, etwa ein Läufer, dessen Uhr nur zwischen den
+    /// Aufgaben springt, gibt hier dieselbe Zeit wie für `Date.now`, damit
+    /// diese Zeitgeber in derselben Ordnung ablaufen wie seine eigenen.
+    /// `Atomics.wait` schläft wirklich und nimmt immer die Uhr des
+    /// Systems.
+    fn monotonic_now(&self) -> Instant {
+        Instant::now()
     }
     /// HostLoadImportedModule (Abschnitt 16.2.1.10): Der Host findet das
     /// Modul zu `request` für `referrer`, legt es bei Bedarf mit
@@ -170,6 +185,14 @@ pub(crate) fn current_time(agent: &Agent) -> f64 {
         .host()
         .map_or_else(system_time, |host| host.current_time());
     date::time_clip(time)
+}
+
+/// Die Uhr des Hosts für die Zeitgeber von `Atomics.waitAsync`, ohne Host
+/// die des Systems.
+pub(crate) fn monotonic_now(agent: &Agent) -> Instant {
+    agent
+        .host()
+        .map_or_else(Instant::now, |host| host.monotonic_now())
 }
 
 /// Die Zeitzone des Hosts, ohne Host UTC.

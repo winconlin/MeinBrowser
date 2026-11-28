@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use mb_js::agent::{Abrupt, Agent, Budget, ErrorKind, Exception};
 use mb_js::heap::{Local, Options, Scope};
@@ -543,10 +542,13 @@ impl Run {
             if self.host.is_completed() {
                 return End::Completed;
             }
-            if let Some(due) = self.wait_for_engine_timer(limit) {
+            if let Some(due) = self.engine_timer()
+                && self.host.next_due().is_none_or(|next| next >= due)
+            {
                 if due > limit {
                     return End::TimeLimit(limit);
                 }
+                self.host.advance(due);
                 continue;
             }
             let Some(timer) = self.host.take_next_timer() else {
@@ -563,28 +565,16 @@ impl Run {
         }
     }
 
-    /// Die Zeitgeber von `Atomics.waitAsync` laufen in mb-js auf der
-    /// monotonen Uhr des Systems, nicht auf der virtuellen (siehe
-    /// `Agent::next_timer`). Läuft einer ab, bevor der nächste Zeitgeber
-    /// von `setTimeout` dran wäre, wartet der Läufer wirklich so lange und
-    /// stellt die virtuelle Uhr um dieselbe Zeit vor; danach erfüllt
-    /// `run_jobs` das Promise. Gibt die neue Zeit der virtuellen Uhr zurück,
-    /// oder `None`, wenn kein solcher Zeitgeber zuerst dran ist. Hinter der
-    /// Zeitgrenze `limit` wartet der Läufer nicht.
-    fn wait_for_engine_timer(&mut self, limit: u64) -> Option<u64> {
-        let deadline = self.agent.next_timer()?;
-        let wait = deadline.saturating_duration_since(Instant::now());
-        // Aufgerundet, damit der Zeitgeber danach sicher abgelaufen ist.
-        let millis = u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX);
-        let due = self.host.now().saturating_add(millis);
-        if self.host.next_due().is_some_and(|next| next < due) {
-            return None;
-        }
-        if due <= limit {
-            std::thread::sleep(wait);
-            self.host.advance(due);
-        }
-        Some(due)
+    /// Der nächste Zeitgeber von `Atomics.waitAsync`, auf der virtuellen
+    /// Uhr: Der Host gibt mb-js mit `monotonic_now` die virtuelle Uhr, und
+    /// mb-js rechnet die Zeitgeber damit. Gibt seine Zeit zurück, oder
+    /// `None`, wenn keiner wartet; ist sie erreicht, erfüllt `run_jobs` das
+    /// Promise. Bei gleicher Zeit läuft er vor einem Zeitgeber von
+    /// `setTimeout`.
+    fn engine_timer(&self) -> Option<u64> {
+        self.agent
+            .next_timer()
+            .map(|deadline| self.host.virtual_time(deadline))
     }
 
     /// Ruft den Handler eines Zeitgebers mit dem globalen Objekt als

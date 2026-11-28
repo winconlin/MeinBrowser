@@ -175,14 +175,19 @@ Umschreibung fehlte es ihnen.
 
 ### Zeitgeber von `Atomics.waitAsync`
 
-Diese Zeitgeber laufen in mb-js auf der monotonen Uhr des Systems, nicht
-auf der virtuellen. Ist einer dran, bevor der nächste Zeitgeber von
-`setTimeout` abliefe, wartet der Läufer wirklich so lange, aufgerundet auf
-ganze Millisekunden, und stellt die virtuelle Uhr um dieselbe Zeit vor;
-liegt er hinter der Zeitgrenze, wartet er nicht, und der Lauf endet wie bei
-einem Zeitgeber dort. Ohne das endete
+mb-js rechnet diese Zeitgeber mit der Uhr, die der Host mit
+`Host::monotonic_now` gibt; als Vorgabe ist das die monotone Uhr des
+Systems. Der Host des Läufers gibt dort die virtuelle Uhr, ab dem Beginn
+des Laufs gezählt. So laufen sie wie die Zeitgeber von `setTimeout`: Die
+Ereignisschleife springt zum nächsten Zeitgeber beider Arten, bei gleicher
+Zeit zuerst zu dem von `waitAsync`, auf ganze Millisekunden aufgerundet,
+und danach erfüllt `run_jobs` sein Promise. Gewartet wird nicht, und die
+Ordnung hängt nicht davon ab, wie lange JavaScript läuft. Hinter der
+Zeitgrenze endet der Lauf wie bei einem Zeitgeber von `setTimeout` dort.
+Ohne das endete
 `html/webappapis/scripting/processing-model-2/integration-with-the-javascript-agent-formalism/atomics-wait-async.https.any.js`
-mit TIMEOUT.
+mit TIMEOUT. `Atomics.wait` schläft dagegen wirklich und nimmt immer die
+Uhr des Systems.
 
 ### Ergebnisse
 

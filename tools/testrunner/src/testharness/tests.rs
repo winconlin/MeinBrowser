@@ -441,11 +441,10 @@ fn expectations_escape_names_and_count_results() {
 }
 
 #[test]
-fn wait_async_timers_wait_and_advance_the_clock() {
-    // Die Zeitgeber von Atomics.waitAsync laufen auf der Uhr des Systems.
-    // Ist einer vor dem nächsten von setTimeout dran, wartet der Läufer
-    // wirklich und stellt die virtuelle Uhr vor; hinter der Zeitgrenze
-    // wartet er nicht.
+fn wait_async_timers_run_on_the_virtual_clock() {
+    // Die Zeitgeber von Atomics.waitAsync laufen wie die von setTimeout
+    // auf der virtuellen Uhr, in derselben Ordnung, auch zwischen ihnen;
+    // hinter der Zeitgrenze endet der Lauf.
     check(
         "promise_test(async () => {\n\
            var start = Date.now(), log = [];\n\
@@ -456,9 +455,19 @@ fn wait_async_timers_wait_and_advance_the_clock() {
            assert_equals(log.join(), 'zeitgeber,timed-out');\n\
            assert_greater_than_equal(Date.now() - start, 20);\n\
          }, 'kurz');\n\
+         promise_test(() => {\n\
+           var log = [];\n\
+           var result = Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);\n\
+           setTimeout(() => log.push(80), 80);\n\
+           setTimeout(() => log.push(120), 120);\n\
+           return result.value.then(value => {\n\
+             log.push(value);\n\
+             return new Promise(resolve => setTimeout(resolve, 50));\n\
+           }).then(() => assert_equals(log.join(), '80,timed-out,120'));\n\
+         }, 'zwischen');\n\
          promise_test(() => Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e4).value, 'lang');",
         HarnessStatus::Timeout,
-        &["kurz:PASS", "lang:TIMEOUT"],
+        &["kurz:PASS", "zwischen:PASS", "lang:TIMEOUT"],
     );
 }
 

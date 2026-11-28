@@ -12,6 +12,8 @@
 //!   [`MAX_PAUSES`] Mal; die Spezifikation überlässt die Zahl der
 //!   Implementierung.
 
+use std::time::Instant;
+
 use super::typed_array::validate_typed_array;
 use super::{define_functions, define_to_string_tag, units};
 use crate::agent::{Agent, Completion, ErrorKind};
@@ -422,7 +424,13 @@ fn do_wait<'s>(
     }
     let size = record.kind.size();
     if !asynchronous {
-        let result = agent.wait_blocking(&block, byte_index, size, expected, deadline(t))?;
+        let result = agent.wait_blocking(
+            &block,
+            byte_index,
+            size,
+            expected,
+            deadline(Instant::now(), t),
+        )?;
         return string(agent, scope, result.text());
     }
     let realm = arguments.realm;

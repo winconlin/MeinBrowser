@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,7 +49,7 @@ fn a_blocked_agent_wakes_when_another_thread_notifies() {
     std::thread::scope(|threads| {
         let other = Arc::clone(&shared);
         let waker = threads.spawn(move || notify_soon(&other, 4));
-        let result = agent.wait_blocking(&shared, 4, 4, 0, deadline(10_000.0));
+        let result = agent.wait_blocking(&shared, 4, 4, 0, deadline(Instant::now(), 10_000.0));
         assert_eq!(result, Ok(WaitResult::Ok));
         assert!(waker.join().expect("Faden"));
     });
@@ -66,13 +67,13 @@ fn blocking_waits_compare_and_time_out() {
     );
     let start = Instant::now();
     assert_eq!(
-        agent.wait_blocking(&shared, 8, 8, 1, deadline(20.0)),
+        agent.wait_blocking(&shared, 8, 8, 1, deadline(Instant::now(), 20.0)),
         Ok(WaitResult::TimedOut)
     );
     assert!(start.elapsed() >= Duration::from_millis(20));
     // Eine Wartezeit von 0 endet gleich, wie in SuspendThisAgent.
     assert_eq!(
-        agent.wait_blocking(&shared, 0, 4, 0, deadline(0.0)),
+        agent.wait_blocking(&shared, 0, 4, 0, deadline(Instant::now(), 0.0)),
         Ok(WaitResult::TimedOut)
     );
     // Wer aufgegeben hat, steht nicht mehr in der Liste.
@@ -200,6 +201,45 @@ fn async_waiters_settle_after_notify_or_timeout() {
     assert_eq!(agent.async_waiter_count(), 0);
     agent.heap_mut().release(notified);
     agent.heap_mut().release(later);
+    agent.heap_mut().release(timed);
+}
+
+/// Ein Host, dessen Uhr nur von Hand weiterläuft, wie die virtuelle Uhr
+/// eines Läufers.
+struct Clock {
+    start: Instant,
+    millis: Cell<u64>,
+}
+
+impl crate::host::Host for Clock {
+    fn monotonic_now(&self) -> Instant {
+        self.start + Duration::from_millis(self.millis.get())
+    }
+}
+
+#[test]
+fn async_waiter_timers_follow_the_clock_of_the_host() {
+    let (mut agent, realm) = agent();
+    let clock = Rc::new(Clock {
+        start: Instant::now(),
+        millis: Cell::new(100),
+    });
+    agent.set_host(Rc::clone(&clock) as Rc<dyn crate::host::Host>);
+    let shared = block();
+    let (started, timed) = wait_async(&mut agent, realm, &shared, 20.0);
+    assert_eq!(started, None);
+    let next = agent.next_timer().expect("Zeitgeber");
+    assert!(next > clock.start + Duration::from_millis(119));
+    assert!(next <= clock.start + Duration::from_millis(121));
+    // Die Uhr des Systems zählt nicht, nur die des Hosts.
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!agent.has_pending_jobs());
+    clock.millis.set(119);
+    assert!(!agent.has_pending_jobs());
+    clock.millis.set(121);
+    assert!(agent.has_pending_jobs());
+    assert_eq!(fulfilled_with(&mut agent, realm, &timed), "timed-out");
+    assert_eq!(agent.next_timer(), None);
     agent.heap_mut().release(timed);
 }
 
