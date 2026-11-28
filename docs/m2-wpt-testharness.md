@@ -1,10 +1,12 @@
-# M2: Tests mit testharness.js in der Shell (Schritt 14a)
+# M2: Tests mit testharness.js in der Shell (Schritte 14a und 14b)
 
 `tools/testrunner/src/testharness.rs` führt Tests der WPT mit
 testharness.js in einer JavaScript-Shell aus, ohne DOM. Das ist der erste
 Teil des WPT-Läufers für M2 aus
 [Architektur, Abschnitt 10](architektur.md#10-kompatibilität-messen) und
-Schritt 14a aus [12.2](architektur.md#122-nächste-schritte). Der Läufer im
+Schritt 14a aus [12.2](architektur.md#122-nächste-schritte). Schritt 14b
+lässt ihn nachts über alle Dateien `*.any.js` der WPT laufen (siehe
+[Nächtlicher Lauf](#nächtlicher-lauf-schritt-14b)). Der Läufer im
 Dokument folgt, wenn es die Ereignisschleife und Skripte im Dokument in
 `mb-web` gibt.
 
@@ -137,6 +139,106 @@ Harness OK und bestandene Untertests. Weicht ein Lauf ab, schreibt der
 Test die neue Fassung nach `target/testrunner/testharness-erwartet.txt`
 und nennt jede Zeile als Rückschritt oder unerwarteten Erfolg.
 
+## Nächtlicher Lauf (Schritt 14b)
+
+`.github/workflows/wpt.yml` führt jede Nacht um 4:30 UTC, von Hand und für
+Pull Requests, die `crates/mb-js/`, `tools/testrunner/`, `tools/testdata/`
+oder den Workflow ändern, alle Dateien `*.any.js` der WPT in der Shell aus,
+jede als eigene Variante wie `js/builtins/weakrefs/`, gleich, was ihre
+Zeile `global=` sagt. Ablauf, Grenzen und Ende je Datei sind dieselben wie
+oben. Auswahl, Abhängigkeiten und Zählung stehen in
+`testharness/collection.rs`.
+
+```sh
+cargo run --locked -p testdata
+git -C target/testdata/wpt sparse-checkout add '*.any.js'
+cargo run --locked --release -p testrunner -- --testharness --abhaengigkeiten > target/wpt-skripte.txt
+git -C target/testdata/wpt sparse-checkout add --stdin < target/wpt-skripte.txt
+cargo run --locked --release -p testrunner -- --testharness --alle [--pruefen] [--bericht DATEI] [--erwartet DATEI] [MUSTER …]
+```
+
+### Dateien holen
+
+`tools/testdata` holt die WPT als Klon ohne Dateiinhalte, mit
+`sparse-checkout` ohne Kegelmodus und nur mit dem Teil für jeden Pull
+Request. Der Lauf holt erst alle Dateien `*.any.js` und dann die Skripte
+aus ihren Zeilen `script=`: `--abhaengigkeiten` löst sie auf wie der Lauf
+und schreibt sie als Muster für `git sparse-checkout add --stdin`, je Pfad
+eine Zeile mit `/` am Anfang und `\` vor `*`, `?`, `[`, `\`, `!` und `#`.
+Beim festen Commit sind das 1.783 Dateien und 203 Skripte; die Skripte zu
+holen dauert etwa 3 s.
+
+Wie der Server der WPT (`rewrites` in `tools/serve/serve.py`) liest der
+Läufer `/resources/WebIDLParser.js` aus
+`/resources/webidl2/lib/webidl2.js`. 67 Dateien laden es; ohne die
+Umschreibung fehlte es ihnen.
+
+### Zeitgeber von `Atomics.waitAsync`
+
+mb-js rechnet diese Zeitgeber mit der Uhr, die der Host mit
+`Host::monotonic_now` gibt; als Vorgabe ist das die monotone Uhr des
+Systems. Der Host des Läufers gibt dort die virtuelle Uhr, ab dem Beginn
+des Laufs gezählt. So laufen sie wie die Zeitgeber von `setTimeout`: Die
+Ereignisschleife springt zum nächsten Zeitgeber beider Arten, bei gleicher
+Zeit zuerst zu dem von `waitAsync`, auf ganze Millisekunden aufgerundet,
+und danach erfüllt `run_jobs` sein Promise. Gewartet wird nicht, und die
+Ordnung hängt nicht davon ab, wie lange JavaScript läuft. Hinter der
+Zeitgrenze endet der Lauf wie bei einem Zeitgeber von `setTimeout` dort.
+Ohne das endete
+`html/webappapis/scripting/processing-model-2/integration-with-the-javascript-agent-formalism/atomics-wait-async.https.any.js`
+mit TIMEOUT. `Atomics.wait` schläft dagegen wirklich und nimmt immer die
+Uhr des Systems.
+
+### Ergebnisse
+
+Das Programm gibt eine Tabelle je Bereich aus, dem obersten Verzeichnis,
+mit Dateien, Harness OK, bestandenen und allen Untertests und dem Anteil;
+`--bericht` hängt sie an eine Datei an, in GitHub Actions an
+`$GITHUB_STEP_SUMMARY`. Mit Mustern kommen wie ohne `--alle` die Meldungen
+dazu.
+
+`tools/testrunner/testharness-alle-erwartet.txt` hält die Ergebnisse fest:
+im Kopf `# bereich<TAB>dateien<TAB>ok<TAB>bestanden<TAB>untertests` je
+Bereich und dann je Datei `pfad<TAB>STATUS<TAB>bestanden<TAB>untertests`,
+ohne die Namen der Untertests, damit die Datei klein bleibt (gut 100 KB).
+Mit `--pruefen` scheitert der Lauf bei jeder Abweichung, schreibt die neue
+Fassung nach `target/testrunner/testharness-alle-erwartet.txt` und nennt
+jede Datei als Rückschritt (weniger bestanden oder Harness nicht mehr OK),
+unerwarteten Erfolg (mehr bestanden oder Harness jetzt OK), verändert
+(etwa nur die Zahl der Untertests), neu oder fehlt. `--pruefen` gilt nur
+ohne Muster. Weil der Lauf in GitHub Actions keine Dateien ablegt (keine
+fremden Actions), entsteht die neue Fassung lokal mit
+`--erwartet tools/testrunner/testharness-alle-erwartet.txt`, im
+Release-Build.
+
+Die Zeitreihe je Bereich sind die Tabellen in den Zusammenfassungen der
+Läufe und, über längere Zeit, die Geschichte der Datei in git: Jede
+Änderung der Ergebnisse muss sie ändern. Weil der Lauf auch für Pull
+Requests läuft, die die Engine ändern, geschieht das im selben Pull
+Request.
+
+In Release laufen alle Dateien in etwa 17 s auf vier Kernen; zwei Läufe
+ergeben dieselbe Datei.
+
+### Stand des Laufs am 28.11.2026
+
+1.783 Dateien in 77 Bereichen, Harness OK in 1.194, bestanden 110 von
+11.964 Untertests (0,9 %). Die meisten bestandenen Untertests haben
+`workers` (51 von 192), `streams` (22 von 1.077) und `html` (10 von 679).
+
+Bei 589 Dateien ist die Harness nicht OK:
+
+- 493 ReferenceError, die meisten unter `webnn/` (180), `websockets/`
+  (75), `WebCryptoAPI/` (71) und `fetch/` (36). In Stichproben fehlten
+  Web-APIs wie `navigator.ml`, `WebSocket` oder `Response`; welcher Name
+  fehlt, sagt die Meldung nicht (siehe Befunde).
+- 65 TypeError und 2 abgelehnte Promises ohne Handler.
+- 9 SyntaxError: 4 Dateien sind nur für Worker mit Modulen gedacht
+  (`global=…-module`) und laufen hier als Script, 3 unter
+  `wasm/jsapi/esm-integration/` brauchen `import.source(…)` (siehe unten),
+  2 die Ersetzungen des Servers wie `{{ports[http][1]}}`.
+- 17 TIMEOUT und 3 weitere Fehler beim Aufräumen von Tests.
+
 ## Stand am 28.11.2026
 
 87 Dateien, Harness OK in 76, bestanden 1 von 720 Untertests
@@ -147,7 +249,8 @@ etwa 13 s, beides auf einer Maschine mit vier Kernen.
 
 - `wasm/jsapi/`: 78 Dateien, 703 Untertests. Ohne `WebAssembly` werfen 8
   Dateien schon beim Laden einen ReferenceError, 3 unter `esm-integration/`
-  scheitern am Phasen-Import `import source`, den es in Scripts nicht gibt.
+  scheitern mit einem SyntaxError an `import.source(…)` aus dem Vorschlag
+  für Source-Phase-Imports, den mb-js nicht kennt.
 - `js/builtins/weakrefs/`: 9 Dateien, Harness überall OK, 0 von 17
   Untertests. 16 brauchen `FinalizationRegistry.prototype.cleanupSome`, das
   nicht in ECMA-262 steht, sondern in einem eigenen Vorschlag. Einer
@@ -180,10 +283,17 @@ eine Sekunde, wenn eine Datei sie ganz braucht.
   Zeichenketten als Handler für `setTimeout`, kein `setInterval`.
 - Das Ereignis `error` kennt Datei und Lage nicht.
 - `variant=` läuft noch nicht; jede Datei läuft einmal.
-- Nur die beiden Bereiche aus `AREAS`. Weitere Dateien ohne DOM kommen
-  dazu, wenn ihre Abhängigkeiten in der Shell da sind.
+- Für jeden Pull Request nur die beiden Bereiche aus `AREAS`; alle
+  übrigen Dateien `*.any.js` laufen im nächtlichen Lauf.
+- Jede Datei läuft als klassisches Script, auch wenn sie nur für Module
+  gedacht ist.
+- Keine Ersetzungen des Servers: Dateien und Skripte mit `{{…}}`, etwa
+  die 35 Dateien `*.sub.any.js`, laufen so, wie sie im Repository stehen.
+- Der Lauf holt nur Skripte aus Zeilen `script=`; anderes lädt der Läufer
+  nicht.
 
 ## Anschluss
 
-14b: ein nächtlicher Lauf mit den Ergebnissen je Bereich. Danach der
-Läufer im Dokument, sobald `mb-web` Skripte ausführt.
+Der Läufer im Dokument, sobald `mb-web` Skripte ausführt. Für die Shell
+wären danach `variant=`, Dateien für Module als Modul und die Ersetzungen
+des Servers die nächsten Schritte.

@@ -12,8 +12,11 @@
 //!   fragt das Abbruchsignal seiner Arbeitsquote ab. So kann der Host auch
 //!   ein Warten ohne Ende abbrechen; das Warten selbst kostet keine
 //!   Schritte.
-//! - Die Zeit ist die monotone Uhr des Systems ([`Instant`]);
-//!   additionalTimeout ist 0.
+//! - Die Zeit ist eine monotone Uhr ([`Instant`]): für die Zeitgeber von
+//!   `Atomics.waitAsync` die des Hosts
+//!   ([`Host::monotonic_now`](crate::host::Host::monotonic_now), als
+//!   Vorgabe die des Systems), für `Atomics.wait`, das wirklich schläft,
+//!   die des Systems. additionalTimeout ist 0.
 //! - HostEnqueueGenericJob und HostEnqueueTimeoutJob (Abschnitte 9.5.6 und
 //!   9.5.7) für EnqueueResolveInAgentJob und
 //!   EnqueueAtomicsWaitAsyncTimeoutJob (Abschnitte 25.4.3.15 und
@@ -35,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use crate::agent::{Agent, Completion};
 use crate::heap::{Local, Persistent};
+use crate::host::monotonic_now;
 use crate::promise::resolve_promise;
 use crate::realm::RealmId;
 use crate::shared::{Mailbox, SharedBlock, Wake};
@@ -106,11 +110,12 @@ pub(crate) struct Waiting {
     tasks: VecDeque<Task>,
 }
 
-/// [[TimeoutTime]] für eine Wartezeit von `timeout` Millisekunden, nicht
-/// negativ; `None` für +∞ und für Zeiten, die die Uhr nicht fasst.
-pub(crate) fn deadline(timeout: f64) -> Option<Instant> {
+/// [[TimeoutTime]] für eine Wartezeit von `timeout` Millisekunden ab
+/// `now`, nicht negativ; `None` für +∞ und für Zeiten, die die Uhr nicht
+/// fasst.
+pub(crate) fn deadline(now: Instant, timeout: f64) -> Option<Instant> {
     let duration = Duration::try_from_secs_f64(timeout / 1000.0).ok()?;
-    Instant::now().checked_add(duration)
+    now.checked_add(duration)
 }
 
 impl Agent {
@@ -126,8 +131,8 @@ impl Agent {
     }
 
     /// Wann der nächste Zeitgeber eines Warters von `Atomics.waitAsync`
-    /// abläuft, `None`, wenn keiner einen hat. Danach erfüllt
-    /// [`Agent::run_jobs`] sein Promise.
+    /// abläuft, auf der Uhr des Hosts (`Host::monotonic_now`), `None`, wenn
+    /// keiner einen hat. Danach erfüllt [`Agent::run_jobs`] sein Promise.
     pub fn next_timer(&self) -> Option<Instant> {
         self.waiting
             .waiters
@@ -143,7 +148,7 @@ impl Agent {
             || !self.waiting.mailbox.is_empty()
             || self
                 .next_timer()
-                .is_some_and(|deadline| deadline <= Instant::now())
+                .is_some_and(|deadline| deadline <= monotonic_now(self))
     }
 
     /// Die Schritte 17 bis 29 und 32 von DoWait für ~sync~: Ist das
@@ -208,6 +213,7 @@ impl Agent {
         promise: Local<'_>,
         realm: RealmId,
     ) -> Option<WaitResult> {
+        let now = monotonic_now(self);
         let ticket = self.waiting.next_ticket;
         let id = {
             let mut lists = block.critical_section();
@@ -237,7 +243,7 @@ impl Agent {
                     index,
                     id,
                 },
-                deadline: deadline(timeout),
+                deadline: deadline(now, timeout),
             },
         );
         None
@@ -254,7 +260,7 @@ impl Agent {
                 });
             }
         }
-        let now = Instant::now();
+        let now = monotonic_now(self);
         let expired: Vec<u64> = self
             .waiting
             .waiters

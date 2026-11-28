@@ -15,11 +15,14 @@
 //! Die Uhr steht, solange JavaScript läuft, und springt erst dann zum
 //! nächsten Zeitgeber, wenn keine Microtasks mehr warten (die
 //! Ereignisschleife in `testharness.rs`). `Date.now` folgt ihr. So ist jeder Lauf
-//! gleich und dauert nicht länger als die Arbeit selbst.
+//! gleich und dauert nicht länger als die Arbeit selbst. Mit
+//! `monotonic_now` laufen auch die Zeitgeber von `Atomics.waitAsync` auf
+//! ihr.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use mb_js::agent::{Agent, Completion, ErrorKind};
 use mb_js::builtin::{Builtin, BuiltinCall, define_builtin_function};
@@ -78,6 +81,9 @@ pub(super) struct Completed {
 pub(super) struct ShellHost {
     /// Die Zeit des Systems zu Beginn, in Millisekunden seit 1970.
     base: f64,
+    /// Der Beginn auf der monotonen Uhr des Systems; zu ihm zählt die
+    /// virtuelle Uhr für `monotonic_now`.
+    start: Instant,
     /// Die virtuelle Uhr in Millisekunden seit Beginn.
     now: Cell<u64>,
     timers: RefCell<Vec<Timer>>,
@@ -100,6 +106,7 @@ impl ShellHost {
     pub(super) fn new() -> ShellHost {
         ShellHost {
             base: system_time(),
+            start: Instant::now(),
             now: Cell::new(0),
             timers: RefCell::new(Vec::new()),
             next_id: Cell::new(1),
@@ -154,6 +161,19 @@ impl ShellHost {
     /// Stellt die Uhr vor, nie zurück.
     pub(super) fn advance(&self, to: u64) {
         self.now.set(self.now.get().max(to));
+    }
+
+    /// Die Zeit der virtuellen Uhr für einen Zeitpunkt aus
+    /// `monotonic_now`, auf ganze Millisekunden aufgerundet, damit er dann
+    /// sicher erreicht ist.
+    pub(super) fn virtual_time(&self, instant: Instant) -> u64 {
+        let nanos = instant.saturating_duration_since(self.start).as_nanos();
+        u64::try_from(nanos.div_ceil(1_000_000)).unwrap_or(u64::MAX)
+    }
+
+    /// Wann der nächste Zeitgeber von `setTimeout` abläuft.
+    pub(super) fn next_due(&self) -> Option<u64> {
+        self.timers.borrow().iter().map(|timer| timer.due).min()
     }
 
     /// Nimmt den Zeitgeber, der als nächster abläuft.
@@ -243,6 +263,14 @@ impl Host for ShellHost {
         // Die virtuelle Uhr bleibt unter der Zeitgrenze eines Laufs, weit
         // unter 2⁵³ Millisekunden; die Umwandlung ist darum genau.
         self.base + self.now.get() as f64
+    }
+
+    fn monotonic_now(&self) -> Instant {
+        // Wie oben bleibt die virtuelle Uhr weit unter dem, was `Instant`
+        // fasst; ginge es doch nicht, bliebe die Uhr am Beginn stehen.
+        self.start
+            .checked_add(Duration::from_millis(self.now.get()))
+            .unwrap_or(self.start)
     }
 }
 

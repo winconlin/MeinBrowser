@@ -11,6 +11,7 @@
 //! Skripte, laufen die übrigen nicht, wie bei `importScripts`; danach
 //! läuft die Ereignisschleife, bis `report.js` das Ende meldet.
 
+pub mod collection;
 mod host;
 mod meta;
 #[cfg(test)]
@@ -195,6 +196,25 @@ pub fn resolve(base: &str, reference: &str) -> Option<String> {
     (!segments.is_empty()).then(|| segments.join("/"))
 }
 
+/// Pfade, die der Server der WPT umschreibt (`rewrites` in
+/// `tools/serve/serve.py`).
+const REWRITES: [(&str, &str); 1] = [(
+    "resources/WebIDLParser.js",
+    "resources/webidl2/lib/webidl2.js",
+)];
+
+/// Wie [`resolve`] für ein Skript aus einer Zeile `script=`, mit den
+/// Umschreibungen des Servers der WPT.
+fn resolve_script(base: &str, reference: &str) -> Option<String> {
+    let resolved = resolve(base, reference)?;
+    Some(
+        REWRITES
+            .iter()
+            .find(|(from, _)| *from == resolved)
+            .map_or(resolved, |(_, to)| (*to).to_owned()),
+    )
+}
+
 /// Ein Skript des Wrappers: sein Name für Meldungen und sein Quelltext,
 /// oder `Err`, wenn es fehlt.
 struct Script {
@@ -222,7 +242,7 @@ fn wrapper(files: &dyn Files, path: &str, meta: &Meta, source: &str) -> Vec<Scri
     ];
     for include in &meta.includes {
         scripts.push(match include {
-            Include::Script(reference) => match resolve(path, reference) {
+            Include::Script(reference) => match resolve_script(path, reference) {
                 Some(resolved) => read(&resolved),
                 None => Script {
                     name: reference.clone(),
@@ -522,6 +542,15 @@ impl Run {
             if self.host.is_completed() {
                 return End::Completed;
             }
+            if let Some(due) = self.engine_timer()
+                && self.host.next_due().is_none_or(|next| next >= due)
+            {
+                if due > limit {
+                    return End::TimeLimit(limit);
+                }
+                self.host.advance(due);
+                continue;
+            }
             let Some(timer) = self.host.take_next_timer() else {
                 return End::Idle;
             };
@@ -534,6 +563,18 @@ impl Run {
                 return end;
             }
         }
+    }
+
+    /// Der nächste Zeitgeber von `Atomics.waitAsync`, auf der virtuellen
+    /// Uhr: Der Host gibt mb-js mit `monotonic_now` die virtuelle Uhr, und
+    /// mb-js rechnet die Zeitgeber damit. Gibt seine Zeit zurück, oder
+    /// `None`, wenn keiner wartet; ist sie erreicht, erfüllt `run_jobs` das
+    /// Promise. Bei gleicher Zeit läuft er vor einem Zeitgeber von
+    /// `setTimeout`.
+    fn engine_timer(&self) -> Option<u64> {
+        self.agent
+            .next_timer()
+            .map(|deadline| self.host.virtual_time(deadline))
     }
 
     /// Ruft den Handler eines Zeitgebers mit dem globalen Objekt als
