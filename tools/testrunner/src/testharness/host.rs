@@ -15,7 +15,9 @@
 //! Die Uhr steht, solange JavaScript läuft, und springt erst dann zum
 //! nächsten Zeitgeber, wenn keine Microtasks mehr warten (die
 //! Ereignisschleife in `testharness.rs`). `Date.now` folgt ihr. So ist jeder Lauf
-//! gleich und dauert nicht länger als die Arbeit selbst.
+//! gleich und dauert nicht länger als die Arbeit selbst. Nur die
+//! Zeitgeber von `Atomics.waitAsync` laufen in mb-js auf der Uhr des
+//! Systems; auf sie wartet die Ereignisschleife wirklich.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -154,6 +156,11 @@ impl ShellHost {
     /// Stellt die Uhr vor, nie zurück.
     pub(super) fn advance(&self, to: u64) {
         self.now.set(self.now.get().max(to));
+    }
+
+    /// Wann der nächste Zeitgeber von `setTimeout` abläuft.
+    pub(super) fn next_due(&self) -> Option<u64> {
+        self.timers.borrow().iter().map(|timer| timer.due).min()
     }
 
     /// Nimmt den Zeitgeber, der als nächster abläuft.

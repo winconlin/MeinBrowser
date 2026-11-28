@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use super::{
     Directory, EXPECTATIONS, FileResult, Files, HarnessStatus, Include, Status, Subtest,
-    parse_meta, render_expectations, resolve, run_all, run_file, run_limited, select,
+    collection, parse_meta, render_expectations, resolve, resolve_script, run_all, run_file,
+    run_limited, select,
 };
 
 /// Dateien im Speicher vor den Testdaten der WPT.
@@ -437,6 +438,202 @@ fn expectations_escape_names_and_count_results() {
         ]
     );
     assert!(rendered.contains("# 2 Dateien, Harness OK in 1; bestanden 1 von 3 Untertests\n"));
+}
+
+#[test]
+fn wait_async_timers_wait_and_advance_the_clock() {
+    // Die Zeitgeber von Atomics.waitAsync laufen auf der Uhr des Systems.
+    // Ist einer vor dem nächsten von setTimeout dran, wartet der Läufer
+    // wirklich und stellt die virtuelle Uhr vor; hinter der Zeitgrenze
+    // wartet er nicht.
+    check(
+        "promise_test(async () => {\n\
+           var start = Date.now(), log = [];\n\
+           var result = Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);\n\
+           setTimeout(() => log.push('zeitgeber'), 5);\n\
+           assert_true(result.async);\n\
+           log.push(await result.value);\n\
+           assert_equals(log.join(), 'zeitgeber,timed-out');\n\
+           assert_greater_than_equal(Date.now() - start, 20);\n\
+         }, 'kurz');\n\
+         promise_test(() => Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2e4).value, 'lang');",
+        HarnessStatus::Timeout,
+        &["kurz:PASS", "lang:TIMEOUT"],
+    );
+}
+
+#[test]
+fn collection_selects_every_any_js_file() {
+    let root = std::env::temp_dir().join(format!("mb-testrunner-alle-{}", std::process::id()));
+    let files = [
+        "a/x.any.js",
+        "a/y.window.js",
+        ".git/z.any.js",
+        "b/.versteckt/w.any.js",
+        "b/c/d.any.js",
+        "e.any.js",
+        "e.any.js.headers",
+    ];
+    for file in files {
+        let path = root.join(file);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("Verzeichnis");
+        }
+        std::fs::write(&path, "").expect("Datei");
+    }
+    let found = collection::select_collection(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(found, ["a/x.any.js", "b/c/d.any.js", "e.any.js"]);
+}
+
+#[test]
+fn collection_dependencies_follow_the_rewrites_of_the_server() {
+    assert_eq!(
+        resolve_script("a/b.any.js", "/resources/WebIDLParser.js").as_deref(),
+        Some("resources/webidl2/lib/webidl2.js")
+    );
+    assert_eq!(
+        resolve_script("a/b.any.js", "WebIDLParser.js").as_deref(),
+        Some("a/WebIDLParser.js")
+    );
+    let files = overlay(&[
+        (
+            "a/b.any.js",
+            "// META: script=x.js\n// META: title=t\n// META: script=/resources/WebIDLParser.js\n",
+        ),
+        (
+            "c/d.any.js",
+            "// META: script=../a/x.js\n// META: script=/common/gc.js\ntest(() => {});\n// META: script=nie.js\n",
+        ),
+    ]);
+    let paths = ["a/b.any.js", "c/d.any.js", "fehlt.any.js"].map(str::to_owned);
+    let found: Vec<String> = collection::dependencies(&files, &paths)
+        .into_iter()
+        .collect();
+    assert_eq!(
+        found,
+        ["a/x.js", "common/gc.js", "resources/webidl2/lib/webidl2.js"]
+    );
+}
+
+#[test]
+fn collection_patterns_escape_wildcards() {
+    let paths: BTreeSet<String> = ["a/b c.js", "x/*?[\\!#.js", "#a/!b"]
+        .map(str::to_owned)
+        .into();
+    assert_eq!(
+        collection::sparse_patterns(&paths),
+        "/\\#a/\\!b\n/a/b c.js\n/x/\\*\\?\\[\\\\\\!\\#.js\n"
+    );
+}
+
+#[test]
+fn collection_results_count_per_area() {
+    let subtest = |status| Subtest {
+        name: String::new(),
+        status,
+        message: None,
+    };
+    let file = |path: &str, harness, subtests| {
+        (
+            path.to_owned(),
+            FileResult {
+                harness,
+                message: None,
+                subtests,
+            },
+        )
+    };
+    let results = vec![
+        file(
+            "enc/a.any.js",
+            HarnessStatus::Ok,
+            vec![subtest(Status::Pass), subtest(Status::Fail)],
+        ),
+        file(
+            "enc/b/c.any.js",
+            HarnessStatus::Error,
+            vec![subtest(Status::NotRun)],
+        ),
+        file("url/d.any.js", HarnessStatus::Ok, Vec::new()),
+        file(
+            "x.any.js",
+            HarnessStatus::Timeout,
+            vec![subtest(Status::Pass)],
+        ),
+    ];
+    assert_eq!(collection::area("enc/b/c.any.js"), "enc");
+    assert_eq!(collection::area("x.any.js"), "x.any.js");
+    let rendered = collection::render_collection(&results);
+    let lines: Vec<&str> = rendered
+        .lines()
+        .filter(|line| !line.starts_with('#') || line.contains('\t') || line.starts_with("# 4 "))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "# 4 Dateien, Harness OK in 2; bestanden 2 von 4 Untertests",
+            "# enc\t2\t1\t1\t3",
+            "# url\t1\t1\t0\t0",
+            "# x.any.js\t1\t0\t1\t1",
+            "enc/a.any.js\tOK\t1\t2",
+            "enc/b/c.any.js\tERROR\t0\t1",
+            "url/d.any.js\tOK\t0\t0",
+            "x.any.js\tTIMEOUT\t1\t1",
+        ]
+    );
+    assert_eq!(
+        collection::render_report(&results)
+            .lines()
+            .skip(2)
+            .collect::<Vec<_>>(),
+        [
+            "| `enc` | 2 | 1 | 1 von 3 | 33,3 % |",
+            "| `url` | 1 | 1 | 0 von 0 | – |",
+            "| `x.any.js` | 1 | 0 | 1 von 1 | 100,0 % |",
+            "| **alle** | 4 | 2 | 2 von 4 | 50,0 % |",
+        ]
+    );
+    assert_eq!(
+        collection::compare(&rendered, &rendered),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn collection_differences_name_each_file() {
+    let expected = "# Kopf\n\
+                    a\tOK\t2\t3\n\
+                    b\tOK\t1\t1\n\
+                    c\tERROR\t0\t0\n\
+                    d\tOK\t0\t1\n\
+                    e\tOK\t1\t2\n\
+                    g\tOK\t3\t3\n\
+                    h\tERROR\t0\t1\n";
+    let rendered = "# anderer Kopf\n\
+                    a\tOK\t2\t3\n\
+                    b\tERROR\t1\t1\n\
+                    c\tOK\t0\t2\n\
+                    e\tOK\t2\t2\n\
+                    f\tOK\t0\t1\n\
+                    g\tOK\t2\t3\n\
+                    h\tTIMEOUT\t0\t2\n";
+    assert_eq!(
+        collection::compare(expected, rendered),
+        [
+            "Rückschritt: b ERROR 1/1 statt OK 1/1",
+            "unerwarteter Erfolg: c OK 0/2 statt ERROR 0/0",
+            "unerwarteter Erfolg: e OK 2/2 statt OK 1/2",
+            "neu: f OK 0/1",
+            "Rückschritt: g OK 2/3 statt OK 3/3",
+            "verändert: h TIMEOUT 0/2 statt ERROR 0/1",
+            "fehlt: d",
+        ]
+    );
+    assert_eq!(
+        collection::compare(expected, &expected.replace("# Kopf", "# neu")),
+        Vec::<String>::new()
+    );
 }
 
 /// Alle ausgewählten Dateien der WPT gegen `testharness-erwartet.txt`. Bei

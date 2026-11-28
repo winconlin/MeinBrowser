@@ -11,6 +11,15 @@
 //! angegebenen Verzeichnis. Jede Datei, deren Harness nicht OK ist, und
 //! jeder Untertest, der nicht besteht, kommt mit Meldung auf die Ausgabe;
 //! mit `--erwartet` kommen die erwarteten Ergebnisse in die Datei.
+//!
+//! Mit `--alle` laufen statt der Auswahl für jeden Pull Request alle
+//! Dateien `*.any.js`, und die Ausgabe ist eine Tabelle je Bereich, mit
+//! Mustern zusätzlich die Meldungen. `--pruefen` vergleicht dann mit
+//! `testharness-alle-erwartet.txt`, `--bericht DATEI` hängt die Tabelle an
+//! die Datei an (in GitHub Actions `$GITHUB_STEP_SUMMARY`), und
+//! `--abhaengigkeiten` gibt nur die Skripte aus den Zeilen `script=` als
+//! Muster für `git sparse-checkout add --stdin` aus (siehe
+//! `.github/workflows/wpt.yml`).
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mb_layout::Fonts;
 use mb_text::FontLibrary;
-use testrunner::testharness::{self, HarnessStatus, Status};
+use testrunner::testharness::{self, HarnessStatus, Status, collection};
 use testrunner::{M1_REFTESTS, RefTest, Relation, differing_pixels, parse_list, render, to_ppm};
 
 /// Der Stapel je Arbeitsfaden; Layout und Zeichnen arbeiten rekursiv.
@@ -180,21 +189,87 @@ fn run(
 fn testharness_main() -> ExitCode {
     let mut wpt = testdata::root().join("wpt");
     let mut expectations: Option<PathBuf> = None;
+    let mut report: Option<PathBuf> = None;
+    let mut collection = false;
+    let mut dependencies = false;
+    let mut check = false;
     let mut patterns = Vec::new();
     let mut args = std::env::args().skip(2);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--wpt" => wpt = args.next().map_or(wpt, PathBuf::from),
             "--erwartet" => expectations = args.next().map(PathBuf::from),
+            "--bericht" => report = args.next().map(PathBuf::from),
+            "--alle" => collection = true,
+            "--abhaengigkeiten" => dependencies = true,
+            "--pruefen" => check = true,
             _ => patterns.push(arg),
         }
     }
-    let paths: Vec<String> = testharness::select(&wpt)
+    let selected = if collection || dependencies {
+        collection::select_collection(&wpt)
+    } else {
+        testharness::select(&wpt)
+    };
+    let paths: Vec<String> = selected
         .into_iter()
         .filter(|path| patterns.is_empty() || patterns.iter().any(|p| path.contains(p)))
         .collect();
+    if dependencies {
+        let files = testharness::Directory { root: wpt };
+        print!(
+            "{}",
+            collection::sparse_patterns(&collection::dependencies(&files, &paths))
+        );
+        return ExitCode::SUCCESS;
+    }
     let results = testharness::run_all(&wpt, &paths);
-    for (path, result) in &results {
+    let rendered = if collection {
+        // Mit Mustern sind es wenige Dateien; dann helfen die Meldungen.
+        if !patterns.is_empty() {
+            print_failures(&results);
+        }
+        print!("{}", collection::render_report(&results));
+        collection::render_collection(&results)
+    } else {
+        print_failures(&results);
+        let rendered = testharness::render_expectations(&results);
+        if let Some(summary) = rendered.lines().find(|line| line.contains(" Dateien, ")) {
+            println!("{}", summary.trim_start_matches("# "));
+        }
+        rendered
+    };
+    if let Some(file) = &report {
+        let text = format!(
+            "## Tests mit testharness.js in der Shell\n\n{}\n",
+            collection::render_report(&results)
+        );
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
+        if let Err(error) = written {
+            eprintln!("{}: {error}", file.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    if let Some(file) = expectations
+        && let Err(error) = std::fs::write(&file, &rendered)
+    {
+        eprintln!("{}: {error}", file.display());
+        return ExitCode::FAILURE;
+    }
+    if check && collection {
+        return check_collection(&rendered);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Gibt jede Datei aus, deren Harness nicht OK ist, und jeden Untertest,
+/// der nicht besteht, mit Meldung.
+fn print_failures(results: &[(String, testharness::FileResult)]) {
+    for (path, result) in results {
         if result.harness != HarnessStatus::Ok {
             let message = result.message.as_deref().unwrap_or("");
             println!("{} {path}: {message}", result.harness.name());
@@ -206,15 +281,30 @@ fn testharness_main() -> ExitCode {
             }
         }
     }
-    let rendered = testharness::render_expectations(&results);
-    if let Some(summary) = rendered.lines().find(|line| line.contains(" Dateien, ")) {
-        println!("{}", summary.trim_start_matches("# "));
+}
+
+/// Vergleicht die ganze Sammlung mit `testharness-alle-erwartet.txt`. Bei
+/// einer Abweichung kommt die neue Fassung nach `target/testrunner/`.
+fn check_collection(rendered: &str) -> ExitCode {
+    if rendered == collection::COLLECTION_EXPECTATIONS {
+        println!("wie erwartet");
+        return ExitCode::SUCCESS;
     }
-    if let Some(file) = expectations
-        && let Err(error) = std::fs::write(&file, &rendered)
-    {
-        eprintln!("{}: {error}", file.display());
-        return ExitCode::FAILURE;
+    let out = testdata::root()
+        .parent()
+        .map(|target| target.join("testrunner"))
+        .unwrap_or_default();
+    let file = out.join("testharness-alle-erwartet.txt");
+    match std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, rendered)) {
+        Ok(()) => eprintln!("neue Fassung in {}", file.display()),
+        Err(error) => eprintln!("neue Fassung nicht geschrieben: {error}"),
     }
-    ExitCode::SUCCESS
+    let differences = collection::compare(collection::COLLECTION_EXPECTATIONS, rendered);
+    if differences.is_empty() {
+        eprintln!("nur die Zahlen im Kopf weichen ab");
+    }
+    for line in &differences {
+        eprintln!("{line}");
+    }
+    ExitCode::FAILURE
 }

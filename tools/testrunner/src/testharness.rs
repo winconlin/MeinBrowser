@@ -11,6 +11,7 @@
 //! Skripte, laufen die übrigen nicht, wie bei `importScripts`; danach
 //! läuft die Ereignisschleife, bis `report.js` das Ende meldet.
 
+pub mod collection;
 mod host;
 mod meta;
 #[cfg(test)]
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use mb_js::agent::{Abrupt, Agent, Budget, ErrorKind, Exception};
 use mb_js::heap::{Local, Options, Scope};
@@ -195,6 +197,25 @@ pub fn resolve(base: &str, reference: &str) -> Option<String> {
     (!segments.is_empty()).then(|| segments.join("/"))
 }
 
+/// Pfade, die der Server der WPT umschreibt (`rewrites` in
+/// `tools/serve/serve.py`).
+const REWRITES: [(&str, &str); 1] = [(
+    "resources/WebIDLParser.js",
+    "resources/webidl2/lib/webidl2.js",
+)];
+
+/// Wie [`resolve`] für ein Skript aus einer Zeile `script=`, mit den
+/// Umschreibungen des Servers der WPT.
+fn resolve_script(base: &str, reference: &str) -> Option<String> {
+    let resolved = resolve(base, reference)?;
+    Some(
+        REWRITES
+            .iter()
+            .find(|(from, _)| *from == resolved)
+            .map_or(resolved, |(_, to)| (*to).to_owned()),
+    )
+}
+
 /// Ein Skript des Wrappers: sein Name für Meldungen und sein Quelltext,
 /// oder `Err`, wenn es fehlt.
 struct Script {
@@ -222,7 +243,7 @@ fn wrapper(files: &dyn Files, path: &str, meta: &Meta, source: &str) -> Vec<Scri
     ];
     for include in &meta.includes {
         scripts.push(match include {
-            Include::Script(reference) => match resolve(path, reference) {
+            Include::Script(reference) => match resolve_script(path, reference) {
                 Some(resolved) => read(&resolved),
                 None => Script {
                     name: reference.clone(),
@@ -522,6 +543,12 @@ impl Run {
             if self.host.is_completed() {
                 return End::Completed;
             }
+            if let Some(due) = self.wait_for_engine_timer(limit) {
+                if due > limit {
+                    return End::TimeLimit(limit);
+                }
+                continue;
+            }
             let Some(timer) = self.host.take_next_timer() else {
                 return End::Idle;
             };
@@ -534,6 +561,30 @@ impl Run {
                 return end;
             }
         }
+    }
+
+    /// Die Zeitgeber von `Atomics.waitAsync` laufen in mb-js auf der
+    /// monotonen Uhr des Systems, nicht auf der virtuellen (siehe
+    /// `Agent::next_timer`). Läuft einer ab, bevor der nächste Zeitgeber
+    /// von `setTimeout` dran wäre, wartet der Läufer wirklich so lange und
+    /// stellt die virtuelle Uhr um dieselbe Zeit vor; danach erfüllt
+    /// `run_jobs` das Promise. Gibt die neue Zeit der virtuellen Uhr zurück,
+    /// oder `None`, wenn kein solcher Zeitgeber zuerst dran ist. Hinter der
+    /// Zeitgrenze `limit` wartet der Läufer nicht.
+    fn wait_for_engine_timer(&mut self, limit: u64) -> Option<u64> {
+        let deadline = self.agent.next_timer()?;
+        let wait = deadline.saturating_duration_since(Instant::now());
+        // Aufgerundet, damit der Zeitgeber danach sicher abgelaufen ist.
+        let millis = u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX);
+        let due = self.host.now().saturating_add(millis);
+        if self.host.next_due().is_some_and(|next| next < due) {
+            return None;
+        }
+        if due <= limit {
+            std::thread::sleep(wait);
+            self.host.advance(due);
+        }
+        Some(due)
     }
 
     /// Ruft den Handler eines Zeitgebers mit dem globalen Objekt als

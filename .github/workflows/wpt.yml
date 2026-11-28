@@ -1,0 +1,75 @@
+name: WPT nachts
+
+# Schritt 14b (docs/m2-wpt-testharness.md, Abschnitt „Nächtlicher Lauf“):
+# alle Dateien *.any.js der WPT laufen in der Shell von tools/testrunner,
+# jede als eigene Variante. Die Tabelle je Bereich kommt in die
+# Zusammenfassung des Laufs; weicht eine Datei von
+# tools/testrunner/testharness-alle-erwartet.txt ab, scheitert der Lauf.
+# Die Testdaten für jeden Pull Request enthalten nur einen kleinen Teil der
+# WPT; dieser Lauf holt alle Dateien *.any.js und die Skripte aus ihren
+# Zeilen `script=` dazu. Er läuft auch für Pull Requests, die die Engine
+# oder den Läufer ändern, damit sie die erwarteten Ergebnisse gleich
+# mitändern und der nächtliche Lauf nicht erst danach scheitert.
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/mb-js/**"
+      - "tools/testrunner/**"
+      - "tools/testdata/**"
+      - ".github/workflows/wpt.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wpt-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  testharness:
+    name: testharness-alle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # Wie in ci.yml: keine fremden Actions, nur der genaue Commit.
+      - name: Quelltext holen
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Commit %H'
+
+      - name: Rust stable
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+
+      - name: Externe Testdaten holen
+        run: cargo run --locked -p testdata
+
+      - name: Läufer bauen
+        run: cargo build --locked --release -p testrunner
+
+      # Erst alle Dateien *.any.js, dann die Skripte, die sie laden. Der
+      # Klon ist ohne Dateiinhalte geholt; git lädt sie hier nach.
+      - name: Alle Dateien *.any.js und ihre Skripte holen
+        run: |
+          git -C target/testdata/wpt sparse-checkout add '*.any.js'
+          target/release/testrunner --testharness --abhaengigkeiten > target/wpt-skripte.txt
+          wc -l < target/wpt-skripte.txt
+          git -C target/testdata/wpt sparse-checkout add --stdin < target/wpt-skripte.txt
+
+      - name: Alle Dateien *.any.js in der Shell
+        run: target/release/testrunner --testharness --alle --pruefen --bericht "$GITHUB_STEP_SUMMARY"
