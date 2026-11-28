@@ -9,13 +9,13 @@ Sicherheitslücken bitte vertraulich melden, siehe [SECURITY.md](SECURITY.md).
 
 ## Entwicklungsstand
 
-Stand 28.11.2026, nach PR #151. Bis M5 ist der Browser nur für Entwicklung und Tests gedacht: Es gibt noch kein Netzwerk, keine Sandbox und keine Oberfläche. Ausführlich stehen der Stand je Ziel in [1.3](docs/architektur.md#13-stand-der-ziele), je Meilenstein in [12.1](docs/architektur.md#121-stand-der-meilensteine) und die nächsten Schritte in [12.2](docs/architektur.md#122-nächste-schritte) der Architektur.
+Stand 28.11.2026, nach PR #154. Bis M5 ist der Browser nur für Entwicklung und Tests gedacht: Es gibt noch kein Netzwerk, keine Sandbox und keine Oberfläche. Ausführlich stehen der Stand je Ziel in [1.3](docs/architektur.md#13-stand-der-ziele), je Meilenstein in [12.1](docs/architektur.md#121-stand-der-meilensteine) und die nächsten Schritte in [12.2](docs/architektur.md#122-nächste-schritte) der Architektur.
 
 | Meilenstein | Stand | Erreicht |
 |---|---|---|
 | M0 Fundament | abgeschlossen | Workspace, CI für Linux, Windows und macOS, Abhängigkeitswächter, Fenster mit Eingabe und CPU-Bildausgabe über einen eigenen X11-Client, Win32 und AppKit |
 | M1 Erstes Dokument | abgeschlossen am 26.10.2026 | Lokale HTML- und XHTML-Dateien werden angezeigt, mit Scrollen und hohen Auflösungen. Alle 398 Referenztests aus `css/CSS2/normal-flow/` der WPT bestehen. |
-| M2 JavaScript | läuft seit 30.10.2026 | Die Engine `mb-js` mit allen zwölf Schritten des Plans und Schritt 13 mit den übrigen Lücken in der Sprache. Test262 ohne Intl besteht zu knapp 86 Prozent, die Grenze von 85 Prozent für M2 ist damit erreicht (siehe unten). WebIDL-Parser mit Namensindex und ersten Typ- und Memberprüfungen. |
+| M2 JavaScript | läuft seit 30.10.2026 | Die Engine `mb-js` mit allen zwölf Schritten des Plans und Schritt 13 mit den übrigen Lücken in der Sprache. Test262 ohne Intl besteht zu knapp 86 Prozent, die Grenze von 85 Prozent für M2 ist damit erreicht (siehe unten). testharness.js läuft bisher in einer JavaScript-Shell ohne DOM (Schritt 14a). WebIDL-Parser mit Namensindex und ersten Typ- und Memberprüfungen. |
 | M3 Netzwerk | Vorarbeiten | Deflate und zlib (`mb-compress`), SHA-256 mit den Testvektoren des NIST (`mb-crypto`) |
 | M4 Modernes Layout und GPU | Vorarbeiten | Scrollen des Viewports, Skalierung für hohe Auflösungen |
 | M5 Alltagstauglich | Vorarbeiten | PNG und das erste Einzelbild von GIF, in `mb-storage` ein Zwischenspeicher auf der Platte (bisher für Bytecode) |
@@ -25,6 +25,7 @@ Stand 28.11.2026, nach PR #151. Bis M5 ist der Browser nur für Entwicklung und 
 
 - **Seiten ohne Skripte:** `meinbrowser seite.html` zeigt eine lokale Datei mit Encoding (alle 40 Kodierungen des WHATWG Encoding Standard), URL, HTML-Parser, XML und XHTML, Dokumentspeicher, CSS mit Selektoren, Kaskade, `@media`, `@supports`, `@import` und berechneten Werten, Block- und Inline-Layout, Systemschriften (TrueType und OpenType) mit einfacher Textformung, PNG und GIF sowie dem CPU-Renderer. Die Tokenizer-Tests aus html5lib-tests bestehen bis auf `xmlViolation.test`, die Baumaufbau-Tests bis auf vier Dateien, die laufende Skripte erwarten; alle URL-Testdaten der WPT bestehen.
 - **JavaScript (`mb-js`):** eigener Lexer und Parser für Scripts, Module und reguläre Ausdrücke, Bytecode für eine Registermaschine mit Interpreter und ein kopierender Garbage Collector mit zwei Generationen und Schreibbarriere. Die Sprache reicht bis zu Klassen mit privaten Feldern, Generatoren, `async` und `await`, async-Generatoren, Destrukturierung, Templates mit Tag, `using` und `await using`, `eval`, `with` und Modulen mit `import()` und `await` auf oberster Ebene, dazu Funktionsdeklarationen mit Marke nach Anhang B.3.1. Eingebaute Objekte ohne Intl: `Object`, `Function`, `Array`, `String`, `RegExp` mit eigener Engine, `Number`, `BigInt`, `Math`, `Date`, `JSON`, `Symbol`, `Boolean`, `Promise`, `Iterator` mit den Helfern, `Map`, `Set`, `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `DisposableStack`, `AsyncDisposableStack`, `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, die typisierten Arrays, `Atomics`, `Reflect`, `Proxy` und die Fehlerobjekte. Übersetzter Bytecode von Scripts lässt sich speichern und nach strenger Prüfung ohne Syntaxbaum wieder ausführen, mit einem Zwischenspeicher im Arbeitsspeicher oder auf der Platte (`mb-storage`, mit einer Grenze für die Bytes, die den am längsten ungenutzten Eintrag verdrängt). Kopf und Schlüssel enthalten eine Kennung des Baus der Engine, Einträge eines anderen Baus passen also nicht. Module und Code aus `eval` und `Function` werden noch nicht gespeichert, und das Programm `meinbrowser` nutzt den Speicher noch nicht, weil Seiten noch keine Skripte ausführen. Funktionsrümpfe prüft der Parser zunächst nur vor, mit allen frühen Fehlern, und liest sie erst beim ersten Aufruf ganz; nach der Vorgabe gilt das für Rümpfe ab 32 Knoten mit höchstens 128 Ebenen Verschachtelung, Funktionsausdrücke direkt hinter `(` oder `!` liest er gleich ganz.
+- **WPT mit testharness.js:** `tools/testrunner` führt Tests mit testharness.js in einer JavaScript-Shell ohne DOM aus, bisher 87 Dateien: 78 unter `wasm/jsapi/`, die die WPT für die Shell vorsehen, und 9 unter `js/builtins/weakrefs/`. Die Harness läuft in 76 davon, es besteht aber erst 1 von 720 Untertests, vor allem weil WebAssembly fehlt und die Dateien zu `weakrefs` `FinalizationRegistry.prototype.cleanupSome` brauchen, das nicht in ECMA-262 steht. Die erwarteten Ergebnisse stehen in `tools/testrunner/testharness-erwartet.txt`, die Beschreibung in [docs/m2-wpt-testharness.md](docs/m2-wpt-testharness.md).
 - **Kryptografie (`mb-crypto`):** SHA-256 nach FIPS 180-4 hinter einer schmalen Anbieter-Schnittstelle, geprüft mit den Testvektoren des NIST aus CAVP und ACVP. Weitere Verfahren und TLS fehlen noch.
 - **WebIDL (`mb-webidl`):** Tokenizer, Syntaxparser, Namensindex über mehrere Quellen und erste semantische Prüfungen für Typen und Member, aufrufbar mit `webidl-check`.
 - **Absicherung:** Abhängigkeitswächter, 25 Fuzz-Ziele bei Pull Requests mit Codeänderungen und nachts, Arbeits- und Bytebudgets für Seiten, ein Schrittbudget für JavaScript und nachts Belastungstests für den Garbage Collector, Test262 über die Zwischenspeicher für Bytecode und mit jedem Funktionsrumpf nur vorgeprüft sowie große Nachrichten bei SHA-256.
@@ -45,11 +46,11 @@ Das sind knapp 86 Prozent der 48.882 Testdateien ohne `intl402/` und `staging/`.
 
 ### Was noch fehlt
 
-- **Skripte in Seiten:** `mb-web` bindet `mb-js` noch nicht ein. Es fehlen der Binding-Generator für WebIDL, DOM-Bindings, die Ereignisschleife und ein WPT-Läufer für testharness.js.
+- **Skripte in Seiten:** `mb-web` bindet `mb-js` noch nicht ein. Es fehlen der Binding-Generator für WebIDL, DOM-Bindings, die Ereignisschleife und der Läufer für testharness.js im Dokument.
 - **In `mb-js`:** unter anderem die Funktionen für URIs, `Temporal`, `Intl` und bei den Unicode-Eigenschaften der regulären Ausdrücke alles außer General_Category, `Any`, `ASCII` und `Assigned`.
 - **Alles ab M3:** Netzwerk und TLS, modernes Layout wie Flex, Grid, Floats, Positionierung und Tabellen, Ausgabe über die GPU, Prozessisolation und Sandbox, Speicherung, Oberfläche, Erweiterungen, Medien und WebAssembly. Die Crates dafür (`mb-net`, `mb-gpu`, `mb-shader`, `mb-ipc`, `mb-ui`, `mb-ext`, `mb-media`, `mb-wasm`, `mb-devtools`) sind noch leer, `mb-crypto` hat bisher nur SHA-256 und `mb-storage` nur den Zwischenspeicher auf der Platte.
 
-Der Plan in zwölf Schritten für `mb-js` und Schritt 13 mit den übrigen Lücken in der Sprache sind umgesetzt. Für M2 fehlen noch die geprüfte Beschreibung der Typen und Member in WebIDL mit dem Binding-Generator, Skripte im Dokument und ein WPT-Läufer für testharness.js, danach folgt M3.
+Der Plan in zwölf Schritten für `mb-js` und Schritt 13 mit den übrigen Lücken in der Sprache sind umgesetzt. Für M2 fehlen noch ein nächtlicher Lauf der Tests mit testharness.js mit Ergebnissen je Bereich (Schritt 14b), die geprüfte Beschreibung der Typen und Member in WebIDL mit dem Binding-Generator und Skripte im Dokument mit dem Läufer für testharness.js dort, danach folgt M3.
 
 ## Bauen und prüfen
 
@@ -63,6 +64,7 @@ cargo clippy --workspace --all-targets -- -D warnings  # Lints
 cargo run -p testdata                                  # externe Testdaten holen (einmal vor den Tests)
 cargo test --workspace                                 # Tests
 cargo run --release -p testrunner                      # Referenztests für M1 (WPT, normal-flow)
+cargo run --release -p testrunner -- --testharness     # WPT mit testharness.js in der Shell
 cargo run -p meinbrowser                               # Fenster mit Testbild (Meilenstein M0)
 cargo run -p meinbrowser -- --selbsttest               # zeigt das Testbild und prüft es
 cargo run -p meinbrowser -- seite.html                 # zeigt eine lokale HTML- oder XHTML-Datei (M1)
