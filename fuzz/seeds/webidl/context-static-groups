@@ -1,0 +1,1 @@
+interface I { [SecureContext] undefined run(long value); [CrossOriginIsolated] static undefined run(DOMString value); };

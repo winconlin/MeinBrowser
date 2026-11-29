@@ -13,7 +13,8 @@ vorhanden, einschließlich [Konstanten-/Defaultwertprüfung](m2-webidl-values.md
 [Array-Verwendungsregeln](m2-webidl-arrays.md) sowie
 [Assoziation und Regeln für fünf Typattribute](m2-webidl-type-attributes.md) sowie
 [vier Memberattributen](m2-webidl-member-attributes.md) und
-[PutForwards-Zielen und Kettenzyklen](m2-webidl-forwards.md).
+[PutForwards-Zielen und Kettenzyklen](m2-webidl-forwards.md) sowie
+[drei Kontextattributen](m2-webidl-context.md).
 Vollständige semantische Validierung und Binding-Generierung
 stehen noch aus.
 
