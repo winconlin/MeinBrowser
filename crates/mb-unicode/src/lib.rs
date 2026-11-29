@@ -34,16 +34,100 @@ pub fn general_category(code_point: u32) -> GeneralCategory {
 /// lückenlos von U+0000 bis U+10FFFF: der erste und der letzte Codepunkt
 /// und die Kategorie.
 pub fn general_category_sections() -> impl Iterator<Item = (u32, u32, GeneralCategory)> {
-    let table = &tables::GENERAL_CATEGORY;
-    let ends = table
-        .iter()
-        .skip(1)
-        .map(|&(start, _)| start.saturating_sub(1))
-        .chain([MAX_CODE_POINT]);
-    table
-        .iter()
-        .zip(ends)
-        .map(|(&(start, category), end)| (start, end, category))
+    sections(&tables::GENERAL_CATEGORY)
+}
+
+/// Die Schrift eines Codepunkts (Script) als Kurzname aus
+/// `PropertyValueAliases.txt`, `Zzzz` (Unknown) für alle Codepunkte, die
+/// `Scripts.txt` nicht nennt, auch über U+10FFFF.
+pub fn script(code_point: u32) -> &'static str {
+    lookup(&tables::SCRIPT, code_point).unwrap_or("Zzzz")
+}
+
+/// Alle Abschnitte mit gleicher Schrift, aufsteigend und lückenlos wie bei
+/// [`general_category_sections`].
+pub fn script_sections() -> impl Iterator<Item = (u32, u32, &'static str)> {
+    sections(&tables::SCRIPT)
+}
+
+/// Die Schriften eines Codepunkts nach Script_Extensions: die Liste aus
+/// `ScriptExtensions.txt`, sonst nur seine Schrift nach [`script`].
+pub fn script_extensions(code_point: u32) -> impl Iterator<Item = &'static str> {
+    let listed = lookup(&tables::SCRIPT_EXTENSIONS, code_point).unwrap_or(&[]);
+    let own = listed.is_empty().then(|| script(code_point));
+    listed.iter().copied().chain(own)
+}
+
+/// Alle Abschnitte mit gleicher Schrift und gleichem Eintrag in
+/// `ScriptExtensions.txt`, aufsteigend und lückenlos: der erste und der
+/// letzte Codepunkt, die Schrift und die Liste der Schriften aus der Datei,
+/// leer, wo Script_Extensions nur die Schrift ist.
+pub fn script_extensions_sections()
+-> impl Iterator<Item = (u32, u32, &'static str, &'static [&'static str])> {
+    let mut scripts = sections(&tables::SCRIPT).peekable();
+    let mut extensions = sections(&tables::SCRIPT_EXTENSIONS).peekable();
+    let mut next = Some(0u32);
+    std::iter::from_fn(move || {
+        let start = next?;
+        let &(_, script_end, script) = scripts.peek()?;
+        let &(_, list_end, list) = extensions.peek()?;
+        let end = script_end.min(list_end);
+        if script_end == end {
+            scripts.next();
+        }
+        if list_end == end {
+            extensions.next();
+        }
+        next = end.checked_add(1).filter(|&after| after <= MAX_CODE_POINT);
+        Some((start, end, script, list))
+    })
+}
+
+/// Die Abschnitte, in denen eine binäre Eigenschaft gilt, als erster und
+/// letzter Codepunkt, aufsteigend. Der Name ist der kanonische aus
+/// Tabelle 67 von ECMA-262 (Abschnitt 22.2.2.9), genau verglichen; `None`
+/// für alle anderen Namen und für Any, ASCII und Assigned, die sich ohne
+/// eigene Daten ergeben.
+pub fn binary_property_ranges(name: &str) -> Option<impl Iterator<Item = (u32, u32)>> {
+    let table = binary_property_table(name)?;
+    Some(
+        sections(table)
+            .filter(|&(_, _, set)| set)
+            .map(|(first, last, _)| (first, last)),
+    )
+}
+
+/// Ob ein Codepunkt eine binäre Eigenschaft hat, Namen wie bei
+/// [`binary_property_ranges`]. Werte über U+10FFFF haben keine.
+pub fn has_binary_property(name: &str, code_point: u32) -> Option<bool> {
+    let table = binary_property_table(name)?;
+    Some(lookup(table, code_point).unwrap_or(false))
+}
+
+fn binary_property_table(name: &str) -> Option<&'static [(u32, bool)]> {
+    let table = &tables::BINARY_PROPERTIES;
+    let index = table.binary_search_by(|&(entry, _)| entry.cmp(name)).ok()?;
+    table.get(index).map(|&(_, flags)| flags)
+}
+
+/// Die Folgen einer Eigenschaft von Zeichenketten aus Tabelle 68 von
+/// ECMA-262 (UTS #51, Abschnitt 13.2), je Eigenschaft aufsteigend sortiert;
+/// manche bestehen aus einem einzigen Codepunkt. RGI_Emoji ist die
+/// Vereinigung der übrigen sechs (UTS #51, ED-27), Eigenschaft für
+/// Eigenschaft. Namen werden genau verglichen.
+pub fn emoji_sequences(name: &str) -> Option<impl Iterator<Item = &'static [u32]>> {
+    let all = &tables::PROPERTIES_OF_STRINGS[..];
+    let chosen = if name == "RGI_Emoji" {
+        all
+    } else {
+        let index = all.iter().position(|&(entry, _)| entry == name)?;
+        all.get(index..=index)?
+    };
+    Some(
+        chosen
+            .iter()
+            .flat_map(|&(_, sequences)| sequences.iter().copied()),
+    )
 }
 
 /// Die kanonische Kombinationsklasse eines Codepunkts, 0 für alle Zeichen,
@@ -116,6 +200,20 @@ pub fn script_value(name: &str) -> Option<&'static str> {
 fn value(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
     let index = table.binary_search_by(|&(entry, _)| entry.cmp(name)).ok()?;
     table.get(index).map(|&(_, short)| short)
+}
+
+/// Die Abschnitte einer Tabelle mit ihrem letzten Codepunkt; der letzte
+/// reicht bis U+10FFFF.
+fn sections<T: Copy>(table: &'static [(u32, T)]) -> impl Iterator<Item = (u32, u32, T)> {
+    let ends = table
+        .iter()
+        .skip(1)
+        .map(|&(start, _)| start.saturating_sub(1))
+        .chain([MAX_CODE_POINT]);
+    table
+        .iter()
+        .zip(ends)
+        .map(|(&(start, value), end)| (start, end, value))
 }
 
 /// Sucht den Abschnitt, in dem der Codepunkt liegt. Die Tabellen beginnen
@@ -238,6 +336,158 @@ mod tests {
         ] {
             assert!(table.windows(2).all(|pair| pair[0].0 < pair[1].0));
         }
+    }
+
+    #[test]
+    fn known_scripts() {
+        let cases = [
+            (0x0041, "Latn"),
+            (0x0030, "Zyyy"),
+            (0x0300, "Zinh"),
+            (0x0391, "Grek"),
+            (0x0410, "Cyrl"),
+            (0x0627, "Arab"),
+            (0x3042, "Hira"),
+            (0x4E00, "Hani"),
+            (0x0378, "Zzzz"),
+            (0x10_FFFF, "Zzzz"),
+            (0x11_0000, "Zzzz"),
+        ];
+        for (code_point, short) in cases {
+            assert_eq!(script(code_point), short, "{code_point:#X}");
+        }
+        // U+0660 ARABIC-INDIC DIGIT ZERO ist Arab und auch Thaana und
+        // weitere; U+0041 hat keine eigene Liste.
+        let arabic_digit: Vec<&str> = script_extensions(0x0660).collect();
+        assert!(arabic_digit.contains(&"Arab") && arabic_digit.contains(&"Thaa"));
+        assert_eq!(script_extensions(0x0041).collect::<Vec<_>>(), ["Latn"]);
+        assert_eq!(script_extensions(0x11_0000).collect::<Vec<_>>(), ["Zzzz"]);
+        // U+3001 IDEOGRAPHIC COMMA ist Zyyy, nach Script_Extensions aber
+        // nicht Zyyy.
+        assert_eq!(script(0x3001), "Zyyy");
+        assert!(!script_extensions(0x3001).any(|short| short == "Zyyy"));
+        for &(_, short) in &tables::SCRIPT {
+            assert_eq!(script_value(short), Some(short));
+        }
+        for &(_, list) in &tables::SCRIPT_EXTENSIONS {
+            for short in list {
+                assert_eq!(script_value(short), Some(*short));
+            }
+        }
+    }
+
+    #[test]
+    fn script_sections_cover_every_code_point() {
+        let sections: Vec<_> = script_sections().collect();
+        let merged: Vec<_> = script_extensions_sections().collect();
+        assert_eq!(merged.first().map(|section| section.0), Some(0));
+        assert_eq!(merged.last().map(|section| section.1), Some(MAX_CODE_POINT));
+        for pair in merged.windows(2) {
+            assert_eq!(pair[0].1 + 1, pair[1].0);
+        }
+        // Jede Grenze beider Tabellen ist eine Grenze der vereinigten.
+        assert!(merged.len() >= sections.len());
+        assert!(merged.len() >= tables::SCRIPT_EXTENSIONS.len());
+        for &(start, end, short, list) in &merged {
+            for code_point in [start, end] {
+                assert_eq!(script(code_point), short);
+                let expected: Vec<&str> = script_extensions(code_point).collect();
+                if list.is_empty() {
+                    assert_eq!(expected, [short]);
+                } else {
+                    assert_eq!(expected, list);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn binary_properties() {
+        let cases = [
+            ("White_Space", 0x0020, true),
+            ("White_Space", 0x0041, false),
+            ("Alphabetic", 0x0041, true),
+            ("Alphabetic", 0x0030, false),
+            ("ASCII_Hex_Digit", 0x0066, true),
+            ("ASCII_Hex_Digit", 0xFF46, false),
+            ("Hex_Digit", 0xFF46, true),
+            ("Bidi_Mirrored", 0x0028, true),
+            ("Changes_When_NFKC_Casefolded", 0x0041, true),
+            ("Changes_When_NFKC_Casefolded", 0x0061, false),
+            ("Emoji", 0x1F600, true),
+            ("Emoji_Modifier", 0x1F3FB, true),
+            ("Regional_Indicator", 0x1F1E6, true),
+            ("Noncharacter_Code_Point", 0xFFFF, true),
+            ("Noncharacter_Code_Point", 0x10_FFFF, true),
+            ("Noncharacter_Code_Point", 0x11_0000, false),
+            ("Cased", 0x0041, true),
+            ("ID_Start", 0x0030, false),
+            ("ID_Continue", 0x0030, true),
+        ];
+        for (name, code_point, expected) in cases {
+            assert_eq!(
+                has_binary_property(name, code_point),
+                Some(expected),
+                "{name} {code_point:#X}"
+            );
+        }
+        for name in ["Any", "ASCII", "Assigned", "white_space", "WSpace", ""] {
+            assert!(has_binary_property(name, 0x20).is_none(), "{name}");
+            assert!(binary_property_ranges(name).is_none(), "{name}");
+        }
+        let table = &tables::BINARY_PROPERTIES;
+        assert!(table.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let white_space: Vec<(u32, u32)> = binary_property_ranges("White_Space")
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(white_space.first(), Some(&(0x0009, 0x000D)));
+        assert_eq!(white_space.get(1), Some(&(0x0020, 0x0020)));
+        // Die vorhandenen Tabellen und die Übersicht sind dieselben.
+        let cased: Vec<_> = binary_property_ranges("Cased")
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(cased.iter().all(|&(first, last)| {
+            has_binary_property("Cased", first) == Some(true)
+                && has_binary_property("Cased", last) == Some(true)
+        }));
+    }
+
+    #[test]
+    fn properties_of_strings() {
+        let count = |name| emoji_sequences(name).map(Iterator::count);
+        let parts = [
+            "Basic_Emoji",
+            "Emoji_Keycap_Sequence",
+            "RGI_Emoji_Modifier_Sequence",
+            "RGI_Emoji_Flag_Sequence",
+            "RGI_Emoji_Tag_Sequence",
+            "RGI_Emoji_ZWJ_Sequence",
+        ];
+        let mut total = 0;
+        for name in parts {
+            let sequences = count(name).unwrap_or(0);
+            assert!(sequences > 0, "{name}");
+            total += sequences;
+        }
+        assert_eq!(count("RGI_Emoji"), Some(total));
+        assert_eq!(count("Emoji_Keycap_Sequence"), Some(12));
+        assert!(count("rgi_emoji").is_none());
+        assert!(count("Emoji").is_none());
+        let keycap: Vec<&[u32]> = emoji_sequences("Emoji_Keycap_Sequence")
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(keycap.first().copied(), Some(&[0x23, 0xFE0F, 0x20E3][..]));
+        // Basic_Emoji enthält einzelne Codepunkte und Folgen mit U+FE0F.
+        let basic: Vec<&[u32]> = emoji_sequences("Basic_Emoji")
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(basic.contains(&&[0x231A][..]));
+        assert!(basic.contains(&&[0x00A9, 0xFE0F][..]));
+        assert!(basic.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

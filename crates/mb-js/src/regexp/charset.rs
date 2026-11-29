@@ -366,9 +366,11 @@ pub(crate) fn white_space() -> CharSet {
     CharSet::from_ranges(fixed.into_iter().chain(separators))
 }
 
-/// Die Codepunkte mit einer Eigenschaft (CompileToCharSet für
+/// Die Codepunkte mit einer Eigenschaft und, für Eigenschaften von
+/// Zeichenketten, die Folgen (CompileToCharSet für
 /// *UnicodePropertyValueExpression*, vor MaybeSimpleCaseFolding). `None`
-/// für die Eigenschaften, deren Tabellen `mb-unicode` noch nicht hat.
+/// nur, wenn `mb-unicode` einen Namen nicht kennt, den der Parser
+/// annimmt; ein Test prüft, dass es keinen solchen gibt.
 pub(crate) fn property(property: Property) -> Option<CharSet> {
     match property {
         Property::GeneralCategory(value) | Property::NamedGeneralCategory(value) => {
@@ -380,10 +382,45 @@ pub(crate) fn property(property: Property) -> Option<CharSet> {
             let unassigned = general_category("Cn");
             Some(CharSet::from_ranges([(0, MAX_CODE_POINT)]).difference(&unassigned))
         }
-        Property::Binary(_)
-        | Property::Script(_)
-        | Property::ScriptExtensions(_)
-        | Property::Strings(_) => None,
+        Property::Binary(name) => Some(CharSet::from_ranges(mb_unicode::binary_property_ranges(
+            name,
+        )?)),
+        Property::Script(value) => {
+            let sections = mb_unicode::script_sections()
+                .filter(|&(_, _, script)| script == value)
+                .map(|(first, last, _)| (first, last));
+            Some(CharSet::from_ranges(sections))
+        }
+        // Ohne eigenen Eintrag in `ScriptExtensions.txt` ist
+        // Script_Extensions die Schrift selbst (UAX #24, Abschnitt 5.2).
+        Property::ScriptExtensions(value) => {
+            let sections = mb_unicode::script_extensions_sections()
+                .filter(|&(_, _, script, listed)| {
+                    if listed.is_empty() {
+                        script == value
+                    } else {
+                        listed.contains(&value)
+                    }
+                })
+                .map(|(first, last, _, _)| (first, last));
+            Some(CharSet::from_ranges(sections))
+        }
+        Property::Strings(name) => {
+            let mut singles = Vec::new();
+            let mut strings = BTreeSet::new();
+            for sequence in mb_unicode::emoji_sequences(name)? {
+                match sequence {
+                    &[character] => singles.push((character, character)),
+                    _ => {
+                        strings.insert(sequence.to_vec());
+                    }
+                }
+            }
+            Some(CharSet {
+                ranges: normalize(singles),
+                strings,
+            })
+        }
     }
 }
 
@@ -675,7 +712,86 @@ mod tests {
                 .sum::<u64>();
         }
         assert_eq!(total, u64::from(MAX_CODE_POINT) + 1);
-        assert!(property(Property::Script("Latn")).is_none());
-        assert!(property(Property::Binary("Alphabetic")).is_none());
+    }
+
+    #[test]
+    fn scripts_and_script_extensions() {
+        let latin = property(Property::Script("Latn")).expect("Latn");
+        assert!(latin.contains(0x41) && latin.contains(0x7A) && !latin.contains(0x30));
+        // U+0363 COMBINING LATIN SMALL LETTER A ist Zinh, mit Latn als
+        // Erweiterung.
+        assert!(!latin.contains(0x363));
+        let latin_extensions = property(Property::ScriptExtensions("Latn")).expect("Latn");
+        assert!(latin_extensions.contains(0x41) && latin_extensions.contains(0x363));
+        // U+0660 ist Arab, nach Script_Extensions auch Thaa.
+        let thaana = property(Property::ScriptExtensions("Thaa")).expect("Thaa");
+        assert!(thaana.contains(0x0660) && thaana.contains(0x0780));
+        assert!(
+            !property(Property::Script("Thaa"))
+                .expect("Thaa")
+                .contains(0x0660)
+        );
+        // Unknown umfasst die nicht vergebenen Codepunkte.
+        let unknown = property(Property::Script("Zzzz")).expect("Zzzz");
+        assert!(unknown.contains(0x378) && unknown.contains(MAX_CODE_POINT));
+        assert!(!unknown.contains(0x41));
+        // Jeder Codepunkt hat genau eine Schrift.
+        let mut total = 0_u64;
+        let mut seen = BTreeSet::new();
+        for (_, _, script) in mb_unicode::script_sections() {
+            if !seen.insert(script) {
+                continue;
+            }
+            let set = property(Property::Script(script)).expect(script);
+            total += set
+                .ranges()
+                .iter()
+                .map(|&(first, last)| u64::from(last - first) + 1)
+                .sum::<u64>();
+        }
+        assert_eq!(total, u64::from(MAX_CODE_POINT) + 1);
+    }
+
+    #[test]
+    fn every_binary_property_has_a_table() {
+        for name in super::super::property::binary_property_names() {
+            let set = property(Property::Binary(name)).expect(name);
+            assert!(!set.ranges().is_empty(), "{name}");
+            assert!(set.strings().is_empty(), "{name}");
+        }
+        let alphabetic = property(Property::Binary("Alphabetic")).expect("Alphabetic");
+        assert!(alphabetic.contains(0x41) && alphabetic.contains(0x4E00));
+        assert!(!alphabetic.contains(0x30));
+        let white_space = property(Property::Binary("White_Space")).expect("White_Space");
+        assert_eq!(white_space.ranges().first(), Some(&(0x09, 0x0D)));
+    }
+
+    #[test]
+    fn properties_of_strings() {
+        for name in super::super::property::string_property_names() {
+            let set = property(Property::Strings(name)).expect(name);
+            assert!(
+                !set.ranges().is_empty() || !set.strings().is_empty(),
+                "{name}"
+            );
+            assert!(
+                set.strings().iter().all(|string| string.len() >= 2),
+                "{name}"
+            );
+        }
+        let flags = property(Property::Strings("RGI_Emoji_Flag_Sequence")).expect("Flaggen");
+        assert!(flags.ranges().is_empty());
+        assert!(flags.strings().contains(&vec![0x1F1E9, 0x1F1EA]));
+        // Basic_Emoji hat einzelne Codepunkte und Folgen mit U+FE0F.
+        let basic = property(Property::Strings("Basic_Emoji")).expect("Basic_Emoji");
+        assert!(basic.contains(0x231A) && !basic.contains(0x00A9));
+        assert!(basic.strings().contains(&vec![0x00A9, 0xFE0F]));
+        // RGI_Emoji ist die Vereinigung der übrigen.
+        let all = property(Property::Strings("RGI_Emoji")).expect("RGI_Emoji");
+        let parts: Vec<CharSet> = super::super::property::string_property_names()
+            .filter(|&name| name != "RGI_Emoji")
+            .filter_map(|name| property(Property::Strings(name)))
+            .collect();
+        assert_eq!(all, CharSet::union_all(&parts));
     }
 }

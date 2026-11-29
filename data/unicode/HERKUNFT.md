@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Datensatz | Unicode Character Database (UCD), beschrieben in UAX #44, und die IDNA-Zuordnungstabelle aus UTS #46 |
+| Datensatz | Unicode Character Database (UCD), beschrieben in UAX #44, die IDNA-Zuordnungstabelle aus UTS #46 und die Emoji-Folgen aus UTS #51 |
 | Version | 18.0.0 |
-| Quelle | Repository `unicode-org/unicodetools`, in dem Unicode, Inc. die Dateien der UCD pflegt, Ordner `unicodetools/data/ucd/18.0.0/` und `unicodetools/data/idna/18.0.0/`, Commit `578f6c0516f5f268292ebda50b51848407a06478` |
-| Abgerufen | 24.10.2026, `CaseFolding.txt`, `LineBreak.txt`, `EastAsianWidth.txt` und `emoji-data.txt` am 25.10.2026, `DerivedCoreProperties.txt` am 30.10.2026, `SpecialCasing.txt` am 13.11.2026, über raw.githubusercontent.com |
+| Quelle | Repository `unicode-org/unicodetools`, in dem Unicode, Inc. die Dateien der UCD pflegt, Ordner `unicodetools/data/ucd/18.0.0/`, `unicodetools/data/emoji/18.0/` und `unicodetools/data/idna/18.0.0/`, Commit `578f6c0516f5f268292ebda50b51848407a06478` |
+| Abgerufen | 24.10.2026, `CaseFolding.txt`, `LineBreak.txt`, `EastAsianWidth.txt` und `emoji-data.txt` am 25.10.2026, `DerivedCoreProperties.txt` am 30.10.2026, `SpecialCasing.txt` am 13.11.2026, `Scripts.txt`, `ScriptExtensions.txt`, `PropList.txt`, `DerivedNormalizationProps.txt`, `DerivedBinaryProperties.txt`, `emoji-sequences.txt` und `emoji-zwj-sequences.txt` am 29.11.2026, über raw.githubusercontent.com |
 | Lizenz | Unicode License V3 (SPDX `Unicode-3.0`), Text in [LICENSE.txt](LICENSE.txt) |
 
 ## Dateien
@@ -23,10 +23,17 @@
 | `emoji-data.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/emoji/emoji-data.txt | `80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1` |
 | `DerivedCoreProperties.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/DerivedCoreProperties.txt | `09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9` |
 | `SpecialCasing.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/SpecialCasing.txt | `8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2` |
+| `Scripts.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/Scripts.txt | `0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a` |
+| `ScriptExtensions.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/ScriptExtensions.txt | `5c9d34a922f687726f2a8bcf57d49f905987e51f1b21b58c95a00fbe255cec23` |
+| `PropList.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/PropList.txt | `f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6` |
+| `DerivedNormalizationProps.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/DerivedNormalizationProps.txt | `98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd` |
+| `DerivedBinaryProperties.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/ucd/18.0.0/extracted/DerivedBinaryProperties.txt | `f4336d325727d94c31f06b660488f5213a5b6f6cf8bb55b090f87bac704805a5` |
+| `emoji-sequences.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/emoji/18.0/emoji-sequences.txt | `1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4` |
+| `emoji-zwj-sequences.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/emoji/18.0/emoji-zwj-sequences.txt | `f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191` |
 | `IdnaMappingTable.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/unicodetools/data/idna/18.0.0/IdnaMappingTable.txt | `a03b1eb38032268c696406a83f0972d6a815acd2c8d4151d42ec0fda70ffced1` |
 | `LICENSE.txt` | https://raw.githubusercontent.com/unicode-org/unicodetools/578f6c0516f5f268292ebda50b51848407a06478/LICENSE | `fe5c62b543e287981db198f2acfa0ca732d12591a1024536dc8fd85dacd77104` |
 
-Die Dateien sind unverändert. `DerivedBidiClass.txt` und `DerivedJoiningType.txt` liegen dort im Unterordner `extracted/`, `emoji-data.txt` im Unterordner `emoji/`, `IdnaMappingTable.txt` im Ordner `unicodetools/data/idna/18.0.0/`, hier alle direkt im Ordner. `LICENSE.txt` ist die Lizenzdatei des Repositorys, derselbe Text der Unicode License V3, auf den die Kopfzeilen der Datendateien verweisen (https://www.unicode.org/terms_of_use.html).
+Die Dateien sind unverändert. `DerivedBidiClass.txt`, `DerivedJoiningType.txt` und `DerivedBinaryProperties.txt` liegen dort im Unterordner `extracted/`, `emoji-data.txt` im Unterordner `emoji/`, `emoji-sequences.txt` und `emoji-zwj-sequences.txt` mit den Daten zu UTS #51 im Ordner `unicodetools/data/emoji/18.0/`, `IdnaMappingTable.txt` im Ordner `unicodetools/data/idna/18.0.0/`, hier alle direkt im Ordner. `LICENSE.txt` ist die Lizenzdatei des Repositorys, derselbe Text der Unicode License V3, auf den die Kopfzeilen der Datendateien verweisen (https://www.unicode.org/terms_of_use.html).
 
 Offiziell veröffentlicht wird die UCD unter https://www.unicode.org/Public/18.0.0/ucd/. Von dort ließ sich beim Abruf nichts laden (unicode.org war aus der Arbeitsumgebung nicht erreichbar), ein Abgleich mit diesen Dateien steht noch aus. Das gilt auch für `IdnaMappingTable.txt`, die Unicode zusammen mit UTS #46 veröffentlicht.
 
