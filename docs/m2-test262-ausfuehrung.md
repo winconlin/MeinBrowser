@@ -366,7 +366,7 @@ Von 23.397 Dateien laufen 23.184. Übersprungen werden 213 mit Vorschlägen aus
 unter `TypedArrayConstructors/` und `Uint8Array/`, 35 unter `Error/` mit
 `error-stack-accessor`, 18 unter `Iterator/prototype/join/` mit
 `Iterator.prototype.join` und zehn unter `Temporal/` mit `Intl.Era-monthcode`.
-Es bestehen 20.828 Dateien und 41.394 von 46.085 Varianten:
+Es bestehen 21.328 Dateien und 42.394 von 46.085 Varianten:
 
 | Teil | Dateien | Varianten |
 | --- | ---: | ---: |
@@ -382,7 +382,7 @@ Es bestehen 20.828 Dateien und 41.394 von 46.085 Varianten:
 | `BigInt/` | 77 von 77 | 154 von 154 |
 | `Boolean/` | 51 von 51 | 101 von 101 |
 | `DataView/` | 549 von 549 | 1.098 von 1.098 |
-| `Date/` | 586 von 594 | 1.172 von 1.188 |
+| `Date/` | 594 von 594 | 1.188 von 1.188 |
 | `DisposableStack/` | 93 von 93 | 186 von 186 |
 | `Error/` | 58 von 58 | 116 von 116 |
 | `FinalizationRegistry/` | 47 von 47 | 94 von 94 |
@@ -408,7 +408,7 @@ Es bestehen 20.828 Dateien und 41.394 von 46.085 Varianten:
 | `StringIteratorPrototype/` | 7 von 7 | 14 von 14 |
 | `SuppressedError/` | 22 von 22 | 44 von 44 |
 | `Symbol/` | 98 von 98 | 192 von 192 |
-| `Temporal/` | 2.969 von 4.595 | 5.938 von 9.190 |
+| `Temporal/` | 3.461 von 4.595 | 6.922 von 9.190 |
 | `TypedArray/` | 1.355 von 1.445 | 2.694 von 2.874 |
 | `TypedArrayConstructors/` | 731 von 736 | 1.432 von 1.442 |
 | `Uint8Array/` | 68 von 68 | 136 von 136 |
@@ -468,8 +468,10 @@ zu @@asyncDispose an %AsyncIteratorPrototype%. Mit Schritt 13d laufen
 bestehen, auch die 29 mit dem Flag `async`, die unter anderem zählen, nach
 wie vielen Jobs `disposeAsync` sein Promise erfüllt. Mit Schritt 16a läuft
 `Temporal/` neu mit, mit Schritt 16b bestehen dort 1.075 Dateien mehr, mit
-16c weitere 1.448; das steht im eigenen Abschnitt unten.
-Jede der 730 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
+16c weitere 1.448 und mit 16d weitere 492; das steht im eigenen Abschnitt
+unten. Mit 16d bestehen auch die acht Dateien unter
+`Date/prototype/toTemporalInstant/`.
+Jede der 722 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
 zugeordnet, nach dem Grund, den der Läufer meldet, und den Namen in der
 Datei:
 
@@ -478,7 +480,6 @@ Datei:
 | 583 | Die Arbeitsschritte sind erschöpft, siehe unten; 377 davon unter `RegExp/` scheiterten bis Schritt 15 an einer Unicode-Eigenschaft ohne Daten |
 | 112 | Die Harness `atomicsHelper.js` liest `$262.agent`, das der Host noch nicht hat (alle unter `Atomics/`, siehe unten) |
 | 21 | Das Feature `caller` unter `Function/`: Die Dateien setzen die Erweiterung aus Abschnitt 17.1 voraus |
-| 8 | Temporal: Die Dateien unter `Date/prototype/toTemporalInstant/` brauchen `Temporal.Instant` (Teil 16d) |
 | 1 | `RegExp/property-escapes/generated/Script_Extensions_-_Devanagari.js` mit `Test262Error`, siehe unten |
 | 4 | Die globalen Funktionen für URIs fehlen: `15.2.3.3-4-9.js`, `-10.js` und `-11.js` unter `Object/getOwnPropertyDescriptor/` lesen `decodeURI`, `decodeURIComponent` und `encodeURIComponent`, `Object/getOwnPropertyNames/15.2.3.4-4-1.js` erwartet ihre Namen am globalen Objekt |
 | 1 | `Function/prototype/toString/line-terminator-normalisation-CR.js`: ein ReferenceError, obwohl die Datei keinen fehlenden Namen nennt |
@@ -526,9 +527,9 @@ an `Date`, `Map/valid-keys.js` und `Set/valid-values.js` an den typisierten
 Arrays.
 
 Mit Welle 8i bestand `Date/` bis auf elf Dateien, seit Schritt 9a bis auf
-acht: Die drei `proto-from-ctor-realm-*.js` holen den Konstruktor `Function`
+acht, seit Teil 16d ganz: Die drei `proto-from-ctor-realm-*.js` holen den Konstruktor `Function`
 aus `$262.createRealm()` und bestehen seit Schritt 9a, die acht unter
-`prototype/toTemporalInstant/` brauchen Temporal, das `features.txt` nicht mehr unter den Vorschlägen
+`prototype/toTemporalInstant/` brauchten Temporal, das `features.txt` nicht mehr unter den Vorschlägen
 führt. In den älteren Teilen bestehen 149 Dateien mehr, die an `Date`
 scheiterten, zwei davon unter `RegExp/match-indices/` über die Harness
 `deepEqual.js`. Es sind 115 unter `Object/`, die meisten zu den Funktionen
@@ -839,32 +840,43 @@ Die Gründe aller Varianten:
 Seit Schritt 16a gibt es den Namensraum `Temporal` und `Temporal.Duration`,
 seit 16b `Temporal.PlainTime`, `Temporal.PlainDate` und `relativeTo` mit
 einem Datum, seit 16c `Temporal.PlainDateTime`, `Temporal.PlainYearMonth`,
-`Temporal.PlainMonthDay` und `relativeTo` mit einem Datum mit Uhrzeit
-([m2-temporal.md](m2-temporal.md)), und `tools/testdata` holt
-`test/built-ins/Temporal/` mit. Von den 4.605 Dateien laufen 4.595; die
-zehn mit `Intl.Era-monthcode` (vier unter `PlainDate/`, je drei unter
-`PlainDateTime/` und `ZonedDateTime/`) überspringt der Läufer als
-Vorschlag. Es bestehen 2.969 Dateien: 473 der 540 unter `Duration/`, 583
-der 648 unter `PlainDate/`, 718 der 770 unter `PlainDateTime/`, 196 der 199
-unter `PlainMonthDay/`, 480 der 493 unter `PlainTime/`, 503 der 509 unter
-`PlainYearMonth/`, vier der fünf direkt unter `Temporal/` und zwölf unter
-den Klassen, die es noch nicht gibt. Die zwölf erwarten nur einen
-`TypeError`, etwa beim Aufruf eines Konstruktors ohne `new`, und bekommen
-ihn, weil der Konstruktor fehlt; sie zählen erst als Fortschritt, wenn ihr
-Teil kommt. Nach 16b waren es 33; die 21 unter `PlainDateTime/`,
-`PlainMonthDay/` und `PlainYearMonth/` bestehen weiter. Mit 16c bestehen
-711 Dateien unter `PlainDateTime/`, 190 unter `PlainMonthDay/`, 495 unter
-`PlainYearMonth/`, 50 unter `PlainDate/` (vor allem `toPlainDateTime`,
-`toPlainYearMonth`, `toPlainMonthDay` und Argumente vom Typ
-`PlainDateTime`) und je eine unter `Duration/` und `PlainTime/` neu.
-Außerhalb von `Temporal/` besteht keine Datei neu, und keine scheitert neu.
+`Temporal.PlainMonthDay` und `relativeTo` mit einem Datum mit Uhrzeit, seit
+16d `Temporal.Instant`, `Temporal.Now` und
+`Date.prototype.toTemporalInstant` ([m2-temporal.md](m2-temporal.md)), und
+`tools/testdata` holt `test/built-ins/Temporal/` mit. Von den 4.605 Dateien
+laufen 4.595; die zehn mit `Intl.Era-monthcode` (vier unter `PlainDate/`,
+je drei unter `PlainDateTime/` und `ZonedDateTime/`) überspringt der Läufer
+als Vorschlag. Es bestehen 3.461 Dateien: 473 der 540 unter `Duration/`,
+443 der 467 unter `Instant/`, 51 der 66 unter `Now/`, 583 der 648 unter
+`PlainDate/`, 719 der 770 unter `PlainDateTime/`, 196 der 199 unter
+`PlainMonthDay/`, 481 der 493 unter `PlainTime/`, 503 der 509 unter
+`PlainYearMonth/`, vier der fünf direkt unter `Temporal/` und acht der 898
+unter `ZonedDateTime/`. Die acht erwarten nur einen `TypeError`, etwa beim
+Aufruf des Konstruktors ohne `new`, und bekommen ihn, weil der Konstruktor
+fehlt; sie zählen erst als Fortschritt, wenn 16e kommt. Nach 16c waren es
+zwölf; die vier unter `Instant/` bestehen weiter. Mit 16d bestehen 439
+Dateien unter `Instant/` und 51 unter `Now/` neu, dazu
+`round/smallestunit-plurals-accepted.js` unter `PlainDateTime/prototype/`
+und `PlainTime/prototype/`, die in `checkPluralUnitsAccepted` an
+`instanceof Temporal.Instant` scheiterten. Außerhalb von `Temporal/`
+bestehen die acht Dateien unter `Date/prototype/toTemporalInstant/` neu,
+und keine Datei scheitert neu.
 
 | Dateien | Grund unter `Temporal/Duration/` |
 | ---: | --- |
-| 38 | `TypeError`: Die Datei baut ein Objekt eines anderen Typs von Temporal, meist `ZonedDateTime` für `relativeTo`, selbst oder über `checkToTemporalCalendarFastPath` in `temporalHelpers.js` |
+| 38 | `TypeError`: Die Datei baut ein `ZonedDateTime` für `relativeTo`, selbst (35) oder über `checkToTemporalCalendarFastPath` in `temporalHelpers.js` (3) |
 | 25 | `RangeError`: `relativeTo` ist eine Zeichenkette mit Zeitzone oder ein Objekt mit `timeZone`, also ein `ZonedDateTime` (16e) |
-| 3 | `TypeError`: `toString/smallestunit-plurals-accepted.js`, `total/unit-plurals-accepted.js` und `total/unit-plurals-accepted-string.js` kommen in `checkPluralUnitsAccepted` aus `temporalHelpers.js` an `instanceof Temporal.Instant` |
+| 3 | `TypeError`: `toString/smallestunit-plurals-accepted.js`, `total/unit-plurals-accepted.js` und `total/unit-plurals-accepted-string.js` kommen in `checkPluralUnitsAccepted` aus `temporalHelpers.js` an `instanceof Temporal.ZonedDateTime`, das für Ergebnisse ohne Typ von Temporal zuletzt geprüft wird |
 | 1 | Die Arbeitsschritte sind erschöpft: `total/precision-exact-mathematical-values-7.js` vergleicht in Schleifen über BigInt viele Gesamtwerte |
+
+| Dateien | Grund unter `Temporal/Instant/` |
+| ---: | --- |
+| 18 | Die Methode `toZonedDateTimeISO` fehlt bis 16e (9 mit `Test262Error`, 9 mit `TypeError`) |
+| 5 | `TypeError`: `argument-zoneddatetime.js` unter `compare/`, `from/`, `prototype/equals/`, `prototype/since/` und `prototype/until/` bauen ein `ZonedDateTime` |
+| 1 | `TypeError`: `prototype/toString/smallestunit-plurals-accepted.js` kommt in `checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime` |
+
+Unter `Now/` scheitern die 15 Dateien unter `zonedDateTimeISO/`, weil die
+Funktion bis 16e fehlt (sieben mit `Test262Error`, acht mit `TypeError`).
 
 | Dateien | Grund unter `Temporal/PlainDate/` |
 | ---: | --- |
@@ -876,13 +888,13 @@ Außerhalb von `Temporal/` besteht keine Datei neu, und keine scheitert neu.
 | ---: | --- |
 | 28 | Die Methode `toZonedDateTime` fehlt bis 16e (13 mit `Test262Error`, 15 mit `TypeError`) |
 | 20 | `TypeError`: Die Datei baut ein `ZonedDateTime`, selbst oder über `checkToTemporalCalendarFastPath` |
-| 2 | `TypeError`: `round/smallestunit-plurals-accepted.js` und `toString/smallestunit-plurals-accepted.js` kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.Instant` |
+| 1 | `TypeError`: `toString/smallestunit-plurals-accepted.js` kommt in `checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime` |
 | 2 | Die Arbeitsschritte sind erschöpft: `since/roundingmode-half-boundary.js` und `until/roundingmode-half-boundary.js` prüfen jede Rundungsart für jede Einheit an der Grenze von genau einem halben Schritt |
 
 | Dateien | Grund unter `Temporal/PlainTime/` |
 | ---: | --- |
 | 11 | `TypeError`: Die Datei baut ein `ZonedDateTime` |
-| 2 | `TypeError`: `round/smallestunit-plurals-accepted.js` und `toString/smallestunit-plurals-accepted.js` kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.Instant` |
+| 1 | `TypeError`: `toString/smallestunit-plurals-accepted.js` kommt in `checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime` |
 
 Unter `PlainYearMonth/` scheitern sechs Dateien und unter `PlainMonthDay/`
 drei, alle mit `TypeError`, weil sie ein `ZonedDateTime` bauen: die
@@ -890,10 +902,10 @@ Dateien `calendar-temporal-object.js` über
 `checkToTemporalCalendarFastPath` und `yearmonthlike-invalid.js` und
 `monthdaylike-invalid.js` unter `prototype/with/` selbst.
 
-Von den übrigen Klassen scheitert jede Datei, die nicht zu den zwölf
-gehört, mit `TypeError` oder `Test262Error`, weil ihr Konstruktor fehlt,
-unter `Now/` alle 66. Direkt unter `Temporal/` scheitert
-`getOwnPropertyNames.js`, das alle Konstruktoren und `Now` erwartet.
+Unter `ZonedDateTime/` scheitert jede Datei, die nicht zu den acht gehört,
+mit `TypeError` oder `Test262Error`, weil der Konstruktor fehlt. Direkt
+unter `Temporal/` scheitert `getOwnPropertyNames.js`, das auch
+`ZonedDateTime` erwartet.
 
 ## `annexB/language/` mit erwarteten Ergebnissen
 

@@ -1,8 +1,9 @@
 //! Tests für %Temporal%, Temporal.Duration, Temporal.PlainTime,
 //! Temporal.PlainDate (Schritte 16a und 16b), Temporal.PlainDateTime,
-//! Temporal.PlainYearMonth und Temporal.PlainMonthDay (Schritt 16c), mit den
-//! Hilfen aus [`super::using_tests`]. Jeder Fall läuft einmal normal und
-//! einmal im Belastungsmodus.
+//! Temporal.PlainYearMonth und Temporal.PlainMonthDay (Schritt 16c),
+//! Temporal.Instant, Temporal.Now und Date.prototype.toTemporalInstant
+//! (Schritt 16d), mit den Hilfen aus [`super::using_tests`]. Jeder Fall
+//! läuft einmal normal und einmal im Belastungsmodus.
 
 use super::using_tests::check_with;
 
@@ -810,6 +811,281 @@ fn conversions_between_the_types() {
         (
             "Temporal.PlainDate.from('2020-05-17').withCalendar(Temporal.PlainMonthDay.from('05-01')).calendarId",
             "iso8601",
+        ),
+    ]);
+}
+
+#[test]
+fn instant() {
+    check(&[
+        (
+            "Temporal.Instant.length + Temporal.Instant.name",
+            "1Instant",
+        ),
+        (
+            "Object.prototype.toString.call(new Temporal.Instant(0n))",
+            "[object Temporal.Instant]",
+        ),
+        (
+            "new Temporal.Instant(0n).toString()",
+            "1970-01-01T00:00:00Z",
+        ),
+        (
+            "new Temporal.Instant(-1n).toString()",
+            "1969-12-31T23:59:59.999999999Z",
+        ),
+        (
+            "new Temporal.Instant(8640000000000000000000n).toString()",
+            "+275760-09-13T00:00:00Z",
+        ),
+        (
+            "new Temporal.Instant(-8640000000000000000000n).toJSON()",
+            "-271821-04-20T00:00:00Z",
+        ),
+        (
+            "[8640000000000000000001n, -8640000000000000000001n, 2n ** 127n, -(2n ** 200n)].map(function (ns) { \
+             try { new Temporal.Instant(ns); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError,RangeError",
+        ),
+        (
+            "try { new Temporal.Instant(1); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "try { Temporal.Instant(0n); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "String(new Temporal.Instant('-123456789012345678901').epochNanoseconds)",
+            "-123456789012345678901",
+        ),
+        (
+            "[-1n, -1000000n, -1000001n, 1999999n].map(function (ns) { \
+             return new Temporal.Instant(ns).epochMilliseconds; }).join()",
+            "-1,-1,-2,1",
+        ),
+        (
+            "Object.is(new Temporal.Instant(-1n).epochMilliseconds, -1) && \
+             Object.is(new Temporal.Instant(1n).epochMilliseconds, 0)",
+            "true",
+        ),
+        (
+            "Temporal.Instant.fromEpochMilliseconds(-8.64e15).toString()",
+            "-271821-04-20T00:00:00Z",
+        ),
+        (
+            "[1.5, NaN, 8.64e15 + 1, Infinity].map(function (ms) { \
+             try { Temporal.Instant.fromEpochMilliseconds(ms); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError,RangeError",
+        ),
+        (
+            "String(Temporal.Instant.fromEpochMilliseconds(-0).epochNanoseconds)",
+            "0",
+        ),
+        (
+            "String(Temporal.Instant.fromEpochNanoseconds(1n).epochNanoseconds)",
+            "1",
+        ),
+        (
+            "class I extends Temporal.Instant {}; var i = new I(5n); \
+             [i instanceof I, String(i.epochNanoseconds), I.from(i) instanceof I].join()",
+            "true,5,false",
+        ),
+    ]);
+}
+
+#[test]
+fn instant_strings_and_arithmetic() {
+    check(&[
+        (
+            "String(Temporal.Instant.from('1970-01-01T01:00+01:00').epochNanoseconds)",
+            "0",
+        ),
+        (
+            "Temporal.Instant.from('2016-12-31T23:59:60Z').toString()",
+            "2016-12-31T23:59:59Z",
+        ),
+        (
+            "Temporal.Instant.from('1976-11-18T15:23:30.1234567+01:30[Europe/Vienna][u-ca=hebrew]').toString()",
+            "1976-11-18T13:53:30.1234567Z",
+        ),
+        (
+            "['1970-01-01T00:00', '1970-01-01', '+275760-09-13T00:00:00.000000001Z', \
+             '-271821-04-19T23:59:59.999999999Z', '1970-01-01T00:00Z[!u-ca=iso8601][!u-ca=gregory]'].map(function (s) { \
+             try { Temporal.Instant.from(s); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError,RangeError,RangeError",
+        ),
+        (
+            "[1, 1n, null, undefined, Symbol()].map(function (v) { \
+             try { Temporal.Instant.from(v); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "TypeError,TypeError,TypeError,TypeError,TypeError",
+        ),
+        (
+            "Temporal.Instant.from({ toString: function () { return '2020-01-01T00:00Z'; } }).toString()",
+            "2020-01-01T00:00:00Z",
+        ),
+        (
+            "var a = new Temporal.Instant(1n), b = new Temporal.Instant(2n); \
+             [Temporal.Instant.compare(a, b), Temporal.Instant.compare(b, a), \
+             Temporal.Instant.compare(a, '1970-01-01T00:00:00.000000001Z'), a.equals(b), a.equals(a)].join()",
+            "-1,1,0,false,true",
+        ),
+        (
+            "new Temporal.Instant(0n).add({ hours: 25, nanoseconds: 1 }).toString()",
+            "1970-01-02T01:00:00.000000001Z",
+        ),
+        (
+            "new Temporal.Instant(0n).subtract('PT1S').toString()",
+            "1969-12-31T23:59:59Z",
+        ),
+        (
+            "['P1D', { days: 1 }, { weeks: 1 }, 'P1Y'].map(function (d) { \
+             try { new Temporal.Instant(0n).add(d); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError,RangeError",
+        ),
+        (
+            "try { new Temporal.Instant(8640000000000000000000n).add({ nanoseconds: 1 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var a = new Temporal.Instant(0n), b = new Temporal.Instant(90061001001001n); \
+             [a.until(b), a.until(b, { largestUnit: 'hour' }), b.since(a, { largestUnit: 'minutes', smallestUnit: 'second' }), \
+             a.since(b, { smallestUnit: 'hour', roundingMode: 'halfExpand' }), \
+             a.until(b, { smallestUnit: 'minute', roundingIncrement: 30 })].join()",
+            "PT90061.001001001S,PT25H1M1.001001001S,PT1501M1S,-PT25H,PT1500M",
+        ),
+        (
+            "['day', 'week', 'month', 'year'].map(function (unit) { \
+             try { new Temporal.Instant(0n).until(new Temporal.Instant(0n), { largestUnit: unit }); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError,RangeError",
+        ),
+        (
+            "new Temporal.Instant(-8640000000000000000000n).until(new Temporal.Instant(8640000000000000000000n), \
+             { largestUnit: 'hour' }).toString()",
+            "PT4800000000H",
+        ),
+    ]);
+}
+
+#[test]
+fn instant_round_and_to_string() {
+    check(&[
+        (
+            "var i = new Temporal.Instant(1000000123987500n); \
+             [i.round('microsecond'), i.round({ smallestUnit: 'second', roundingMode: 'ceil' }), \
+             i.round({ smallestUnit: 'hour', roundingIncrement: 24 }), \
+             new Temporal.Instant(-1000000123987500n).round('microsecond')].join()",
+            "1970-01-12T13:46:40.123988Z,1970-01-12T13:46:41Z,1970-01-13T00:00:00Z,1969-12-20T10:13:19.876013Z",
+        ),
+        (
+            "[[5, 'hour'], [25, 'hour'], [1440, 'minute'], [7, 'nanosecond']].map(function (p) { \
+             try { new Temporal.Instant(0n).round({ smallestUnit: p[1], roundingIncrement: p[0] }); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,ok,RangeError",
+        ),
+        (
+            "[undefined, 'day', {}].map(function (v) { \
+             try { new Temporal.Instant(0n).round(v); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "TypeError,RangeError,RangeError",
+        ),
+        (
+            "var i = new Temporal.Instant(1000000123987500n); \
+             [i.toString({ smallestUnit: 'minute' }), i.toString({ fractionalSecondDigits: 2 }), \
+             i.toString({ fractionalSecondDigits: 0, roundingMode: 'ceil' }), \
+             i.toString({ timeZone: '-05:30' }), i.toString({ timeZone: 'UTC', smallestUnit: 'millisecond' })].join()",
+            "1970-01-12T13:46Z,1970-01-12T13:46:40.12Z,1970-01-12T13:46:41Z,\
+             1970-01-12T08:16:40.1239875-05:30,1970-01-12T13:46:40.123+00:00",
+        ),
+        (
+            "['hour', 'day'].map(function (unit) { \
+             try { new Temporal.Instant(0n).toString({ smallestUnit: unit }); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError",
+        ),
+        (
+            "[{ timeZone: 'Europe/Berlin' }, { timeZone: 5 }].map(function (o) { \
+             try { new Temporal.Instant(0n).toString(o); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,TypeError",
+        ),
+        (
+            "new Temporal.Instant(8640000000000000000000n).toString({ timeZone: '+23:59' })",
+            "+275760-09-13T23:59:00+23:59",
+        ),
+        (
+            "new Temporal.Instant(0n).toLocaleString()",
+            "1970-01-01T00:00:00Z",
+        ),
+        (
+            "try { new Temporal.Instant(0n) < new Temporal.Instant(1n); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "var log = []; new Temporal.Instant(0n).toString({ \
+             get fractionalSecondDigits() { log.push('f'); }, get roundingMode() { log.push('r'); }, \
+             get smallestUnit() { log.push('s'); }, get timeZone() { log.push('t'); } }); log.join()",
+            "f,r,s,t",
+        ),
+    ]);
+}
+
+#[test]
+fn now_and_dates() {
+    check(&[
+        (
+            "Object.prototype.toString.call(Temporal.Now)",
+            "[object Temporal.Now]",
+        ),
+        (
+            "var d = Object.getOwnPropertyDescriptor(Temporal, 'Now'); \
+             [d.writable, d.enumerable, d.configurable, typeof Temporal.Now].join()",
+            "true,false,true,object",
+        ),
+        ("Temporal.Now.timeZoneId()", "UTC"),
+        (
+            "var before = Date.now(); var now = Temporal.Now.instant(); var after = Date.now(); \
+             [now instanceof Temporal.Instant, now.epochMilliseconds >= before, \
+             now.epochMilliseconds <= after].join()",
+            "true,true,true",
+        ),
+        (
+            "var date = Temporal.Now.plainDateISO('+14:00'); var time = Temporal.Now.plainTimeISO(); \
+             var dateTime = Temporal.Now.plainDateTimeISO('-12:00'); \
+             [date instanceof Temporal.PlainDate, time instanceof Temporal.PlainTime, \
+             dateTime instanceof Temporal.PlainDateTime, dateTime.calendarId].join()",
+            "true,true,true,iso8601",
+        ),
+        (
+            "var a = Temporal.Now.plainDateTimeISO('+01:00'); var b = Temporal.Now.plainDateTimeISO('UTC'); \
+             var hours = b.until(a, { largestUnit: 'hours' }).hours; hours === 1 || hours === 0",
+            "true",
+        ),
+        (
+            "['Europe/Berlin', 'UTC+1', '2020-01-01'].map(function (z) { \
+             try { Temporal.Now.plainDateISO(z); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError",
+        ),
+        (
+            "[null, 5, {}].map(function (z) { \
+             try { Temporal.Now.plainTimeISO(z); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "TypeError,TypeError,TypeError",
+        ),
+        (
+            "new Date(1e12).toTemporalInstant().toString()",
+            "2001-09-09T01:46:40Z",
+        ),
+        (
+            "new Date(-8.64e15).toTemporalInstant().epochMilliseconds",
+            "-8640000000000000",
+        ),
+        (
+            "[new Date(NaN), {}, Date.prototype].map(function (d) { \
+             try { Date.prototype.toTemporalInstant.call(d); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,TypeError,TypeError",
+        ),
+        (
+            "Date.prototype.toTemporalInstant.length + Date.prototype.toTemporalInstant.name",
+            "0toTemporalInstant",
         ),
     ]);
 }
