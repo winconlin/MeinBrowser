@@ -200,7 +200,7 @@ fn changed(data: &[u8]) {
     };
     let mut bytes = code_cache::encode(&prepared);
     let body = bytes.len() - HEADER;
-    for change in changes.chunks_exact(3).take(MAX_CHANGES) {
+    for change in changes.as_chunks::<3>().0.iter().take(MAX_CHANGES) {
         let offset = usize::from(u16::from_le_bytes([change[0], change[1]]));
         bytes[HEADER + offset % body] = change[2];
     }

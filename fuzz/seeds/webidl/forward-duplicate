@@ -1,0 +1,1 @@
+interface Value { attribute long text; attribute long other; }; interface I { [PutForwards=text,PutForwards=other] readonly attribute Value value; };

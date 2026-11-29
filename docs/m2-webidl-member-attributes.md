@@ -71,13 +71,12 @@ Der gelesene Standard normiert Konflikte von Replaceable/LegacyLenientSetter
 mit PutForwards sowie dessen Ausschluss auf Promise-Attributen. Dafür erkennt
 diese Stufe ausschließlich die Präsenz des exakten Namens PutForwards.
 
-Die vollständige Argumentform, dessen readonly-/Interface-Anforderungen,
-Zielnamensauflösung auf dem Interface, Vererbung/Includes bei der Auflösung und
-Zyklen von Weiterleitungsketten werden hier noch nicht validiert. Ein allein
-verwendetes PutForwards bestätigt daher keine gültige oder sichere Weiterleitung.
-Die Scope-Regression hält diese Grenze ausdrücklich fest. Seine späteren Setter-
-Algorithmen bleiben ebenfalls offen. Das ist eine bewusst noch unvollständige
-Semantikstufe, keine Freigabe für Binding-Codegenerierung.
+Die nachfolgende [PutForwards-Stufe](m2-webidl-forwards.md) validiert inzwischen
+Argumentform, readonly-/Interface-Kontext, Zielauflösung und Weiterleitungszyklen.
+Das lokale Memberattribut-Modul bleibt für die hier beschriebenen Konflikte und
+Promise-Ausschlüsse zuständig. Die frühere Scope-Regression erwartet jetzt die
+zusätzlichen ForwardTarget-/ForwardCycle-Diagnosen. Setter-Algorithmen und
+Binding-Codegenerierung bleiben offen.
 
 Andere Attributnamen und ihre verschachtelten Inhalte bleiben opaque und
 ungeprüft. `Custom=(SameObject,NewObject)` enthält keine eigenständigen Flags.
@@ -239,8 +238,8 @@ der Setterflags koexistieren; Replaceable und LegacyLenientSetter untereinander
 oder mit PutForwards nicht. Dieses Paket erzeugt weder neue Objekte noch
 identische Getterwerte, Schatteneigenschaften oder No-op-Setter.
 
-Als nächster eigenständiger Schritt bleibt die vollständige PutForwards-Prüfung
-mit Identifierform, Kontext-/Zielbedingungen, Namensauflösung und Kettenzyklen.
+Die vollständige [PutForwards-Deklarationsprüfung](m2-webidl-forwards.md) ist
+inzwischen ergänzt, einschließlich Namensauflösung und Kettenzyklen.
 Weitere Aufgaben sind Exposed/Global/SecureContext, übrige Legacy-Attribute,
 ein vollständiges Metadatenmodell und effektive Overload-Sets. Danach benötigt
 der Binding-Generator Argumentauswahl, Konvertierungen, Ausnahmen, Prototypen
