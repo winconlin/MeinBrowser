@@ -226,9 +226,10 @@ werden über die Wörter des Betrags umgewandelt, ohne Rechnung in BigInt.
   begrenzt, wie die Spezifikation es verlangt.
 - **Zeitzone der Umgebung (16d):** SystemTimeZoneIdentifier ist `UTC`, wenn
   `Host::time_zone` UTC liefert, sonst der feste Abstand auf ganze Minuten
-  gerundet (`halfExpand`), etwa `+01:00`. `plainDateTimeISO`,
-  `plainDateISO` und `plainTimeISO` ohne Argument rechnen mit diesem
-  Abstand.
+  gerundet (`halfExpand`), etwa `+01:00`. Ab 23:59:30 ergäbe die Rundung
+  `+24:00`, das kein gültiger Bezeichner ist; dann bleibt es bei `±23:59`.
+  `plainDateTimeISO`, `plainDateISO` und `plainTimeISO` ohne Argument
+  rechnen mit diesem Abstand.
 - **Texte für `Instant` (16d):** Ein Text braucht `Z` oder einen Abstand;
   eine Sekunde 60 zählt als 59. Vor der Prüfung der Grenzen prüft
   CheckISODaysRange, dass das Datum höchstens 10⁸ Tage von 1970 entfernt

@@ -56,14 +56,28 @@ pub fn offset_nanoseconds(identifier: &str) -> Result<i64, RangeError> {
     }
 }
 
+/// Der größte Betrag eines Bezeichners mit festem Abstand in Minuten:
+/// 23:59, weil die Stunden eines |UTCOffset| höchstens 23 sind.
+const MAX_OFFSET_MINUTES: i128 = 23 * 60 + 59;
+
 /// SystemTimeZoneIdentifier für die Zeitzone der Umgebung: *"UTC"* ohne
 /// Abstand (`None`), sonst der Abstand in Nanosekunden als Bezeichner mit
 /// ganzen Minuten, auf Minuten gerundet wie FormatDateTimeUTCOffsetRounded;
-/// ein Bezeichner mit festem Abstand hat keine Sekunden.
+/// ein Bezeichner mit festem Abstand hat keine Sekunden. Die Spezifikation
+/// verlangt einen gültigen Bezeichner; ab 23:59:30 ergäbe die Rundung
+/// 24:00, deshalb bleibt es dann bei 23:59.
 pub fn system_identifier(offset: Option<i64>) -> String {
     match offset {
         None => "UTC".to_string(),
-        Some(offset) => format_offset_rounded(offset),
+        Some(offset) => {
+            let rounded = round_to_increment(
+                i128::from(offset),
+                i128::from(NS_PER_MINUTE),
+                RoundingMode::HalfExpand,
+            ) / i128::from(NS_PER_MINUTE);
+            let minutes = rounded.clamp(-MAX_OFFSET_MINUTES, MAX_OFFSET_MINUTES);
+            format_offset_identifier(minutes as i16)
+        }
     }
 }
 
@@ -114,5 +128,23 @@ mod tests {
         assert_eq!(system_identifier(None), "UTC");
         assert_eq!(system_identifier(Some(3_600_000_000_000)), "+01:00");
         assert_eq!(system_identifier(Some(0)), "+00:00");
+        assert_eq!(system_identifier(Some(-30_000_000_000)), "-00:01");
+        // Ab 23:59:30 bleibt der Bezeichner bei 23:59, damit er gültig ist.
+        assert_eq!(system_identifier(Some(86_369_999_999_999)), "+23:59");
+        assert_eq!(system_identifier(Some(86_370_000_000_000)), "+23:59");
+        assert_eq!(system_identifier(Some(-86_399_999_999_999)), "-23:59");
+        for offset in [
+            86_370_000_000_000,
+            86_399_999_999_999,
+            -86_370_000_000_000,
+            -86_399_999_999_999,
+        ] {
+            let identifier = system_identifier(Some(offset));
+            assert_eq!(
+                offset_nanoseconds(&identifier),
+                Ok(offset.signum() * 1439 * NS_PER_MINUTE),
+                "{identifier}"
+            );
+        }
     }
 }

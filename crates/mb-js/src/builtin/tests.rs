@@ -4638,6 +4638,66 @@ fn dates_follow_the_host() {
 }
 
 #[test]
+fn temporal_now_follows_the_host() {
+    use crate::date::TimeZone;
+    use crate::host::Host;
+    use std::rc::Rc;
+
+    struct Fixed {
+        zone: TimeZone,
+    }
+    impl Host for Fixed {
+        fn current_time(&self) -> f64 {
+            1_577_977_445_123.9
+        }
+        fn time_zone(&self) -> TimeZone {
+            self.zone
+        }
+    }
+    // Ab 23:59:30 rundet der Abstand nicht auf 24:00, das kein Bezeichner
+    // ist, sondern bleibt bei 23:59.
+    for (zone, identifier, date_time) in [
+        ("UTC", "UTC", "2020-01-02T15:04:05.123"),
+        ("+05:30", "+05:30", "2020-01-02T20:34:05.123"),
+        ("-00:00:30", "-00:01", "2020-01-02T15:03:05.123"),
+        ("+00:00:29.999", "+00:00", "2020-01-02T15:04:05.123"),
+        ("+23:59:30", "+23:59", "2020-01-03T15:03:05.123"),
+        ("-23:59:59.999999999", "-23:59", "2020-01-01T15:05:05.123"),
+    ] {
+        let mut agent = Agent::with_options(Options {
+            verify: true,
+            ..Options::default()
+        })
+        .expect("Speicher");
+        agent.set_host(Rc::new(Fixed {
+            zone: TimeZone::from_identifier(zone).expect("Abstand"),
+        }));
+        let realm = agent.create_realm().expect("Speicher");
+        for (source, expected) in [
+            ("Temporal.Now.timeZoneId()", format!("\"{identifier}\"")),
+            (
+                "Temporal.Now.plainDateTimeISO().toString()",
+                format!("\"{date_time}\""),
+            ),
+            (
+                "Temporal.Now.plainDateISO().toString()",
+                format!("\"{}\"", &date_time[..10]),
+            ),
+            (
+                "Temporal.Now.plainTimeISO().toString()",
+                format!("\"{}\"", &date_time[11..]),
+            ),
+            (
+                "Temporal.Now.instant().toString()",
+                "\"2020-01-02T15:04:05.123Z\"".to_string(),
+            ),
+        ] {
+            assert_eq!(run(&mut agent, realm, source), expected, "{zone}: {source}");
+        }
+    }
+}
+
+#[test]
 fn array_buffers_resize_transfer_and_detach() {
     check(&[
         ("new ArrayBuffer(8).byteLength", "8"),
