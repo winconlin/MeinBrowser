@@ -533,7 +533,13 @@ pub fn month_day_from_fields(
     resolve_fields(calendar, fields, FieldsType::MonthDay)?;
     match calendar {
         Calendar::Iso8601 => {
-            let year = fields.year.unwrap_or(MONTH_DAY_REFERENCE_YEAR as f64);
+            // Vom Jahr zählt nur, ob es ein Schaltjahr ist, denn es fällt
+            // danach weg. Der Rest modulo 400 hat dieselben Schaltjahre;
+            // date::regulate würde ein Jahr über ±2⁴⁰ dagegen begrenzen und
+            // damit etwa aus 2⁴⁰ + 1 ein Schaltjahr machen.
+            let year = fields.year.map_or(MONTH_DAY_REFERENCE_YEAR as f64, |year| {
+                year.rem_euclid(400.0)
+            });
             let result = date::regulate(
                 year,
                 fields.month.unwrap_or(1.0),
@@ -757,6 +763,30 @@ mod tests {
             month_day(Some(1e300), 12.0, 40.0, Overflow::Constrain),
             Ok(date(1972, 12, 31))
         );
+        // Auch über ±2⁴⁰ gelten die Schaltjahre des genannten Jahrs: 2⁴⁰ ist
+        // eines, 2⁴⁰ + 1 nicht, 2⁴⁰ + 24 endet auf 00 und ist nicht durch 400
+        // teilbar, 2⁴⁰ + 224 schon.
+        let limit = 2f64.powi(40);
+        for (year, leap) in [
+            (limit, true),
+            (limit + 1.0, false),
+            (limit + 24.0, false),
+            (limit + 224.0, true),
+            (-limit - 3.0, false),
+            (-limit - 176.0, true),
+        ] {
+            let constrained = if leap { 29 } else { 28 };
+            assert_eq!(
+                month_day(Some(year), 2.0, 29.0, Overflow::Constrain),
+                Ok(date(1972, 2, constrained)),
+                "{year}"
+            );
+            assert_eq!(
+                month_day(Some(year), 2.0, 29.0, Overflow::Reject).is_ok(),
+                leap,
+                "{year}"
+            );
+        }
         let fields = iso_date_to_fields(iso, date(2021, 7, 3), FieldsType::MonthDay);
         assert_eq!((fields.year, fields.day), (None, Some(3.0)));
     }

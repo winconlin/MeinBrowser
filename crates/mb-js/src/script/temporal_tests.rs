@@ -723,6 +723,20 @@ fn plain_year_month_and_month_day() {
             "02-28",
         ),
         (
+            "[2 ** 40, 2 ** 40 + 1, 2 ** 40 + 24, -(2 ** 40) - 176].map(function (year) { \
+             return Temporal.PlainMonthDay.from({ year: year, month: 2, day: 29 }).day; }).join()",
+            "29,28,28,29",
+        ),
+        (
+            "try { Temporal.PlainMonthDay.from({ year: 2 ** 40 + 1, month: 2, day: 29 }, \
+             { overflow: 'reject' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Temporal.PlainMonthDay.from('02-29').with({ year: 2 ** 40 + 1 }).day",
+            "28",
+        ),
+        (
             "try { Temporal.PlainMonthDay.from({ year: 2021, month: 2, day: 29 }, \
              { overflow: 'reject' }); } catch (e) { e.name }",
             "RangeError",

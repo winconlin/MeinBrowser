@@ -179,7 +179,10 @@ einem Makro über die gespeicherten Felder.
   Abstände wie `+01:00` gehen alle.
 - **Jahre aus JavaScript** werden vor der Rechnung auf ±2⁴⁰ begrenzt. Das
   ist nicht beobachtbar, weil jedes Datum danach gegen die viel engeren
-  Grenzen von ±271.821 Jahren geprüft wird.
+  Grenzen von ±271.821 Jahren geprüft wird. Nur bei einem Monat mit Tag
+  fällt das Jahr danach weg; dort zählt statt des begrenzten Jahrs sein
+  Rest modulo 400, der dieselben Schaltjahre hat, damit etwa
+  `{ year: 2 ** 40 + 1, month: 2, day: 29 }` den 28. Februar ergibt.
 - **Noch nicht in 16c:** `toZonedDateTime` an `PlainDate` und
   `PlainDateTime` fehlt bis 16e. ToTemporalTime, ToTemporalDate und
   ToTemporalDateTime kennen `ZonedDateTime` noch nicht, weil es den Typ
