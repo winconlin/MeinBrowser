@@ -1,0 +1,1 @@
+typedef DOMString Key; [LegacyOverrideBuiltIns] interface I { getter any (Key key); };

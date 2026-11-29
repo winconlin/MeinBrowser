@@ -8,9 +8,11 @@ mod arrays;
 mod attributes;
 mod collections;
 mod context;
+mod exposure;
 mod forwards;
 mod global;
 mod json;
+mod legacy;
 mod member_attributes;
 mod special;
 mod values;
@@ -38,6 +40,8 @@ pub fn webidl(data: &[u8]) {
     forwards::model(data);
     context::model(data);
     global::model(data);
+    exposure::model(data);
+    legacy::model(data);
 }
 
 fn tokens(source: &str) {
@@ -178,10 +182,14 @@ fn names(sources: &[&str]) {
                             union_interfaces: 1024,
                             collection_pairs: 4096,
                             forward_lookups: 4096,
+                            legacy_pairs: 4096,
                         },
                         &budget,
                     ) {
-                        Ok(types) => check_types(&index, &model, &types),
+                        Ok(types) => {
+                            check_types(&index, &model, &types);
+                            exposure::raw(&index, &model, &types, sources, &budget);
+                        }
                         Err(error) => {
                             if let Some(at) = error.location {
                                 assert!(
@@ -615,6 +623,7 @@ fn member_model(data: &[u8]) {
 }
 
 fn check_types(index: &index::Index<'_>, model: &members::Members<'_>, types: &types::Types) {
+    legacy::metadata(index, model, types);
     for (id, ty) in types.iter() {
         let document = index.document(ty.location.source).expect("type source");
         assert!(document.source().get(ty.location.span.clone()).is_some());
@@ -762,6 +771,7 @@ fn type_model(data: &[u8]) {
             union_interfaces: 1024,
             collection_pairs: 4096,
             forward_lookups: 4096,
+            legacy_pairs: 4096,
         },
         &budget,
     );
@@ -885,6 +895,7 @@ fn dictionary_model(data: &[u8]) {
             union_interfaces: 1024,
             collection_pairs: 4096,
             forward_lookups: 4096,
+            legacy_pairs: 4096,
         },
         &budget,
     );
@@ -1040,6 +1051,7 @@ fn union_model(data: &[u8]) {
             union_interfaces: 16,
             collection_pairs: 4096,
             forward_lookups: 4096,
+            legacy_pairs: 4096,
         },
         &budget,
     );

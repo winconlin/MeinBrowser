@@ -273,7 +273,8 @@ LegacyLenientSetter](m2-webidl-member-attributes.md) sind inzwischen ergänzt.
 Die vollständige [PutForwards-Auflösung](m2-webidl-forwards.md) ist inzwischen
 vorhanden, ebenso die [drei Kontextattribute](m2-webidl-context.md).
 [Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
-Offen bleiben Exposed, weitere Legacy-Attribute, ein vollständiges Metadatenmodell und effektive
+Der zusätzliche [Exposed-Modus](m2-webidl-exposure.md) ist ebenfalls ergänzt.
+Offen bleiben weitere Legacy-Attribute, ein vollständiges Metadatenmodell und effektive
 Overload-Sets. Danach benötigt der Binding-Generator Argumentauswahl,
 Konvertierungen, Ausnahmen, Prototypen und GC-/Host-Verknüpfung. Clamp und
 EnforceRange müssen später die normativen Zahlenkonvertierungen ausführen;
@@ -281,3 +282,7 @@ AllowShared/AllowResizable müssen echte Buffer-Eigenschaften prüfen. Diese
 Deklarationsprüfung implementiert jene Laufzeitsemantik nicht. DOM-Bindings,
 Ereignisschleife, Skripte im Dokument und WPT/testharness.js bleiben weitere
 M2-Aufgaben; M2 wird durch dieses Paket nicht als abgeschlossen erklärt.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

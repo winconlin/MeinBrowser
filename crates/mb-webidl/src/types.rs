@@ -20,6 +20,7 @@ mod dictionary;
 mod forwards;
 mod global;
 mod json;
+mod legacy;
 mod lower;
 mod member_attributes;
 mod special;
@@ -43,6 +44,8 @@ pub struct Limits {
     pub collection_pairs: usize,
     /// Gespeicherte oder vorgemerkte PutForwards-Namensauflösungen.
     pub forward_lookups: usize,
+    /// Verschiedene Besitzerpaare bei LegacyUnforgeable-Vorfahrenprüfungen.
+    pub legacy_pairs: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -56,6 +59,7 @@ impl Default for Limits {
             union_interfaces: 200_000,
             collection_pairs: 200_000,
             forward_lookups: 200_000,
+            legacy_pairs: 200_000,
         }
     }
 }
@@ -70,6 +74,7 @@ pub enum Limit {
     UnionInterfaces,
     CollectionPairs,
     ForwardLookups,
+    LegacyPairs,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -138,6 +143,16 @@ pub enum ErrorKind {
     GlobalInheritance,
     GlobalLegacyOverride,
     GlobalDuplicateMember,
+    LegacyForm,
+    LegacyPlacement,
+    LegacyConstructor,
+    LegacyGetter,
+    LegacyInheritance,
+    LegacyOverload,
+    LegacyShadow,
+    LegacyConflict,
+    LegacyNamespaceTarget,
+    LegacyNamespaceDuplicate,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
@@ -268,6 +283,10 @@ pub struct Types {
     typedefs: BTreeMap<DefinitionId, TypeId>,
     facts: Vec<Facts>,
     globals: BTreeMap<String, Vec<DefinitionId>>,
+    legacy_definitions: BTreeMap<DefinitionId, LegacyFlags>,
+    legacy_members: BTreeMap<(usize, NodeId), LegacyFlags>,
+    legacy_namespaces: BTreeMap<DefinitionId, DefinitionId>,
+    legacy_unenumerable: std::collections::BTreeSet<DefinitionId>,
 }
 impl Types {
     pub fn len(&self) -> usize {
@@ -322,6 +341,35 @@ impl Types {
     /// Ein Name darf mehrere globale Interfaces bezeichnen; unbekannt ist None.
     pub fn global_interfaces(&self, name: &str) -> Option<&[DefinitionId]> {
         self.globals.get(name).map(Vec::as_slice)
+    }
+    /// Eigene validierte Marker, keine vollständigen Binding-Metadaten.
+    pub fn legacy_definition(&self, id: DefinitionId) -> Option<LegacyFlags> {
+        self.legacy_definitions.get(&id).copied()
+    }
+    /// Originalmember, auch im Mixin; keine Kopie je Include-Host.
+    pub fn legacy_member(&self, at: &Location) -> Option<LegacyFlags> {
+        self.legacy_members.get(&(at.source, at.node?)).copied()
+    }
+    pub fn legacy_namespace(&self, id: DefinitionId) -> Option<DefinitionId> {
+        self.legacy_namespaces.get(&id).copied()
+    }
+    /// Der ausdrücklich auf Nachfahren ausgedehnte Unenumerable-Marker.
+    pub fn legacy_unenumerable_named_properties(&self, id: DefinitionId) -> bool {
+        self.legacy_unenumerable.contains(&id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LegacyFlags(u8);
+impl LegacyFlags {
+    pub const LENIENT_THIS: Self = Self(1);
+    pub const NO_INTERFACE_OBJECT: Self = Self(2);
+    pub const OVERRIDE_BUILT_INS: Self = Self(4);
+    pub const TREAT_NON_OBJECT_AS_NULL: Self = Self(8);
+    pub const UNENUMERABLE_NAMED_PROPERTIES: Self = Self(16);
+    pub const UNFORGEABLE: Self = Self(32);
+    pub fn contains(self, flags: Self) -> bool {
+        self.0 & flags.0 == flags.0
     }
 }
 

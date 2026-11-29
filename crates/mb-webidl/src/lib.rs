@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod exposure;
 pub mod index;
 pub mod lexer;
 pub mod members;

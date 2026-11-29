@@ -1,0 +1,1 @@
+interface I { [LegacyUnforgeable] undefined run(); static undefined run(); };

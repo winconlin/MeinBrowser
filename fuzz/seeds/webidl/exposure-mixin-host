@@ -1,0 +1,1 @@
+[Global=Window,Exposed=*] interface Win {}; [Global=Worker,Exposed=*] interface Work {};interface mixin M { undefined run(); }; [Exposed=Window] interface I {}; I includes M;

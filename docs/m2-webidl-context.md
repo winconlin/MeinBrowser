@@ -247,8 +247,13 @@ Symbol.unscopables-Eigenschaften der Webplattform. Unbekannte Attribute bleiben
 ungeprüft und dürfen keine Generatorfreigabe erteilen.
 
 [Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
-Weitere WebIDL-Aufgaben sind Exposed, übrige Legacy-Attribute,
+Der zusätzliche [Exposed-Modus](m2-webidl-exposure.md) ist ebenfalls ergänzt.
+Weitere WebIDL-Aufgaben sind übrige Legacy-Attribute,
 vollständige Attribut-Metadaten und effektive Overload-Sets. Danach folgen
 Argumentauswahl, Konvertierung, Ausnahmen, Prototypen und GC-/Host-Anbindung.
 DOM-Bindings, Ereignisschleife, Skripte im Dokument und WPT/testharness.js dort
 bleiben weitere M2-Aufgaben; M2 wird durch dieses Paket nicht abgeschlossen.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

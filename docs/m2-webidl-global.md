@@ -103,7 +103,7 @@ wird wie bisher kein teilweise geprüftes Types-Ergebnis zurückgegeben.
 
 Das ist kein Exposure-Plan: Exposed und unbekannte Attribute bleiben in diesem
 Paket ungeprüft. Insbesondere wird die allgemeine Exposed-Pflicht für Interfaces,
-Callback-Interfaces und Namespaces noch nicht durchgesetzt. Dafür müssen künftig
+Callback-Interfaces mit Konstanten und Namespaces noch nicht durchgesetzt. Dafür müssen künftig
 ein vollständiger Eingabemodus, globale Namensauflösung und Mengenregeln gemeinsam
 eingeführt werden; bestehende kleine Parser-/Typfixtures behaupten keine
 vollständige Webplattform-Deklaration zu sein.
@@ -251,11 +251,16 @@ gemeinsame globale Namen, mehrfache Global-Annotationen, die Abhängigkeit von d
 vorgelagerten Member-/Spezialprüfung und die Budgetierung gezielter static-Anfragen.
 Temporal und JavaScript-APIs wurden nicht geändert.
 
-Als Nächstes folgt Exposed: bekannte globale Namen, eindeutige Listen/Wildcard,
+Der zusätzliche [Exposed-Modus](m2-webidl-exposure.md) prüft inzwischen bekannte
+globale Namen, eindeutige Listen/Wildcard,
 Mengen und Teilmengen für Partials, Member und Kindinterfaces sowie konsistente
-Overloads. Eine vollständige Eingabe muss dabei von den bisherigen kleinen
-Typfixtures unterscheidbar bleiben. Danach fehlen übrige Legacy-Attribute,
+Overloads. Der Modus unterscheidet vollständige Eingaben von den bisherigen kleinen
+Typfixtures. Danach fehlen übrige Legacy-Attribute,
 vollständige Attribut-Metadaten, effektive Overload-Sets, Argumentauswahl und
 Konvertierung sowie Binding-Codegenerierung mit Prototypen, Ausnahmen und
 GC-/Host-Anbindung. DOM-Bindings, Ereignisschleife, Skripte im Dokument und deren
 WPT/testharness.js-Läufe bleiben weitere M2-Arbeit. Dieses Paket schließt M2 nicht ab.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

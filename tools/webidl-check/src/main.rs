@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mb_webidl::index::{self, Error, Limits};
-use mb_webidl::{members, types};
+use mb_webidl::{exposure, members, types};
 
 fn main() -> ExitCode {
     match run(std::env::args_os().skip(1)) {
@@ -23,22 +23,14 @@ fn main() -> ExitCode {
 
 fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let limits = Limits::default();
-    let mut paths = Vec::new();
-    for arg in args {
-        if arg == "--help" || arg == "-h" {
-            println!(
-                "Aufruf: cargo run -p webidl-check -- DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute und erste Member-/Typregeln.\nAlle benötigten Definitionen gemeinsam angeben.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
-            );
-            return Ok(());
-        }
-        if paths.len() >= limits.sources {
-            return Err("zu viele Quelldateien".into());
-        }
-        paths.push(arg);
+    let options = options(args, limits.sources)?;
+    if options.help {
+        println!(
+            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen und Mixin-Host-Schnittmengen. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+        );
+        return Ok(());
     }
-    if paths.is_empty() {
-        return Err("mindestens eine IDL-Datei angeben; Hilfe mit --help".into());
-    }
+    let paths = options.paths;
     let mut sources = Vec::new();
     let mut remaining = limits.source_bytes;
     for path in &paths {
@@ -49,8 +41,16 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
         sources.push(source);
     }
     let borrowed: Vec<_> = sources.iter().map(String::as_str).collect();
-    let budget =
-        index::Budget::new(index::DEFAULT_STEPS + members::DEFAULT_STEPS + types::DEFAULT_STEPS);
+    let budget = index::Budget::new(
+        index::DEFAULT_STEPS
+            + members::DEFAULT_STEPS
+            + types::DEFAULT_STEPS
+            + if options.exposure {
+                exposure::DEFAULT_STEPS
+            } else {
+                0
+            },
+    );
     let index = index::build_within(&borrowed, limits, &budget)
         .map_err(|error| diagnostic(&paths, &sources, &error))?;
     let members =
@@ -66,6 +66,18 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let types = types::build_within(&index, &members, types::Limits::default(), &budget).map_err(
         |error| positioned_error(&paths, &sources, &error.kind, error.location.as_ref(), None),
     )?;
+    if options.exposure {
+        exposure::build_within(
+            &index,
+            &members,
+            &types,
+            exposure::Limits::default(),
+            &budget,
+        )
+        .map_err(|error| {
+            positioned_error(&paths, &sources, &error.kind, error.location.as_ref(), None)
+        })?;
+    }
     let fragments: usize = index
         .definitions()
         .map(|(_, definition)| definition.fragments.len())
@@ -89,7 +101,61 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
         types.len(),
         types.edge_count()
     );
+    if options.exposure {
+        println!(
+            "Exposed-Deklarationen und Mixin-Host-Schnittmengen geprüft; keine Realm-/Binding-Freigabe."
+        );
+    } else {
+        println!(
+            "Exposed nicht geprüft; für vollständige Exposure-Deklarationen --exposure verwenden."
+        );
+    }
     Ok(())
+}
+
+#[derive(Debug)]
+struct Options {
+    paths: Vec<OsString>,
+    exposure: bool,
+    help: bool,
+}
+fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Options, String> {
+    let mut result = Options {
+        paths: Vec::new(),
+        exposure: false,
+        help: false,
+    };
+    let mut positional = false;
+    for arg in args {
+        if !positional {
+            if arg == "--" {
+                positional = true;
+                continue;
+            }
+            if arg == "--exposure" {
+                result.exposure = true;
+                continue;
+            }
+            if arg == "--help" || arg == "-h" {
+                result.help = true;
+                return Ok(result);
+            }
+            if arg.to_string_lossy().starts_with('-') {
+                return Err(format!(
+                    "unbekannte Option: {}; Hilfe mit --help",
+                    arg.to_string_lossy()
+                ));
+            }
+        }
+        if result.paths.len() >= maximum {
+            return Err("zu viele Quelldateien".into());
+        }
+        result.paths.push(arg);
+    }
+    if result.paths.is_empty() {
+        return Err("mindestens eine IDL-Datei angeben; Hilfe mit --help".into());
+    }
+    Ok(result)
 }
 
 fn read(path: &Path, maximum: usize) -> io::Result<String> {
@@ -143,6 +209,112 @@ fn positioned_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_diagnostics_keep_missing_getter_namespace_and_mixin_shadow_positions() {
+        for (base, api, token, kind) in [
+            (
+                "interface I {};",
+                "[LegacyOverrideBuiltIns] partial interface I {};",
+                "LegacyOverrideBuiltIns",
+                types::ErrorKind::LegacyGetter,
+            ),
+            (
+                "namespace NS {};",
+                "[LegacyNamespace=Missing] interface I {};",
+                "LegacyNamespace",
+                types::ErrorKind::LegacyNamespaceTarget,
+            ),
+            (
+                "interface A { [LegacyUnforgeable] attribute long value; }; interface B : A {}; B includes M;",
+                "interface mixin M { undefined value(); };",
+                "value",
+                types::ErrorKind::LegacyShadow,
+            ),
+        ] {
+            let paths = ["base.idl".into(), "api.idl".into()];
+            let sources = [base.to_owned(), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let e = types::build(&i, &m).unwrap_err();
+            assert_eq!(e.kind, kind);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1)
+            );
+        }
+    }
+
+    #[test]
+    fn exposure_option_is_explicit_and_double_dash_preserves_literal_paths() {
+        let o = options(
+            ["api.idl", "--exposure", "--", "--exposure"]
+                .into_iter()
+                .map(Into::into),
+            2,
+        )
+        .unwrap();
+        assert!(o.exposure);
+        assert_eq!(
+            o.paths,
+            [OsString::from("api.idl"), OsString::from("--exposure")]
+        );
+        assert!(
+            !options(["api.idl"].into_iter().map(Into::into), 1)
+                .unwrap()
+                .exposure
+        );
+    }
+    #[test]
+    fn options_reject_missing_files_unknown_flags_and_source_overflow() {
+        assert!(options(["--exposure"].into_iter().map(Into::into), 1).is_err());
+        assert!(
+            options(["--unknown"].into_iter().map(Into::into), 1)
+                .unwrap_err()
+                .contains("unbekannte Option")
+        );
+        assert!(options(["a", "b"].into_iter().map(Into::into), 1).is_err());
+        assert!(
+            options(["--help"].into_iter().map(Into::into), 1)
+                .unwrap()
+                .help
+        );
+    }
+    #[test]
+    fn exposure_errors_report_cross_file_unknown_names_subsets_and_overloads() {
+        let globals = "[Global=Window,Exposed=*] interface Win {}; [Global=Worker,Exposed=*] interface Work {};";
+        for (base, api, token, kind) in [
+            (
+                "",
+                "[Exposed=Unknown] interface I {};",
+                "Exposed",
+                exposure::ErrorKind::UnknownGlobal,
+            ),
+            (
+                "[Exposed=Window] interface I {};",
+                "[Exposed=Worker] partial interface I {};",
+                "Exposed",
+                exposure::ErrorKind::Subset,
+            ),
+            (
+                "[Exposed=*] namespace N { undefined run(long value); };",
+                "[Exposed=Window] partial namespace N { undefined run(DOMString value); };",
+                "run",
+                exposure::ErrorKind::Overload,
+            ),
+        ] {
+            let paths = ["base.idl".into(), "api.idl".into()];
+            let sources = [format!("{globals}{base}"), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let t = types::build(&i, &m).unwrap();
+            let error = exposure::build(&i, &m, &t).unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert_eq!(
+                positioned_error(&paths, &sources, &error.kind, error.location.as_ref(), None),
+                format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1)
+            );
+        }
+    }
 
     #[test]
     fn bounded_reader_checks_actual_bytes_and_utf8() {
