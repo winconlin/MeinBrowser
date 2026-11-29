@@ -201,4 +201,12 @@ mutierte Korpora bleiben nach [SECURITY.md](../SECURITY.md) und
 
 Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
 sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
-vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.
+vorhandenen Namens-, Member- und Typprüfungen; vollständige Overload-Typauswahl und Runtime fehlen.
+
+## Ergänzung: kompakte Overload-Mengen
+
+Die [Overload-Stufe](m2-webidl-overloads.md) katalogisiert jetzt Originalsignaturen,
+optionale/variadische effektive Tupel und die Auswahl nach Argumentanzahl.
+Promise-Konsistenz und Mehrdeutigkeit bei null Argumenten werden im ausdrücklichen
+CLI-Modus --overloads geprüft. Vollständige Unterscheidbarkeit, JavaScript-
+Wertauswahl, Konvertierung und Bindings bleiben offen.

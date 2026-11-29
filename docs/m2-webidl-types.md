@@ -45,7 +45,7 @@ Die abgeflachten Unionglieder werden inzwischen zusätzlich nach der
 kommen [Literalwerte, Enum-/ByteString-Defaults und Dictionary-Argumentregeln](m2-webidl-values.md).
 Die [Verwendungsregeln für FrozenArray und ObservableArray](m2-webidl-arrays.md)
 sind inzwischen ebenfalls implementiert. Das ist noch keine vollständige semantische Validierung. Insbesondere fehlen
-weitere Extended-Attribute-Regeln sowie effektive Overload-Sets.
+weitere Extended-Attribute-Regeln sowie die vollständige Overload-Typauflösung.
 Die fünf standardisierten Typattribute werden inzwischen einschließlich ihrer
 [Assoziation und Zieltypen](m2-webidl-type-attributes.md) geprüft. Dazu kommen
 [vier Memberattribute und Promise-Ausschlüsse](m2-webidl-member-attributes.md) sowie
@@ -218,10 +218,19 @@ behauptet. Rohprotokolle, Funde und mutierte Korpora bleiben gemäß
    Die [Array-Verwendungsregeln](m2-webidl-arrays.md) und die
    [fünf Typattribute](m2-webidl-type-attributes.md) prüfen. Weitere Extended
    Attributes einschließlich ihrer Anwendbarkeit und Assoziation implementieren.
-4. Effektive Overload-Sets und Binding-Reihenfolgen ergänzen. Erst danach
+4. Die strukturelle [Overload-Stufe](m2-webidl-overloads.md) um vollständige
+   Typauflösung und Binding-Reihenfolgen ergänzen. Erst danach
    Bindings mit der dann aktuellen JavaScript-API erzeugen und gegen DOM-/
    WebIDL-WPT prüfen. M2 bleibt offen; die RegExp-Engine wird hier nicht geändert.
 
 Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
 sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
-vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.
+vorhandenen Namens-, Member- und Typprüfungen; vollständige Overload-Typauswahl und Runtime fehlen.
+
+## Ergänzung: kompakte Overload-Mengen
+
+Die [Overload-Stufe](m2-webidl-overloads.md) katalogisiert jetzt Originalsignaturen,
+optionale/variadische effektive Tupel und die Auswahl nach Argumentanzahl.
+Promise-Konsistenz und Mehrdeutigkeit bei null Argumenten werden im ausdrücklichen
+CLI-Modus --overloads geprüft. Vollständige Unterscheidbarkeit, JavaScript-
+Wertauswahl, Konvertierung und Bindings bleiben offen.

@@ -61,7 +61,8 @@ RHS-Namen sind literal; führende Unterstriche werden nicht zu einem vermeintlic
 Escape umgedeutet. Namen, die mit _ beginnen, und toString/constructor sind reserviert.
 Manche Schreibweisen scheitern bereits an der Identifier-Grammatik. Gleichnamige
 Factory-Signaturen am selben Interface sind noch kein Beweis ihrer Unterscheidbarkeit;
-diese braucht später effektive Overload-Sets und Argumentauswahl.
+die [Overload-Stufe](m2-webidl-overloads.md) liefert dafür jetzt effektive Mengen
+und Anzahlauswahl; vollständige Typauflösung bleibt offen.
 
 ## 3. Bekannte Factory-Argumentlisten ohne synthetische Quellen lesen
 
@@ -270,11 +271,20 @@ Lowering, alle wiederverwendeten Factory-Argumentprüfungen, literale RHS-Namen,
 NoInterfaceObject-Ausnahme, die erlaubte gleichnamige Factory am selben Interface
 und die zusätzliche Window-Bedingung im Exposure-Modus.
 
-Die Legacy-Namens-/Form-/Argumentbeschreibung ist damit breiter geprüft. Effektive
-Overload-Sets, Unterscheidbarkeit gleichnamiger Factories, Argumentauswahl und
+Die Legacy-Namens-/Form-/Argumentbeschreibung ist damit breiter geprüft. Die
+[Overload-Stufe](m2-webidl-overloads.md) ergänzt effektive Mengen und Anzahlauswahl.
+Vollständige Unterscheidbarkeit gleichnamiger Factories, JavaScript-Wertauswahl und
 ECMAScript-Konvertierung fehlen weiterhin. Ebenso fehlen Runtime-Factoryfunktion,
 Prototypen/Deskriptoren, globale Property-Platzierung und GC-/Host-Verknüpfung.
 Unbekannte Attribute erteilen keine Binding-Freigabe. Der [Arbeitsweg zu M5](weg-zu-m5.md)
 priorisiert danach den Binding-Generator, DOM-Anbindung, Ereignisschleife, Skripte
 und Dokument-WPT vor Netzwerk, modernem Layout und den M5-Aufgaben. Weder M2 noch
 M5 werden durch dieses Paket als abgeschlossen erklärt.
+
+## Ergänzung: kompakte Overload-Mengen
+
+Die [Overload-Stufe](m2-webidl-overloads.md) katalogisiert jetzt Originalsignaturen,
+optionale/variadische effektive Tupel und die Auswahl nach Argumentanzahl.
+Promise-Konsistenz und Mehrdeutigkeit bei null Argumenten werden im ausdrücklichen
+CLI-Modus --overloads geprüft. Vollständige Unterscheidbarkeit, JavaScript-
+Wertauswahl, Konvertierung und Bindings bleiben offen.

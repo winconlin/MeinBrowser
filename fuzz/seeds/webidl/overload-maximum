@@ -1,0 +1,1 @@
+interface I { undefined run(long... values); undefined run(DOMString a,DOMString b,DOMString c); };
