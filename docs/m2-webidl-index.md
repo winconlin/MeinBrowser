@@ -15,7 +15,9 @@ vorhanden, einschließlich [Konstanten-/Defaultwertprüfung](m2-webidl-values.md
 [vier Memberattributen](m2-webidl-member-attributes.md) und
 [PutForwards-Zielen und Kettenzyklen](m2-webidl-forwards.md) sowie
 [drei Kontextattributen](m2-webidl-context.md) sowie
-[Global-Deklarationen und expliziten globalen Namen](m2-webidl-global.md).
+[Global-Deklarationen und expliziten globalen Namen](m2-webidl-global.md). Der zusätzliche
+[Exposed-Prüfmodus mit Host-Schnittmengen](m2-webidl-exposure.md) folgt ausdrücklich
+nach dem Typaufbau.
 Vollständige semantische Validierung und Binding-Generierung
 stehen noch aus.
 

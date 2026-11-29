@@ -1,0 +1,1 @@
+[Global=Window,Exposed=*] interface Win {}; [Global=Worker,Exposed=*] interface Work {};[Exposed=*] namespace N { [Exposed=Window] undefined run(long value); }; [Exposed=Window] partial namespace N { undefined run(DOMString value); };
