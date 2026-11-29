@@ -1,0 +1,1 @@
+[Custom=(Global,LegacyOverrideBuiltIns)] interface Parent {}; [Global=Worker] interface Scope : Parent {};

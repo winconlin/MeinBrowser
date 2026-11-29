@@ -260,7 +260,8 @@ JavaScript-Get-/Set-/Ausnahmealgorithmen und deren Budgets bleiben Aufgaben der
 Bindings; gültige Deklarationen garantieren keine erfolgreiche Zuweisung.
 
 Die [Kontextattribute SecureContext/CrossOriginIsolated/Unscopable](m2-webidl-context.md)
-werden inzwischen geprüft. Weitere offene WebIDL-Schritte sind Exposed/Global, die übrigen
+werden inzwischen geprüft. [Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
+Weitere offene WebIDL-Schritte sind Exposed, die übrigen
 Legacy-Attribute, vollständige Attribut-Metadaten und effektive Overload-Sets.
 Danach benötigt der Binding-Generator Argumentauswahl, Konvertierung, Ausnahmen,
 Prototypen und GC-/Host-Anbindung. DOM-Bindings, Ereignisschleife, Skripte im

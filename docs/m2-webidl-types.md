@@ -50,7 +50,8 @@ Die fünf standardisierten Typattribute werden inzwischen einschließlich ihrer
 [Assoziation und Zieltypen](m2-webidl-type-attributes.md) geprüft. Dazu kommen
 [vier Memberattribute und Promise-Ausschlüsse](m2-webidl-member-attributes.md) sowie
 [PutForwards-Auflösung und Zyklen](m2-webidl-forwards.md) und
-[SecureContext/CrossOriginIsolated/Unscopable](m2-webidl-context.md). Auch ein erfolgreicher Aufbau erlaubt noch keine
+[SecureContext/CrossOriginIsolated/Unscopable](m2-webidl-context.md) sowie
+[Global-Deklarationen und expliziten globalen Namen](m2-webidl-global.md). Auch ein erfolgreicher Aufbau erlaubt noch keine
 ungeprüfte Binding-Generierung.
 
 ## API und Darstellung

@@ -14,7 +14,8 @@ vorhanden, einschließlich [Konstanten-/Defaultwertprüfung](m2-webidl-values.md
 [Assoziation und Regeln für fünf Typattribute](m2-webidl-type-attributes.md) sowie
 [vier Memberattributen](m2-webidl-member-attributes.md) und
 [PutForwards-Zielen und Kettenzyklen](m2-webidl-forwards.md) sowie
-[drei Kontextattributen](m2-webidl-context.md).
+[drei Kontextattributen](m2-webidl-context.md) sowie
+[Global-Deklarationen und expliziten globalen Namen](m2-webidl-global.md).
 Vollständige semantische Validierung und Binding-Generierung
 stehen noch aus.
 

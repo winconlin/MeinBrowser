@@ -1,0 +1,1 @@
+[Global=(Dedicated,Worker)] interface A {}; [Global=(Shared,Worker)] interface B {};

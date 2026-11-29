@@ -9,6 +9,7 @@ mod attributes;
 mod collections;
 mod context;
 mod forwards;
+mod global;
 mod json;
 mod member_attributes;
 mod special;
@@ -36,6 +37,7 @@ pub fn webidl(data: &[u8]) {
     member_attributes::model(data);
     forwards::model(data);
     context::model(data);
+    global::model(data);
 }
 
 fn tokens(source: &str) {
