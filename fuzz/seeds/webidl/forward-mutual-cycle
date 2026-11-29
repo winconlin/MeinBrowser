@@ -1,0 +1,1 @@
+interface A { [PutForwards=value] readonly attribute B value; }; interface B { [PutForwards=value] readonly attribute A value; };

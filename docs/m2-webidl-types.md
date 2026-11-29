@@ -48,7 +48,8 @@ sind inzwischen ebenfalls implementiert. Das ist noch keine vollständige semant
 weitere Extended-Attribute-Regeln sowie effektive Overload-Sets.
 Die fünf standardisierten Typattribute werden inzwischen einschließlich ihrer
 [Assoziation und Zieltypen](m2-webidl-type-attributes.md) geprüft. Dazu kommen
-[vier Memberattribute und Promise-Ausschlüsse](m2-webidl-member-attributes.md). Auch ein erfolgreicher Aufbau erlaubt noch keine
+[vier Memberattribute und Promise-Ausschlüsse](m2-webidl-member-attributes.md) sowie
+[PutForwards-Auflösung und Zyklen](m2-webidl-forwards.md). Auch ein erfolgreicher Aufbau erlaubt noch keine
 ungeprüfte Binding-Generierung.
 
 ## API und Darstellung

@@ -1,0 +1,1 @@
+interface Leaf { attribute long text; }; interface Mid { [PutForwards=text] readonly attribute Leaf value; }; interface I { [PutForwards=value] readonly attribute Mid first; [PutForwards=value] readonly attribute Mid second; };

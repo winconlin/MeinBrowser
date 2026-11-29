@@ -27,7 +27,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     for arg in args {
         if arg == "--help" || arg == "-h" {
             println!(
-                "Aufruf: cargo run -p webidl-check -- DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute und erste Member-/Typregeln.\nAlle benötigten Definitionen gemeinsam angeben.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+                "Aufruf: cargo run -p webidl-check -- DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen und erste Member-/Typregeln.\nAlle benötigten Definitionen gemeinsam angeben.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
             );
             return Ok(());
         }
@@ -439,6 +439,41 @@ mod tests {
             ),
         ] {
             let sources = [api.to_owned(), base.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let e = types::build(&i, &m).unwrap_err();
+            assert_eq!(e.kind, kind);
+            let expected = format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn forwarding_diagnostics_report_annotation_and_member_positions() {
+        let paths = ["api.idl".into(), "base.idl".into()];
+        for (api, token, kind) in [
+            (
+                "interface I { [PutForwards=missing] readonly attribute Value value; };",
+                "PutForwards",
+                types::ErrorKind::ForwardTarget,
+            ),
+            (
+                "interface I { [PutForwards()] readonly attribute Value value; };",
+                "PutForwards",
+                types::ErrorKind::ForwardForm,
+            ),
+            (
+                "interface I { [PutForwards=text] attribute Value value; };",
+                "value",
+                types::ErrorKind::ForwardReadonly,
+            ),
+        ] {
+            let sources = [
+                api.to_owned(),
+                "interface Value { attribute long text; };".to_owned(),
+            ];
             let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
             let m = members::build(&i).unwrap();
             let e = types::build(&i, &m).unwrap_err();

@@ -187,10 +187,15 @@ fn opaque_names_and_nested_contents_remain_uninterpreted() {
     check(&["[Opaque=(SameObject,NewObject)] interface I { [Custom=Replaceable,sameObject,_SameObject] readonly attribute long value; };"]).unwrap();
 }
 #[test]
-fn put_forwards_target_resolution_forms_and_cycles_are_explicitly_outside_this_stage() {
-    check(&["interface I { [PutForwards=missing] readonly attribute I value; };"]).unwrap();
-    check(&["interface I { [SameObject,PutForwards=value] readonly attribute I value; };"])
-        .unwrap();
+fn put_forwards_target_resolution_and_cycles_are_now_checked_after_member_flags() {
+    invalid(
+        "interface I { [PutForwards=missing] readonly attribute I value; };",
+        ErrorKind::ForwardTarget,
+    );
+    invalid(
+        "interface I { [SameObject,PutForwards=value] readonly attribute I value; };",
+        ErrorKind::ForwardCycle,
+    );
 }
 #[test]
 fn cross_file_type_diagnostics_point_to_the_attribute_alias_use() {

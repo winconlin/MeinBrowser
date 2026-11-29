@@ -7,6 +7,7 @@ use mb_webidl::{index, members, types};
 mod arrays;
 mod attributes;
 mod collections;
+mod forwards;
 mod json;
 mod member_attributes;
 mod special;
@@ -32,6 +33,7 @@ pub fn webidl(data: &[u8]) {
     arrays::model(data);
     attributes::model(data);
     member_attributes::model(data);
+    forwards::model(data);
 }
 
 fn tokens(source: &str) {
@@ -171,6 +173,7 @@ fn names(sources: &[&str]) {
                             union_visits: 8192,
                             union_interfaces: 1024,
                             collection_pairs: 4096,
+                            forward_lookups: 4096,
                         },
                         &budget,
                     ) {
@@ -754,6 +757,7 @@ fn type_model(data: &[u8]) {
             union_visits: 8192,
             union_interfaces: 1024,
             collection_pairs: 4096,
+            forward_lookups: 4096,
         },
         &budget,
     );
@@ -876,6 +880,7 @@ fn dictionary_model(data: &[u8]) {
             union_visits: 8192,
             union_interfaces: 1024,
             collection_pairs: 4096,
+            forward_lookups: 4096,
         },
         &budget,
     );
@@ -1030,6 +1035,7 @@ fn union_model(data: &[u8]) {
             union_visits: 8192,
             union_interfaces: 16,
             collection_pairs: 4096,
+            forward_lookups: 4096,
         },
         &budget,
     );

@@ -16,6 +16,7 @@ mod attributes;
 mod check;
 mod collections;
 mod dictionary;
+mod forwards;
 mod json;
 mod lower;
 mod member_attributes;
@@ -38,6 +39,8 @@ pub struct Limits {
     pub union_interfaces: usize,
     /// Verschiedene vorgemerkte oder gespeicherte Typvergleichspaare.
     pub collection_pairs: usize,
+    /// Gespeicherte oder vorgemerkte PutForwards-Namensauflösungen.
+    pub forward_lookups: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -50,6 +53,7 @@ impl Default for Limits {
             union_visits: 1_000_000,
             union_interfaces: 200_000,
             collection_pairs: 200_000,
+            forward_lookups: 200_000,
         }
     }
 }
@@ -63,6 +67,7 @@ pub enum Limit {
     UnionVisits,
     UnionInterfaces,
     CollectionPairs,
+    ForwardLookups,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -111,6 +116,13 @@ pub enum ErrorKind {
     MemberAttributeType,
     MemberAttributeConflict,
     MemberAttributePromise,
+    ForwardForm,
+    ForwardPlacement,
+    ForwardReadonly,
+    ForwardType,
+    ForwardTarget,
+    ForwardCycle,
+    ForwardDuplicate,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {

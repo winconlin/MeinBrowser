@@ -52,6 +52,7 @@ fn build<'a>(
             union_visits: 8192,
             union_interfaces: 16,
             collection_pairs: 4096,
+            forward_lookups: 4096,
         },
         &budget,
     );
