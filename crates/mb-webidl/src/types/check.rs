@@ -94,7 +94,8 @@ pub(super) fn check(
     super::arrays::check(index, members, types, work)?;
     super::attributes::check(index, members, types, attribute_lists, work)?;
     super::member_attributes::check(index, members, types, attribute_lists, work)?;
-    super::forwards::check(index, members, types, attribute_lists, work)
+    super::forwards::check(index, members, types, attribute_lists, work)?;
+    super::context::check(index, members, attribute_lists, work)
 }
 
 fn arguments(

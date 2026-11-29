@@ -240,7 +240,8 @@ identische Getterwerte, Schatteneigenschaften oder No-op-Setter.
 
 Die vollständige [PutForwards-Deklarationsprüfung](m2-webidl-forwards.md) ist
 inzwischen ergänzt, einschließlich Namensauflösung und Kettenzyklen.
-Weitere Aufgaben sind Exposed/Global/SecureContext, übrige Legacy-Attribute,
+Die [drei Kontextattribute](m2-webidl-context.md) sind inzwischen ergänzt.
+Weitere Aufgaben sind Exposed/Global, übrige Legacy-Attribute,
 ein vollständiges Metadatenmodell und effektive Overload-Sets. Danach benötigt
 der Binding-Generator Argumentauswahl, Konvertierungen, Ausnahmen, Prototypen
 und GC-/Host-Verknüpfung. DOM-Bindings, Ereignisschleife, Skripte im Dokument und

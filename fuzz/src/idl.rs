@@ -7,6 +7,7 @@ use mb_webidl::{index, members, types};
 mod arrays;
 mod attributes;
 mod collections;
+mod context;
 mod forwards;
 mod json;
 mod member_attributes;
@@ -34,6 +35,7 @@ pub fn webidl(data: &[u8]) {
     attributes::model(data);
     member_attributes::model(data);
     forwards::model(data);
+    context::model(data);
 }
 
 fn tokens(source: &str) {

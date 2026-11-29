@@ -1,0 +1,1 @@
+[SecureContext] interface Parent {}; interface Child : Parent {};

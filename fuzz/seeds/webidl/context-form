@@ -1,0 +1,1 @@
+interface I { [CrossOriginIsolated=Window] undefined run(); };

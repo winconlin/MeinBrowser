@@ -1,0 +1,1 @@
+[SecureContext] partial interface I { undefined run(); }; [SecureContext] interface I {};
