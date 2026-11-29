@@ -228,6 +228,23 @@ fn lone(name: &str) -> Option<Property> {
         .map(|&entry| Property::Strings(entry))
 }
 
+/// Die kanonischen Namen der binären Eigenschaften mit eigenen Tabellen,
+/// ohne Any, ASCII und Assigned; für die Tests der Mengen.
+#[cfg(test)]
+pub(super) fn binary_property_names() -> impl Iterator<Item = &'static str> {
+    BINARY
+        .iter()
+        .filter(|&&(name, canonical)| name == canonical)
+        .map(|&(_, canonical)| canonical)
+        .filter(|name| !matches!(*name, "Any" | "ASCII" | "Assigned"))
+}
+
+/// Die Namen der Eigenschaften von Zeichenketten; für die Tests der Mengen.
+#[cfg(test)]
+pub(super) fn string_property_names() -> impl Iterator<Item = &'static str> {
+    STRINGS.iter().copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

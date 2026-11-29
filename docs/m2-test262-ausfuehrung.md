@@ -365,7 +365,7 @@ Von 18.792 Dateien laufen 18.589. Übersprungen werden 203 mit Vorschlägen aus
 `ArrayBuffer/`, elf unter `DataView/`, neun unter `Atomics/`, acht unter `TypedArray/` und je zwei
 unter `TypedArrayConstructors/` und `Uint8Array/`, 35 unter `Error/` mit
 `error-stack-accessor` und 18 unter `Iterator/prototype/join/` mit
-`Iterator.prototype.join`. Es bestehen 17.779 Dateien und 35.296 von 36.895
+`Iterator.prototype.join`. Es bestehen 17.859 Dateien und 35.456 von 36.895
 Varianten:
 
 | Teil | Dateien | Varianten |
@@ -399,12 +399,12 @@ Varianten:
 | `Promise/` | 643 von 643 | 1.280 von 1.280 |
 | `Proxy/` | 311 von 311 | 607 von 607 |
 | `Reflect/` | 153 von 153 | 306 von 306 |
-| `RegExp/` | 1.354 von 1.879 | 2.706 von 3.756 |
+| `RegExp/` | 1.429 von 1.879 | 2.856 von 3.756 |
 | `RegExpStringIteratorPrototype/` | 17 von 17 | 34 von 34 |
 | `Set/` | 383 von 383 | 764 von 764 |
 | `SetIteratorPrototype/` | 11 von 11 | 22 von 22 |
 | `SharedArrayBuffer/` | 104 von 104 | 208 von 208 |
-| `String/` | 1.217 von 1.223 | 2.431 von 2.443 |
+| `String/` | 1.222 von 1.223 | 2.441 von 2.443 |
 | `StringIteratorPrototype/` | 7 von 7 | 14 von 14 |
 | `SuppressedError/` | 22 von 22 | 44 von 44 |
 | `Symbol/` | 98 von 98 | 192 von 192 |
@@ -691,7 +691,9 @@ ist es der einzige fehlende Name, den sie nennen:
 
 Seit Schritt 9a bestehen die zwölf mit `eval` und die fünf mit `Function`,
 seit Schritt 9b auch die mit `with` und seit Schritt 13a die vier unter
-`String/raw/`; es scheitern sechs.
+`String/raw/`; es scheitern sechs. Seit Schritt 15 bestehen auch die fünf
+mit Unicode-Eigenschaften; es scheitert nur noch
+`repeat/repeat-string-n-times.js`.
 
 Unter `RegExp/` aus Welle 8g scheiterten vor Schritt 9a 534 der 1.879
 Dateien, der Teil
@@ -710,11 +712,50 @@ Quoten nachgeprüft:
 Seit Schritt 9a bestehen die sieben mit `eval` und die beiden mit
 `$262.createRealm()`; es scheitern 525.
 
-Von den Unicode-Eigenschaften gibt es bisher nur General_Category, `Any`,
-`ASCII` und `Assigned`; Script, Script_Extensions, die übrigen binären
-Eigenschaften und die Eigenschaften von Zeichenketten mit `v` brauchen
-Daten aus der Unicode-Zeichendatenbank, die `tools/datagen` noch nicht
-erzeugt.
+Bis Schritt 15 gab es von den Unicode-Eigenschaften nur General_Category,
+`Any`, `ASCII` und `Assigned`. Seitdem erzeugt `tools/datagen` auch Script,
+Script_Extensions, die übrigen 50 binären Eigenschaften aus Tabelle 67 von
+ECMA-262 und die Folgen der Eigenschaften von Zeichenketten aus UTS #51 für
+`v` (Tabelle 68), alles aus Unicode 18.0.0; kein Muster endet mehr als nicht
+unterstützt. Es bestehen 75 Dateien mehr: 66 unter `unicodeSets/generated/`,
+sechs der sieben positiven unter `property-escapes/generated/strings/` (die
+21 negativen bestanden schon vorher, weil sie nur einen SyntaxError
+erwarten), `property-escapes/character-class.js`,
+`property-escapes/special-property-value-Script_Extensions-Unknown.js` und
+`prototype/exec/regexp-builtin-exec-v-u-flag.js`. Es scheitern 450:
+
+| Dateien | Grund unter `RegExp/` seit Schritt 15 |
+| ---: | --- |
+| 449 | Die Arbeitsschritte sind erschöpft: 440 unter `property-escapes/generated/`, `property-escapes/generated/strings/RGI_Emoji.js`, die sechs unter `CharacterClassEscapes/` und die beiden Einzeldateien von oben |
+| 1 | `property-escapes/generated/Script_Extensions_-_Devanagari.js` mit `Test262Error`: Zwei Codepunkte haben Devanagari in Unicode 18.0.0 nicht mehr unter Script_Extensions |
+
+Jede der 441 Dateien direkt unter `property-escapes/generated/` baut mit
+`buildString` aus `regExpUtils.js` eine Zeichenkette aus allen Codepunkten
+mit der Eigenschaft und eine aus allen ohne sie, zusammen alle 1.114.112
+Codepunkte, und gleicht beide ganz ab. Das geht weit über die 100.000
+Arbeitsschritte hinaus, und die Quote bleibt. Die Mengen sind deshalb
+einmalig außerhalb der Läufe geprüft: Ein Skript hat aus allen 441 Dateien
+die Bereiche aus `buildString` gelesen und mit der Menge verglichen, die
+`charset::property` in `mb-js` liefert. 351 sind gleich, 90 verschieden. Ein
+zweites, davon unabhängiges Skript hat dieselben Mengen aus den Dateien der
+Zeichendatenbank beider Versionen gebildet (`UnicodeData.txt`,
+`Scripts.txt`, `ScriptExtensions.txt`, `PropList.txt`,
+`DerivedCoreProperties.txt`, `DerivedNormalizationProps.txt`,
+`DerivedBinaryProperties.txt` und `emoji-data.txt`): Die aus 17.0.0, für das
+die Dateien erzeugt sind, gleichen in allen 441 Dateien denen von Test262,
+die aus 18.0.0 in allen 441 denen der Engine. Die 90 Unterschiede sind also
+genau die zwischen den Versionen. Für die Eigenschaften von Zeichenketten
+enthält jede Menge der Engine alle Folgen aus `matchStrings` der Dateien
+unter `property-escapes/generated/strings/` und
+`unicodeSets/generated/rgi-emoji-*.js`, dazu 19 aus Emoji 18.0: neun unter
+Basic_Emoji und zehn unter RGI_Emoji_Modifier_Sequence.
+
+`\p{RGI_Emoji}` hat 1.202 einzelne Codepunkte und 2.770 Folgen aus
+mindestens zwei. Die Engine übersetzt die Folgen einer Klasse in einen
+Präfixbaum, vor dem ein Lookahead prüft, ob das nächste Zeichen eine
+Folge beginnen kann. Damit bestehen `Basic_Emoji.js`,
+`RGI_Emoji_ZWJ_Sequence.js` und `unicodeSets/generated/rgi-emoji-14.0.js`,
+die mit einer Alternative je Folge die Quote erschöpften.
 
 Für die 72 Dateien an der Quote lief einmalig ein Lauf über `built-ins/` mit
 20.000.000 Arbeitsschritten. Dabei bestanden `S15.10.2_A1_T1.js` und

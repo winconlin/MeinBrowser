@@ -411,25 +411,121 @@ fn class_sets() {
 }
 
 #[test]
-fn unsupported_properties_are_reported() {
-    for (pattern, flag_text) in [
-        ("\\p{Script=Latin}", "u"),
-        ("\\p{scx=Grek}", "u"),
-        ("[\\p{Alphabetic}]", "v"),
-        ("\\p{RGI_Emoji}", "v"),
+fn scripts_and_binary_properties() {
+    assert_eq!(
+        find("\\p{Script=Latin}+", "u", "\u{3B1}abc\u{3B2}"),
+        r#"1:["abc"]"#
+    );
+    assert_eq!(
+        find("\\p{sc=Grek}+", "u", "a\u{3B1}\u{3B2}c"),
+        "1:[\"\u{3B1}\u{3B2}\"]"
+    );
+    // U+0660 ist Arab und nach Script_Extensions auch Thaa.
+    assert!(!matches("\\p{sc=Thaana}", "u", "\u{660}"));
+    assert!(matches("\\p{scx=Thaa}", "u", "\u{660}"));
+    assert!(matches("\\p{Script_Extensions=Arabic}", "u", "\u{660}"));
+    assert!(matches("\\P{scx=Thaa}", "u", "a"));
+    assert_eq!(find("\\p{Alpha}+", "u", "1a\u{4E00}2"), "1:[\"a\u{4E00}\"]");
+    assert_eq!(
+        find("\\p{White_Space}+", "u", "a \u{3000}b"),
+        "1:[\" \u{3000}\"]"
+    );
+    assert_eq!(find("[\\p{AHex}--\\d]+", "v", "9fA0g"), r#"1:["fA"]"#);
+    assert!(matches("\\p{Emoji_Presentation}", "u", "\u{1F600}"));
+    assert!(matches("\\P{Emoji_Presentation}", "u", "a"));
+    // Mit `i` wird auch Script gefaltet: U+00B5 MICRO SIGN ist Zyyy und
+    // faltet zu U+03BC, das Grek ist.
+    assert!(!matches("\\p{sc=Grek}", "u", "\u{B5}"));
+    assert!(matches("\\p{sc=Grek}", "iu", "\u{B5}"));
+    assert!(matches("\\P{Lowercase}", "iu", "a"));
+}
+
+#[test]
+fn properties_of_strings() {
+    // Die längste Folge zuerst, dann einzelne Codepunkte.
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    assert_eq!(
+        find("\\p{RGI_Emoji}", "v", &format!("a{family}b")),
+        format!("1:[\"{family}\"]")
+    );
+    assert_eq!(
+        find("\\p{RGI_Emoji_Flag_Sequence}", "v", "x\u{1F1E9}\u{1F1EA}"),
+        "1:[\"\u{1F1E9}\u{1F1EA}\"]"
+    );
+    assert!(!matches("\\p{RGI_Emoji_Flag_Sequence}", "v", "\u{1F1E9}"));
+    assert_eq!(
+        find(
+            "^\\p{Emoji_Keycap_Sequence}+$",
+            "v",
+            "1\u{FE0F}\u{20E3}#\u{FE0F}\u{20E3}"
+        ),
+        "0:[\"1\u{FE0F}\u{20E3}#\u{FE0F}\u{20E3}\"]"
+    );
+    assert_eq!(
+        find("[\\p{Basic_Emoji}--\\q{\u{231A}}]", "v", "\u{231A}\u{231B}"),
+        "1:[\"\u{231B}\"]"
+    );
+    assert_eq!(
+        find(
+            "[\\p{RGI_Emoji}&&\\p{Basic_Emoji}]+",
+            "v",
+            "\u{1F600}\u{1F601}"
+        ),
+        "0:[\"\u{1F600}\u{1F601}\"]"
+    );
+    // Rückwärts im Lookbehind.
+    assert_eq!(
+        find("(?<=\\p{RGI_Emoji})x", "v", &format!("{family}x")),
+        format!("{}:[\"x\"]", family.encode_utf16().count())
+    );
+    // Mit `i` gefaltet, wie die Zeichen aus `\q{…}`.
+    assert!(matches(
+        "^\\p{RGI_Emoji_Tag_Sequence}$",
+        "vi",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+    ));
+}
+
+#[test]
+fn strings_with_shared_prefixes() {
+    // Der Präfixbaum versucht die längeren Zeichenketten zuerst und geht
+    // beim Zurückgehen zu den kürzeren auf demselben Pfad.
+    assert_eq!(find("[\\q{a|ab|abc|abd}]", "v", "abd"), r#"0:["abd"]"#);
+    assert_eq!(find("[\\q{a|ab|abc|abd}]", "v", "abx"), r#"0:["ab"]"#);
+    assert_eq!(find("^[\\q{abc|ab|a}]c$", "v", "abc"), r#"0:["abc"]"#);
+    assert_eq!(find("^[\\q{abc|ab|a}]bc$", "v", "abc"), r#"0:["abc"]"#);
+    assert_eq!(find("[\\q{ab}a]b", "v", "ab"), r#"0:["ab"]"#);
+    assert_eq!(find("^[\\q{ab}a]$", "v", "a"), r#"0:["a"]"#);
+    assert_eq!(find("[\\q{xy|ab}]+", "v", "abxyab-"), r#"0:["abxyab"]"#);
+    assert_eq!(find("[\\q{ab|cd}]", "v", "xxcd"), r#"2:["cd"]"#);
+    assert_eq!(find("[\\q{ab|}]", "v", "x"), r#"0:[""]"#);
+    // Gleiche kanonische Zeichen landen im selben Zweig.
+    assert_eq!(find("[\\q{AB|ab|aBc}]", "vi", "abC"), r#"0:["abC"]"#);
+    // Rückwärts teilen die Zeichenketten ihre Enden.
+    assert_eq!(find("(?<=[\\q{xab|ab|b}])c", "v", "xabc"), r#"3:["c"]"#);
+    assert_eq!(find("(?<=^[\\q{xab|ab|b}])c", "v", "abc"), r#"2:["c"]"#);
+    assert_eq!(find("(?<=^[\\q{xab|ab|b}])c", "v", "yabc"), "null");
+}
+
+#[test]
+fn every_property_compiles() {
+    // Jeder Name, den der Parser annimmt, hat eine Menge.
+    for pattern in [
+        "\\p{Script=Latin}",
+        "\\p{scx=Grek}",
+        "[\\p{Alphabetic}]",
+        "\\p{RGI_Emoji}",
+        "\\p{sc=Unknown}",
+        "\\P{scx=Zyyy}",
     ] {
-        let flags = Flags::parse(&units(flag_text)).expect("Flags");
+        let flags = Flags::parse(&units("v")).expect("Flags");
         let tree = parse(&units(pattern), flags).expect("Muster");
         let mut spend = |_: u64| true;
         let budget = Budget {
-            bytes: 1 << 20,
+            bytes: 1 << 24,
             spend: &mut spend,
         };
-        assert_eq!(
-            compile(&tree, flags, budget).err(),
-            Some(CompileError::Unsupported),
-            "{pattern}"
-        );
+        assert!(compile(&tree, flags, budget).is_ok(), "{pattern}");
     }
 }
 

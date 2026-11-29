@@ -372,6 +372,8 @@ def main():
     regexp("modifiers", "", r"(?i:a)(?-i:B)", "AB")
     regexp("invalid", "", r"(?<a>x)(?<a>y)", "xy")
     regexp("backtracking", "", r"(a*)*b", "a" * 30)
+    regexp("properties", "iv", r"\p{sc=Grek}+|[\p{RGI_Emoji}--\q{\u{1F600}}]|\P{scx=Latn}\p{Emoji_Presentation}",
+           "\u00b5\u03b1\U0001f600\U0001f468\u200d\U0001f469\u200d\U0001f467x\u231a")
 
     def bigint(name, control, a, b):
         # Signs in bits 0 and 1, shift in bits 2 to 7, the length of a as two bytes, low first,

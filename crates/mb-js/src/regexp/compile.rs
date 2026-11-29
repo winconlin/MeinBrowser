@@ -26,7 +26,9 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CompileError {
     /// Das Muster nennt eine Unicode-Eigenschaft, deren Tabellen
-    /// `mb-unicode` noch nicht hat.
+    /// `mb-unicode` nicht hat. Seit `mb-unicode` alle Eigenschaften aus
+    /// ECMA-262 kennt, kommt das nicht mehr vor; ein Test der Mengen prüft
+    /// das für jeden Namen, den der Parser annimmt.
     Unsupported,
     /// Das Programm wäre größer als erlaubt.
     TooLarge,
@@ -713,7 +715,7 @@ impl Compiler<'_, '_> {
             .find(|(known, ignore_case, _)| *known == node && *ignore_case == mode.ignore_case);
         if let Some((_, _, set)) = found {
             let set = set.clone();
-            self.spend(set.ranges().len())?;
+            self.spend(elements(&set))?;
             return Ok(set);
         }
         let set = match node {
@@ -732,7 +734,7 @@ impl Compiler<'_, '_> {
         };
         // Die Tabellen von mb-unicode einmal durchzugehen, ist Arbeit, die
         // nicht von der Größe der Menge abhängt.
-        self.spend(set.ranges().len().saturating_add(TABLE_WORK))?;
+        self.spend(elements(&set).saturating_add(TABLE_WORK))?;
         self.leaves.push((node, mode.ignore_case, set.clone()));
         Ok(set)
     }
@@ -844,36 +846,67 @@ impl Compiler<'_, '_> {
     /// 22.2.2.7). Enthält die Menge Zeichenketten, was es nur mit `v` gibt,
     /// sind es Alternativen: die Zeichenketten von der längsten zur
     /// kürzesten, dann die einzelnen Zeichen, zuletzt die leere.
+    ///
+    /// Die Zeichenketten stehen dafür in einem Präfixbaum über ihren
+    /// kanonischen Zeichen, in Leserichtung. An einer Stelle passen nur
+    /// Zeichenketten, die Präfixe voneinander sind, also auf einem Pfad des
+    /// Baums liegen; jeder Knoten versucht erst seine Kinder, dann das Ende
+    /// einer Zeichenkette bei sich, und so kommen die längeren vor den
+    /// kürzeren. Vorher prüft ein Lookahead, ob das nächste Zeichen eine
+    /// Zeichenkette beginnen kann, damit `\p{RGI_Emoji}` mit seinen 2.770
+    /// Folgen an Stellen ohne Emoji nicht jeden Zweig der Wurzel versucht.
     fn matcher(&mut self, set: &CharSet, invert: bool, step: Step) -> Result<()> {
         if set.strings().is_empty() {
             let set = self.set(set.ranges(), step.folding)?;
             self.emit(Instruction::Set { set, invert, step })?;
             return Ok(());
         }
-        let mut strings: Vec<&Vec<u32>> = set
+        let strings: Vec<&Vec<u32>> = set
             .strings()
             .iter()
             .filter(|string| !string.is_empty())
             .collect();
-        strings.sort_by_key(|string| std::cmp::Reverse(string.len()));
         let mut jumps = Vec::new();
-        for string in strings {
+        if !strings.is_empty() {
+            let mut trie = Trie::default();
+            let mut firsts = Vec::new();
+            for string in strings {
+                self.spend(string.len())?;
+                let mut characters = string.clone();
+                if step.backward {
+                    characters.reverse();
+                }
+                if let Some(&first) = characters.first() {
+                    firsts.push((first, first));
+                }
+                let codes = characters
+                    .into_iter()
+                    .map(|character| step.folding.canonicalize(character));
+                // Der Baum lebt nur beim Übersetzen, zählt aber wie das
+                // Programm gegen das Speicherbudget.
+                let nodes = trie.insert(codes);
+                self.grow(nodes.saturating_mul(TRIE_NODE_BYTES))?;
+            }
             let first = self.here().saturating_add(1);
-            let split = self.emit(Instruction::Split {
+            let to_singles = self.emit(Instruction::Split {
                 first,
                 second: NONE,
             })?;
-            self.spend(string.len())?;
-            let mut characters = string.clone();
-            if step.backward {
-                characters.reverse();
-            }
-            for character in characters {
-                let code = step.folding.canonicalize(character);
-                self.emit(Instruction::Character { code, step })?;
-            }
-            jumps.push(self.emit(Instruction::Jump { target: NONE })?);
-            self.patch(split, self.here());
+            let look = self.emit(Instruction::LookStart {
+                negative: false,
+                end: NONE,
+            })?;
+            let firsts = CharSet::from_ranges(firsts);
+            let firsts = self.set(firsts.ranges(), step.folding)?;
+            self.emit(Instruction::Set {
+                set: firsts,
+                invert: false,
+                step,
+            })?;
+            self.emit(Instruction::LookEnd { negative: false })?;
+            self.patch(look, self.here());
+            self.trie(&trie, step, &mut jumps)?;
+            self.patch(to_singles, self.here());
         }
         let singles = self.set(set.ranges(), step.folding)?;
         let singles = Instruction::Set {
@@ -898,6 +931,112 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
+
+    /// Die Befehle für den Präfixbaum, ohne Rekursion: je Knoten eine
+    /// Kette von `Split` über seine Kinder und, wenn dort eine Zeichenkette
+    /// endet, zuletzt den Sprung ans Ende, den `jumps` sammelt. Scheitert
+    /// die letzte Alternative der Wurzel, geht es bei den einzelnen Zeichen
+    /// weiter.
+    fn trie(&mut self, trie: &Trie, step: Step, jumps: &mut Vec<u32>) -> Result<()> {
+        enum Work {
+            Node(usize),
+            /// Ein Kind mit seinem Zeichen, `None` für das Ende einer
+            /// Zeichenkette.
+            Alternative {
+                child: Option<(u32, usize)>,
+                last: bool,
+            },
+            Patch(u32),
+        }
+        let mut work = vec![Work::Node(0)];
+        while let Some(next) = work.pop() {
+            match next {
+                Work::Node(node) => {
+                    let end = trie.ends.get(node).copied().unwrap_or(false);
+                    let alternatives: Vec<Option<(u32, usize)>> = trie
+                        .children(node)
+                        .map(Some)
+                        .chain(end.then_some(None))
+                        .collect();
+                    let count = alternatives.len();
+                    for (index, child) in alternatives.into_iter().enumerate().rev() {
+                        work.push(Work::Alternative {
+                            child,
+                            last: index + 1 == count,
+                        });
+                    }
+                }
+                Work::Alternative { child, last } => {
+                    if !last {
+                        let first = self.here().saturating_add(1);
+                        let split = self.emit(Instruction::Split {
+                            first,
+                            second: NONE,
+                        })?;
+                        work.push(Work::Patch(split));
+                    }
+                    match child {
+                        Some((code, child)) => {
+                            self.emit(Instruction::Character { code, step })?;
+                            work.push(Work::Node(child));
+                        }
+                        None => jumps.push(self.emit(Instruction::Jump { target: NONE })?),
+                    }
+                }
+                Work::Patch(split) => self.patch(split, self.here()),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Ein Präfixbaum über kanonischen Zeichen; der Knoten 0 ist die Wurzel.
+/// Alle Kanten stehen in einer Tabelle, damit ein Knoten mit einem Kind
+/// keine eigene kostet.
+struct Trie {
+    /// Die Kanten: Knoten und kanonisches Zeichen, dazu das Kind.
+    edges: BTreeMap<(usize, u32), usize>,
+    /// Ob an einem Knoten eine Zeichenkette endet.
+    ends: Vec<bool>,
+}
+
+/// Was ein Knoten mit seiner Kante ungefähr belegt.
+const TRIE_NODE_BYTES: usize = 2 * size_of::<(usize, u32)>() + size_of::<bool>();
+
+impl Default for Trie {
+    fn default() -> Trie {
+        Trie {
+            edges: BTreeMap::new(),
+            ends: vec![false],
+        }
+    }
+}
+
+impl Trie {
+    /// Nimmt eine Zeichenkette auf und sagt, wie viele Knoten dazukamen.
+    fn insert(&mut self, codes: impl Iterator<Item = u32>) -> usize {
+        let mut node = 0;
+        let mut added = 0usize;
+        for code in codes {
+            let fresh = self.ends.len();
+            node = *self.edges.entry((node, code)).or_insert(fresh);
+            if node == fresh {
+                self.ends.push(false);
+                added = added.saturating_add(1);
+            }
+        }
+        if let Some(end) = self.ends.get_mut(node) {
+            *end = true;
+        }
+        added
+    }
+
+    /// Die Kinder eines Knotens mit ihren Zeichen, aufsteigend.
+    fn children(&self, node: usize) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.edges
+            .range((node, 0)..=(node, u32::MAX))
+            .map(|(&(_, code), &child)| (code, child))
+    }
 }
 
 /// Was es ungefähr kostet, eine Tabelle von `mb-unicode` einmal
@@ -906,8 +1045,13 @@ const TABLE_WORK: usize = 1024;
 
 /// Die Größe einer Menge als Arbeit.
 fn size(set: &CharSet) -> usize {
+    elements(set).saturating_add(1)
+}
+
+/// Die Bereiche einer Menge und die Zeichen ihrer Zeichenketten.
+fn elements(set: &CharSet) -> usize {
     let strings: usize = set.strings().iter().map(Vec::len).sum();
-    set.ranges().len().saturating_add(strings).saturating_add(1)
+    set.ranges().len().saturating_add(strings)
 }
 
 /// Verknüpft die Operanden von links nach rechts.

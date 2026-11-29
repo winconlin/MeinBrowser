@@ -16,8 +16,9 @@
 //!   Flags und mit `v`.
 //!
 //! Erlaubt sind ein bestandenes Script, ein SyntaxError für ein ungültiges
-//! Muster, eine nicht unterstützte Unicode-Eigenschaft und das Ende einer
-//! Quote. Jede achte Eingabe (nach der Summe ihrer Bytes, also für dieselbe
+//! Muster und das Ende einer Quote. Seit `mb-unicode` alle
+//! Unicode-Eigenschaften aus ECMA-262 hat, ist ein nicht unterstütztes
+//! Muster ein Fehler. Jede achte Eingabe (nach der Summe ihrer Bytes, also für dieselbe
 //! Eingabe immer gleich) läuft außerdem im Belastungsmodus des Collectors,
 //! der vor jeder Anforderung sammelt; beide Läufe müssen dasselbe ergeben,
 //! außer wenn einer den Speicher erschöpft, denn das hängt vom Zeitpunkt
@@ -88,7 +89,6 @@ main();
 enum Outcome {
     Passed,
     Syntax,
-    Unsupported,
     Exhausted(Exhausted),
     OutOfMemory,
 }
@@ -164,11 +164,6 @@ fn run(source: &[u16], stress: bool) -> Outcome {
                 }
                 kind => panic!("unerwartetes Ergebnis: {kind:?}"),
             },
-            // Die Prüfungen selbst übersetzt der Übersetzer; das zeigen die
-            // Tests unten. Was bleibt, ist eine Unicode-Eigenschaft ohne Daten.
-            Err(ScriptError::Unsupported(_) | ScriptError::Abrupt(Abrupt::Unsupported(_))) => {
-                Outcome::Unsupported
-            }
             Err(ScriptError::Abrupt(Abrupt::Exhausted(reason))) => {
                 assert_eq!(budget.exhausted(), Some(reason), "Quote des Hosts");
                 Outcome::Exhausted(reason)
@@ -229,7 +224,19 @@ mod tests {
         assert_eq!(outcome("y", "(?<=a)b\\1(c)?", "abc"), Outcome::Passed);
         assert_eq!(outcome("", "(", "x"), Outcome::Syntax);
         assert_eq!(outcome("uv", "a", "a"), Outcome::Syntax);
-        assert_eq!(outcome("u", "\\p{Script=Greek}", "α"), Outcome::Unsupported);
+        assert_eq!(outcome("u", "\\p{Script=Greek}+", "aαβ"), Outcome::Passed);
+        assert_eq!(
+            outcome("u", "\\p{scx=Thaa}|\\P{Alpha}", "\u{660}"),
+            Outcome::Passed
+        );
+        assert_eq!(
+            outcome(
+                "v",
+                "[\\p{RGI_Emoji}--\\q{\u{1F600}}]",
+                "\u{1F600}\u{1F1E9}\u{1F1EA}"
+            ),
+            Outcome::Passed
+        );
         assert_eq!(
             outcome("", "(a*)*b", &"a".repeat(64)),
             Outcome::Exhausted(Exhausted::Steps)

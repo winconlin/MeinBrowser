@@ -10,6 +10,14 @@
 //! `UnicodeData.txt` und `SpecialCasing.txt`, Namen der Werte aus
 //! `PropertyValueAliases.txt`, dort auch alle Namen der Werte von
 //! General_Category und Script.
+//!
+//! Für `\p{…}` in regulären Ausdrücken von JavaScript dazu Script aus
+//! `Scripts.txt`, Script_Extensions aus `ScriptExtensions.txt`, die
+//! binären Eigenschaften aus den Tabellen von ECMA-262 (Abschnitt 22.2.2.9)
+//! aus `PropList.txt`, `DerivedCoreProperties.txt`,
+//! `DerivedNormalizationProps.txt`, `DerivedBinaryProperties.txt` und
+//! `emoji-data.txt`, und die Eigenschaften von Zeichenketten aus
+//! `emoji-sequences.txt` und `emoji-zwj-sequences.txt` (UTS #51).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -51,7 +59,102 @@ pub struct Sources<'a> {
     pub derived_core_properties: &'a str,
     pub case_folding: &'a str,
     pub special_casing: &'a str,
+    pub scripts: &'a str,
+    pub script_extensions: &'a str,
+    pub prop_list: &'a str,
+    pub normalization_props: &'a str,
+    pub binary_props: &'a str,
+    pub emoji_sequences: &'a str,
+    pub emoji_zwj_sequences: &'a str,
 }
+
+/// Woher eine binäre Eigenschaft kommt.
+#[derive(Clone, Copy)]
+enum BinarySource {
+    PropList,
+    DerivedCore,
+    Normalization,
+    BinaryProps,
+    Emoji,
+}
+
+/// Die binären Eigenschaften aus Tabelle 67 von ECMA-262 (Abschnitt
+/// 22.2.2.9), nach kanonischem Namen sortiert, mit ihrer Datei. Any, ASCII
+/// und Assigned fehlen: Sie ergeben sich ohne eigene Daten.
+const BINARY_PROPERTIES: [(&str, BinarySource); 50] = [
+    ("ASCII_Hex_Digit", BinarySource::PropList),
+    ("Alphabetic", BinarySource::DerivedCore),
+    ("Bidi_Control", BinarySource::PropList),
+    ("Bidi_Mirrored", BinarySource::BinaryProps),
+    ("Case_Ignorable", BinarySource::DerivedCore),
+    ("Cased", BinarySource::DerivedCore),
+    ("Changes_When_Casefolded", BinarySource::DerivedCore),
+    ("Changes_When_Casemapped", BinarySource::DerivedCore),
+    ("Changes_When_Lowercased", BinarySource::DerivedCore),
+    ("Changes_When_NFKC_Casefolded", BinarySource::Normalization),
+    ("Changes_When_Titlecased", BinarySource::DerivedCore),
+    ("Changes_When_Uppercased", BinarySource::DerivedCore),
+    ("Dash", BinarySource::PropList),
+    ("Default_Ignorable_Code_Point", BinarySource::DerivedCore),
+    ("Deprecated", BinarySource::PropList),
+    ("Diacritic", BinarySource::PropList),
+    ("Emoji", BinarySource::Emoji),
+    ("Emoji_Component", BinarySource::Emoji),
+    ("Emoji_Modifier", BinarySource::Emoji),
+    ("Emoji_Modifier_Base", BinarySource::Emoji),
+    ("Emoji_Presentation", BinarySource::Emoji),
+    ("Extended_Pictographic", BinarySource::Emoji),
+    ("Extender", BinarySource::PropList),
+    ("Grapheme_Base", BinarySource::DerivedCore),
+    ("Grapheme_Extend", BinarySource::DerivedCore),
+    ("Hex_Digit", BinarySource::PropList),
+    ("IDS_Binary_Operator", BinarySource::PropList),
+    ("IDS_Trinary_Operator", BinarySource::PropList),
+    ("ID_Continue", BinarySource::DerivedCore),
+    ("ID_Start", BinarySource::DerivedCore),
+    ("Ideographic", BinarySource::PropList),
+    ("Join_Control", BinarySource::PropList),
+    ("Logical_Order_Exception", BinarySource::PropList),
+    ("Lowercase", BinarySource::DerivedCore),
+    ("Math", BinarySource::DerivedCore),
+    ("Noncharacter_Code_Point", BinarySource::PropList),
+    ("Pattern_Syntax", BinarySource::PropList),
+    ("Pattern_White_Space", BinarySource::PropList),
+    ("Quotation_Mark", BinarySource::PropList),
+    ("Radical", BinarySource::PropList),
+    ("Regional_Indicator", BinarySource::PropList),
+    ("Sentence_Terminal", BinarySource::PropList),
+    ("Soft_Dotted", BinarySource::PropList),
+    ("Terminal_Punctuation", BinarySource::PropList),
+    ("Unified_Ideograph", BinarySource::PropList),
+    ("Uppercase", BinarySource::DerivedCore),
+    ("Variation_Selector", BinarySource::PropList),
+    ("White_Space", BinarySource::PropList),
+    ("XID_Continue", BinarySource::DerivedCore),
+    ("XID_Start", BinarySource::DerivedCore),
+];
+
+/// Die binären Eigenschaften, die `tables.rs` schon unter eigenem Namen
+/// hat; die Übersicht verweist auf sie.
+const NAMED_BINARY_TABLES: [(&str, &str); 5] = [
+    ("Case_Ignorable", "CASE_IGNORABLE"),
+    ("Cased", "CASED"),
+    ("Extended_Pictographic", "EXTENDED_PICTOGRAPHIC"),
+    ("ID_Continue", "ID_CONTINUE"),
+    ("ID_Start", "ID_START"),
+];
+
+/// Die Eigenschaften von Zeichenketten aus Tabelle 68 von ECMA-262 mit
+/// eigenen Daten, in der Reihenfolge der Tabelle. RGI_Emoji ist ihre
+/// Vereinigung (UTS #51, ED-27) und hat keine eigenen.
+const STRING_PROPERTIES: [&str; 6] = [
+    "Basic_Emoji",
+    "Emoji_Keycap_Sequence",
+    "RGI_Emoji_Modifier_Sequence",
+    "RGI_Emoji_Flag_Sequence",
+    "RGI_Emoji_Tag_Sequence",
+    "RGI_Emoji_ZWJ_Sequence",
+];
 
 /// Eine Eigenschaft mit Aufzählungswerten, wie sie in `tables.rs` landet.
 struct Enumeration<'a> {
@@ -77,6 +180,13 @@ pub fn run(read: &dyn Fn(&str) -> Result<String, String>) -> Result<String, Stri
         derived_core_properties: &read("DerivedCoreProperties.txt")?,
         case_folding: &read("CaseFolding.txt")?,
         special_casing: &read("SpecialCasing.txt")?,
+        scripts: &read("Scripts.txt")?,
+        script_extensions: &read("ScriptExtensions.txt")?,
+        prop_list: &read("PropList.txt")?,
+        normalization_props: &read("DerivedNormalizationProps.txt")?,
+        binary_props: &read("DerivedBinaryProperties.txt")?,
+        emoji_sequences: &read("emoji-sequences.txt")?,
+        emoji_zwj_sequences: &read("emoji-zwj-sequences.txt")?,
     })
 }
 
@@ -185,6 +295,32 @@ pub fn generate(sources: &Sources<'_>) -> Result<String, String> {
         count,
     )?;
     let case_folding = case_folding(sources.case_folding)?;
+    let script_values = property_values(&aliases, "sc")?;
+    let script_of = fill("Scripts.txt", sources.scripts, &script_values, count)?;
+    let script = runs(&script_of)
+        .into_iter()
+        .map(|(start, value)| Ok((start, short_name(&script_values, value)?)))
+        .collect::<Result<_, String>>()?;
+    let script_extensions = script_extensions(sources.script_extensions, &script_values, count)?;
+    let mut binary = Vec::new();
+    for (property, source) in BINARY_PROPERTIES {
+        let (file, text) = match source {
+            BinarySource::PropList => ("PropList.txt", sources.prop_list),
+            BinarySource::DerivedCore => {
+                ("DerivedCoreProperties.txt", sources.derived_core_properties)
+            }
+            BinarySource::Normalization => {
+                ("DerivedNormalizationProps.txt", sources.normalization_props)
+            }
+            BinarySource::BinaryProps => ("DerivedBinaryProperties.txt", sources.binary_props),
+            BinarySource::Emoji => ("emoji-data.txt", sources.emoji_data),
+        };
+        binary.push((property, runs(&flags(file, text, property, count)?)));
+    }
+    let strings = emoji_sequences(&[
+        ("emoji-sequences.txt", sources.emoji_sequences),
+        ("emoji-zwj-sequences.txt", sources.emoji_zwj_sequences),
+    ])?;
     let tables = Tables {
         general: runs(&category_of),
         classes: runs(&class_of),
@@ -206,6 +342,10 @@ pub fn generate(sources: &Sources<'_>) -> Result<String, String> {
         uppercase,
         category_names,
         script_names,
+        script,
+        script_extensions,
+        binary,
+        strings,
     };
     emit(
         version,
@@ -405,6 +545,117 @@ fn flags(file: &str, text: &str, property: &str, count: usize) -> Result<Vec<boo
         return Err(format!("{file} nennt {property} nicht"));
     }
     Ok(flag_of)
+}
+
+/// Der Kurzname eines Werts.
+fn short_name(values: &[PropertyValue], value: usize) -> Result<String, String> {
+    values
+        .get(value)
+        .map(|value| value.short.clone())
+        .ok_or_else(|| format!("kein Wert mit der Nummer {value}"))
+}
+
+/// Liest `ScriptExtensions.txt`: Abschnitte mit den Kurznamen ihrer
+/// Schriften in der Reihenfolge der Datei, leer, wo die Datei nichts nennt
+/// und Script_Extensions nur Script ist. Jeder Name muss ein Kurzname von
+/// Script sein, und kein Codepunkt darf zweimal vorkommen.
+fn script_extensions(
+    text: &str,
+    values: &[PropertyValue],
+    count: usize,
+) -> Result<Vec<(u32, Vec<String>)>, String> {
+    let file = "ScriptExtensions.txt";
+    let (_, data) = ucd::parse_property_file(file, text)?;
+    // Jede verschiedene Liste bekommt eine Nummer; 0 heißt: keine eigene.
+    let mut lists: Vec<Vec<String>> = vec![Vec::new()];
+    let mut list_of = vec![0usize; count];
+    for line in &data {
+        let names: Vec<String> = line.value().split_whitespace().map(str::to_owned).collect();
+        if names.is_empty() {
+            return Err(format!("{file}: Zeile ohne Schriften"));
+        }
+        for name in &names {
+            if !values.iter().any(|value| value.short == *name) {
+                return Err(format!("{file}: unbekannte Schrift {name:?}"));
+            }
+        }
+        let number = match lists.iter().position(|list| *list == names) {
+            Some(number) => number,
+            None => {
+                lists.push(names);
+                lists.len() - 1
+            }
+        };
+        let targets = list_of
+            .get_mut(index(line.first)?..=index(line.last)?)
+            .ok_or_else(|| format!("{file}: Bereich außerhalb des Coderaums"))?;
+        if targets.iter().any(|&known| known != 0) {
+            return Err(format!(
+                "{file}: U+{:04X}..U+{:04X} kommt doppelt vor",
+                line.first, line.last
+            ));
+        }
+        targets.fill(number);
+    }
+    runs(&list_of)
+        .into_iter()
+        .map(|(start, number)| {
+            lists
+                .get(number)
+                .map(|list| (start, list.clone()))
+                .ok_or_else(|| format!("{file}: keine Liste mit der Nummer {number}"))
+        })
+        .collect()
+}
+
+/// Liest die Folgen aus `emoji-sequences.txt` und
+/// `emoji-zwj-sequences.txt` (UTS #51, Abschnitt 13.2): im ersten Feld
+/// ein Bereich einzelner Codepunkte oder eine Folge, im zweiten ihre
+/// Eigenschaft. Jede aus [`STRING_PROPERTIES`] muss vorkommen, andere
+/// nicht. Ein Bereich ergibt je Codepunkt eine Folge aus einem.
+fn emoji_sequences(files: &[(&str, &str)]) -> Result<BTreeMap<String, BTreeSet<Vec<u32>>>, String> {
+    let mut sequences: BTreeMap<String, BTreeSet<Vec<u32>>> = BTreeMap::new();
+    for &(file, text) in files {
+        for (number, line) in text.lines().enumerate() {
+            let error = |message: &str| format!("{file}, Zeile {}: {message}", number + 1);
+            let data = line.split('#').next().unwrap_or_default();
+            if data.trim().is_empty() {
+                continue;
+            }
+            let mut fields = data.split(';').map(str::trim);
+            let (Some(code_points), Some(property)) = (fields.next(), fields.next()) else {
+                return Err(error("Zeile ohne Eigenschaft"));
+            };
+            if !STRING_PROPERTIES.contains(&property) {
+                return Err(error(&format!("unbekannte Eigenschaft {property:?}")));
+            }
+            let target = sequences.entry(property.to_owned()).or_default();
+            if let Some((first, last)) = code_points.split_once("..") {
+                let first = ucd::parse_code_point(first).map_err(|message| error(&message))?;
+                let last = ucd::parse_code_point(last).map_err(|message| error(&message))?;
+                if last < first {
+                    return Err(error("Bereichsende liegt vor dem Anfang"));
+                }
+                target.extend((first..=last).map(|code_point| vec![code_point]));
+            } else {
+                let sequence = code_points
+                    .split_whitespace()
+                    .map(ucd::parse_code_point)
+                    .collect::<Result<Vec<u32>, String>>()
+                    .map_err(|message| error(&message))?;
+                if sequence.is_empty() {
+                    return Err(error("leere Folge"));
+                }
+                target.insert(sequence);
+            }
+        }
+    }
+    for property in STRING_PROPERTIES {
+        if !sequences.contains_key(property) {
+            return Err(format!("keine Folgen für {property}"));
+        }
+    }
+    Ok(sequences)
 }
 
 /// Die Faltungen aus `CaseFolding.txt`.
@@ -726,6 +977,10 @@ struct Tables {
     uppercase: CaseMapping,
     category_names: BTreeMap<String, String>,
     script_names: BTreeMap<String, String>,
+    script: Vec<(u32, String)>,
+    script_extensions: Vec<(u32, Vec<String>)>,
+    binary: Vec<(&'static str, Vec<(u32, bool)>)>,
+    strings: BTreeMap<String, BTreeSet<Vec<u32>>>,
 }
 
 fn emit(
@@ -1001,7 +1256,119 @@ fn emit(
         "/// Case_Ignorable (Unicode-Standard, D136), aufgebaut wie oben."
     )?;
     emit_flags(&mut out, "CASE_IGNORABLE", &tables.case_ignorable)?;
+    emit_regexp_properties(&mut out, tables)?;
     Ok(out)
+}
+
+/// Schreibt die Tabellen für `\p{…}`: Script, Script_Extensions, die
+/// binären Eigenschaften und die Eigenschaften von Zeichenketten.
+fn emit_regexp_properties(out: &mut String, tables: &Tables) -> std::fmt::Result {
+    writeln!(out)?;
+    writeln!(
+        out,
+        "/// Script: Anfang jedes Abschnitts und der Kurzname seiner Schrift, `Zzzz`"
+    )?;
+    writeln!(
+        out,
+        "/// (Unknown) für Codepunkte, die `Scripts.txt` nicht nennt."
+    )?;
+    writeln!(
+        out,
+        "pub static SCRIPT: [(u32, &str); {}] = [",
+        tables.script.len()
+    )?;
+    for (start, short) in &tables.script {
+        writeln!(out, "    (0x{start:04X}, {short:?}),")?;
+    }
+    writeln!(out, "];")?;
+    writeln!(out)?;
+    writeln!(
+        out,
+        "/// Script_Extensions: Anfang jedes Abschnitts und die Kurznamen seiner"
+    )?;
+    writeln!(
+        out,
+        "/// Schriften wie in `ScriptExtensions.txt`; leer, wo Script_Extensions nur"
+    )?;
+    writeln!(out, "/// Script ist.")?;
+    writeln!(
+        out,
+        "pub static SCRIPT_EXTENSIONS: [(u32, &[&str]); {}] = [",
+        tables.script_extensions.len()
+    )?;
+    for (start, names) in &tables.script_extensions {
+        let names: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+        writeln!(out, "    (0x{start:04X}, &[{}]),", names.join(", "))?;
+    }
+    writeln!(out, "];")?;
+    let static_name = |property: &str| {
+        NAMED_BINARY_TABLES
+            .iter()
+            .find(|(name, _)| *name == property)
+            .map_or_else(
+                || format!("BINARY_{}", property.to_uppercase()),
+                |(_, table)| (*table).to_owned(),
+            )
+    };
+    for (property, runs) in &tables.binary {
+        if NAMED_BINARY_TABLES.iter().any(|(name, _)| name == property) {
+            continue;
+        }
+        writeln!(out)?;
+        writeln!(out, "/// {property}, aufgebaut wie `CASED`.")?;
+        emit_flags(out, &static_name(property), runs)?;
+    }
+    writeln!(out)?;
+    writeln!(
+        out,
+        "/// Die binären Eigenschaften für `\\p{{…}}` außer Any, ASCII und Assigned,"
+    )?;
+    writeln!(out, "/// nach kanonischem Namen sortiert.")?;
+    writeln!(
+        out,
+        "pub static BINARY_PROPERTIES: [(&str, &[(u32, bool)]); {}] = [",
+        tables.binary.len()
+    )?;
+    for (property, _) in &tables.binary {
+        writeln!(out, "    ({property:?}, &{}),", static_name(property))?;
+    }
+    writeln!(out, "];")?;
+    for property in STRING_PROPERTIES {
+        let sequences = tables.strings.get(property).map_or(0, BTreeSet::len);
+        writeln!(out)?;
+        writeln!(out, "/// Die Folgen mit {property} (UTS #51), sortiert.")?;
+        writeln!(
+            out,
+            "pub static {}: [&[u32]; {sequences}] = [",
+            property.to_uppercase()
+        )?;
+        for sequence in tables.strings.get(property).into_iter().flatten() {
+            let parts: Vec<String> = sequence
+                .iter()
+                .map(|part| format!("0x{part:04X}"))
+                .collect();
+            writeln!(out, "    &[{}],", parts.join(", "))?;
+        }
+        writeln!(out, "];")?;
+    }
+    writeln!(out)?;
+    writeln!(
+        out,
+        "/// Die Eigenschaften von Zeichenketten mit eigenen Folgen, in der"
+    )?;
+    writeln!(
+        out,
+        "/// Reihenfolge der Tabelle in ECMA-262; RGI_Emoji ist ihre Vereinigung."
+    )?;
+    writeln!(
+        out,
+        "pub static PROPERTIES_OF_STRINGS: [(&str, &[&[u32]]); {}] = [",
+        STRING_PROPERTIES.len()
+    )?;
+    for property in STRING_PROPERTIES {
+        writeln!(out, "    ({property:?}, &{}),", property.to_uppercase())?;
+    }
+    writeln!(out, "];")
 }
 
 /// Schreibt eine Tabelle von Namen mit den Kurznamen ihrer Werte.
@@ -1144,8 +1511,10 @@ mod tests {
                                  lb ; AL ; Alphabetic\n\
                                  lb ; CM ; Combining_Mark\n\
                                  lb ; XX ; Unknown\n\
+                                 sc ; Grek ; Greek\n\
                                  sc ; Latn ; Latin\n\
-                                 sc ; Zinh ; Inherited ; Qaai\n";
+                                 sc ; Zinh ; Inherited ; Qaai\n\
+                                 sc ; Zzzz ; Unknown\n";
 
     const EXCLUSIONS: &str = "0958    #  DEVANAGARI LETTER QA\n";
 
@@ -1165,7 +1534,11 @@ mod tests {
 
     const EMOJI: &str = "0023          ; Emoji                # E0.0   [1] (#)\n\
                          00A9          ; Extended_Pictographic# E0.6   [1] (©)\n\
-                         1F000..1F0FF  ; Extended_Pictographic# E0.0 [256]\n";
+                         1F000..1F0FF  ; Extended_Pictographic# E0.0 [256]\n\
+                         0023          ; Emoji_Component\n\
+                         1F3FB..1F3FF  ; Emoji_Modifier\n\
+                         261D          ; Emoji_Modifier_Base\n\
+                         231A..231B    ; Emoji_Presentation\n";
 
     const DERIVED_CORE: &str = "0041..0042    ; ID_Start # L&   [2]\n\
                                 0030..0039    ; ID_Continue # Nd  [10]\n\
@@ -1175,7 +1548,71 @@ mod tests {
                                 0041..0042    ; Cased # L&   [2]\n\
                                 0300          ; Case_Ignorable # Mn\n\
                                 # @missing: 0000..10FFFF; InCB; None\n\
-                                094D          ; InCB; Linker # Mn\n";
+                                094D          ; InCB; Linker # Mn\n\
+                                0041..0042    ; Alphabetic\n\
+                                0041..0042    ; Changes_When_Casefolded\n\
+                                0041..0042    ; Changes_When_Casemapped\n\
+                                0041..0042    ; Changes_When_Lowercased\n\
+                                00DF          ; Changes_When_Titlecased\n\
+                                00DF          ; Changes_When_Uppercased\n\
+                                00AD          ; Default_Ignorable_Code_Point\n\
+                                0020..007E    ; Grapheme_Base\n\
+                                0300          ; Grapheme_Extend\n\
+                                00DF          ; Lowercase\n\
+                                002B          ; Math\n\
+                                0041..0042    ; Uppercase\n\
+                                0030..0039    ; XID_Continue\n";
+
+    const SCRIPTS: &str = "# @missing: 0000..10FFFF; Unknown\n\
+                           0041..0042    ; Latin # L&   [2]\n\
+                           0300          ; Inherited # Mn\n\
+                           0370..0371    ; Greek # L&   [2]\n";
+
+    const SCRIPT_EXTENSIONS: &str = "# @missing: 0000..10FFFF; <script>\n\
+                                     0300..0301    ; Grek Latn # Mn   [2]\n\
+                                     0302          ; Latn # Mn\n";
+
+    const PROP_LIST: &str = "0009..000D    ; White_Space # Cc   [5]\n\
+                             0020          ; White_Space # Zs\n\
+                             0030..0039    ; ASCII_Hex_Digit\n\
+                             0030..0039    ; Hex_Digit\n\
+                             061C          ; Bidi_Control\n\
+                             002D          ; Dash\n\
+                             0149          ; Deprecated\n\
+                             005E          ; Diacritic\n\
+                             00B7          ; Extender\n\
+                             2FF0..2FF1    ; IDS_Binary_Operator\n\
+                             2FF2..2FF3    ; IDS_Trinary_Operator\n\
+                             3006          ; Ideographic\n\
+                             200C..200D    ; Join_Control\n\
+                             0E40..0E44    ; Logical_Order_Exception\n\
+                             FDD0..FDEF    ; Noncharacter_Code_Point\n\
+                             0021..002F    ; Pattern_Syntax\n\
+                             0009..000D    ; Pattern_White_Space\n\
+                             0022          ; Quotation_Mark\n\
+                             2E80..2E99    ; Radical\n\
+                             1F1E6..1F1FF  ; Regional_Indicator\n\
+                             0021          ; Sentence_Terminal\n\
+                             0069..006A    ; Soft_Dotted\n\
+                             0021          ; Terminal_Punctuation\n\
+                             3400..4DBF    ; Unified_Ideograph\n\
+                             FE00..FE0F    ; Variation_Selector\n";
+
+    const NORMALIZATION: &str = "# @missing: 0000..10FFFF; NFC_QC; Y\n\
+                                 0340          ; NFC_QC; N # Mn\n\
+                                 0041..0042    ; Changes_When_NFKC_Casefolded # L&   [2]\n";
+
+    const BINARY_PROPS: &str = "0028..0029    ; Bidi_Mirrored # Ps   [2]\n";
+
+    const EMOJI_SEQUENCES: &str = "# emoji-sequences-18.0.txt\n\
+                                   231A..231B    ; Basic_Emoji                  ; watch # E0.6   [2]\n\
+                                   00A9 FE0F     ; Basic_Emoji                  ; copyright sign # E0.6   [1]\n\
+                                   0023 FE0F 20E3; Emoji_Keycap_Sequence        ; keycap: \\x{23} # E0.6   [1]\n\
+                                   1F1E6 1F1E8   ; RGI_Emoji_Flag_Sequence      ; flag: Ascension Island # E2.0   [1]\n\
+                                   1F3F4 E0067 E0062 E0065 E006E E0067 E007F; RGI_Emoji_Tag_Sequence; flag: England # E5.0   [1]\n\
+                                   261D 1F3FB    ; RGI_Emoji_Modifier_Sequence  ; index pointing up: light skin tone # E1.0   [1]\n";
+
+    const EMOJI_ZWJ_SEQUENCES: &str = "1F468 200D 2764 FE0F 200D 1F468 ; RGI_Emoji_ZWJ_Sequence ; couple with heart: man, man # E2.0   [1]\n";
 
     const SPECIAL_CASING: &str = "00DF; 00DF; 0053 0073; 0053 0053; # LATIN SMALL LETTER SHARP S\n\
                                   03A3; 03C2; 03A3; 03A3; Final_Sigma; # GREEK CAPITAL LETTER SIGMA\n\
@@ -1200,6 +1637,13 @@ mod tests {
             derived_core_properties: DERIVED_CORE,
             case_folding: CASE_FOLDING,
             special_casing: SPECIAL_CASING,
+            scripts: SCRIPTS,
+            script_extensions: SCRIPT_EXTENSIONS,
+            prop_list: PROP_LIST,
+            normalization_props: NORMALIZATION,
+            binary_props: BINARY_PROPS,
+            emoji_sequences: EMOJI_SEQUENCES,
+            emoji_zwj_sequences: EMOJI_ZWJ_SEQUENCES,
         }
     }
 
@@ -1308,10 +1752,12 @@ mod tests {
              (\"Unassigned\", \"Cn\"),\n    (\"Uppercase_Letter\", \"Lu\"),\n];\n"
         ));
         assert!(source.contains(
-            "pub static SCRIPT_NAMES: [(&str, &str); 5] = [\n    \
+            "pub static SCRIPT_NAMES: [(&str, &str); 9] = [\n    \
+             (\"Greek\", \"Grek\"),\n    (\"Grek\", \"Grek\"),\n    \
              (\"Inherited\", \"Zinh\"),\n    (\"Latin\", \"Latn\"),\n    \
              (\"Latn\", \"Latn\"),\n    (\"Qaai\", \"Zinh\"),\n    \
-             (\"Zinh\", \"Zinh\"),\n];\n"
+             (\"Unknown\", \"Zzzz\"),\n    (\"Zinh\", \"Zinh\"),\n    \
+             (\"Zzzz\", \"Zzzz\"),\n];\n"
         ));
         // Ohne die einfache und die türkische Faltung.
         assert!(source.contains(
@@ -1327,6 +1773,107 @@ mod tests {
     }
 
     #[test]
+    fn properties_for_regular_expressions() {
+        let source = generate(&sources(UNICODE_DATA, VALUE_ALIASES)).expect("gültige Daten");
+        // Kurznamen, Unknown aus der Zeile `@missing`.
+        assert!(source.contains(
+            "pub static SCRIPT: [(u32, &str); 7] = [\n    \
+             (0x0000, \"Zzzz\"),\n    (0x0041, \"Latn\"),\n    \
+             (0x0043, \"Zzzz\"),\n    (0x0300, \"Zinh\"),\n    \
+             (0x0301, \"Zzzz\"),\n    (0x0370, \"Grek\"),\n    \
+             (0x0372, \"Zzzz\"),\n];\n"
+        ));
+        assert!(source.contains(
+            "pub static SCRIPT_EXTENSIONS: [(u32, &[&str]); 4] = [\n    \
+             (0x0000, &[]),\n    (0x0300, &[\"Grek\", \"Latn\"]),\n    \
+             (0x0302, &[\"Latn\"]),\n    (0x0303, &[]),\n];\n"
+        ));
+        assert!(source.contains(
+            "pub static BINARY_WHITE_SPACE: [(u32, bool); 5] = [\n    \
+             (0x0000, false),\n    (0x0009, true),\n    (0x000E, false),\n    \
+             (0x0020, true),\n    (0x0021, false),\n];\n"
+        ));
+        // Nur Changes_When_NFKC_Casefolded, nicht die Zeilen mit Werten.
+        assert!(source.contains(
+            "pub static BINARY_CHANGES_WHEN_NFKC_CASEFOLDED: [(u32, bool); 3] = [\n    \
+             (0x0000, false),\n    (0x0041, true),\n    (0x0043, false),\n];\n"
+        ));
+        assert!(source.contains("pub static BINARY_BIDI_MIRRORED: [(u32, bool); 3] = ["));
+        assert!(source.contains("pub static BINARY_EMOJI_MODIFIER: [(u32, bool); 3] = ["));
+        // Die Übersicht verweist auf die Tabellen, die es schon gibt.
+        assert!(source.contains(
+            "pub static BINARY_PROPERTIES: [(&str, &[(u32, bool)]); 50] = [\n    \
+             (\"ASCII_Hex_Digit\", &BINARY_ASCII_HEX_DIGIT),\n    \
+             (\"Alphabetic\", &BINARY_ALPHABETIC),\n"
+        ));
+        assert!(source.contains("    (\"Cased\", &CASED),\n"));
+        assert!(source.contains("    (\"Extended_Pictographic\", &EXTENDED_PICTOGRAPHIC),\n"));
+        assert!(!source.contains("BINARY_CASED"));
+        // Ein Bereich ergibt Folgen aus einem Codepunkt.
+        assert!(source.contains(
+            "pub static BASIC_EMOJI: [&[u32]; 3] = [\n    \
+             &[0x00A9, 0xFE0F],\n    &[0x231A],\n    &[0x231B],\n];\n"
+        ));
+        assert!(source.contains(
+            "pub static RGI_EMOJI_TAG_SEQUENCE: [&[u32]; 1] = [\n    \
+             &[0x1F3F4, 0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F],\n];\n"
+        ));
+        assert!(source.contains(
+            "pub static RGI_EMOJI_ZWJ_SEQUENCE: [&[u32]; 1] = [\n    \
+             &[0x1F468, 0x200D, 0x2764, 0xFE0F, 0x200D, 0x1F468],\n];\n"
+        ));
+        assert!(source.contains(
+            "pub static PROPERTIES_OF_STRINGS: [(&str, &[&[u32]]); 6] = [\n    \
+             (\"Basic_Emoji\", &BASIC_EMOJI),\n"
+        ));
+    }
+
+    #[test]
+    fn broken_regular_expression_data_are_errors() {
+        let check = |broken: Sources<'_>, why: &str| {
+            assert!(generate(&broken).is_err(), "{why}");
+        };
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.scripts = "0041 ; Klingon\n";
+        check(broken, "unbekannte Schrift in Scripts.txt");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.scripts = "0041 ; Latin\n";
+        check(broken, "Scripts.txt ohne @missing");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.script_extensions = "0300 ; Grek Xxxx\n";
+        check(broken, "unbekannte Schrift in ScriptExtensions.txt");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.script_extensions = "0300 ; Latin\n";
+        check(broken, "langer Name in ScriptExtensions.txt");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.script_extensions = "0300..0301 ; Grek\n0301 ; Latn\n";
+        check(broken, "Codepunkt doppelt in ScriptExtensions.txt");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.prop_list = "0020 ; White_Space\n";
+        check(broken, "PropList.txt ohne Dash");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.normalization_props = "0340 ; NFC_QC; N\n";
+        check(broken, "ohne Changes_When_NFKC_Casefolded");
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.binary_props = "";
+        check(broken, "ohne Bidi_Mirrored");
+        for sequences in [
+            "231A ; Basic_Emojis\n",
+            "231B..231A ; Basic_Emoji\n",
+            "231X ; Basic_Emoji\n",
+            "231A\n",
+            " ; Basic_Emoji\n",
+        ] {
+            let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+            broken.emoji_sequences = sequences;
+            check(broken, sequences);
+        }
+        let mut broken = sources(UNICODE_DATA, VALUE_ALIASES);
+        broken.emoji_zwj_sequences = "";
+        check(broken, "ohne RGI_Emoji_ZWJ_Sequence");
+    }
+
+    #[test]
     fn unknown_values_are_errors() {
         let data = UNICODE_DATA.replace("Mn", "Xx");
         assert!(generate(&sources(&data, VALUE_ALIASES)).is_err());
@@ -1336,8 +1883,15 @@ mod tests {
         assert!(generate(&sources(UNICODE_DATA, &aliases)).is_err());
         let aliases = VALUE_ALIASES.replace("bc ; R  ; Right_To_Left\n", "");
         assert!(generate(&sources(UNICODE_DATA, &aliases)).is_err());
-        let aliases = VALUE_ALIASES.replace("sc ; Latn ; Latin\n", "");
-        let aliases = aliases.replace("sc ; Zinh ; Inherited ; Qaai\n", "");
+        let mut aliases = VALUE_ALIASES.to_owned();
+        for line in [
+            "sc ; Grek ; Greek\n",
+            "sc ; Latn ; Latin\n",
+            "sc ; Zinh ; Inherited ; Qaai\n",
+            "sc ; Zzzz ; Unknown\n",
+        ] {
+            aliases = aliases.replace(line, "");
+        }
         assert!(
             generate(&sources(UNICODE_DATA, &aliases)).is_err(),
             "ohne Script"
