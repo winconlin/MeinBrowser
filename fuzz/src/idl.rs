@@ -15,6 +15,7 @@ mod json;
 mod legacy;
 mod legacy_names;
 mod member_attributes;
+mod overloads;
 mod special;
 mod values;
 
@@ -44,6 +45,7 @@ pub fn webidl(data: &[u8]) {
     exposure::model(data);
     legacy::model(data);
     legacy_names::model(data);
+    overloads::model(data);
 }
 
 fn tokens(source: &str) {
@@ -191,6 +193,7 @@ fn names(sources: &[&str]) {
                         Ok(types) => {
                             check_types(&index, &model, &types);
                             exposure::raw(&index, &model, &types, sources, &budget);
+                            overloads::raw(&index, &model, &types, sources, &budget);
                         }
                         Err(error) => {
                             if let Some(at) = error.location {

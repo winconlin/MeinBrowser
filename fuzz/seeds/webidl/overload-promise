@@ -1,0 +1,1 @@
+interface I { Promise<long> run(long x); undefined run(DOMString x); };

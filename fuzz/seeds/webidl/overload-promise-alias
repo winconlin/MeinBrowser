@@ -1,0 +1,1 @@
+typedef [Opaque] Promise<long> P; interface I { P run(long x); Promise<DOMString> run(DOMString x); };
