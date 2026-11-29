@@ -261,7 +261,8 @@ Bindings; gültige Deklarationen garantieren keine erfolgreiche Zuweisung.
 
 Die [Kontextattribute SecureContext/CrossOriginIsolated/Unscopable](m2-webidl-context.md)
 werden inzwischen geprüft. [Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
-Weitere offene WebIDL-Schritte sind Exposed, die übrigen
+Der zusätzliche [Exposed-Modus](m2-webidl-exposure.md) ist ebenfalls ergänzt.
+Weitere offene WebIDL-Schritte sind die übrigen
 Legacy-Attribute, vollständige Attribut-Metadaten und effektive Overload-Sets.
 Danach benötigt der Binding-Generator Argumentauswahl, Konvertierung, Ausnahmen,
 Prototypen und GC-/Host-Anbindung. DOM-Bindings, Ereignisschleife, Skripte im

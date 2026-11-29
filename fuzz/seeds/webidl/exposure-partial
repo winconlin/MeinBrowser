@@ -1,0 +1,1 @@
+[Global=Window,Exposed=*] interface Win {}; [Global=Worker,Exposed=*] interface Work {};[Exposed=Window] partial interface I { undefined run(); }; [Exposed=(Window,Worker)] interface I {};

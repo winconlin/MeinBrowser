@@ -8,6 +8,7 @@ mod arrays;
 mod attributes;
 mod collections;
 mod context;
+mod exposure;
 mod forwards;
 mod global;
 mod json;
@@ -38,6 +39,7 @@ pub fn webidl(data: &[u8]) {
     forwards::model(data);
     context::model(data);
     global::model(data);
+    exposure::model(data);
 }
 
 fn tokens(source: &str) {
@@ -181,7 +183,10 @@ fn names(sources: &[&str]) {
                         },
                         &budget,
                     ) {
-                        Ok(types) => check_types(&index, &model, &types),
+                        Ok(types) => {
+                            check_types(&index, &model, &types);
+                            exposure::raw(&index, &model, &types, sources, &budget);
+                        }
                         Err(error) => {
                             if let Some(at) = error.location {
                                 assert!(
