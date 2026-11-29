@@ -4992,3 +4992,48 @@ fn every_template_site_has_its_own_object() {
     }
     assert_eq!(run(&mut agent, realm, "keep[0] !== keep[1]"), "true");
 }
+
+#[test]
+fn empty_parts_are_the_empty_atom() {
+    let (mut agent, realm) = checked();
+    for source in [
+        "'abc'.slice(1, 1)",
+        "'abc'.substring(2, 2)",
+        "/x*/.exec('b')[0]",
+        "/(a?)b/.exec('b')[1]",
+        "'abc'.split('')[0].slice(1)",
+    ] {
+        agent.scope(|agent, scope| {
+            let value = agent
+                .evaluate_script(scope, realm, &units(source))
+                .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+            let Kind::String(string) = agent.heap().get(value).kind() else {
+                panic!("{source}: keine Zeichenkette");
+            };
+            assert_eq!(agent.heap().string_len(string), 0, "{source}");
+            assert!(agent.heap().is_atom(string), "{source}");
+        });
+    }
+}
+
+#[test]
+fn arrays_with_room_are_ordinary_arrays() {
+    // Treffer von exec und Arrays aus CreateArrayFromList bekommen ihren
+    // Platz vorab; von außen sind sie Arrays wie andere.
+    check(&[
+        (
+            "var m = /(a)(b)?(?<c>c)/d.exec('xac'); \
+             [m.length, m.index, m[1], m[2], m.groups.c, m.indices.length, \
+              m.indices[1][0], m.indices[2], Object.keys(m).join()].join()",
+            "\"4,1,a,,c,4,1,,0,1,2,3,index,input,groups,indices\"",
+        ),
+        (
+            "var m = /(a)/.exec('a'); m.push('x'); m[10] = 1; [m.length, m[2], 5 in m].join()",
+            "\"11,x,false\"",
+        ),
+        (
+            "var e = Object.entries({ a: 1 })[0]; e.push(2); [e.length, e.join()].join(';')",
+            "\"3;a,1,2\"",
+        ),
+    ]);
+}

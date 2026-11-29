@@ -9,8 +9,8 @@ use super::{
     KIND_GENERATOR, KIND_ITERATOR, KIND_NAMESPACE, KIND_OBJECT, KIND_PRIMITIVE, KIND_PROMISE,
     KIND_PROXY, KIND_REGEXP, KIND_SHAPE, KIND_SHARED_ARRAY_BUFFER, KIND_SLOTS, KIND_SPARSE,
     KIND_SYMBOL, KIND_TYPED_ARRAY, KIND_WEAK, KIND_WEAK_REF, Local, NONE, OBJECT_REFS, OutOfMemory,
-    Scope, cell_words, header, header_flags, header_kind, header_length, is_object, is_value_cell,
-    object_fields, packed, packed_high, packed_low, to_usize, with_flags,
+    PAGE_WORDS, Scope, cell_words, header, header_flags, header_kind, header_length, is_object,
+    is_value_cell, object_fields, packed, packed_high, packed_low, to_usize, with_flags,
 };
 use crate::value::{Ref, RefKind, Value};
 
@@ -371,6 +371,67 @@ impl Heap {
         self.init(offset, ELEMENTS_AND_OVERFLOW, packed(NONE, NONE));
         for index in 1 + OBJECT_REFS..words {
             self.init(offset, index, Value::UNDEFINED.bits());
+        }
+        Ok(self.local(scope, Value::reference(RefKind::Object, offset)))
+    }
+
+    /// Wie [`Heap::alloc_object`], dazu dichte Elemente mit `elements`
+    /// Plätzen, alle Lücken. Passen beide Zellen in eine kleine Seite, holt
+    /// eine einzige Anforderung sie nacheinander; im Belastungsmodus sammelt
+    /// der Heap dann einmal statt zweimal. Sonst sind es zwei Anforderungen.
+    pub(crate) fn alloc_object_with_elements<'s>(
+        &mut self,
+        scope: &'s Scope,
+        class: ObjectClass,
+        inline: usize,
+        shape: Local<'_>,
+        prototype: Option<Local<'_>>,
+        elements: usize,
+    ) -> Result<Local<'s>, OutOfMemory> {
+        let length = u32::try_from(inline).map_err(|_| OutOfMemory)?;
+        let head = with_flags(header(class.code(), length), EXTENSIBLE_FLAG);
+        let words = cell_words(head).ok_or(OutOfMemory)?;
+        let element_head = header(
+            KIND_SLOTS,
+            u32::try_from(elements).map_err(|_| OutOfMemory)?,
+        );
+        let element_words = cell_words(element_head).ok_or(OutOfMemory)?;
+        let total = words.checked_add(element_words).ok_or(OutOfMemory)?;
+        if total > PAGE_WORDS {
+            let object = self.alloc_object(scope, class, inline, shape, prototype)?;
+            let cell = self.alloc_values(scope, KIND_SLOTS, elements)?;
+            let (Some((_, object_offset)), Some((_, cell_offset))) = (
+                self.get(object).reference_parts(),
+                self.get(cell).reference_parts(),
+            ) else {
+                return Err(OutOfMemory);
+            };
+            for index in 1..element_words {
+                self.init(cell_offset, index, Value::HOLE.bits());
+            }
+            self.store_packed(object_offset, ELEMENTS_AND_OVERFLOW, cell_offset, NONE);
+            return Ok(object);
+        }
+        let offset = self.allocate(total)?;
+        // Beide Zellen liegen in derselben kleinen Seite, die Elemente direkt
+        // hinter dem Objekt.
+        let element_offset = words
+            .checked_mul(8)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .and_then(|bytes| offset.checked_add(bytes))
+            .ok_or(OutOfMemory)?;
+        // Erst nach der Anforderung lesen, sie kann verschoben haben.
+        let shape = self.target(shape);
+        let prototype = prototype.map_or(NONE, |prototype| self.target(prototype));
+        self.init(offset, 0, head);
+        self.init(offset, SHAPE_AND_PROTOTYPE, packed(shape, prototype));
+        self.init(offset, ELEMENTS_AND_OVERFLOW, packed(element_offset, NONE));
+        for index in 1 + OBJECT_REFS..words {
+            self.init(offset, index, Value::UNDEFINED.bits());
+        }
+        self.init(element_offset, 0, element_head);
+        for index in 1..element_words {
+            self.init(element_offset, index, Value::HOLE.bits());
         }
         Ok(self.local(scope, Value::reference(RefKind::Object, offset)))
     }

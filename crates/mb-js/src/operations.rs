@@ -18,8 +18,8 @@ use crate::heap::{Heap, Local, ObjectClass, Scope};
 use crate::interpreter::{call_function, construct_function};
 use crate::key::{PropertyKey, WellKnownSymbol};
 use crate::object::{
-    self, PrivateElement, array_create, has_call, private_element_find, private_element_write,
-    proxy_target,
+    self, PrivateElement, Room, array_create_with, has_call, private_element_find,
+    private_element_write, proxy_target,
 };
 use crate::realm::{Intrinsic, RealmId};
 use crate::reference::{get_value, to_object_base};
@@ -190,7 +190,11 @@ pub(crate) fn create_array_from_list<'s>(
     elements: &[Local<'_>],
 ) -> Completion<Local<'s>> {
     let prototype = agent.intrinsic(scope, realm, Intrinsic::ArrayPrototype);
-    let array = array_create(agent, scope, 0, Some(prototype))?;
+    let room = Room {
+        elements: elements.len(),
+        named: 0,
+    };
+    let array = array_create_with(agent, scope, 0, Some(prototype), room)?;
     for (index, &element) in elements.iter().enumerate() {
         // Mehr Elemente als Indizes bis 2³² − 2 kann kein Array halten.
         let Some(index) = u32::try_from(index).ok().filter(|&index| index < u32::MAX) else {

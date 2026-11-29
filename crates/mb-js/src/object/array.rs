@@ -51,14 +51,47 @@ pub fn array_create<'s>(
     length: u64,
     prototype: Option<Local<'_>>,
 ) -> Completion<Local<'s>> {
+    array_create_with(agent, scope, length, prototype, Room::default())
+}
+
+/// Platz, den ein neues Array gleich bekommt: `elements` dichte Elemente,
+/// alle Lücken, und `named` eingebettete Plätze für benannte Eigenschaften,
+/// mindestens [`INLINE`]. Wer weiß, wie viel er gleich schreibt, spart so
+/// das Wachsen der Elemente und eine eigene Zelle für weitere Eigenschaften.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Room {
+    pub(crate) elements: usize,
+    pub(crate) named: usize,
+}
+
+/// ArrayCreate mit vorab angelegtem Platz ([`Room`]). Das Array ist
+/// dasselbe wie aus [`array_create`]; nur seine Zellen sind schon groß
+/// genug.
+pub(crate) fn array_create_with<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    length: u64,
+    prototype: Option<Local<'_>>,
+    room: Room,
+) -> Completion<Local<'s>> {
     let Ok(length) = u32::try_from(length) else {
         return Err(agent.throw_error(ErrorKind::RangeError));
     };
     let shape = agent.empty_shape(scope);
-    let array =
-        agent
-            .heap_mut()
-            .alloc_object(scope, ObjectClass::Array, INLINE, shape, prototype)?;
+    let inline = room.named.max(INLINE);
+    let heap = agent.heap_mut();
+    let array = if room.elements == 0 {
+        heap.alloc_object(scope, ObjectClass::Array, inline, shape, prototype)?
+    } else {
+        heap.alloc_object_with_elements(
+            scope,
+            ObjectClass::Array,
+            inline,
+            shape,
+            prototype,
+            room.elements,
+        )?
+    };
     let key = length_key(agent, scope)?;
     let value = agent.heap().local(scope, Value::number(f64::from(length)));
     let descriptor = PropertyDescriptor::data(value, true, false, false);

@@ -179,7 +179,7 @@ pub(super) fn units_between(agent: &Agent, string: Local<'_>, from: usize, to: u
 }
 
 /// Der Teil von `from` bis vor `to` als Zeichenkette; der ganze Bereich
-/// ist die Zeichenkette selbst.
+/// ist die Zeichenkette selbst, ein leerer das Atom der leeren.
 pub(super) fn substring<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -191,16 +191,25 @@ pub(super) fn substring<'s>(
         let heap = agent.heap();
         return Ok(heap.local(scope, heap.get(string)));
     }
+    if from >= to {
+        return Ok(agent.atom(scope, &[])?);
+    }
     let units = units_between(agent, string, from, to);
     Ok(agent.heap_mut().alloc_string(scope, &units)?)
 }
 
-/// Eine neue Zeichenkette aus `units`.
+/// Eine neue Zeichenkette aus `units`. Für keine Codeeinheiten ist es das
+/// Atom der leeren Zeichenkette: Zeichenketten haben keine Identität, und
+/// leere Treffer und Teile entstehen oft, etwa bei jedem Treffer eines
+/// leeren Musters.
 pub(super) fn new_string<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     units: &[u16],
 ) -> Completion<Local<'s>> {
+    if units.is_empty() {
+        return Ok(agent.atom(scope, &[])?);
+    }
     check_length(agent, units.len())?;
     Ok(agent.heap_mut().alloc_string(scope, units)?)
 }
