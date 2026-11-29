@@ -84,6 +84,10 @@ pub(super) fn check(
         if let Some(signature) = members.callback(id) {
             arguments(members, types, signature, work)?;
         }
+        for factory in members.factories(id).expect("Factories") {
+            work.spend(1, Some(&factory.location))?;
+            arguments(members, types, &factory.signature, work)?;
+        }
     }
     super::union::check(index, types, work)?;
     super::dictionary::check(index, members, types, work)?;
@@ -97,7 +101,8 @@ pub(super) fn check(
     super::forwards::check(index, members, types, attribute_lists, work)?;
     super::context::check(index, members, attribute_lists, work)?;
     super::global::check(index, members, types, attribute_lists, work)?;
-    super::legacy::check(index, members, types, attribute_lists, work)
+    super::legacy::check(index, members, types, attribute_lists, work)?;
+    super::legacy_names::check(index, members, types, attribute_lists, work)
 }
 
 fn arguments(

@@ -68,6 +68,17 @@ pub(super) fn collect(
         if let Some(signature) = members.callback(id) {
             arguments(members, types, signature, &mut lists, &mut local, work)?;
         }
+        for factory in members.factories(id).expect("Factories") {
+            work.spend(1, Some(&factory.location))?;
+            arguments(
+                members,
+                types,
+                &factory.signature,
+                &mut lists,
+                &mut local,
+                work,
+            )?;
+        }
     }
     if let Some((_, entry)) = lists.first_key_value() {
         return Err(error(

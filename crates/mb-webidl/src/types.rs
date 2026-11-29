@@ -21,6 +21,7 @@ mod forwards;
 mod global;
 mod json;
 mod legacy;
+mod legacy_names;
 mod lower;
 mod member_attributes;
 mod special;
@@ -153,6 +154,12 @@ pub enum ErrorKind {
     LegacyConflict,
     LegacyNamespaceTarget,
     LegacyNamespaceDuplicate,
+    LegacyAliasForm,
+    LegacyAliasPlacement,
+    LegacyAliasDuplicate,
+    LegacyNameReserved,
+    LegacyNameCollision,
+    LegacyFactoryGlobal,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
@@ -273,6 +280,12 @@ pub struct Type {
     children: Range<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowAlias {
+    pub name: String,
+    pub location: Location,
+}
+
 /// Jeder Quelltyp erhält eine lokale Form; Grammatikhüllen teilen deren ID.
 /// Typedefs werden über IDs verbunden, ohne ihre Bäume zu kopieren.
 #[derive(Debug)]
@@ -287,6 +300,7 @@ pub struct Types {
     legacy_members: BTreeMap<(usize, NodeId), LegacyFlags>,
     legacy_namespaces: BTreeMap<DefinitionId, DefinitionId>,
     legacy_unenumerable: std::collections::BTreeSet<DefinitionId>,
+    legacy_aliases: BTreeMap<DefinitionId, Vec<WindowAlias>>,
 }
 impl Types {
     pub fn len(&self) -> usize {
@@ -356,6 +370,10 @@ impl Types {
     /// Der ausdrücklich auf Nachfahren ausgedehnte Unenumerable-Marker.
     pub fn legacy_unenumerable_named_properties(&self, id: DefinitionId) -> bool {
         self.legacy_unenumerable.contains(&id)
+    }
+    /// Validierte Namen; Window-Exposure wird erst im Exposure-Modus geprüft.
+    pub fn legacy_window_aliases(&self, id: DefinitionId) -> Option<&[WindowAlias]> {
+        self.legacy_aliases.get(&id).map(Vec::as_slice)
     }
 }
 

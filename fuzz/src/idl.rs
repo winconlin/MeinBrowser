@@ -13,6 +13,7 @@ mod forwards;
 mod global;
 mod json;
 mod legacy;
+mod legacy_names;
 mod member_attributes;
 mod special;
 mod values;
@@ -42,6 +43,7 @@ pub fn webidl(data: &[u8]) {
     global::model(data);
     exposure::model(data);
     legacy::model(data);
+    legacy_names::model(data);
 }
 
 fn tokens(source: &str) {
@@ -413,6 +415,7 @@ fn name_model(data: &[u8]) {
 fn check_members(index: &index::Index<'_>, model: &members::Members<'_>) {
     let mut member_count = 0;
     let mut argument_count = 0;
+    let mut factory_count = 0;
     let mut value_count = 0;
     for (id, definition) in index.definitions() {
         let args = |signature: &members::Signature| {
@@ -483,6 +486,20 @@ fn check_members(index: &index::Index<'_>, model: &members::Members<'_>) {
         if let Some(callback) = model.callback(id) {
             argument_count += args(callback);
         }
+        for factory in model.factories(id).unwrap() {
+            factory_count += 1;
+            assert_eq!(definition.kind, index::DefinitionKind::Interface);
+            assert!(definition.fragments.contains(&factory.fragment));
+            assert!(factory.signature.result.is_none());
+            let document = index.document(factory.location.source).unwrap();
+            assert_eq!(
+                document
+                    .source()
+                    .get(factory.identifier.location.span.clone()),
+                Some(factory.identifier.name)
+            );
+            argument_count += args(&factory.signature);
+        }
         let mut values = std::collections::BTreeSet::new();
         for value in model.values(id).expect("local enum range") {
             value_count += 1;
@@ -496,6 +513,7 @@ fn check_members(index: &index::Index<'_>, model: &members::Members<'_>) {
         }
     }
     assert_eq!(member_count, model.len());
+    assert_eq!(factory_count, model.factory_count());
     assert_eq!(argument_count, model.argument_count());
     assert_eq!(value_count, model.value_count());
 }
@@ -624,6 +642,7 @@ fn member_model(data: &[u8]) {
 
 fn check_types(index: &index::Index<'_>, model: &members::Members<'_>, types: &types::Types) {
     legacy::metadata(index, model, types);
+    legacy_names::metadata(index, model, types);
     for (id, ty) in types.iter() {
         let document = index.document(ty.location.source).expect("type source");
         assert!(document.source().get(ty.location.span.clone()).is_some());
@@ -676,6 +695,9 @@ fn check_types(index: &index::Index<'_>, model: &members::Members<'_>, types: &t
         }
         if let Some(signature) = model.callback(id) {
             check_signature(signature, definition.location.source);
+        }
+        for factory in model.factories(id).unwrap() {
+            check_signature(&factory.signature, factory.location.source);
         }
     }
 }

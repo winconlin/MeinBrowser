@@ -4,12 +4,14 @@ pub(super) fn collect<'a>(index: &Index<'a>, work: &mut Work<'_>) -> Result<Memb
     let mut model = Members {
         definitions: BTreeMap::new(),
         members: Vec::new(),
+        factories: Vec::new(),
         arguments: Vec::new(),
         values: Vec::new(),
     };
     for (id, definition) in index.definitions() {
         work.record(&definition.location)?;
         let first_member = model.members.len();
+        let first_factory = model.factories.len();
         let first_value = model.values.len();
         let mut callback = None;
         for &fragment_id in &definition.fragments {
@@ -18,6 +20,32 @@ pub(super) fn collect<'a>(index: &Index<'a>, work: &mut Work<'_>) -> Result<Memb
             let source = fragment.location.source;
             let document = index.document(source).expect("Quelle");
             let body = fragment.body;
+            for attribute in document.extended_attributes(fragment.attributes) {
+                work.spend(1, Some(&fragment.location))?;
+                if let Some(arguments) = document.factory_arguments(attribute) {
+                    let at = location(document, source, attribute);
+                    work.record(&at)?;
+                    let name = document
+                        .children(attribute)
+                        .filter(|&id| {
+                            document.node(id).expect("Name").kind
+                                == NodeKind::Token(lexer::Kind::Identifier)
+                        })
+                        .nth(1)
+                        .expect("Factoryname");
+                    let identifier = Identifier {
+                        name: document.text(name).expect("Name"),
+                        location: location(document, source, name),
+                    };
+                    let signature = signature(document, source, arguments, None, &mut model, work)?;
+                    model.factories.push(Factory {
+                        fragment: fragment_id,
+                        location: at,
+                        identifier,
+                        signature,
+                    });
+                }
+            }
             if definition.kind == DefinitionKind::Enum {
                 enumeration(document, source, body, &mut model, work)?;
             } else if definition.kind == DefinitionKind::Callback {
@@ -91,6 +119,7 @@ pub(super) fn collect<'a>(index: &Index<'a>, work: &mut Work<'_>) -> Result<Memb
             id,
             Definition {
                 members: first_member..model.members.len(),
+                factories: first_factory..model.factories.len(),
                 values: first_value..model.values.len(),
                 callback,
             },

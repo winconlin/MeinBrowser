@@ -1,0 +1,1 @@
+interface I { [LegacyFactoryFunction=Make(Missing value)] undefined run(); };

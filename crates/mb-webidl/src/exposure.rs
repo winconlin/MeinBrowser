@@ -54,6 +54,7 @@ pub enum ErrorKind {
     Subset,
     Inheritance,
     Overload,
+    WindowAlias,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
@@ -195,7 +196,7 @@ pub fn build_within(
         result.names.push(name.to_owned());
     }
     let annotations = syntax::collect(index, types, &mut result, &work)?;
-    check::check(index, members, &mut result, annotations, &work)?;
+    check::check(index, members, types, &mut result, annotations, &work)?;
     Ok(result)
 }
 struct Entry {

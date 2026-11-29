@@ -1,0 +1,1 @@
+[Global=(Window,Worker),Exposed=*] interface Scope {}; [Exposed=Worker,LegacyWindowAlias=Other] interface I {};

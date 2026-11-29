@@ -221,3 +221,7 @@ behauptet. Rohprotokolle, Funde und mutierte Korpora bleiben gemäß
 4. Effektive Overload-Sets und Binding-Reihenfolgen ergänzen. Erst danach
    Bindings mit der dann aktuellen JavaScript-API erzeugen und gegen DOM-/
    WebIDL-WPT prüfen. M2 bleibt offen; die RegExp-Engine wird hier nicht geändert.
+
+Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
+sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
+vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.

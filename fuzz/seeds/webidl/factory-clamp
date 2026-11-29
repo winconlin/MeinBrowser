@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make([Clamp] long value)] interface I {};

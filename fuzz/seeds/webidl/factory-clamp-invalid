@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make([Clamp] DOMString value)] interface I {};

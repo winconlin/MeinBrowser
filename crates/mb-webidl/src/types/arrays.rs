@@ -62,6 +62,10 @@ pub(super) fn check(
             }
             arguments(members, types, signature, work)?;
         }
+        for factory in members.factories(id).expect("Factories") {
+            work.spend(1, Some(&factory.location))?;
+            arguments(members, types, &factory.signature, work)?;
+        }
     }
     Ok(())
 }

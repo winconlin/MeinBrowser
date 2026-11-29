@@ -115,6 +115,28 @@ impl<'a> Document<'a> {
     pub fn text(&self, id: NodeId) -> Option<&'a str> {
         self.source.get(self.node(id)?.span.clone())
     }
+    pub(crate) fn extended_attributes(
+        &self,
+        mut list: NodeId,
+    ) -> impl Iterator<Item = NodeId> + '_ {
+        std::iter::from_fn(move || {
+            let attr = self.children(list).find(|&n| {
+                self.node(n).expect("Attribut").kind == Kind::Production("ExtendedAttribute")
+            })?;
+            list = self
+                .children(list)
+                .find(|&n| {
+                    self.node(n).expect("Rest").kind == Kind::Production("ExtendedAttributes")
+                })
+                .expect("Attributrest");
+            Some(attr)
+        })
+    }
+    pub(crate) fn factory_arguments(&self, attribute: NodeId) -> Option<NodeId> {
+        self.children(attribute).find(|&n| {
+            self.node(n).expect("Argumentliste").kind == Kind::Production("ArgumentList")
+        })
+    }
 }
 
 enum Task {
@@ -136,6 +158,23 @@ pub fn parse_within<'a>(
     limits: Limits,
     budget: &Budget,
 ) -> Result<Document<'a>, Error> {
+    parse_mode(source, limits, budget, false)
+}
+/// Der Namensindex liest die bekannte Factory-Form mit der vorhandenen
+/// NamedArgList-Grammatik. Öffentliche Syntaxprüfung bleibt attributagnostisch.
+pub(crate) fn parse_index_within<'a>(
+    source: &'a str,
+    limits: Limits,
+    budget: &Budget,
+) -> Result<Document<'a>, Error> {
+    parse_mode(source, limits, budget, true)
+}
+fn parse_mode<'a>(
+    source: &'a str,
+    limits: Limits,
+    budget: &Budget,
+    typed_factories: bool,
+) -> Result<Document<'a>, Error> {
     let error = |kind| Error { kind, span: 0..0 };
     spend(budget, 0).map_err(error)?;
     if source.len() > limits.source_bytes {
@@ -155,6 +194,14 @@ pub fn parse_within<'a>(
         nodes: vec![node(tables::START, look.span.start)],
     };
     let mut pending = vec![Task::Read(tables::START, document.root())];
+    let attribute = tables::NAMES
+        .iter()
+        .position(|&n| n == "ExtendedAttribute")
+        .expect("Attributproduktion");
+    let factory = tables::NAMES
+        .iter()
+        .position(|&n| n == "ExtendedAttributeNamedArgList")
+        .expect("Factoryproduktion");
     while let Some(task) = pending.pop() {
         let error = |kind| Error {
             kind,
@@ -165,7 +212,15 @@ pub fn parse_within<'a>(
             Task::Close(id) => document.nodes[id.0 as usize].span.end = look.span.start,
             Task::Read(symbol, id) if symbol & NT != 0 => {
                 document.nodes[id.0 as usize].span.start = look.span.start;
-                let production = usize::from(symbol & !NT);
+                let original = usize::from(symbol & !NT);
+                let production = if typed_factories
+                    && original == attribute
+                    && look.text == "LegacyFactoryFunction"
+                {
+                    factory
+                } else {
+                    original
+                };
                 let row = &tables::ENTRIES[tables::ROWS[production]..tables::ROWS[production + 1]];
                 let terminal = terminal(&look);
                 let rule = terminal
