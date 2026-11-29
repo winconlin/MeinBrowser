@@ -282,3 +282,7 @@ AllowShared/AllowResizable müssen echte Buffer-Eigenschaften prüfen. Diese
 Deklarationsprüfung implementiert jene Laufzeitsemantik nicht. DOM-Bindings,
 Ereignisschleife, Skripte im Dokument und WPT/testharness.js bleiben weitere
 M2-Aufgaben; M2 wird durch dieses Paket nicht als abgeschlossen erklärt.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

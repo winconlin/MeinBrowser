@@ -96,7 +96,8 @@ pub(super) fn check(
     super::member_attributes::check(index, members, types, attribute_lists, work)?;
     super::forwards::check(index, members, types, attribute_lists, work)?;
     super::context::check(index, members, attribute_lists, work)?;
-    super::global::check(index, members, types, attribute_lists, work)
+    super::global::check(index, members, types, attribute_lists, work)?;
+    super::legacy::check(index, members, types, attribute_lists, work)
 }
 
 fn arguments(

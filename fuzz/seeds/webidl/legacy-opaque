@@ -1,0 +1,1 @@
+[Custom=(LegacyNoInterfaceObject)] interface I { [Other=LegacyUnforgeable] undefined run(); };

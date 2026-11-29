@@ -268,3 +268,7 @@ Danach benötigt der Binding-Generator Argumentauswahl, Konvertierung, Ausnahmen
 Prototypen und GC-/Host-Anbindung. DOM-Bindings, Ereignisschleife, Skripte im
 Dokument und WPT/testharness.js dort bleiben weitere M2-Aufgaben. Dieses Paket ist abgegrenzte Vorarbeit für M2; unveröffentlichte M2/16-
 Änderungen sind vor einer Integration abzugleichen. M2 bleibt offen.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.
