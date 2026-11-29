@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make()] interface A {}; [LegacyFactoryFunction=Make()] interface B {};

@@ -1,5 +1,5 @@
-//! Einmalige, iterative Traversierung. Extended Attributes sind undurchsichtig:
-//! darin vorkommende Bezeichner sind keine normalen Typreferenzen.
+//! Iterative Traversierung. Nur bekannte Factory-Argumentlisten sind typisiert;
+//! andere Extended-Attribute-Inhalte bleiben ohne normale Typreferenzen.
 
 use super::*;
 
@@ -16,6 +16,7 @@ pub(super) fn document<'a>(
         let (body, kind, partial) = concrete(document, definition, work)?;
         match kind {
             None => {
+                reject_factories(document, source, attributes, work)?;
                 let mut ids = document.children(body).filter(|&id| {
                     document.node(id).expect("Token").kind == Kind::Token(lexer::Kind::Identifier)
                 });
@@ -55,6 +56,15 @@ pub(super) fn document<'a>(
                     parent,
                     direct_alias,
                 });
+                for attribute in document.extended_attributes(attributes) {
+                    work.spend(1, Some(&raw.fragments[fragment.0].name.location))?;
+                    if let Some(arguments) = document.factory_arguments(attribute) {
+                        if kind != DefinitionKind::Interface || partial {
+                            return Err(factory_placement(document, source, attribute));
+                        }
+                        references(document, source, arguments, fragment, raw, work)?;
+                    }
+                }
                 references(document, source, body, fragment, raw, work)?;
             }
         }
@@ -111,7 +121,10 @@ fn references<'a>(
     while let Some(id) = pending.pop() {
         work.spend(1, Some(&raw.fragments[fragment.0].name.location))?;
         match production(document, id) {
-            Some("ExtendedAttributeList") => continue,
+            Some("ExtendedAttributeList") => {
+                reject_factories(document, source, id, work)?;
+                continue;
+            }
             Some("DistinguishableType" | "ConstType") => {
                 if let Some(id) = identifier(document, id) {
                     let name = name(document, source, id);
@@ -122,6 +135,31 @@ fn references<'a>(
             _ => {}
         }
         pending.extend(document.children(id).rev());
+    }
+    Ok(())
+}
+
+fn factory_placement(document: &Document<'_>, source: usize, node: NodeId) -> Error {
+    error(
+        ErrorKind::FactoryPlacement,
+        Some(&Location {
+            source,
+            node: Some(node),
+            span: document.node(node).expect("Factory").span.clone(),
+        }),
+    )
+}
+fn reject_factories(
+    document: &Document<'_>,
+    source: usize,
+    list: NodeId,
+    work: &mut Work<'_>,
+) -> Result<(), Error> {
+    for attribute in document.extended_attributes(list) {
+        work.spend(1, None)?;
+        if document.factory_arguments(attribute).is_some() {
+            return Err(factory_placement(document, source, attribute));
+        }
     }
     Ok(())
 }

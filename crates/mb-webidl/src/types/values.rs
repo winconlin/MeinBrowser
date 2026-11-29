@@ -48,6 +48,10 @@ pub(super) fn check(
         if let Some(signature) = members.callback(id) {
             checker.arguments(members, signature)?;
         }
+        for factory in members.factories(id).expect("Factories") {
+            work.spend(1, Some(&factory.location))?;
+            checker.arguments(members, &factory.signature)?;
+        }
     }
     Ok(())
 }

@@ -198,3 +198,7 @@ mutierte Korpora bleiben nach [SECURITY.md](../SECURITY.md) und
 4. Danach mit der aktuellen `mb-js`-API und DOM-WPT verbinden. Dieser Schritt
    ändert weder die JavaScript-Engine noch DOM-Bindings oder Ereignisschleife;
    M2 bleibt offen.
+
+Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
+sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
+vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.

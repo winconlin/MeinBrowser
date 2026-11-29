@@ -285,3 +285,7 @@ Dieses Paket schließt M2 nicht ab.
 Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
 sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
 Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.
+
+Das Folgepaket [Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
+ergänzt inzwischen deren statische Namens-/Form-/Argumentprüfung. Historische
+Prüfergebnisse und der damalige Merge-Stand dieses Protokolls bleiben unverändert.

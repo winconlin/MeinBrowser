@@ -26,7 +26,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let options = options(args, limits.sources)?;
     if options.help {
         println!(
-            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen und Mixin-Host-Schnittmengen. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen sowie typisierte LegacyFactoryFunction-Signaturen, LegacyWindowAlias-Namen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen, Mixin-Host-Schnittmengen und WindowAlias-Exposure. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
         );
         return Ok(());
     }
@@ -96,6 +96,12 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
         members.argument_count(),
         members.value_count()
     );
+    if members.factory_count() != 0 {
+        println!(
+            "{} typisierte Factory-Funktionssignaturen erfasst; keine Konstruktor-Runtime erzeugt.",
+            members.factory_count()
+        );
+    }
     println!(
         "{} Typknoten und {} Kanten aufgebaut. Vollständige Typ-/Wertprüfung, Extended Attributes, Overload-Unterscheidbarkeit und Bindings fehlen weiterhin.",
         types.len(),
@@ -209,6 +215,58 @@ fn positioned_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn factory_reference_and_collision_diagnostics_keep_original_rhs_columns() {
+        let paths = ["base.idl".into(), "api.idl".into()];
+        let sources = [
+            "interface Create {};".to_owned(),
+            "[LegacyFactoryFunction=Create()] interface I {};".to_owned(),
+        ];
+        let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+        let m = members::build(&i).unwrap();
+        let e = types::build(&i, &m).unwrap_err();
+        assert_eq!(e.kind, types::ErrorKind::LegacyNameCollision);
+        assert_eq!(
+            positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+            format!(
+                "api.idl:1:{}: LegacyNameCollision",
+                sources[1].find("Create").unwrap() + 1
+            )
+        );
+        let sources = [
+            "interface Value {};".to_owned(),
+            "[LegacyFactoryFunction=Make(Missing value)] interface I {};".to_owned(),
+        ];
+        let e = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_err();
+        assert_eq!(e.kind, index::ErrorKind::UnknownType);
+        assert_eq!(
+            diagnostic(&paths, &sources, &e),
+            format!(
+                "api.idl:1:{}: UnknownType",
+                sources[1].find("Missing").unwrap() + 1
+            )
+        );
+    }
+    #[test]
+    fn window_alias_exposure_diagnostic_points_to_the_original_alias_identifier() {
+        let paths = ["globals.idl".into(), "api.idl".into()];
+        let sources = [
+            "[Global=(Window,Worker),Exposed=*] interface Scope {};".to_owned(),
+            "[Exposed=Worker,LegacyWindowAlias=Other] interface I {};".to_owned(),
+        ];
+        let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+        let m = members::build(&i).unwrap();
+        let t = types::build(&i, &m).unwrap();
+        let e = exposure::build(&i, &m, &t).unwrap_err();
+        assert_eq!(e.kind, exposure::ErrorKind::WindowAlias);
+        assert_eq!(
+            positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+            format!(
+                "api.idl:1:{}: WindowAlias",
+                sources[1].find("Other").unwrap() + 1
+            )
+        );
+    }
     #[test]
     fn legacy_diagnostics_keep_missing_getter_namespace_and_mixin_shadow_positions() {
         for (base, api, token, kind) in [

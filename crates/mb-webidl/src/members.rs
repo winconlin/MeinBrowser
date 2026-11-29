@@ -18,7 +18,7 @@ pub const DEFAULT_STEPS: u64 = 10_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Definitionen, Member, Argumente und Enumwerte zusammen.
+    /// Definitionen, Member, Factory-Signaturen, Argumente und Enumwerte zusammen.
     pub records: usize,
     /// Besuche bei der Prüfung wirksamer Member, auch durch Includes.
     pub visits: usize,
@@ -125,6 +125,15 @@ pub struct Member<'a> {
 }
 
 #[derive(Debug)]
+pub struct Factory<'a> {
+    pub fragment: FragmentId,
+    pub location: Location,
+    /// Literaler Name nach =, keine Deklarations-Escape-Normalisierung.
+    pub identifier: Identifier<'a>,
+    pub signature: Signature,
+}
+
+#[derive(Debug)]
 pub struct EnumValue<'a> {
     pub value: &'a str,
     pub location: Location,
@@ -133,6 +142,7 @@ pub struct EnumValue<'a> {
 #[derive(Debug)]
 struct Definition {
     members: Range<usize>,
+    factories: Range<usize>,
     values: Range<usize>,
     callback: Option<Signature>,
 }
@@ -143,11 +153,19 @@ struct Definition {
 pub struct Members<'a> {
     definitions: BTreeMap<DefinitionId, Definition>,
     members: Vec<Member<'a>>,
+    factories: Vec<Factory<'a>>,
     arguments: Vec<Argument<'a>>,
     values: Vec<EnumValue<'a>>,
 }
 
 impl<'a> Members<'a> {
+    pub fn factories(&self, id: DefinitionId) -> Option<&[Factory<'a>]> {
+        self.factories
+            .get(self.definitions.get(&id)?.factories.clone())
+    }
+    pub fn factory_count(&self) -> usize {
+        self.factories.len()
+    }
     pub fn members(&self, id: DefinitionId) -> Option<&[Member<'a>]> {
         self.members.get(self.definitions.get(&id)?.members.clone())
     }

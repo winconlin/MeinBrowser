@@ -2,6 +2,7 @@ use super::*;
 pub(super) fn check(
     index: &Index<'_>,
     members: &Members<'_>,
+    types: &Types,
     plan: &mut Exposure,
     mut annotations: BTreeMap<Key, Entry>,
     work: &Work<'_>,
@@ -42,6 +43,19 @@ pub(super) fn check(
         };
         if required && !plan.definitions.contains_key(&id) {
             return Err(error(ErrorKind::Missing, Some(&definition.location)));
+        }
+    }
+    for (id, _) in index.definitions() {
+        work.spend(1, None)?;
+        if let Some(aliases) = types.legacy_window_aliases(id)
+            && !plan
+                .view(plan.definitions[&id], None)
+                .contains_global_name("Window")
+        {
+            return Err(error(
+                ErrorKind::WindowAlias,
+                aliases.first().map(|a| &a.location),
+            ));
         }
     }
     for (id, definition) in index.definitions() {

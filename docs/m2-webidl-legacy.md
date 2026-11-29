@@ -283,3 +283,7 @@ Sets und Argumentauswahl, Konvertierung und Binding-Codegenerierung. Der
 [Arbeitsweg zu M5](weg-zu-m5.md) benennt anschließend DOM-/GC-Anbindung,
 Ereignisschleife, Skripte und Dokument-WPT als M2-Abnahme sowie die noch notwendigen
 Netzwerk-, Layout- und M5-Pakete. Dieses Paket schließt weder M2 noch M5 ab.
+
+Das Folgepaket [Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
+ergänzt inzwischen deren statische Namens-/Form-/Argumentprüfung. Historische
+Prüfergebnisse und der damalige Merge-Stand dieses Protokolls bleiben unverändert.

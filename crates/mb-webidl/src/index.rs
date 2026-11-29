@@ -65,6 +65,7 @@ pub enum ErrorKind {
     TypedefCycle,
     /// Der unmittelbar benannte Typ eines typedef darf kein typedef sein.
     TypedefAlias,
+    FactoryPlacement,
 }
 
 /// Die Quellen sind in der Reihenfolge des Aufrufs nummeriert. `node` gehört
@@ -229,7 +230,7 @@ pub fn build_within<'a>(
             nodes: limits.parser.nodes.min(remaining),
             ..limits.parser
         };
-        let document = parser::parse_within(source, parser_limits, budget).map_err(|e| {
+        let document = parser::parse_index_within(source, parser_limits, budget).map_err(|e| {
             let kind = match e.kind {
                 parser::ErrorKind::Exhausted(reason) => ErrorKind::Exhausted(reason),
                 parser::ErrorKind::Limit(parser::Limit::Nodes)

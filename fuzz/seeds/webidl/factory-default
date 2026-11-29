@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make(optional octet value=256)] interface I {};

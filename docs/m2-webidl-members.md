@@ -205,3 +205,7 @@ und [fuzzing.md](fuzzing.md) privat.
 4. Effektive Overload-Sets, Unterscheidbarkeit und Binding-Reihenfolgen umsetzen.
    Danach den eigenen Binding-Generator an die aktuelle JavaScript-Engine
    anbinden und mit DOM-/WebIDL-WPT prüfen. M2 bleibt offen.
+
+Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
+sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
+vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.
