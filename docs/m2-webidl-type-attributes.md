@@ -272,7 +272,8 @@ Die Deklarationsregeln für [SameObject, NewObject, Replaceable und
 LegacyLenientSetter](m2-webidl-member-attributes.md) sind inzwischen ergänzt.
 Die vollständige [PutForwards-Auflösung](m2-webidl-forwards.md) ist inzwischen
 vorhanden, ebenso die [drei Kontextattribute](m2-webidl-context.md).
-Offen bleiben Exposed/Global, weitere Legacy-Attribute, ein vollständiges Metadatenmodell und effektive
+[Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
+Offen bleiben Exposed, weitere Legacy-Attribute, ein vollständiges Metadatenmodell und effektive
 Overload-Sets. Danach benötigt der Binding-Generator Argumentauswahl,
 Konvertierungen, Ausnahmen, Prototypen und GC-/Host-Verknüpfung. Clamp und
 EnforceRange müssen später die normativen Zahlenkonvertierungen ausführen;

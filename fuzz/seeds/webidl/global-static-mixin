@@ -1,0 +1,1 @@
+interface mixin M { undefined run(); }; [Global=Worker] interface Scope { static undefined run(); }; Scope includes M;

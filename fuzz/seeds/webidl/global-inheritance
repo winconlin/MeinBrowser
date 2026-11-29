@@ -1,0 +1,1 @@
+[Global=Window] interface Parent {}; interface Child : Parent {};

@@ -1,0 +1,1 @@
+[Global=(Window,Worker),Global=Shared] interface Scope {};

@@ -520,4 +520,39 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn global_diagnostics_keep_partial_member_and_ancestor_locations() {
+        let paths = ["base.idl".into(), "api.idl".into()];
+        for (base, api, token, kind) in [
+            (
+                "interface I {};",
+                "[Global=Window] partial interface I {};",
+                "Global",
+                types::ErrorKind::GlobalPartialGetter,
+            ),
+            (
+                "[Global=Window] interface I { undefined run(); };",
+                "partial interface I { static undefined run(); };",
+                "run",
+                types::ErrorKind::GlobalDuplicateMember,
+            ),
+            (
+                "[LegacyOverrideBuiltIns] interface Parent {};",
+                "[Global=Window] interface Child : Parent {};",
+                "Global",
+                types::ErrorKind::GlobalLegacyOverride,
+            ),
+        ] {
+            let sources = [base.to_owned(), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let e = types::build(&i, &m).unwrap_err();
+            assert_eq!(e.kind, kind);
+            let expected = format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                expected
+            );
+        }
+    }
 }

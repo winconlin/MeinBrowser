@@ -36,6 +36,7 @@ pub(super) fn lower(index: &Index<'_>, work: &Work<'_>) -> Result<Lowered, Error
             sources: Vec::new(),
             typedefs: BTreeMap::new(),
             facts: Vec::new(),
+            globals: BTreeMap::new(),
         },
     };
     for source in 0..index.sources() {

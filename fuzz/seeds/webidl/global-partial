@@ -1,0 +1,1 @@
+[Global=Window] partial interface Scope { getter any (Key key); }; interface Scope {}; typedef DOMString Key;

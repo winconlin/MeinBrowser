@@ -1,0 +1,1 @@
+interface Scope { getter any (DOMString key); }; [Global=Window] partial interface Scope {};
