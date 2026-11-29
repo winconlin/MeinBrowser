@@ -1,0 +1,1 @@
+[CrossOriginIsolated] interface Parent {}; [CrossOriginIsolated] interface Child : Parent {};

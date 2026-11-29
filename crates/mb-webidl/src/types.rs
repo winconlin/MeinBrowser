@@ -15,6 +15,7 @@ mod arrays;
 mod attributes;
 mod check;
 mod collections;
+mod context;
 mod dictionary;
 mod forwards;
 mod json;
@@ -123,6 +124,12 @@ pub enum ErrorKind {
     ForwardTarget,
     ForwardCycle,
     ForwardDuplicate,
+    ContextAttributeForm,
+    ContextAttributePlacement,
+    ContextAttributeConflict,
+    ContextAttributeRedundant,
+    ContextAttributeInheritance,
+    ContextAttributeOverload,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {

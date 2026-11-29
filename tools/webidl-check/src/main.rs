@@ -27,7 +27,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     for arg in args {
         if arg == "--help" || arg == "-h" {
             println!(
-                "Aufruf: cargo run -p webidl-check -- DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen und erste Member-/Typregeln.\nAlle benötigten Definitionen gemeinsam angeben.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+                "Aufruf: cargo run -p webidl-check -- DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute und erste Member-/Typregeln.\nAlle benötigten Definitionen gemeinsam angeben.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
             );
             return Ok(());
         }
@@ -474,6 +474,41 @@ mod tests {
                 api.to_owned(),
                 "interface Value { attribute long text; };".to_owned(),
             ];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let e = types::build(&i, &m).unwrap_err();
+            assert_eq!(e.kind, kind);
+            let expected = format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn context_diagnostics_keep_cross_file_fragments_and_overload_positions() {
+        let paths = ["base.idl".into(), "api.idl".into()];
+        for (base, api, token, kind) in [
+            (
+                "[SecureContext] interface Parent {};",
+                "interface Child : Parent {};",
+                "Child",
+                types::ErrorKind::ContextAttributeInheritance,
+            ),
+            (
+                "[CrossOriginIsolated] interface I {};",
+                "partial interface I { [SecureContext] undefined run(); };",
+                "SecureContext",
+                types::ErrorKind::ContextAttributeConflict,
+            ),
+            (
+                "interface I {};",
+                "partial interface I { [SecureContext] undefined run(long value); undefined run(DOMString value); };",
+                "run(DOMString",
+                types::ErrorKind::ContextAttributeOverload,
+            ),
+        ] {
+            let sources = [base.to_owned(), api.to_owned()];
             let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
             let m = members::build(&i).unwrap();
             let e = types::build(&i, &m).unwrap_err();

@@ -1,0 +1,1 @@
+interface I { [Unscopable] attribute long value; [Unscopable] getter long item(DOMString key); };

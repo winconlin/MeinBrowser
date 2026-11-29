@@ -1,0 +1,1 @@
+interface mixin M { [SecureContext] undefined run(); }; [CrossOriginIsolated] interface I {}; I includes M;
