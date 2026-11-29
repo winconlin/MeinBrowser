@@ -1142,3 +1142,83 @@ fn verify_finds_a_store_past_the_barrier() {
         assert_eq!(heap.verify(), Ok(()));
     });
 }
+
+#[test]
+fn object_kinds_are_the_listed_ones() {
+    for kind in 0..=0xFF {
+        assert_eq!(is_object(kind), OBJECT_KINDS.contains(&kind), "Art {kind}");
+    }
+}
+
+#[test]
+fn objects_with_elements_take_one_allocation() {
+    let mut heap = Heap::with_options(Options {
+        stress: true,
+        verify: true,
+        ..Options::default()
+    });
+    heap.scope(|heap, scope| {
+        let shape = heap
+            .alloc_cell(scope, CellKind::Shape, 1)
+            .expect("Speicher");
+        let before = heap.collections();
+        let object = heap
+            .alloc_object_with_elements(scope, ObjectClass::Array, 5, shape, None, 3)
+            .expect("Speicher");
+        // Im Belastungsmodus sammelt jede Anforderung einmal.
+        assert_eq!(heap.collections(), before + 1);
+        heap.verify().expect("gültiger Heap");
+        let target = Ref::new(offset_of(heap, object));
+        assert_eq!(heap.object_class(target), Some(ObjectClass::Array));
+        assert_eq!(heap.inline_count(target), 5);
+        assert!(heap.object_overflow(target).is_none());
+        let elements = heap.object_elements(target).expect("Elemente");
+        assert_eq!(heap.cell_kind(elements), Some(CellKind::Slots));
+        assert_eq!(heap.field_count(elements), 3);
+        for index in 0..3 {
+            assert!(heap.field(elements, index).is_some_and(Value::is_hole));
+        }
+        // Beide Zellen überstehen eine junge und eine volle Sammlung.
+        heap.collect_young();
+        heap.collect();
+        let target = Ref::new(offset_of(heap, object));
+        let elements = heap.object_elements(target).expect("Elemente");
+        assert_eq!(heap.field_count(elements), 3);
+        // Objekt (1 + 2 + 5 Wörter) und Elemente (1 + 3 Wörter) und die
+        // Gestalt (1 + 1 Wörter).
+        assert_eq!(heap.used_bytes(), (8 + 4 + 2) * 8);
+    });
+}
+
+#[test]
+fn objects_with_many_elements_take_two_allocations() {
+    let mut heap = Heap::with_options(Options {
+        stress: true,
+        verify: true,
+        ..Options::default()
+    });
+    heap.scope(|heap, scope| {
+        let shape = heap
+            .alloc_cell(scope, CellKind::Shape, 1)
+            .expect("Speicher");
+        let before = heap.collections();
+        // Zu viele für eine kleine Seite neben dem Objekt: Die Elemente
+        // bekommen eine eigene, große Seite.
+        let object = heap
+            .alloc_object_with_elements(scope, ObjectClass::Array, 4, shape, None, PAGE_WORDS)
+            .expect("Speicher");
+        assert_eq!(heap.collections(), before + 2);
+        // Die zweite Sammlung kann das Objekt alt gemacht haben; der Verweis
+        // auf die jungen Elemente steht dann in der gemerkten Menge, sonst
+        // schlüge die Prüfung fehl.
+        heap.verify().expect("gültiger Heap");
+        heap.collect_young();
+        let target = Ref::new(offset_of(heap, object));
+        let elements = heap.object_elements(target).expect("Elemente");
+        assert_eq!(heap.field_count(elements), PAGE_WORDS);
+        assert!(
+            heap.field(elements, PAGE_WORDS - 1)
+                .is_some_and(Value::is_hole)
+        );
+    });
+}

@@ -60,6 +60,7 @@ pub(crate) use arguments::{
     create_mapped_arguments_object, create_unmapped_arguments_object, define_arguments_iterator,
 };
 pub use array::array_create;
+pub(crate) use array::{Room, array_create_with};
 pub(crate) use primitive::{primitive_object_create, string_create};
 pub(crate) use proxy::{
     Step, has_call, has_construct, is_proxy, proxy_call, proxy_construct, proxy_create,

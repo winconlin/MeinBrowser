@@ -240,7 +240,9 @@ fn ephemeron_width(header: u64) -> usize {
     to_usize(header_flags(header)).max(1)
 }
 
-/// Die Arten der Objektzellen.
+/// Die Arten der Objektzellen. [`is_object`] prüft sie mit Bereichen; ein
+/// Test vergleicht beides.
+#[cfg(test)]
 const OBJECT_KINDS: [u64; 25] = [
     KIND_OBJECT,
     KIND_ARRAY,
@@ -341,8 +343,19 @@ pub(crate) const NAMESPACE_FIELDS: usize = 1;
 /// Ressourcen und ihrer Zahl.
 pub(crate) const DISPOSABLE_STACK_FIELDS: usize = 3;
 
+/// Ob die Art eine aus [`OBJECT_KINDS`] ist. Die Sammlung fragt das für
+/// jede Zelle; ein Vergleich mit Bereichen ist billiger als die Suche in
+/// der Liste.
 fn is_object(kind: u64) -> bool {
-    OBJECT_KINDS.contains(&kind)
+    matches!(
+        kind,
+        KIND_OBJECT..=KIND_REGEXP
+            | KIND_DATE
+            | KIND_ARRAY_BUFFER..=KIND_TYPED_ARRAY
+            | KIND_WEAK_REF
+            | KIND_FINALIZATION_REGISTRY
+            | KIND_SHARED_ARRAY_BUFFER..=KIND_DISPOSABLE_STACK
+    )
 }
 
 /// Wie viele interne Felder ein Objekt dieser Art vor seinen eingebetteten
@@ -1691,11 +1704,7 @@ impl Heap {
         let Some(moved) = self.bump(words, false) else {
             return bits;
         };
-        for index in 0..words {
-            if let Some(word) = self.word(offset, index) {
-                self.write(moved, index, word);
-            }
-        }
+        self.copy_cell(offset, moved, words);
         self.write(offset, 0, header(KIND_FORWARD, moved));
         self.used = self.used.saturating_add(words.saturating_mul(8));
         if !self.waiting.is_empty()
@@ -1706,86 +1715,47 @@ impl Heap {
         Value::reference(kind, moved).bits()
     }
 
+    /// Kopiert die `words` Wörter der Zelle bei `from` an `to`. Beide
+    /// Seiten werden einmal gesucht, nicht für jedes Wort; die Zellen liegen
+    /// in verschiedenen Seiten oder überlappen nicht.
+    fn copy_cell(&self, from: u32, to: u32, words: usize) {
+        let range = |offset: u32| {
+            let start = to_usize((offset & IN_PAGE_MASK) >> 3);
+            self.page(offset)
+                .and_then(|page| page.words.get(start..start.checked_add(words)?))
+        };
+        if let (Some(source), Some(target)) = (range(from), range(to)) {
+            for (source, target) in source.iter().zip(target) {
+                target.set(source.get());
+            }
+        }
+    }
+
     /// Prüft den Heap: Jede Seite gehört zu genau einer Generation und
     /// besteht lückenlos aus gültigen Zellen, die Zähler der Bytes stimmen,
     /// jeder Verweis in Handles, Feldern und Objekten zeigt auf den Anfang
     /// einer passenden Zelle, und jede alte Zelle mit einem Verweis auf eine
     /// junge steht in der gemerkten Menge.
+    ///
+    /// Im Belastungsmodus läuft die Prüfung nach jeder Sammlung, also vor
+    /// jeder Anforderung, und kostet dann den größten Teil der Zeit. Sie
+    /// liest darum die Wörter jeder Seite aus deren Feld, statt für jedes
+    /// Wort die Seite zu suchen, und baut Meldungen erst im Fehlerfall.
     pub fn verify(&self) -> Result<(), String> {
         self.verify_spaces()?;
-        // Ein Bit je Wort jeder Seite: Beginnt dort eine Zelle? Abstände
-        // nummerieren die Wörter einer Seite mit 15 Bit, auch in großen
-        // Seiten, deren einzige Zelle bei Wort 0 liegt.
-        const STRIDE: usize = PAGE_WORDS / 64;
-        let mut starts = vec![0_u64; self.pages.len().saturating_mul(STRIDE)];
-        let mut cells = Vec::new();
-        for (index, page) in self.pages.iter().enumerate() {
-            let Some(page) = page else {
-                continue;
-            };
-            if page.condemned {
-                return Err(format!("Seite {index} gehört noch zum gesammelten Raum"));
-            }
-            let mut word = 0;
-            while word < page.used {
-                let offset = make_offset(index, word)
-                    .ok_or_else(|| format!("Seite {index}: Zelle bei Wort {word} ohne Abstand"))?;
-                let head = page.words.get(word).map_or(0, Cell::get);
-                let words = cell_words(head)
-                    .ok_or_else(|| format!("ungültiges Kopfwort {head:#x} bei {offset:#x}"))?;
-                if let Some(bits) = starts.get_mut(index.saturating_mul(STRIDE) + word / 64) {
-                    *bits |= 1 << (word % 64);
-                }
-                cells.push((offset, header_kind(head)));
-                word = word.saturating_add(words);
-            }
-            if word != page.used {
-                return Err(format!("Seite {index}: Zellen überschreiten die Belegung"));
-            }
-        }
-        let kind_at = |offset: u32| -> Option<u64> {
-            let page = to_usize(offset >> PAGE_SHIFT);
-            let word = to_usize((offset & IN_PAGE_MASK) >> 3);
-            let bits = starts.get(page.checked_mul(STRIDE)?.checked_add(word / 64)?)?;
-            if bits >> (word % 64) & 1 == 0 {
-                return None;
-            }
-            self.word(offset, 0).map(header_kind)
-        };
-        let fits = |kind: RefKind, cell: u64| match kind {
-            RefKind::String => matches!(cell, KIND_LATIN1 | KIND_UTF16),
-            RefKind::Symbol => cell == KIND_SYMBOL,
-            RefKind::Object => is_object(cell),
-            RefKind::Internal => matches!(
-                cell,
-                KIND_SLOTS
-                    | KIND_SHAPE
-                    | KIND_WEAK
-                    | KIND_SPARSE
-                    | KIND_BYTES
-                    | KIND_EPHEMERON
-                    | KIND_SHARED
-            ),
-            RefKind::BigInt => cell == KIND_BIGINT,
-        };
+        let views = self.verify_cells()?;
+        let view = |offset: u32| views.get(to_usize(offset >> PAGE_SHIFT));
         let check = |bits: u64, place: &str| -> Result<(), String> {
             let Some((kind, offset)) = Value::from_bits(bits).reference_parts() else {
                 return Ok(());
             };
-            if kind_at(offset).is_some_and(|cell| fits(kind, cell)) {
+            if view(offset)
+                .and_then(|view| view.kind_at(offset))
+                .is_some_and(|cell| reference_fits(kind, cell))
+            {
                 return Ok(());
             }
-            Err(format!(
-                "{place}: Verweis {offset:#x} ({kind:?}) zeigt auf keine passende Zelle"
-            ))
-        };
-        let check_packed = |offset: u32, allowed: &[u64], place: &str| -> Result<(), String> {
-            if offset == NONE || kind_at(offset).is_some_and(|cell| allowed.contains(&cell)) {
-                return Ok(());
-            }
-            Err(format!(
-                "{place}: Verweis {offset:#x} zeigt auf keine passende Zelle"
-            ))
+            Err(bad_reference(place, offset, Some(kind)))
         };
         for &bits in self.roots.borrow().iter().flatten() {
             check(bits, "Handle")?;
@@ -1802,76 +1772,161 @@ impl Heap {
         for &bits in &self.cleanup {
             check(bits, "Aufräum-Job")?;
         }
-        let young = |offset: u32| self.page(offset).is_some_and(|page| page.young);
         let remembered = self.remembered.borrow();
-        // Ein Verweis aus einer alten in eine junge Zelle braucht die Zelle
-        // in der gemerkten Menge.
-        let barrier = |cell: u32, target: Option<u32>, place: &str| -> Result<(), String> {
-            match target {
-                Some(target) if young(target) && !young(cell) && !remembered.contains(&cell) => {
-                    Err(format!(
-                        "{place}: alte Zelle {cell:#x} verweist auf junge {target:#x}, steht aber nicht in der gemerkten Menge"
-                    ))
-                }
-                _ => Ok(()),
-            }
-        };
-        let reference = |bits: u64| {
-            Value::from_bits(bits)
-                .reference_parts()
-                .map(|(_, offset)| offset)
-        };
-        let reference_packed = |offset: u32| (offset != NONE).then_some(offset);
         for &cell in remembered.iter() {
-            if young(cell)
-                || !kind_at(cell).is_some_and(|kind| is_value_cell(kind) || is_object(kind))
+            let old = view(cell).is_some_and(|view| !view.young);
+            if !old
+                || !view(cell)
+                    .and_then(|view| view.kind_at(cell))
+                    .is_some_and(|kind| is_value_cell(kind) || is_object(kind))
             {
                 return Err(format!(
                     "gemerkte Menge: {cell:#x} ist keine alte Zelle mit Verweisen"
                 ));
             }
         }
-        for &(offset, kind) in &cells {
-            let count = self
-                .word(offset, 0)
-                .map_or(0, |head| to_usize(header_length(head)));
-            if is_value_cell(kind) {
-                for slot in 1..=count {
-                    let bits = self.word(offset, slot).unwrap_or(0);
-                    check(bits, "Feld")?;
-                    barrier(offset, reference(bits), "Feld")?;
+        // Prüft einen Verweis auf `target` aus der Zelle `cell`: Er zeigt auf
+        // den Anfang einer Zelle, für die `fits` gilt, und ist `cell` alt und
+        // das Ziel jung, steht `cell` in der gemerkten Menge.
+        let target = |cell: u32,
+                      old: bool,
+                      target: u32,
+                      fits: &dyn Fn(u64) -> bool,
+                      kind: Option<RefKind>,
+                      place: &str|
+         -> Result<(), String> {
+            let view = view(target);
+            if !view.and_then(|view| view.kind_at(target)).is_some_and(fits) {
+                return Err(bad_reference(place, target, kind));
+            }
+            if old && view.is_some_and(|view| view.young) && !remembered.contains(&cell) {
+                return Err(forgotten_cell(place, cell, target));
+            }
+            Ok(())
+        };
+        let value = |cell: u32, old: bool, bits: u64, place: &str| match Value::from_bits(bits)
+            .reference_parts()
+        {
+            Some((kind, offset)) => target(
+                cell,
+                old,
+                offset,
+                &|found| reference_fits(kind, found),
+                Some(kind),
+                place,
+            ),
+            None => Ok(()),
+        };
+        let packed = |cell: u32, old: bool, offset: u32, fits: fn(u64) -> bool, place: &str| {
+            if offset == NONE {
+                return Ok(());
+            }
+            target(cell, old, offset, &fits, None, place)
+        };
+        for (index, view) in views.iter().enumerate() {
+            let old = !view.young;
+            let mut word = 0;
+            while let Some(head) = view.words.get(word).map(Cell::get) {
+                let (Some(offset), Some(words)) = (make_offset(index, word), cell_words(head))
+                else {
+                    // Das hat verify_cells schon ausgeschlossen.
+                    break;
+                };
+                let field = |slot: usize| {
+                    word.checked_add(slot)
+                        .and_then(|at| view.words.get(at))
+                        .map_or(0, Cell::get)
+                };
+                let kind = header_kind(head);
+                let count = to_usize(header_length(head));
+                if is_value_cell(kind) {
+                    for slot in 1..=count {
+                        value(offset, old, field(slot), "Feld")?;
+                    }
+                } else if kind == KIND_SHARED {
+                    if !self.shared_cell_is_valid(offset) {
+                        return Err(format!(
+                            "Zelle {offset:#x} nennt keinen geteilten Data Block"
+                        ));
+                    }
+                } else if is_object(kind) {
+                    let refs = field(1);
+                    if packed_low(refs) == NONE {
+                        return Err(format!("Objekt {offset:#x} ohne Gestalt"));
+                    }
+                    packed(
+                        offset,
+                        old,
+                        packed_low(refs),
+                        |cell| cell == KIND_SHAPE,
+                        "Gestalt",
+                    )?;
+                    packed(offset, old, packed_high(refs), is_object, "Prototyp")?;
+                    let more = field(2);
+                    packed(
+                        offset,
+                        old,
+                        packed_low(more),
+                        |cell| matches!(cell, KIND_SLOTS | KIND_SPARSE),
+                        "Elemente",
+                    )?;
+                    packed(
+                        offset,
+                        old,
+                        packed_high(more),
+                        |cell| cell == KIND_SLOTS,
+                        "Zusatzfeld",
+                    )?;
+                    // Interne Felder und eingebettete Plätze sind Werte.
+                    for slot in 0..count.saturating_add(object_fields(kind)) {
+                        value(offset, old, field(1 + OBJECT_REFS + slot), "Eigenschaft")?;
+                    }
                 }
-            } else if kind == KIND_SHARED {
-                if !self.shared_cell_is_valid(offset) {
-                    return Err(format!(
-                        "Zelle {offset:#x} nennt keinen geteilten Data Block"
-                    ));
-                }
-            } else if is_object(kind) {
-                let refs = self.word(offset, 1).unwrap_or(0);
-                if packed_low(refs) == NONE {
-                    return Err(format!("Objekt {offset:#x} ohne Gestalt"));
-                }
-                check_packed(packed_low(refs), &[KIND_SHAPE], "Gestalt")?;
-                check_packed(packed_high(refs), &OBJECT_KINDS, "Prototyp")?;
-                let more = self.word(offset, 2).unwrap_or(0);
-                check_packed(packed_low(more), &[KIND_SLOTS, KIND_SPARSE], "Elemente")?;
-                check_packed(packed_high(more), &[KIND_SLOTS], "Zusatzfeld")?;
-                for target in [refs, more]
-                    .into_iter()
-                    .flat_map(|word| [packed_low(word), packed_high(word)])
-                {
-                    barrier(offset, reference_packed(target), "gepackter Verweis")?;
-                }
-                // Interne Felder und eingebettete Plätze sind Werte.
-                for slot in 0..count.saturating_add(object_fields(kind)) {
-                    let bits = self.word(offset, 1 + OBJECT_REFS + slot).unwrap_or(0);
-                    check(bits, "Eigenschaft")?;
-                    barrier(offset, reference(bits), "Eigenschaft")?;
-                }
+                word = word.saturating_add(words);
             }
         }
         Ok(())
+    }
+
+    /// Für [`Heap::verify`]: Jede Seite besteht lückenlos aus Zellen mit
+    /// gültigem Kopfwort und gehört nicht mehr zum gesammelten Raum. Gibt je
+    /// Seite ihre belegten Wörter und die Anfänge ihrer Zellen zurück.
+    fn verify_cells(&self) -> Result<Vec<PageView<'_>>, String> {
+        let mut views = Vec::with_capacity(self.pages.len());
+        for (index, page) in self.pages.iter().enumerate() {
+            let Some(page) = page else {
+                views.push(PageView::default());
+                continue;
+            };
+            if page.condemned {
+                return Err(format!("Seite {index} gehört noch zum gesammelten Raum"));
+            }
+            // Ein Bit je Wort: Beginnt dort eine Zelle? Abstände nummerieren
+            // die Wörter einer Seite mit 15 Bit, auch in großen Seiten, deren
+            // einzige Zelle bei Wort 0 liegt.
+            let mut starts = vec![0_u64; page.used.min(PAGE_WORDS).div_ceil(64)];
+            let mut word = 0;
+            while word < page.used {
+                let offset = make_offset(index, word)
+                    .ok_or_else(|| format!("Seite {index}: Zelle bei Wort {word} ohne Abstand"))?;
+                let head = page.words.get(word).map_or(0, Cell::get);
+                let words = cell_words(head)
+                    .ok_or_else(|| format!("ungültiges Kopfwort {head:#x} bei {offset:#x}"))?;
+                if let Some(bits) = starts.get_mut(word / 64) {
+                    *bits |= 1 << (word % 64);
+                }
+                word = word.saturating_add(words);
+            }
+            if word != page.used {
+                return Err(format!("Seite {index}: Zellen überschreiten die Belegung"));
+            }
+            views.push(PageView {
+                words: page.words.get(..page.used).unwrap_or_default(),
+                starts,
+                young: page.young,
+            });
+        }
+        Ok(views)
     }
 
     /// Für [`Heap::verify`]: Jede Seite steht in genau einer Liste ihrer
@@ -1914,6 +1969,66 @@ impl Heap {
         }
         Ok(())
     }
+}
+
+/// Für [`Heap::verify`]: eine Seite mit ihren belegten Wörtern und einem
+/// Bit je Wort, ob dort eine Zelle beginnt. Fehlt die Seite, ist beides
+/// leer.
+#[derive(Default)]
+struct PageView<'h> {
+    words: &'h [Cell<u64>],
+    starts: Vec<u64>,
+    young: bool,
+}
+
+impl PageView<'_> {
+    /// Die Art der Zelle, die bei `offset` beginnt, oder `None`, wenn dort
+    /// keine beginnt.
+    fn kind_at(&self, offset: u32) -> Option<u64> {
+        let word = to_usize((offset & IN_PAGE_MASK) >> 3);
+        let bits = self.starts.get(word / 64)?;
+        if bits >> (word % 64) & 1 == 0 {
+            return None;
+        }
+        self.words.get(word).map(|cell| header_kind(cell.get()))
+    }
+}
+
+/// Ob ein Verweis der Art `kind` auf eine Zelle der Art `cell` zeigen darf.
+fn reference_fits(kind: RefKind, cell: u64) -> bool {
+    match kind {
+        RefKind::String => matches!(cell, KIND_LATIN1 | KIND_UTF16),
+        RefKind::Symbol => cell == KIND_SYMBOL,
+        RefKind::Object => is_object(cell),
+        RefKind::Internal => matches!(
+            cell,
+            KIND_SLOTS
+                | KIND_SHAPE
+                | KIND_WEAK
+                | KIND_SPARSE
+                | KIND_BYTES
+                | KIND_EPHEMERON
+                | KIND_SHARED
+        ),
+        RefKind::BigInt => cell == KIND_BIGINT,
+    }
+}
+
+#[cold]
+fn bad_reference(place: &str, offset: u32, kind: Option<RefKind>) -> String {
+    match kind {
+        Some(kind) => {
+            format!("{place}: Verweis {offset:#x} ({kind:?}) zeigt auf keine passende Zelle")
+        }
+        None => format!("{place}: Verweis {offset:#x} zeigt auf keine passende Zelle"),
+    }
+}
+
+#[cold]
+fn forgotten_cell(place: &str, cell: u32, target: u32) -> String {
+    format!(
+        "{place}: alte Zelle {cell:#x} verweist auf junge {target:#x}, steht aber nicht in der gemerkten Menge"
+    )
 }
 
 mod bytes;

@@ -33,7 +33,9 @@ use crate::conversion::{to_boolean, to_length, to_string};
 use crate::descriptor::PropertyDescriptor;
 use crate::heap::{Heap, Local, ObjectClass, Scope};
 use crate::key::{PropertyKey, WellKnownSymbol};
-use crate::object::{INLINE, array_create, get_prototype_from_constructor, ordinary_object_create};
+use crate::object::{
+    INLINE, Room, array_create_with, get_prototype_from_constructor, ordinary_object_create,
+};
 use crate::operations::{
     call, create_data_property_or_throw, define_property_or_throw, get, is_callable, set,
 };
@@ -666,7 +668,13 @@ fn build_result<'s>(
 ) -> Completion<Local<'s>> {
     let prototype = agent.intrinsic(scope, realm, Intrinsic::ArrayPrototype);
     let count = u64::try_from(captures.len()).unwrap_or(u64::MAX);
-    let array = array_create(agent, scope, count, Some(prototype))?;
+    // Platz für alle Gruppen und für length, index, input, groups und
+    // indices, damit das Schreiben nicht wachsen muss.
+    let room = Room {
+        elements: captures.len(),
+        named: if has_indices { INLINE + 1 } else { INLINE },
+    };
+    let array = array_create_with(agent, scope, count, Some(prototype), room)?;
     let index = number(agent, scope, f64::from(whole.0));
     let key = agent.key_from_units(scope, &units("index"))?;
     create_data_property_or_throw(agent, scope, array, key, index)?;
@@ -716,7 +724,11 @@ fn build_result<'s>(
     if !has_indices {
         return Ok(array);
     }
-    let indices = array_create(agent, scope, count, Some(prototype))?;
+    let room = Room {
+        elements: captures.len(),
+        named: INLINE,
+    };
+    let indices = array_create_with(agent, scope, count, Some(prototype), room)?;
     let index_groups = if has_groups {
         ordinary_object_create(agent, scope, None)?
     } else {
