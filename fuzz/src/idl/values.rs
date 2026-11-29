@@ -199,6 +199,7 @@ fn check(sources: &[&str], expected: Option<types::ErrorKind>) {
             union_interfaces: 16,
             collection_pairs: 4096,
             forward_lookups: 4096,
+            legacy_pairs: 4096,
         },
         &budget,
     );

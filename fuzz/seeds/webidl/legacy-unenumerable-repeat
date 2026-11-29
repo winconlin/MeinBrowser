@@ -1,0 +1,1 @@
+[LegacyUnenumerableNamedProperties] interface A { getter any (DOMString key); }; [LegacyUnenumerableNamedProperties] interface B : A { getter any (DOMString key); };

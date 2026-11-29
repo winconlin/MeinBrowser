@@ -1,0 +1,1 @@
+interface A { [LegacyUnforgeable] attribute long value; }; interface B : A { undefined value(); };

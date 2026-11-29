@@ -53,7 +53,8 @@ Die fünf standardisierten Typattribute werden inzwischen einschließlich ihrer
 [SecureContext/CrossOriginIsolated/Unscopable](m2-webidl-context.md) sowie
 [Global-Deklarationen und expliziten globalen Namen](m2-webidl-global.md). Der zusätzliche
 [Exposed-Prüfmodus mit Host-Schnittmengen](m2-webidl-exposure.md) folgt ausdrücklich
-nach dem Typaufbau. Auch ein erfolgreicher Aufbau erlaubt noch keine
+nach dem Typaufbau. Die [sieben Legacy-Deklarationen und Originalmetadaten](m2-webidl-legacy.md)
+werden inzwischen in der Typstufe geprüft. Auch ein erfolgreicher Aufbau erlaubt noch keine
 ungeprüfte Binding-Generierung.
 
 ## API und Darstellung

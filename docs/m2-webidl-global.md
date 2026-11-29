@@ -260,3 +260,7 @@ vollständige Attribut-Metadaten, effektive Overload-Sets, Argumentauswahl und
 Konvertierung sowie Binding-Codegenerierung mit Prototypen, Ausnahmen und
 GC-/Host-Anbindung. DOM-Bindings, Ereignisschleife, Skripte im Dokument und deren
 WPT/testharness.js-Läufe bleiben weitere M2-Arbeit. Dieses Paket schließt M2 nicht ab.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

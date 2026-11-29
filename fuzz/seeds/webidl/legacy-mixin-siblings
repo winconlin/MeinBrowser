@@ -1,0 +1,1 @@
+interface mixin M { [LegacyUnforgeable] attribute long value; }; interface mixin N { undefined value(); }; interface A {}; interface B {}; A includes M; B includes N;

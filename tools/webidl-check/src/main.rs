@@ -26,7 +26,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let options = options(args, limits.sources)?;
     if options.help {
         println!(
-            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen und Mixin-Host-Schnittmengen. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen und Mixin-Host-Schnittmengen. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
         );
         return Ok(());
     }
@@ -209,6 +209,40 @@ fn positioned_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_diagnostics_keep_missing_getter_namespace_and_mixin_shadow_positions() {
+        for (base, api, token, kind) in [
+            (
+                "interface I {};",
+                "[LegacyOverrideBuiltIns] partial interface I {};",
+                "LegacyOverrideBuiltIns",
+                types::ErrorKind::LegacyGetter,
+            ),
+            (
+                "namespace NS {};",
+                "[LegacyNamespace=Missing] interface I {};",
+                "LegacyNamespace",
+                types::ErrorKind::LegacyNamespaceTarget,
+            ),
+            (
+                "interface A { [LegacyUnforgeable] attribute long value; }; interface B : A {}; B includes M;",
+                "interface mixin M { undefined value(); };",
+                "value",
+                types::ErrorKind::LegacyShadow,
+            ),
+        ] {
+            let paths = ["base.idl".into(), "api.idl".into()];
+            let sources = [base.to_owned(), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let e = types::build(&i, &m).unwrap_err();
+            assert_eq!(e.kind, kind);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1)
+            );
+        }
+    }
 
     #[test]
     fn exposure_option_is_explicit_and_double_dash_preserves_literal_paths() {

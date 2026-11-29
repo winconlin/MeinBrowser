@@ -1,0 +1,1 @@
+[LegacyNamespace=NS] interface I {}; namespace NS {};

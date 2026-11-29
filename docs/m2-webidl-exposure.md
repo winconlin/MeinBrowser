@@ -281,3 +281,7 @@ effektive Overload-Sets und deren Argumentauswahl sowie Konvertierung bleiben of
 Danach folgen Binding-Codegenerierung mit Prototypen, Ausnahmen und GC-/Host-Anbindung,
 DOM-Bindings, Ereignisschleife, Skripte im Dokument und dortige WPT/testharness.js-Läufe.
 Dieses Paket schließt M2 nicht ab.
+
+Aktueller Anschluss: [sieben Legacy-Prüfungen und Originalmetadaten](m2-webidl-legacy.md)
+sind inzwischen ergänzt; der [Arbeitsweg zu M5](weg-zu-m5.md) ordnet die weiteren
+Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unverändert.

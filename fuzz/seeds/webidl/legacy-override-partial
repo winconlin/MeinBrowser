@@ -1,0 +1,1 @@
+interface I { getter any (DOMString key); }; [LegacyOverrideBuiltIns] partial interface I {};
