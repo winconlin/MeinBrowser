@@ -8,31 +8,57 @@
 //! [`ObjectClass::Temporal`]. Ihr erstes internes Feld sagt, welches es
 //! ist ([`Class`]); RequireInternalSlot mit [[InitializedTemporalDuration]]
 //! und den übrigen Feldern prüft diese Zahl. Danach folgen bis zu zehn
-//! Zahlen, bei einer Dauer [[Years]] bis [[Nanoseconds]].
+//! Zahlen, bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer
+//! Uhrzeit [[Hour]] bis [[Nanosecond]], bei einem Datum Jahr, Monat, Tag
+//! und die Nummer des Kalenders.
 //!
-//! Bis jetzt (Schritt 16a) gibt es %Temporal.Duration% ohne `relativeTo`:
-//! Ein `relativeTo`, das ein String oder ein Objekt ist, wirft vorerst
-//! einen RangeError, weil Temporal.PlainDate und Temporal.ZonedDateTime
-//! noch fehlen (Teile 16b und 16e).
+//! Bis jetzt (Schritt 16b) gibt es %Temporal.Duration%,
+//! %Temporal.PlainTime% und %Temporal.PlainDate%. Ein `relativeTo` mit
+//! Zeitzone wirft vorerst einen RangeError, weil Temporal.ZonedDateTime
+//! noch fehlt (Teil 16e); Methoden, die andere Typen von Temporal
+//! erzeugen (etwa `toPlainDateTime`), kommen mit diesen Typen.
 
 mod duration;
+mod plain_date;
+mod plain_time;
 
 use super::{define_to_string_tag, units};
-use crate::agent::{Agent, Completion, ErrorKind};
-use crate::conversion::{to_number, to_string};
+use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
+use crate::conversion::{PreferredType, to_number, to_primitive, to_string};
 use crate::heap::{Local, ObjectClass, Scope};
 use crate::object::{INLINE, get_prototype_from_constructor, ordinary_object_create};
 use crate::operations::get;
 use crate::realm::{Intrinsic, RealmId};
 use crate::value::{Kind, Value};
-use mb_temporal::unit::UnitGroup;
-use mb_temporal::{RoundingMode, Unit};
+use mb_temporal::calendar::{
+    self, Calendar, Conversion, FieldKey, FieldValue, Fields, FieldsError, MonthCode, ShowCalendar,
+};
+use mb_temporal::parse::date_time::{
+    Goal, parse_calendar_string, parse_iso_date_time, parse_offset_nanoseconds,
+};
+use mb_temporal::relative::PlainDate;
+use mb_temporal::time::{self, Overflow};
+use mb_temporal::unit::{UnitGroup, validate_rounding_increment};
+use mb_temporal::{RoundingMode, Unit, date};
 
 /// Welches Objekt von Temporal ein Objekt der Klasse
 /// [`ObjectClass::Temporal`] ist, im ersten internen Feld.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     Duration = 0,
+    PlainTime = 1,
+    PlainDate = 2,
+}
+
+impl Class {
+    fn from_number(number: i32) -> Option<Class> {
+        match number {
+            0 => Some(Class::Duration),
+            1 => Some(Class::PlainTime),
+            2 => Some(Class::PlainDate),
+            _ => None,
+        }
+    }
 }
 
 /// Das interne Feld mit der [`Class`].
@@ -45,7 +71,60 @@ pub(super) fn create(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Comple
     let temporal = ordinary_object_create(agent, scope, Some(object))?;
     define_to_string_tag(agent, scope, temporal, "Temporal")?;
     agent.set_intrinsic(realm, Intrinsic::Temporal, temporal);
-    duration::create(agent, scope, realm, temporal)
+    duration::create(agent, scope, realm, temporal)?;
+    plain_date::create(agent, scope, realm, temporal)?;
+    plain_time::create(agent, scope, realm, temporal)
+}
+
+/// Ein Eintrag einer Tabelle eingebauter Funktionen.
+const fn method(
+    name: &'static str,
+    length: u32,
+    behaviour: crate::builtin::Behaviour,
+    constructor: bool,
+) -> crate::builtin::Builtin {
+    crate::builtin::Builtin {
+        name,
+        length,
+        constructor,
+        behaviour,
+    }
+}
+
+/// Legt einen Konstruktor von Temporal mit Prototyp, Funktionen, Gettern
+/// und @@toStringTag an und trägt ihn in %Temporal% ein.
+#[allow(clippy::too_many_arguments)]
+fn create_constructor(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    temporal: Local<'_>,
+    name: &str,
+    constructor: &'static crate::builtin::Builtin,
+    constructor_functions: &'static [crate::builtin::Builtin],
+    getters: &'static [(&'static str, crate::builtin::Builtin)],
+    functions: &'static [crate::builtin::Builtin],
+    intrinsics: (Intrinsic, Intrinsic),
+) -> Completion<()> {
+    use crate::builtins::{define_functions, define_getter, link_constructor};
+    use crate::descriptor::PropertyDescriptor;
+    use crate::operations::define_property_or_throw;
+    let object = agent.intrinsic(scope, realm, Intrinsic::ObjectPrototype);
+    let prototype = ordinary_object_create(agent, scope, Some(object))?;
+    let constructor = crate::builtin::create_builtin_function(agent, scope, realm, constructor)?;
+    link_constructor(agent, scope, constructor, prototype)?;
+    define_functions(agent, scope, realm, constructor, constructor_functions)?;
+    define_to_string_tag(agent, scope, prototype, &format!("Temporal.{name}"))?;
+    for (property, getter) in getters {
+        define_getter(agent, scope, realm, prototype, property, getter)?;
+    }
+    define_functions(agent, scope, realm, prototype, functions)?;
+    let key = agent.key_from_units(scope, &units(name))?;
+    let descriptor = PropertyDescriptor::data(constructor, true, false, true);
+    define_property_or_throw(agent, scope, temporal, key, &descriptor)?;
+    agent.set_intrinsic(realm, intrinsics.0, constructor);
+    agent.set_intrinsic(realm, intrinsics.1, prototype);
+    Ok(())
 }
 
 // Objekte von Temporal
@@ -85,6 +164,15 @@ fn create_object<'s>(
     Ok(object)
 }
 
+/// Die Art eines Objekts von Temporal, `None` für jeden anderen Wert.
+fn class_of(agent: &Agent, value: Local<'_>) -> Option<Class> {
+    let heap = agent.heap();
+    let Kind::Object(object) = heap.get(value).kind() else {
+        return None;
+    };
+    Class::from_number(heap.temporal_field(object, CLASS)?.as_int32()?)
+}
+
 /// Die Zahlen eines Objekts der Art `class`, `None` für jeden anderen
 /// Wert (RequireInternalSlot).
 fn numbers<const N: usize>(agent: &Agent, value: Local<'_>, class: Class) -> Option<[f64; N]> {
@@ -104,8 +192,30 @@ fn numbers<const N: usize>(agent: &Agent, value: Local<'_>, class: Class) -> Opt
 }
 
 /// Ein RangeError aus der Rechnung in [`mb_temporal`].
-fn range_error(agent: &mut Agent, _error: mb_temporal::RangeError) -> crate::agent::Abrupt {
+fn range_error(agent: &mut Agent, _error: mb_temporal::RangeError) -> Abrupt {
     agent.throw_error(ErrorKind::RangeError)
+}
+
+/// Ein Fehler beim Auflösen von Feldern: ein fehlendes Feld ist ein
+/// TypeError, sonst ein RangeError.
+fn fields_error(agent: &mut Agent, error: FieldsError) -> Abrupt {
+    match error {
+        FieldsError::Missing => agent.throw_error(ErrorKind::TypeError),
+        FieldsError::Range => agent.throw_error(ErrorKind::RangeError),
+    }
+}
+
+/// Die Codeeinheiten eines Strings, `None` für jeden anderen Wert.
+fn string_units(agent: &Agent, value: Local<'_>) -> Option<Vec<u16>> {
+    match agent.heap().get(value).kind() {
+        Kind::String(string) => Some(agent.heap().string_units(string)),
+        _ => None,
+    }
+}
+
+/// Ob der Wert ein Objekt ist.
+fn is_object(agent: &Agent, value: Local<'_>) -> bool {
+    matches!(agent.heap().get(value).kind(), Kind::Object(_))
 }
 
 // Zahlen
@@ -135,6 +245,20 @@ fn to_integer_with_truncation(
 }
 
 // Optionen
+
+/// ToPositiveIntegerWithTruncation: wie ToIntegerWithTruncation, dazu ein
+/// RangeError für Werte kleiner als 1.
+fn to_positive_integer_with_truncation(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<f64> {
+    let integer = to_integer_with_truncation(agent, scope, value)?;
+    if integer <= 0.0 {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
+    Ok(integer)
+}
 
 /// GetOptionsObject: *undefined* wird ein neues Objekt ohne Prototyp, ein
 /// Objekt bleibt, alles andere ist ein TypeError.
@@ -302,20 +426,361 @@ fn get_fractional_second_digits_option(
     Ok(Some(digits as u8))
 }
 
-/// GetTemporalRelativeToOption, soweit es sie schon gibt: *undefined*
-/// heißt ohne `relativeTo`; ein Wert, der weder String noch Objekt ist,
-/// ist ein TypeError wie in der Spezifikation. Für Strings und Objekte
-/// bräuchte es Temporal.PlainDate oder Temporal.ZonedDateTime; bis dahin
-/// ist das ein RangeError.
+/// GetOption mit ~string~ und einer Liste erlaubter Werte: `fallback`
+/// für *undefined*, ein RangeError für einen Wert außerhalb der Liste.
+fn get_choice_option<T>(
+    agent: &mut Agent,
+    scope: &Scope,
+    options: Local<'_>,
+    name: &str,
+    parse: impl Fn(&str) -> Option<T>,
+    fallback: T,
+) -> Completion<T> {
+    match get_string_option(agent, scope, options, name)? {
+        None => Ok(fallback),
+        Some(text) => parse(&text).ok_or_else(|| agent.throw_error(ErrorKind::RangeError)),
+    }
+}
+
+/// GetTemporalOverflowOption.
+fn get_temporal_overflow_option(
+    agent: &mut Agent,
+    scope: &Scope,
+    options: Local<'_>,
+) -> Completion<Overflow> {
+    get_choice_option(
+        agent,
+        scope,
+        options,
+        "overflow",
+        Overflow::from_name,
+        Overflow::Constrain,
+    )
+}
+
+/// GetOptionsObject und GetTemporalOverflowOption für das Argument
+/// `options`, wie die Operationen To… sie lesen. Ohne Argument wird kein
+/// Objekt angelegt; gelesen würde ohnehin nichts.
+fn read_overflow(
+    agent: &mut Agent,
+    scope: &Scope,
+    options: Option<Local<'_>>,
+) -> Completion<Overflow> {
+    let Some(options) = options else {
+        return Ok(Overflow::Constrain);
+    };
+    if agent.heap().get(options).is_undefined() {
+        return Ok(Overflow::Constrain);
+    }
+    let options = get_options_object(agent, scope, options)?;
+    get_temporal_overflow_option(agent, scope, options)
+}
+
+/// GetTemporalShowCalendarNameOption.
+fn get_temporal_show_calendar_name_option(
+    agent: &mut Agent,
+    scope: &Scope,
+    options: Local<'_>,
+) -> Completion<ShowCalendar> {
+    get_choice_option(
+        agent,
+        scope,
+        options,
+        "calendarName",
+        ShowCalendar::from_name,
+        ShowCalendar::Auto,
+    )
+}
+
+/// IsPartialTemporalObject.
+fn is_partial_temporal_object(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<bool> {
+    if !is_object(agent, value) {
+        return Ok(false);
+    }
+    if matches!(
+        class_of(agent, value),
+        Some(Class::PlainDate | Class::PlainTime)
+    ) {
+        return Ok(false);
+    }
+    for name in ["calendar", "timeZone"] {
+        let property = get_property(agent, scope, value, name)?;
+        if !agent.heap().get(property).is_undefined() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Was GetDifferenceSettings liefert.
+#[derive(Clone, Copy, Debug)]
+struct DifferenceSettings {
+    smallest_unit: Unit,
+    largest_unit: Unit,
+    mode: RoundingMode,
+    increment: i128,
+}
+
+/// GetDifferenceSettings ohne verbotene Einheiten; `since` negiert die
+/// Rundungsart.
+fn get_difference_settings(
+    agent: &mut Agent,
+    scope: &Scope,
+    since: bool,
+    options: Local<'_>,
+    group: UnitGroup,
+    fallback_smallest_unit: Unit,
+    smallest_largest_default_unit: Unit,
+) -> Completion<DifferenceSettings> {
+    let largest_unit =
+        get_temporal_unit_valued_option(agent, scope, options, "largestUnit", false)?;
+    let increment = get_rounding_increment_option(agent, scope, options)?;
+    let mode = get_rounding_mode_option(agent, scope, options, RoundingMode::Trunc)?;
+    let smallest_unit =
+        get_temporal_unit_valued_option(agent, scope, options, "smallestUnit", false)?;
+    validate_temporal_unit_value(agent, largest_unit, group, &[UnitValue::Auto])?;
+    validate_temporal_unit_value(agent, smallest_unit, group, &[])?;
+    let smallest_unit = match smallest_unit {
+        UnitValue::Unit(unit) => unit,
+        _ => fallback_smallest_unit,
+    };
+    let default_largest_unit = smallest_largest_default_unit.larger(smallest_unit);
+    let largest_unit = match largest_unit {
+        UnitValue::Unit(unit) => unit,
+        _ => default_largest_unit,
+    };
+    if largest_unit.larger(smallest_unit) != largest_unit {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
+    if let Some(maximum) = smallest_unit.maximum_increment() {
+        validate_rounding_increment(increment, maximum, false)
+            .map_err(|error| range_error(agent, error))?;
+    }
+    Ok(DifferenceSettings {
+        smallest_unit,
+        largest_unit,
+        mode: if since { mode.negate() } else { mode },
+        increment,
+    })
+}
+
+// Kalender und Felder
+
+/// Der Kalender eines Objekts von Temporal mit Kalender.
+fn calendar_of(agent: &Agent, value: Local<'_>) -> Option<Calendar> {
+    plain_date::plain_date_of(agent, value).map(|plain| plain.calendar)
+}
+
+/// ToTemporalCalendarIdentifier.
+fn to_temporal_calendar_identifier(
+    agent: &mut Agent,
+    _scope: &Scope,
+    value: Local<'_>,
+) -> Completion<Calendar> {
+    if let Some(calendar) = calendar_of(agent, value) {
+        return Ok(calendar);
+    }
+    let Some(text) = string_units(agent, value) else {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    };
+    let identifier = parse_calendar_string(&text).map_err(|error| range_error(agent, error))?;
+    Calendar::canonicalize(&identifier).map_err(|error| range_error(agent, error))
+}
+
+/// GetTemporalCalendarIdentifierWithISODefault.
+fn get_temporal_calendar_identifier_with_iso_default(
+    agent: &mut Agent,
+    scope: &Scope,
+    item: Local<'_>,
+) -> Completion<Calendar> {
+    if let Some(calendar) = calendar_of(agent, item) {
+        return Ok(calendar);
+    }
+    let calendar = get_property(agent, scope, item, "calendar")?;
+    if agent.heap().get(calendar).is_undefined() {
+        return Ok(Calendar::Iso8601);
+    }
+    to_temporal_calendar_identifier(agent, scope, calendar)
+}
+
+/// Welche Felder PrepareCalendarFields verlangt.
+#[derive(Clone, Copy)]
+enum Required<'a> {
+    /// ~partial~: mindestens eines.
+    Partial,
+    /// Diese Felder; die übrigen bekommen ihren Vorgabewert.
+    Fields(&'a [FieldKey]),
+}
+
+/// ToPrimitive mit ~string~ und ein TypeError, wenn das Ergebnis kein
+/// String ist, wie ParseMonthCode und ToOffsetString es verlangen.
+fn to_primitive_string(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> Completion<Vec<u16>> {
+    let primitive = to_primitive(agent, scope, value, Some(PreferredType::String))?;
+    string_units(agent, primitive).ok_or_else(|| agent.throw_error(ErrorKind::TypeError))
+}
+
+/// PrepareCalendarFields: liest die Felder in der Reihenfolge ihrer
+/// Namen und wandelt jedes, das nicht *undefined* ist, um.
+fn prepare_calendar_fields(
+    agent: &mut Agent,
+    scope: &Scope,
+    calendar: Calendar,
+    object: Local<'_>,
+    calendar_keys: &[FieldKey],
+    other_keys: &[FieldKey],
+    required: Required<'_>,
+) -> Completion<Fields> {
+    let mut result = Fields::default();
+    let mut any = false;
+    for key in calendar::sorted_fields(calendar, calendar_keys, other_keys) {
+        let value = get_property(agent, scope, object, key.property())?;
+        if agent.heap().get(value).is_undefined() {
+            if let Required::Fields(required) = required {
+                if required.contains(&key) {
+                    return Err(agent.throw_error(ErrorKind::TypeError));
+                }
+                if key.has_default() {
+                    result.set(key, FieldValue::Number(0.0));
+                }
+            }
+            continue;
+        }
+        any = true;
+        let value = match key.conversion() {
+            Conversion::ToIntegerWithTruncation => {
+                FieldValue::Number(to_integer_with_truncation(agent, scope, value)?)
+            }
+            Conversion::ToPositiveIntegerWithTruncation => {
+                FieldValue::Number(to_positive_integer_with_truncation(agent, scope, value)?)
+            }
+            Conversion::ToString => {
+                let string = to_string(agent, scope, value)?;
+                FieldValue::String(rust_string(agent, string))
+            }
+            Conversion::ToTimeZoneIdentifier => {
+                FieldValue::String(to_temporal_time_zone_identifier(agent, value)?)
+            }
+            Conversion::ToMonthCode => {
+                let text = to_primitive_string(agent, scope, value)?;
+                FieldValue::MonthCode(
+                    MonthCode::parse(&text).map_err(|error| range_error(agent, error))?,
+                )
+            }
+            Conversion::ToOffsetString => {
+                let text = to_primitive_string(agent, scope, value)?;
+                parse_offset_nanoseconds(&text).map_err(|error| range_error(agent, error))?;
+                FieldValue::String(String::from_utf16_lossy(&text))
+            }
+        };
+        result.set(key, value);
+    }
+    if matches!(required, Required::Partial) && !any {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    Ok(result)
+}
+
+/// ToTemporalTimeZoneIdentifier, solange es Temporal.ZonedDateTime nicht
+/// gibt: ein TypeError für alles außer Strings.
+fn to_temporal_time_zone_identifier(agent: &mut Agent, value: Local<'_>) -> Completion<String> {
+    let Some(text) = string_units(agent, value) else {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    };
+    mb_temporal::time_zone::identifier_from_string(&text).map_err(|error| range_error(agent, error))
+}
+
+/// Die Felder des Datums eines Ausgangspunkts.
+const DATE_KEYS: [FieldKey; 4] = [
+    FieldKey::Year,
+    FieldKey::Month,
+    FieldKey::MonthCode,
+    FieldKey::Day,
+];
+
+/// Die übrigen Felder, die GetTemporalRelativeToOption liest.
+const RELATIVE_TO_KEYS: [FieldKey; 8] = [
+    FieldKey::Hour,
+    FieldKey::Minute,
+    FieldKey::Second,
+    FieldKey::Millisecond,
+    FieldKey::Microsecond,
+    FieldKey::Nanosecond,
+    FieldKey::Offset,
+    FieldKey::TimeZone,
+];
+
+/// GetTemporalRelativeToOption: `None` für *undefined*, sonst ein Datum.
+/// Ein Ausgangspunkt mit Zeitzone wäre ein Temporal.ZonedDateTime; bis
+/// es das gibt (Teil 16e), ist er nach allen Prüfungen ein RangeError.
 fn get_temporal_relative_to_option(
     agent: &mut Agent,
     scope: &Scope,
     options: Local<'_>,
-) -> Completion<()> {
+) -> Completion<Option<PlainDate>> {
     let value = get_property(agent, scope, options, "relativeTo")?;
-    match agent.heap().get(value).kind() {
-        Kind::Undefined => Ok(()),
-        Kind::String(_) | Kind::Object(_) => Err(agent.throw_error(ErrorKind::RangeError)),
-        _ => Err(agent.throw_error(ErrorKind::TypeError)),
+    if agent.heap().get(value).is_undefined() {
+        return Ok(None);
     }
+    if is_object(agent, value) {
+        if let Some(plain) = plain_date::plain_date_of(agent, value) {
+            return Ok(Some(plain));
+        }
+        let calendar = get_temporal_calendar_identifier_with_iso_default(agent, scope, value)?;
+        let mut fields = prepare_calendar_fields(
+            agent,
+            scope,
+            calendar,
+            value,
+            &DATE_KEYS,
+            &RELATIVE_TO_KEYS,
+            Required::Fields(&[]),
+        )?;
+        let date = calendar::date_from_fields(calendar, &mut fields, Overflow::Constrain)
+            .map_err(|error| fields_error(agent, error))?;
+        time::regulate(fields.time(), Overflow::Constrain)
+            .map_err(|error| range_error(agent, error))?;
+        if fields.time_zone.is_some() {
+            return Err(agent.throw_error(ErrorKind::RangeError));
+        }
+        return Ok(Some(PlainDate { date, calendar }));
+    }
+    let Some(text) = string_units(agent, value) else {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    };
+    let result = parse_iso_date_time(
+        &text,
+        &[
+            Goal::DateTime { zoned: true },
+            Goal::DateTime { zoned: false },
+        ],
+    )
+    .map_err(|error| range_error(agent, error))?;
+    let time_zone = match &result.time_zone.annotation {
+        Some(annotation) => {
+            let annotation = units(annotation);
+            Some(
+                mb_temporal::time_zone::identifier_from_string(&annotation)
+                    .map_err(|error| range_error(agent, error))?,
+            )
+        }
+        None => None,
+    };
+    let calendar = Calendar::canonicalize(result.calendar.as_deref().unwrap_or("iso8601"))
+        .map_err(|error| range_error(agent, error))?;
+    if time_zone.is_some() {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
+    let date = date::IsoDate {
+        year: result.year.unwrap_or(0),
+        month: result.month,
+        day: result.day,
+    };
+    if !date::within_limits(date) {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
+    Ok(Some(PlainDate { date, calendar }))
 }

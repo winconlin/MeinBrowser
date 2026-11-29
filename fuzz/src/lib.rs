@@ -17,6 +17,7 @@ mod regexp;
 mod runtime;
 mod sha256;
 mod temporal;
+mod temporal_plain;
 mod weak;
 pub use arraybuffer::arraybuffer;
 pub use atomics::atomics;
@@ -30,6 +31,7 @@ pub use regexp::regexp;
 pub use runtime::js_runtime;
 pub use sha256::sha256;
 pub use temporal::temporal;
+pub use temporal_plain::temporal_plain;
 pub use weak::weak;
 
 pub const MAX_INPUT: usize = 4096;
@@ -523,7 +525,7 @@ mod tests {
     #[test]
     fn start_corpora_and_empty_inputs_exercise_all_harnesses() {
         type Harness = fn(&[u8]);
-        let targets: [(&str, Harness); 23] = [
+        let targets: [(&str, Harness); 24] = [
             ("html", html),
             ("css", css),
             ("url", url),
@@ -547,6 +549,7 @@ mod tests {
             ("weak", weak),
             ("atomics", atomics),
             ("temporal", temporal),
+            ("temporal-plain", temporal_plain),
         ];
         for (name, check) in targets {
             check(&[]);

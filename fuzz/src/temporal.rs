@@ -155,7 +155,7 @@ main();
 "#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Outcome {
+pub(crate) enum Outcome {
     Passed,
     Exhausted(Exhausted),
     OutOfMemory,
@@ -242,7 +242,7 @@ fn field(bytes: [u8; 8], raw: bool) -> f64 {
 }
 
 /// Eine Zahl als Literal, das JavaScript zum selben Wert liest.
-fn literal(value: f64) -> String {
+pub(crate) fn literal(value: f64) -> String {
     if value.is_nan() {
         "NaN".to_owned()
     } else if value.is_infinite() {
@@ -303,7 +303,7 @@ fn script(input: &Input) -> String {
     )
 }
 
-fn run(source: &str, stress: bool) -> Outcome {
+pub(crate) fn run(source: &str, stress: bool) -> Outcome {
     let source: Vec<u16> = source.encode_utf16().collect();
     let mut agent = Agent::with_options(Options {
         limit: HEAP_BYTES,

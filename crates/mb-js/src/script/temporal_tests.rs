@@ -1,4 +1,5 @@
-//! Tests für %Temporal% und Temporal.Duration (Schritt 16a), mit den
+//! Tests für %Temporal%, Temporal.Duration, Temporal.PlainTime und
+//! Temporal.PlainDate (Schritte 16a und 16b), mit den
 //! Hilfen aus [`super::using_tests`]. Jeder Fall läuft einmal normal und
 //! einmal im Belastungsmodus.
 
@@ -172,7 +173,7 @@ fn compare_round_and_total() {
             "TypeError",
         ),
         (
-            "try { Temporal.Duration.compare('P1D', 'P1D', { relativeTo: '2020-01-01' }); } \
+            "try { Temporal.Duration.compare('P1D', 'P1D', { relativeTo: '2020-01-01T00:00Z' }); } \
              catch (e) { e.name }",
             "RangeError",
         ),
@@ -264,6 +265,242 @@ fn strings_with_options() {
         (
             "new Temporal.Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, 2 ** 80).toString()",
             "PT1208925819614629.174706176S",
+        ),
+    ]);
+}
+
+#[test]
+fn plain_time() {
+    check(&[
+        (
+            "new Temporal.PlainTime(1, 2, 3, 4, 5, 6).toString()",
+            "01:02:03.004005006",
+        ),
+        ("new Temporal.PlainTime().toString()", "00:00:00"),
+        (
+            "try { new Temporal.PlainTime(24); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        ("Temporal.PlainTime.from('T12:34').minute", "34"),
+        (
+            "Temporal.PlainTime.from('2020-01-01T12:34:56.5').toString()",
+            "12:34:56.5",
+        ),
+        (
+            "try { Temporal.PlainTime.from('1214'); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        ("Temporal.PlainTime.from('1232').toString()", "12:32:00"),
+        (
+            "Temporal.PlainTime.from({ hour: 25, minute: 70 }).toString()",
+            "23:59:00",
+        ),
+        (
+            "try { Temporal.PlainTime.from({ hour: 25 }, { overflow: 'reject' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Temporal.PlainTime.from('23:30').add({ hours: 1, minutes: 45 }).toString()",
+            "01:15:00",
+        ),
+        (
+            "Temporal.PlainTime.from('01:00').subtract('PT90M').toString()",
+            "23:30:00",
+        ),
+        (
+            "Temporal.PlainTime.from('10:00').with({ minute: 5 }).toString()",
+            "10:05:00",
+        ),
+        (
+            "Temporal.PlainTime.from('10:00').until('12:30:15').toString()",
+            "PT2H30M15S",
+        ),
+        (
+            "Temporal.PlainTime.from('10:00').since('12:30:15', { largestUnit: 'minute' }).toString()",
+            "-PT150M15S",
+        ),
+        (
+            "Temporal.PlainTime.from('10:00').until('12:30:15', { smallestUnit: 'hour', roundingMode: 'halfExpand' }).toString()",
+            "PT3H",
+        ),
+        (
+            "Temporal.PlainTime.from('12:34:56.789').round({ smallestUnit: 'second' }).toString()",
+            "12:34:57",
+        ),
+        (
+            "Temporal.PlainTime.from('12:34:56').round({ smallestUnit: 'minute', roundingIncrement: 15 }).toString()",
+            "12:30:00",
+        ),
+        (
+            "try { Temporal.PlainTime.from('12:00').round({ smallestUnit: 'minute', roundingIncrement: 7 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Temporal.PlainTime.from('12:34:56.789').toString({ smallestUnit: 'minute' })",
+            "12:34",
+        ),
+        (
+            "Temporal.PlainTime.from('12:34:56.789').toString({ fractionalSecondDigits: 2, roundingMode: 'ceil' })",
+            "12:34:56.79",
+        ),
+        (
+            "Temporal.PlainTime.compare('10:00', '09:59:59.999999999')",
+            "1",
+        ),
+        (
+            "Temporal.PlainTime.from('10:00').equals({ hour: 10 })",
+            "true",
+        ),
+        (
+            "Object.prototype.toString.call(new Temporal.PlainTime())",
+            "[object Temporal.PlainTime]",
+        ),
+    ]);
+}
+
+#[test]
+fn plain_date() {
+    check(&[
+        (
+            "new Temporal.PlainDate(2020, 2, 29).toString()",
+            "2020-02-29",
+        ),
+        (
+            "try { new Temporal.PlainDate(2021, 2, 29); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { new Temporal.PlainDate(2021, 2, 1, 'gregory'); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "new Temporal.PlainDate(2021, 2, 1, 'ISO8601').calendarId",
+            "iso8601",
+        ),
+        (
+            "new Temporal.PlainDate(-1, 1, 1).toString()",
+            "-000001-01-01",
+        ),
+        (
+            "var d = Temporal.PlainDate.from('2021-01-01'); \
+             [d.dayOfWeek, d.dayOfYear, d.weekOfYear, d.yearOfWeek, d.daysInMonth, \
+              d.daysInYear, d.monthCode, d.inLeapYear, d.era].join()",
+            "5,1,53,2020,31,365,M01,false,",
+        ),
+        (
+            "Temporal.PlainDate.from({ year: 2021, month: 2, day: 31 }).toString()",
+            "2021-02-28",
+        ),
+        (
+            "try { Temporal.PlainDate.from({ year: 2021, month: 2, day: 31 }, { overflow: 'reject' }); } \
+             catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Temporal.PlainDate.from({ year: 2021, monthCode: 'M03', day: 1 }).month",
+            "3",
+        ),
+        (
+            "try { Temporal.PlainDate.from({ year: 2021, day: 1 }); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-31').add({ months: 1 }).toString()",
+            "2020-02-29",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-31').subtract({ hours: 48 }).toString()",
+            "2020-01-29",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-31').with({ month: 4 }).toString()",
+            "2020-04-30",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-31').until('2021-03-01', { largestUnit: 'year' }).toString()",
+            "P1Y1M1D",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-31').since('2020-03-01').toString()",
+            "-P30D",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01').until('2020-02-16', { smallestUnit: 'month', roundingMode: 'halfExpand' }).toString()",
+            "P2M",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01').until('2020-03-15', { largestUnit: 'week' }).toString()",
+            "P10W4D",
+        ),
+        (
+            "Temporal.PlainDate.from('2012-01-01').until('2012-02-01', \
+             { smallestUnit: 'weeks', largestUnit: 'months', roundingMode: 'ceil' }).toString()",
+            "P1M",
+        ),
+        (
+            "Temporal.PlainDate.from('2012-01-01').until('2011-01-01', \
+             { smallestUnit: 'months', largestUnit: 'years', roundingMode: 'expand' }).toString()",
+            "-P1Y",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01').toString({ calendarName: 'always' })",
+            "2020-01-01[u-ca=iso8601]",
+        ),
+        (
+            "Temporal.PlainDate.compare('2020-01-01', '2019-12-31')",
+            "1",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01[u-ca=iso8601]').equals('2020-01-01')",
+            "true",
+        ),
+        (
+            "try { Temporal.PlainDate.from('2020-01-01[!u-ca=iso8601][!foo=bar]'); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { new Temporal.PlainDate(275760, 9, 14); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Object.prototype.toString.call(Temporal.PlainDate.from('2020-01-01'))",
+            "[object Temporal.PlainDate]",
+        ),
+    ]);
+}
+
+#[test]
+fn durations_relative_to_a_date() {
+    check(&[
+        (
+            "Temporal.Duration.from({ months: 1 }).total({ unit: 'day', relativeTo: '2020-02-01' })",
+            "29",
+        ),
+        (
+            "Temporal.Duration.from({ days: 45 }).round({ largestUnit: 'month', relativeTo: '2020-01-01' }).toString()",
+            "P1M14D",
+        ),
+        (
+            "Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: { year: 2020, month: 4, day: 1 } })",
+            "0",
+        ),
+        (
+            "Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: Temporal.PlainDate.from('2020-02-01') })",
+            "-1",
+        ),
+        (
+            "try { Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: '2020-02-01[UTC]' }); } \
+             catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.Duration.from('P1D').total({ unit: 'day', relativeTo: { year: 2020, month: 1 } }); } \
+             catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "Temporal.Duration.from('P1Y').total({ unit: 'month', relativeTo: '2020-01-01' })",
+            "12",
         ),
     ]);
 }
