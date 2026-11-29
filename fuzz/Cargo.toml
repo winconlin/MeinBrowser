@@ -25,6 +25,7 @@ mb-js = { path = "../crates/mb-js" }
 mb-json = { path = "../crates/mb-json" }
 mb-layout = { path = "../crates/mb-layout" }
 mb-style = { path = "../crates/mb-style" }
+mb-temporal = { path = "../crates/mb-temporal" }
 mb-text = { path = "../crates/mb-text" }
 mb-unicode = { path = "../crates/mb-unicode" }
 mb-url = { path = "../crates/mb-url" }
@@ -209,6 +210,13 @@ bench = false
 [[bin]]
 name = "js-pre-check"
 path = "fuzz_targets/js_pre_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "temporal"
+path = "fuzz_targets/temporal.rs"
 test = false
 doc = false
 bench = false

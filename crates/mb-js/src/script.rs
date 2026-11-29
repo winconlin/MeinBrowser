@@ -274,6 +274,9 @@ mod disposable_stack_tests;
 mod eval_tests;
 
 #[cfg(test)]
+mod temporal_tests;
+
+#[cfg(test)]
 mod using_tests;
 
 #[cfg(test)]

@@ -180,6 +180,7 @@ pub const SOURCES: [Source; 11] = [
             "/test/built-ins/StringIteratorPrototype/",
             "/test/built-ins/SuppressedError/",
             "/test/built-ins/Symbol/",
+            "/test/built-ins/Temporal/",
             "/test/built-ins/TypedArray/",
             "/test/built-ins/TypedArrayConstructors/",
             "/test/built-ins/Uint8Array/",

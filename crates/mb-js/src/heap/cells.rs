@@ -8,9 +8,10 @@ use super::{
     KIND_DATE, KIND_DISPOSABLE_STACK, KIND_ERROR, KIND_FINALIZATION_REGISTRY, KIND_FUNCTION,
     KIND_GENERATOR, KIND_ITERATOR, KIND_NAMESPACE, KIND_OBJECT, KIND_PRIMITIVE, KIND_PROMISE,
     KIND_PROXY, KIND_REGEXP, KIND_SHAPE, KIND_SHARED_ARRAY_BUFFER, KIND_SLOTS, KIND_SPARSE,
-    KIND_SYMBOL, KIND_TYPED_ARRAY, KIND_WEAK, KIND_WEAK_REF, Local, NONE, OBJECT_REFS, OutOfMemory,
-    PAGE_WORDS, Scope, cell_words, header, header_flags, header_kind, header_length, is_object,
-    is_value_cell, object_fields, packed, packed_high, packed_low, to_usize, with_flags,
+    KIND_SYMBOL, KIND_TEMPORAL, KIND_TYPED_ARRAY, KIND_WEAK, KIND_WEAK_REF, Local, NONE,
+    OBJECT_REFS, OutOfMemory, PAGE_WORDS, Scope, cell_words, header, header_flags, header_kind,
+    header_length, is_object, is_value_cell, object_fields, packed, packed_high, packed_low,
+    to_usize, with_flags,
 };
 use crate::value::{Ref, RefKind, Value};
 
@@ -163,6 +164,10 @@ pub(crate) enum ObjectClass {
     /// [`DISPOSABLE_STACK_FIELDS`](super::DISPOSABLE_STACK_FIELDS) internen
     /// Feldern, sonst gewöhnlich.
     DisposableStack,
+    /// Ein Objekt von Temporal, etwa ein Temporal.Duration, mit
+    /// [`TEMPORAL_FIELDS`](super::TEMPORAL_FIELDS) internen Feldern, sonst
+    /// gewöhnlich.
+    Temporal,
 }
 
 impl ObjectClass {
@@ -193,6 +198,7 @@ impl ObjectClass {
             ObjectClass::SharedArrayBuffer => KIND_SHARED_ARRAY_BUFFER,
             ObjectClass::Namespace => KIND_NAMESPACE,
             ObjectClass::DisposableStack => KIND_DISPOSABLE_STACK,
+            ObjectClass::Temporal => KIND_TEMPORAL,
         }
     }
 
@@ -223,6 +229,7 @@ impl ObjectClass {
             KIND_SHARED_ARRAY_BUFFER => Some(ObjectClass::SharedArrayBuffer),
             KIND_NAMESPACE => Some(ObjectClass::Namespace),
             KIND_DISPOSABLE_STACK => Some(ObjectClass::DisposableStack),
+            KIND_TEMPORAL => Some(ObjectClass::Temporal),
             _ => None,
         }
     }
@@ -955,6 +962,25 @@ impl Heap {
         value: Value<'_>,
     ) -> bool {
         self.field_word(object, KIND_DISPOSABLE_STACK, index)
+            .is_some_and(|word| self.store(object.offset(), word, value.bits()))
+    }
+
+    /// Ein internes Feld eines Objekts von Temporal, `None` für andere
+    /// Zellen.
+    pub(crate) fn temporal_field(&self, object: Ref<'_>, index: usize) -> Option<Value<'_>> {
+        let word = self.field_word(object, KIND_TEMPORAL, index)?;
+        self.word(object.offset(), word).map(Value::from_bits)
+    }
+
+    /// Schreibt ein internes Feld eines Objekts von Temporal. `false`, wenn
+    /// es das Feld nicht gibt.
+    pub(crate) fn set_temporal_field(
+        &self,
+        object: Ref<'_>,
+        index: usize,
+        value: Value<'_>,
+    ) -> bool {
+        self.field_word(object, KIND_TEMPORAL, index)
             .is_some_and(|word| self.store(object.offset(), word, value.bits()))
     }
 }

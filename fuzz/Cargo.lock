@@ -122,6 +122,7 @@ dependencies = [
  "mb-base",
  "mb-crypto",
  "mb-json",
+ "mb-temporal",
  "mb-unicode",
 ]
 
@@ -163,6 +164,10 @@ dependencies = [
  "mb-dom",
  "mb-url",
 ]
+
+[[package]]
+name = "mb-temporal"
+version = "0.0.0"
 
 [[package]]
 name = "mb-text"
@@ -236,6 +241,7 @@ dependencies = [
  "mb-layout",
  "mb-scene",
  "mb-style",
+ "mb-temporal",
  "mb-text",
  "mb-unicode",
  "mb-url",

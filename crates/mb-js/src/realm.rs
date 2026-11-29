@@ -141,6 +141,9 @@ pub enum Intrinsic {
     /// sec-properties-of-the-asyncdisposablestack-prototype-object).
     DisposableStackPrototype,
     AsyncDisposableStackPrototype,
+    /// %Temporal.Duration.prototype% (Anker
+    /// sec-properties-of-the-temporal-duration-prototype-object).
+    TemporalDurationPrototype,
     /// %ArrayBuffer.prototype% (Abschnitt 25.1.6), ein gewöhnliches
     /// Objekt.
     ArrayBufferPrototype,
@@ -272,6 +275,11 @@ pub enum Intrinsic {
     /// sec-asyncdisposablestack-constructor).
     DisposableStack,
     AsyncDisposableStack,
+    /// %Temporal% (Anker sec-temporal-objects), ein gewöhnliches Objekt
+    /// mit den Konstruktoren von Temporal.
+    Temporal,
+    /// %Temporal.Duration% (Anker sec-temporal-duration-constructor).
+    TemporalDuration,
     /// %ArrayBuffer% (Abschnitt 25.1.4).
     ArrayBuffer,
     /// %SharedArrayBuffer% (Abschnitt 25.2.3).
@@ -885,7 +893,8 @@ fn set_default_global_bindings(
         ("WeakRef", Intrinsic::WeakRef),
         ("WeakSet", Intrinsic::WeakSet),
         // Die Funktionen aus Abschnitt 19.2 und %Atomics%, %JSON%, %Math%
-        // und %Reflect% aus Abschnitt 19.4 haben dieselben Attribute.
+        // und %Reflect% aus Abschnitt 19.4 haben dieselben Attribute, ebenso
+        // %Temporal%, das der Vorschlag dort ergänzt.
         ("eval", Intrinsic::Eval),
         ("isFinite", Intrinsic::IsFinite),
         ("isNaN", Intrinsic::IsNaN),
@@ -895,6 +904,7 @@ fn set_default_global_bindings(
         ("JSON", Intrinsic::Json),
         ("Math", Intrinsic::Math),
         ("Reflect", Intrinsic::Reflect),
+        ("Temporal", Intrinsic::Temporal),
     ];
     for (name, intrinsic) in intrinsics {
         let value = agent.intrinsic(scope, realm, intrinsic);
