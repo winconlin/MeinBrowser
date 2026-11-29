@@ -1,10 +1,13 @@
 //! Texte nach ISO 8601 und RFC 9557 (Abschnitt über die Grammatik in der
-//! Spezifikation von Temporal). Bis jetzt nur Dauern:
-//! ParseTemporalDurationString mit dem Ziel |TemporalDurationString|.
+//! Spezifikation von Temporal): hier Dauern mit
+//! ParseTemporalDurationString und dem Ziel |TemporalDurationString|, in
+//! [`date_time`] Datum, Uhrzeit, Abstände, Zeitzonen und Kalender.
 //!
 //! Der Leser geht die Zeichen einmal von links nach rechts durch, ohne
 //! Rekursion. Er nimmt Codeeinheiten, wie die Engine sie hat; alles außer
 //! ASCII passt nicht zur Grammatik.
+
+pub mod date_time;
 
 use crate::RangeError;
 use crate::duration::Duration;

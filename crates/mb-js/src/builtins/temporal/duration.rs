@@ -5,13 +5,15 @@
 //! [[Nanoseconds]] als Numbers. Gerechnet wird in
 //! [`mb_temporal::duration`].
 //!
-//! `relativeTo` gibt es noch nicht (siehe [`super`]); `compare`, `round`
-//! und `total` rechnen ohne, Tage also immer zu 24 Stunden.
+//! `relativeTo` kann ein Temporal.PlainDate sein oder etwas, das eines
+//! wird; dann rechnen `compare`, `round` und `total` in
+//! [`mb_temporal::relative`]. Ein `relativeTo` mit Zeitzone ist bis
+//! Teil 16e ein RangeError (siehe [`super`]).
 
 use super::{
     Class, UnitValue, create_object, get_fractional_second_digits_option, get_options_object,
     get_rounding_increment_option, get_rounding_mode_option, get_temporal_relative_to_option,
-    get_temporal_unit_valued_option, numbers, range_error, to_integer_if_integral,
+    get_temporal_unit_valued_option, method, numbers, range_error, to_integer_if_integral,
     validate_temporal_unit_value,
 };
 use crate::agent::{Agent, Completion, ErrorKind};
@@ -30,6 +32,7 @@ use mb_temporal::duration::{
     self, LargestUnit, Precision, RoundOptions, seconds_precision, to_string_rounded,
 };
 use mb_temporal::parse::parse_duration;
+use mb_temporal::relative;
 use mb_temporal::unit::UnitGroup;
 use mb_temporal::{Duration, RoundingMode, Unit};
 
@@ -88,20 +91,6 @@ const PARTIAL_FIELDS: [(&str, usize); 10] = [
     ("years", 0),
 ];
 
-const fn method(
-    name: &'static str,
-    length: u32,
-    behaviour: crate::builtin::Behaviour,
-    constructor: bool,
-) -> Builtin {
-    Builtin {
-        name,
-        length,
-        constructor,
-        behaviour,
-    }
-}
-
 pub(super) fn create(
     agent: &mut Agent,
     scope: &Scope,
@@ -136,7 +125,7 @@ pub(super) fn create(
 /// CreateTemporalDuration nach IsValidDuration: ein neues Objekt mit den
 /// Feldern von `duration`, mit `new_target` oder %Temporal.Duration% aus
 /// `realm`.
-fn create_duration<'s>(
+pub(super) fn create_duration<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     duration: &Duration,
@@ -176,7 +165,11 @@ fn this_duration(agent: &mut Agent, arguments: &BuiltinCall<'_, '_>) -> Completi
 }
 
 /// ToTemporalDuration.
-fn to_temporal_duration(agent: &mut Agent, scope: &Scope, item: Local<'_>) -> Completion<Duration> {
+pub(super) fn to_temporal_duration(
+    agent: &mut Agent,
+    scope: &Scope,
+    item: Local<'_>,
+) -> Completion<Duration> {
     if let Some(duration) = duration_of(agent, item) {
         return Ok(duration);
     }
@@ -278,8 +271,9 @@ fn compare<'s>(
     let two = to_temporal_duration(agent, scope, two)?;
     let options = arguments.argument(agent, scope, 2);
     let options = get_options_object(agent, scope, options)?;
-    get_temporal_relative_to_option(agent, scope, options)?;
-    let order = duration::compare(&one, &two).map_err(|error| range_error(agent, error))?;
+    let relative_to = get_temporal_relative_to_option(agent, scope, options)?;
+    let order =
+        relative::compare(&one, &two, relative_to).map_err(|error| range_error(agent, error))?;
     Ok(number(agent, scope, f64::from(order)))
 }
 
@@ -440,7 +434,7 @@ fn round<'s>(
     };
     let largest_unit =
         get_temporal_unit_valued_option(agent, scope, round_to, "largestUnit", false)?;
-    get_temporal_relative_to_option(agent, scope, round_to)?;
+    let relative_to = get_temporal_relative_to_option(agent, scope, round_to)?;
     let increment = get_rounding_increment_option(agent, scope, round_to)?;
     let mode = get_rounding_mode_option(agent, scope, round_to, RoundingMode::HalfExpand)?;
     let smallest_unit =
@@ -462,7 +456,7 @@ fn round<'s>(
     result(
         agent,
         scope,
-        duration::round(&duration, options),
+        relative::round(&duration, options, relative_to),
         arguments.realm,
     )
 }
@@ -480,13 +474,14 @@ fn total<'s>(
         Kind::String(_) => options_with(agent, scope, "unit", total_of)?,
         _ => get_options_object(agent, scope, total_of)?,
     };
-    get_temporal_relative_to_option(agent, scope, total_of)?;
+    let relative_to = get_temporal_relative_to_option(agent, scope, total_of)?;
     let unit = get_temporal_unit_valued_option(agent, scope, total_of, "unit", true)?;
     validate_temporal_unit_value(agent, unit, UnitGroup::DateTime, &[])?;
     let UnitValue::Unit(unit) = unit else {
         return Err(agent.throw_error(ErrorKind::RangeError));
     };
-    let total = duration::total(&duration, unit).map_err(|error| range_error(agent, error))?;
+    let total =
+        relative::total(&duration, unit, relative_to).map_err(|error| range_error(agent, error))?;
     Ok(number(agent, scope, total))
 }
 

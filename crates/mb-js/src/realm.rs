@@ -144,6 +144,12 @@ pub enum Intrinsic {
     /// %Temporal.Duration.prototype% (Anker
     /// sec-properties-of-the-temporal-duration-prototype-object).
     TemporalDurationPrototype,
+    /// %Temporal.PlainDate.prototype% (Anker
+    /// sec-properties-of-the-temporal-plaindate-prototype-object).
+    TemporalPlainDatePrototype,
+    /// %Temporal.PlainTime.prototype% (Anker
+    /// sec-properties-of-the-temporal-plaintime-prototype-object).
+    TemporalPlainTimePrototype,
     /// %ArrayBuffer.prototype% (Abschnitt 25.1.6), ein gewöhnliches
     /// Objekt.
     ArrayBufferPrototype,
@@ -280,6 +286,10 @@ pub enum Intrinsic {
     Temporal,
     /// %Temporal.Duration% (Anker sec-temporal-duration-constructor).
     TemporalDuration,
+    /// %Temporal.PlainDate% (Anker sec-temporal-plaindate-constructor).
+    TemporalPlainDate,
+    /// %Temporal.PlainTime% (Anker sec-temporal-plaintime-constructor).
+    TemporalPlainTime,
     /// %ArrayBuffer% (Abschnitt 25.1.4).
     ArrayBuffer,
     /// %SharedArrayBuffer% (Abschnitt 25.2.3).

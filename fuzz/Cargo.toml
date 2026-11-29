@@ -220,3 +220,10 @@ path = "fuzz_targets/temporal.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "temporal-plain"
+path = "fuzz_targets/temporal_plain.rs"
+test = false
+doc = false
+bench = false

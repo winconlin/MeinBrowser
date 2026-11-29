@@ -3,7 +3,7 @@
 //! und Optionen in der Reihenfolge der Spezifikation und ruft dann diese
 //! Crate; was hier steht, ist nicht beobachtbar außer durch sein Ergebnis.
 //!
-//! Bis jetzt (Schritt 16a des Plans) gibt es:
+//! Bis jetzt (Schritte 16a und 16b des Plans) gibt es:
 //!
 //! - [`unit`]: die Einheiten von Temporal mit ihren Längen und Grenzen
 //!   (Tabelle „Temporal units by descending magnitude“).
@@ -13,8 +13,20 @@
 //!   `i128` in Nanosekunden, TemporalDurationFromInternal und den
 //!   Rechnungen von `add`, `compare`, `round`, `total` und `toString` ohne
 //!   `relativeTo`.
-//! - [`parse`]: der Leser für Dauern nach ISO 8601
-//!   (ParseTemporalDurationString).
+//! - [`time`]: die Uhrzeit mit RegulateTime, BalanceTime, AddTime,
+//!   DifferenceTime, RoundTime und FormatTimeString.
+//! - [`date`]: das Datum nach ISO 8601 mit Tagen seit 1970, Wochentag,
+//!   Woche, den Grenzen von Temporal, AddISODate und der Differenz.
+//! - [`calendar`]: der Kalender `iso8601` mit Monatscodes und den Feldern
+//!   für PrepareCalendarFields, CalendarMergeFields und
+//!   CalendarDateFromFields.
+//! - [`relative`]: die Rechnung mit einem Ausgangspunkt für `relativeTo`,
+//!   RoundRelativeDuration und TotalRelativeDuration.
+//! - [`time_zone`]: die Bezeichner von Zeitzonen ohne die Datenbank der
+//!   IANA, also `UTC` und feste Abstände.
+//! - [`parse`]: die Leser für Dauern nach ISO 8601
+//!   (ParseTemporalDurationString) und für Datum und Uhrzeit nach RFC 9557
+//!   (ParseISODateTime und die Leser für Abstände, Zeitzonen und Kalender).
 //!
 //! Felder einer Dauer sind wie in der Spezifikation ganze Zahlen, die eine
 //! Number genau darstellt („float64-representable integers“), hier also
@@ -27,9 +39,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod calendar;
+pub mod date;
 pub mod duration;
 pub mod parse;
+pub mod relative;
 pub mod rounding;
+pub mod time;
+pub mod time_zone;
 pub mod unit;
 
 pub use duration::Duration;

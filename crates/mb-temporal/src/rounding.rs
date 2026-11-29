@@ -139,6 +139,19 @@ fn round_unsigned(n: u128, d: u128, mode: Unsigned) -> u128 {
     }
 }
 
+/// ApplyUnsignedRoundingMode für einen Betrag `x` zwischen `r1 = q · s`
+/// und `r2 = (q + 1) · s` mit `x = r1 + s · n / d` und `0 ≤ n < d`: ob
+/// `r2` gewählt wird. Die Rundungsart gilt für einen Wert mit dem
+/// Vorzeichen `negative`; bei Gleichstand mit halfEven entscheidet, ob
+/// `q` gerade ist.
+pub(crate) fn rounds_up(q: u128, n: u128, d: u128, mode: RoundingMode, negative: bool) -> bool {
+    if n == 0 || d == 0 {
+        return false;
+    }
+    let total = q.saturating_mul(d).saturating_add(n);
+    round_unsigned(total, d, mode.unsigned(negative)) > q
+}
+
 /// RoundNumberToIncrement für die ganze Zahl `x`. Ist das Ergebnis größer
 /// als `i128`, ist es `i128::MAX` oder `i128::MIN`; die Aufrufer prüfen
 /// danach ohnehin gegen viel kleinere Grenzen.
