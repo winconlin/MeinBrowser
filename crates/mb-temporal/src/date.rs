@@ -250,6 +250,17 @@ pub fn within_limits(date: IsoDate) -> bool {
     })
 }
 
+/// ISOYearMonthWithinLimits: jeder Monat, der einen Tag enthält, den
+/// ein Temporal.PlainDate darstellen kann.
+pub fn year_month_within_limits(date: IsoDate) -> bool {
+    match date.year {
+        year if !(-271_821..=275_760).contains(&year) => false,
+        -271_821 => date.month >= 4,
+        275_760 => date.month <= 9,
+        _ => true,
+    }
+}
+
 /// PadISOYear: vier Stellen von 0 bis 9999, sonst ein Vorzeichen und
 /// sechs Stellen.
 pub fn pad_year(year: i64) -> String {

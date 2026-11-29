@@ -147,9 +147,18 @@ pub enum Intrinsic {
     /// %Temporal.PlainDate.prototype% (Anker
     /// sec-properties-of-the-temporal-plaindate-prototype-object).
     TemporalPlainDatePrototype,
+    /// %Temporal.PlainDateTime.prototype% (Anker
+    /// sec-properties-of-the-temporal-plaindatetime-prototype-object).
+    TemporalPlainDateTimePrototype,
+    /// %Temporal.PlainMonthDay.prototype% (Anker
+    /// sec-properties-of-the-temporal-plainmonthday-prototype-object).
+    TemporalPlainMonthDayPrototype,
     /// %Temporal.PlainTime.prototype% (Anker
     /// sec-properties-of-the-temporal-plaintime-prototype-object).
     TemporalPlainTimePrototype,
+    /// %Temporal.PlainYearMonth.prototype% (Anker
+    /// sec-properties-of-the-temporal-plainyearmonth-prototype-object).
+    TemporalPlainYearMonthPrototype,
     /// %ArrayBuffer.prototype% (Abschnitt 25.1.6), ein gewöhnliches
     /// Objekt.
     ArrayBufferPrototype,
@@ -288,8 +297,17 @@ pub enum Intrinsic {
     TemporalDuration,
     /// %Temporal.PlainDate% (Anker sec-temporal-plaindate-constructor).
     TemporalPlainDate,
+    /// %Temporal.PlainDateTime% (Anker
+    /// sec-temporal-plaindatetime-constructor).
+    TemporalPlainDateTime,
+    /// %Temporal.PlainMonthDay% (Anker
+    /// sec-temporal-plainmonthday-constructor).
+    TemporalPlainMonthDay,
     /// %Temporal.PlainTime% (Anker sec-temporal-plaintime-constructor).
     TemporalPlainTime,
+    /// %Temporal.PlainYearMonth% (Anker
+    /// sec-temporal-plainyearmonth-constructor).
+    TemporalPlainYearMonth,
     /// %ArrayBuffer% (Abschnitt 25.1.4).
     ArrayBuffer,
     /// %SharedArrayBuffer% (Abschnitt 25.2.3).

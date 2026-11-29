@@ -227,3 +227,10 @@ path = "fuzz_targets/temporal_plain.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "temporal-date-time"
+path = "fuzz_targets/temporal_date_time.rs"
+test = false
+doc = false
+bench = false

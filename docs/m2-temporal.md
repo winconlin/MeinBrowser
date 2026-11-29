@@ -16,7 +16,7 @@ Kalender mit `Intl` in M5. Test262 hat unter `test/built-ins/Temporal/`
 | 16e | `ZonedDateTime` und `relativeTo` mit Zeitzone | 901 |
 
 16d braucht nur 16a. Vor jedem Teil wird neu entschieden. Umgesetzt sind
-16a und 16b.
+16a bis 16c.
 
 ## Bauweise
 
@@ -74,15 +74,30 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   `relativeTo`.
 - `time_zone` (16b): die Bezeichner, die es ohne die Datenbank der IANA
   gibt, also `UTC` und feste Abstände.
+- `date_time` (16c): `PlainDateTime` als Datum mit Uhrzeit und Kalender,
+  InterpretTemporalDateTimeFields, RoundISODateTime, ISODateTimeToString und
+  die Rechnung von AddDurationToDateTime und DifferenceTemporalPlainDateTime
+  nach dem Lesen der Optionen. Die Differenz mit Uhrzeit kommt aus
+  `relative`, das sie seit 16b für `relativeTo` hat.
+- `year_month` (16c): die Rechnung von AddDurationToYearMonth und
+  DifferenceTemporalPlainYearMonth, TemporalYearMonthToString und
+  TemporalMonthDayToString. Dazu kamen in `calendar`
+  CalendarYearMonthFromFields, CalendarMonthDayFromFields und
+  ISODateToFields, in `date` ISOYearMonthWithinLimits und in `relative`
+  AdjustDateDurationRecord als öffentliche Funktion.
 
 ### In `mb-js`
 
 Alle Objekte von Temporal sind eine Objektart, `ObjectClass::Temporal`
 (Art 38 im Heap), mit elf internen Feldern. Das erste sagt, welches Objekt
-es ist (0 `Duration`, 1 `PlainTime`, 2 `PlainDate`), danach folgen bis zu
-zehn Zahlen: bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer
-Uhrzeit Stunde bis Nanosekunde, bei einem Datum Jahr, Monat, Tag und die
-Nummer des Kalenders (0 für `iso8601`). RequireInternalSlot prüft die
+es ist (0 `Duration`, 1 `PlainTime`, 2 `PlainDate`, 3 `PlainDateTime`,
+4 `PlainYearMonth`, 5 `PlainMonthDay`), danach folgen bis zu zehn Zahlen:
+bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer Uhrzeit Stunde bis
+Nanosekunde, bei einem Datum Jahr, Monat, Tag und die Nummer des Kalenders
+(0 für `iso8601`). Die Typen mit Datum fangen alle so an; ein
+`PlainDateTime` hängt Stunde bis Nanosekunde an und braucht damit alle zehn
+Zahlen, ein `PlainYearMonth` speichert den Tag des Bezugs, ein
+`PlainMonthDay` das Bezugsjahr an der Stelle des Jahrs. RequireInternalSlot prüft die
 Nummer im ersten Feld. So brauchen die übrigen Typen bis 16e keine neue
 Objektart und keine Änderung am Collector, solange ihnen zehn Zahlen und
 Werte reichen.
@@ -115,6 +130,26 @@ Methoden `add`, `subtract`, `with`, `until`, `since`, `round`, `equals`,
 und die Methoden `add`, `subtract`, `with`, `withCalendar`, `until`,
 `since`, `equals`, `toString`, `toJSON`, `toLocaleString` und `valueOf`.
 
+Mit 16c bekam `PlainDate` die Methoden `toPlainDateTime`,
+`toPlainYearMonth` und `toPlainMonthDay`, und ToTemporalTime,
+ToTemporalDate und GetTemporalRelativeToOption nehmen ein `PlainDateTime`.
+GetDifferenceSettings kennt jetzt verbotene Einheiten (für `PlainYearMonth`
+Wochen und Tage). `builtins/temporal/plain_date_time.rs` hat den
+Konstruktor (Länge 3, bis zu zehn Argumente mit dem Kalender zuletzt),
+`from`, `compare`, 22 Getter (die 16 von `PlainDate` und die sechs der
+Uhrzeit) und die Methoden `with`, `withPlainTime`, `withCalendar`, `add`,
+`subtract`, `until`, `since`, `round`, `equals`, `toString`, `toJSON`,
+`toLocaleString`, `valueOf`, `toPlainDate` und `toPlainTime`.
+`builtins/temporal/plain_year_month.rs` hat den Konstruktor (Länge 2, mit
+`referenceISODay`), `from`, `compare`, zehn Getter und die Methoden `with`,
+`add`, `subtract`, `until`, `since`, `equals`, `toString`, `toJSON`,
+`toLocaleString`, `valueOf` und `toPlainDate`.
+`builtins/temporal/plain_month_day.rs` hat den Konstruktor (Länge 2, mit
+`referenceISOYear`), `from`, die Getter `calendarId`, `monthCode` und `day`
+und die Methoden `with`, `equals`, `toString`, `toJSON`, `toLocaleString`,
+`valueOf` und `toPlainDate`. Die Getter der Typen mit Datum entstehen aus
+einem Makro über die gespeicherten Felder.
+
 ## Festlegungen und Lesarten
 
 - **`relativeTo` seit 16b:** *undefined* zählt wie ohne Option. Ein
@@ -145,11 +180,29 @@ und die Methoden `add`, `subtract`, `with`, `withCalendar`, `until`,
 - **Jahre aus JavaScript** werden vor der Rechnung auf ±2⁴⁰ begrenzt. Das
   ist nicht beobachtbar, weil jedes Datum danach gegen die viel engeren
   Grenzen von ±271.821 Jahren geprüft wird.
-- **Noch nicht in 16b:** `PlainDate.prototype.toPlainDateTime`,
-  `toPlainYearMonth`, `toPlainMonthDay` und `toZonedDateTime` fehlen, bis
-  ihre Typen da sind (16c und 16e). ToTemporalTime und ToTemporalDate
-  kennen `PlainDateTime` und `ZonedDateTime` noch nicht, weil es diese
-  Typen noch nicht gibt.
+- **Noch nicht in 16c:** `toZonedDateTime` an `PlainDate` und
+  `PlainDateTime` fehlt bis 16e. ToTemporalTime, ToTemporalDate und
+  ToTemporalDateTime kennen `ZonedDateTime` noch nicht, weil es den Typ
+  noch nicht gibt.
+- **Jahr mit Monat (16c):** Ein `PlainYearMonth` aus `from` hat für
+  `iso8601` immer den ersten Tag des Monats als Bezug, auch aus einem Text
+  mit Tag; nur der Konstruktor nimmt einen anderen `referenceISODay`. `add`,
+  `subtract`, `until` und `since` rechnen nach der Spezifikation vom ersten
+  Tag des Monats aus, über CalendarDateFromFields mit `constrain`. Deshalb
+  ist der April −271821 ein gültiges `PlainYearMonth` (die Grenze ist
+  ISOYearMonthWithinLimits), aber `add` und `until` werfen dort einen
+  RangeError, weil der 1. April −271821 vor den Grenzen von
+  ISODateWithinLimits liegt.
+- **Monat mit Tag (16c):** Das Bezugsjahr ist 1972. Ein Jahr in den Feldern
+  von `from` zählt nur für `overflow`, also dafür, ob es den Tag in diesem
+  Jahr gibt; ein Text mit Jahr wird für `iso8601` ebenfalls auf 1972
+  gesetzt, ohne Prüfung gegen die Grenzen. Nur der Konstruktor nimmt einen
+  anderen `referenceISOYear` und prüft dann ISODateWithinLimits.
+- **Grenzen von `PlainDateTime` (16c):** Der Konstruktor, `from` und
+  `toPlainDateTime` prüfen ISODateTimeWithinLimits, also ist
+  −271821-04-19T00:00 kein gültiges Datum mit Uhrzeit, eine Nanosekunde
+  danach schon. `round` und `toString` prüfen das gerundete Ergebnis noch
+  einmal.
 - **CreateTemporalDuration** prüft vor OrdinaryCreateFromConstructor und
   speichert +0 statt −0.
 - **TemporalDurationFromInternal** kann für die Einheiten unter einer
@@ -176,30 +229,36 @@ und die Methoden `add`, `subtract`, `with`, `withCalendar`, `until`,
 
 `tools/testdata` holt `test/built-ins/Temporal/`, und `language.rs` nimmt
 `Temporal` in die Teile von `built-ins/`. Von 4.605 Dateien laufen 4.595;
-die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16b bestehen 1.521,
-1.075 mehr als nach 16a:
+die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16c bestehen 2.969,
+1.448 mehr als nach 16b:
 
 | Teil | Bestanden | Scheitern |
 | --- | ---: | ---: |
-| `Duration/` | 472 von 540 | 68 |
-| `PlainDate/` | 533 von 648 | 115 |
-| `PlainTime/` | 479 von 493 | 14 |
+| `Duration/` | 473 von 540 | 67 |
+| `PlainDate/` | 583 von 648 | 65 |
+| `PlainDateTime/` | 718 von 770 | 52 |
+| `PlainMonthDay/` | 196 von 199 | 3 |
+| `PlainTime/` | 480 von 493 | 13 |
+| `PlainYearMonth/` | 503 von 509 | 6 |
 | direkt unter `Temporal/` | 4 von 5 | 1 |
-| übrige Klassen und `Now/` | 33 von 2.909 | 2.876 |
+| übrige Klassen und `Now/` | 12 von 1.431 | 1.419 |
 
-Von den 197 Dateien, die unter `Duration/`, `PlainDate/` und `PlainTime/`
-scheitern, brauchen 189 einen späteren Teil: einen anderen Typ von
-Temporal (selbst oder über `temporalHelpers.js`), eine Methode, die einen
-solchen Typ ergibt, oder `relativeTo` mit Zeitzone. Fünf kommen in
-`checkPluralUnitsAccepted` an `instanceof Temporal.Instant`, und drei
-erschöpfen die Arbeitsschritte. Die Zuordnung steht in
-[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die 33
+Von den 206 Dateien, die unter den sechs Klassen scheitern, brauchen 194
+einen späteren Teil: `toZonedDateTime` an `PlainDate` und `PlainDateTime`
+(72), ein `ZonedDateTime` oder einen anderen Typ von Temporal im Test oder
+über `temporalHelpers.js` (97) oder `relativeTo` mit Zeitzone (25). Sieben
+kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.Instant`, und
+fünf erschöpfen die Arbeitsschritte, neu die zwei Dateien
+`roundingmode-half-boundary.js` unter `PlainDateTime/prototype/since/` und
+`until/`, die jede Rundungsart für jede Einheit an der Grenze von genau
+einem halben Schritt prüfen. Die Zuordnung steht in
+[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die zwölf
 bestandenen Dateien unter den übrigen Klassen bestehen nur, weil sie einen
-TypeError erwarten; von den 44 dieser Art nach 16a gehören elf jetzt zu
-`PlainDate/` und `PlainTime/` und bestehen dort weiter. Außerhalb von
-`Temporal/` besteht keine Datei neu, und keine scheitert neu. Insgesamt
-bestehen damit 43.629 der 48.882 Dateien ohne `intl402/` und `staging/`,
-gut 89 Prozent.
+TypeError erwarten; von den 33 dieser Art nach 16b gehören 21 jetzt zu
+`PlainDateTime/`, `PlainMonthDay/` und `PlainYearMonth/` und bestehen dort
+weiter. Außerhalb von `Temporal/` besteht keine Datei neu, und keine
+scheitert neu. Insgesamt bestehen damit 45.077 der 48.882 Dateien ohne
+`intl402/` und `staging/`, gut 92 Prozent.
 
 ## Fuzz-Ziele
 
@@ -209,18 +268,22 @@ Rechnung in `mb-temporal`. Seit 16b prüft `temporal-plain`
 Feldern und Texten: Gültigkeit und Felder wie von `mb-temporal`
 vorhergesagt, Kalenderfelder wie mit `Date`, `add`, `until` und die
 Rundung mit Optionen, für Daten mit `relativeTo` verglichen, für Uhrzeiten
-mit BigInt im Script nachgerechnet. Eingabe und Prüfungen stehen in
-[fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft jede
-achte Eingabe auch im Belastungsmodus des Collectors.
+mit BigInt im Script nachgerechnet. Seit 16c prüft `temporal-date-time`
+`Temporal.PlainDateTime`, `Temporal.PlainYearMonth` und
+`Temporal.PlainMonthDay` auf dieselbe Art: Gültigkeit und Felder, `add`,
+`until`, die Rundung mit Optionen und `round` wie von `mb-temporal`
+vorhergesagt, dazu Texte, Vergleiche, die Längen von Monat und Jahr und
+die Bezugsjahre, wie sie das Script selbst rechnet. Eingabe und Prüfungen
+stehen in [fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
+jede achte Eingabe auch im Belastungsmodus des Collectors.
 
 ## Anschluss
 
-1. 16c: `PlainDateTime`, `PlainYearMonth` und `PlainMonthDay`, dazu die
-   fehlenden Umwandlungen von `PlainDate` und die Fälle von ToTemporalTime
-   und ToTemporalDate mit `PlainDateTime`. Die Differenz mit Uhrzeit und
-   ein Ausgangspunkt mit Uhrzeit liegen in `relative` schon bereit.
+1. 16d: `Instant`, `Temporal.Now` und `Date.prototype.toTemporalInstant`;
+   danach 16e mit `ZonedDateTime`, `toZonedDateTime` und `relativeTo` mit
+   Zeitzone. Vor jedem Teil wird neu entschieden.
 2. Weitere Typen als Nummer im ersten Feld von `ObjectClass::Temporal`
    anlegen und ihre Rechnung in `mb-temporal`, nicht in `mb-js`.
 3. Die erwarteten Fehlschläge in `erwartete-fehlschlaege-built-ins.txt`
-   mit jedem Teil nachziehen; die 33 zufällig bestandenen Dateien müssen
+   mit jedem Teil nachziehen; die zwölf zufällig bestandenen Dateien müssen
    danach weiter bestehen.

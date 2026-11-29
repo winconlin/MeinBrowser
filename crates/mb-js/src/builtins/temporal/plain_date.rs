@@ -5,17 +5,20 @@
 //! des Kalenders als Numbers. Gerechnet wird in [`mb_temporal::date`],
 //! [`mb_temporal::calendar`] und [`mb_temporal::relative`].
 //!
-//! `toPlainDateTime`, `toPlainYearMonth`, `toPlainMonthDay` und
-//! `toZonedDateTime` kommen mit den Typen, die sie erzeugen (Teile 16c
-//! und 16e).
+//! `toZonedDateTime` kommt mit Temporal.ZonedDateTime (Teil 16e).
 
 use super::duration::{create_duration, to_temporal_duration};
+use super::plain_date_time::{create_plain_date_time, plain_date_time_of};
+use super::plain_month_day::create_plain_month_day;
+use super::plain_time::to_temporal_time;
+use super::plain_year_month::create_plain_year_month;
 use super::{
-    Class, DATE_KEYS, Required, create_constructor, create_object, fields_error,
-    get_difference_settings, get_options_object, get_temporal_calendar_identifier_with_iso_default,
-    get_temporal_overflow_option, get_temporal_show_calendar_name_option,
-    is_partial_temporal_object, method, numbers, prepare_calendar_fields, range_error,
-    read_overflow, string_units, to_integer_with_truncation, to_temporal_calendar_identifier,
+    Class, DATE_KEYS, Required, calendar_date_numbers, calendar_date_of, calendar_id_value,
+    create_constructor, create_object, fields_error, get_difference_settings, get_options_object,
+    get_temporal_calendar_identifier_with_iso_default, get_temporal_overflow_option,
+    get_temporal_show_calendar_name_option, is_partial_temporal_object, method, month_code_value,
+    prepare_calendar_fields, range_error, read_overflow, string_units, to_integer_with_truncation,
+    to_temporal_calendar_identifier,
 };
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::builtin::{Builtin, BuiltinCall};
@@ -24,8 +27,9 @@ use crate::builtins::units;
 use crate::heap::{Local, Scope};
 use crate::realm::{Intrinsic, RealmId};
 use crate::value::{Kind, Value};
-use mb_temporal::calendar::{self, Calendar, MonthCode, ShowCalendar};
+use mb_temporal::calendar::{self, Calendar, ShowCalendar};
 use mb_temporal::date::{self, DateTime, IsoDate};
+use mb_temporal::date_time::PlainDateTime;
 use mb_temporal::duration::from_internal;
 use mb_temporal::parse::date_time::{Goal, parse_iso_date_time};
 use mb_temporal::relative::{self, InternalDuration, PlainDate, date_duration_without_time};
@@ -84,8 +88,11 @@ static GETTERS: [(&str, Builtin); 16] = [
     ),
 ];
 
-/// Die Methoden in der Reihenfolge der Spezifikation.
-static FUNCTIONS: [Builtin; 11] = [
+/// Die Methoden in der Reihenfolge der Spezifikation, ohne
+/// `toZonedDateTime`.
+static FUNCTIONS: [Builtin; 14] = [
+    method("toPlainYearMonth", 0, to_plain_year_month, false),
+    method("toPlainMonthDay", 0, to_plain_month_day, false),
     method("add", 1, add, false),
     method("subtract", 1, subtract, false),
     method("with", 1, with, false),
@@ -93,6 +100,7 @@ static FUNCTIONS: [Builtin; 11] = [
     method("until", 1, until, false),
     method("since", 1, since, false),
     method("equals", 1, equals, false),
+    method("toPlainDateTime", 0, to_plain_date_time, false),
     method("toString", 0, to_string_method, false),
     method("toLocaleString", 0, to_json, false),
     method("toJSON", 0, to_json, false),
@@ -126,7 +134,7 @@ pub(super) fn create(
 
 /// CreateTemporalDate: ein RangeError außerhalb der Grenzen, sonst ein
 /// neues Objekt mit `new_target` oder %Temporal.PlainDate% aus `realm`.
-fn create_plain_date<'s>(
+pub(super) fn create_plain_date<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     plain: PlainDate,
@@ -140,12 +148,7 @@ fn create_plain_date<'s>(
         agent,
         scope,
         Class::PlainDate,
-        &[
-            plain.date.year as f64,
-            f64::from(plain.date.month),
-            f64::from(plain.date.day),
-            f64::from(plain.calendar.index()),
-        ],
+        &calendar_date_numbers(plain),
         new_target,
         Intrinsic::TemporalPlainDatePrototype,
         realm,
@@ -154,15 +157,7 @@ fn create_plain_date<'s>(
 
 /// Das Datum in `value`, wenn es ein Temporal.PlainDate ist.
 pub(super) fn plain_date_of(agent: &Agent, value: Local<'_>) -> Option<PlainDate> {
-    let [year, month, day, calendar] = numbers::<4>(agent, value, Class::PlainDate)?;
-    Some(PlainDate {
-        date: IsoDate {
-            year: year as i64,
-            month: month as u8,
-            day: day as u8,
-        },
-        calendar: Calendar::from_index(calendar as u8)?,
-    })
+    calendar_date_of(agent, value, Class::PlainDate)
 }
 
 /// RequireInternalSlot(*this*, [[InitializedTemporalDate]]).
@@ -180,6 +175,13 @@ pub(super) fn to_temporal_date(
     if let Some(plain) = plain_date_of(agent, item) {
         read_overflow(agent, scope, options)?;
         return Ok(plain);
+    }
+    if let Some(plain) = plain_date_time_of(agent, item) {
+        read_overflow(agent, scope, options)?;
+        return Ok(PlainDate {
+            date: plain.date_time.date,
+            calendar: plain.calendar,
+        });
     }
     if matches!(agent.heap().get(item).kind(), Kind::Object(_)) {
         let calendar = get_temporal_calendar_identifier_with_iso_default(agent, scope, item)?;
@@ -298,32 +300,8 @@ fn compare<'s>(
 
 // Getter
 
-/// Ein Getter, der eine Zahl aus dem Datum in *this* berechnet.
-fn date_number<'s>(
-    agent: &mut Agent,
-    scope: &'s Scope,
-    arguments: &BuiltinCall<'_, '_>,
-    field: impl Fn(IsoDate) -> f64,
-) -> Completion<Local<'s>> {
-    let plain = this_date(agent, arguments)?;
-    Ok(number(agent, scope, field(plain.date)))
-}
-
-macro_rules! number_getters {
-    ($($name:ident = $field:expr),* $(,)?) => {
-        $(
-            fn $name<'s>(
-                agent: &mut Agent,
-                scope: &'s Scope,
-                arguments: &BuiltinCall<'_, '_>,
-            ) -> Completion<Local<'s>> {
-                date_number(agent, scope, arguments, $field)
-            }
-        )*
-    };
-}
-
-number_getters!(
+date_getters!(
+    this_date;
     year = |date: IsoDate| date.year as f64,
     month = |date: IsoDate| f64::from(date.month),
     day = |date: IsoDate| f64::from(date.day),
@@ -344,7 +322,7 @@ fn calendar_id<'s>(
     arguments: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let plain = this_date(agent, arguments)?;
-    new_string(agent, scope, &units(plain.calendar.identifier()))
+    calendar_id_value(agent, scope, plain)
 }
 
 /// get Temporal.PlainDate.prototype.era und eraYear: im Kalender iso8601
@@ -365,11 +343,7 @@ fn month_code<'s>(
     arguments: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let plain = this_date(agent, arguments)?;
-    let code = MonthCode {
-        number: plain.date.month,
-        leap: false,
-    };
-    new_string(agent, scope, &units(&code.to_code()))
+    month_code_value(agent, scope, plain)
 }
 
 /// get Temporal.PlainDate.prototype.inLeapYear.
@@ -385,6 +359,87 @@ fn in_leap_year<'s>(
 }
 
 // Methoden
+
+/// Temporal.PlainDate.prototype.toPlainYearMonth ( ).
+fn to_plain_year_month<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let plain = this_date(agent, arguments)?;
+    let mut fields = calendar::date_to_fields(plain.calendar, plain.date);
+    let date = calendar::year_month_from_fields(
+        plain.calendar,
+        &mut fields,
+        mb_temporal::time::Overflow::Constrain,
+    )
+    .map_err(|error| fields_error(agent, error))?;
+    create_plain_year_month(
+        agent,
+        scope,
+        PlainDate {
+            date,
+            calendar: plain.calendar,
+        },
+        None,
+        arguments.realm,
+    )
+}
+
+/// Temporal.PlainDate.prototype.toPlainMonthDay ( ).
+fn to_plain_month_day<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let plain = this_date(agent, arguments)?;
+    let mut fields = calendar::date_to_fields(plain.calendar, plain.date);
+    let date = calendar::month_day_from_fields(
+        plain.calendar,
+        &mut fields,
+        mb_temporal::time::Overflow::Constrain,
+    )
+    .map_err(|error| fields_error(agent, error))?;
+    create_plain_month_day(
+        agent,
+        scope,
+        PlainDate {
+            date,
+            calendar: plain.calendar,
+        },
+        None,
+        arguments.realm,
+    )
+}
+
+/// Temporal.PlainDate.prototype.toPlainDateTime ( [ temporalTime ] ) mit
+/// ToTimeRecordOrMidnight.
+fn to_plain_date_time<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let plain = this_date(agent, arguments)?;
+    let item = arguments.argument(agent, scope, 0);
+    let time = if agent.heap().get(item).is_undefined() {
+        Time::MIDNIGHT
+    } else {
+        to_temporal_time(agent, scope, item, None)?
+    };
+    create_plain_date_time(
+        agent,
+        scope,
+        PlainDateTime {
+            date_time: DateTime {
+                date: plain.date,
+                time,
+            },
+            calendar: plain.calendar,
+        },
+        None,
+        arguments.realm,
+    )
+}
 
 /// AddDurationToDate für `add` und `subtract`.
 fn add_duration<'s>(
@@ -516,6 +571,7 @@ fn difference<'s>(
         since,
         options,
         UnitGroup::Date,
+        &[],
         Unit::Day,
         Unit::Day,
     )?;

@@ -94,6 +94,22 @@ fn date_duration(
     })
 }
 
+/// AdjustDateDurationRecord: eine Kopie mit anderen Tagen und, wenn
+/// angegeben, anderen Wochen und Monaten.
+pub fn adjust_date_duration(
+    duration: &DateDuration,
+    days: f64,
+    weeks: Option<f64>,
+    months: Option<f64>,
+) -> Result<DateDuration, RangeError> {
+    date_duration(
+        duration.years,
+        months.unwrap_or(duration.months),
+        weeks.unwrap_or(duration.weeks),
+        days,
+    )
+}
+
 /// Add24HourDaysToTimeDuration: ein RangeError über maxTimeDuration.
 fn add_24_hour_days(time: i128, days: f64) -> Result<i128, RangeError> {
     let days = days as i128;

@@ -1,5 +1,6 @@
-//! Tests für %Temporal%, Temporal.Duration, Temporal.PlainTime und
-//! Temporal.PlainDate (Schritte 16a und 16b), mit den
+//! Tests für %Temporal%, Temporal.Duration, Temporal.PlainTime,
+//! Temporal.PlainDate (Schritte 16a und 16b), Temporal.PlainDateTime,
+//! Temporal.PlainYearMonth und Temporal.PlainMonthDay (Schritt 16c), mit den
 //! Hilfen aus [`super::using_tests`]. Jeder Fall läuft einmal normal und
 //! einmal im Belastungsmodus.
 
@@ -501,6 +502,300 @@ fn durations_relative_to_a_date() {
         (
             "Temporal.Duration.from('P1Y').total({ unit: 'month', relativeTo: '2020-01-01' })",
             "12",
+        ),
+    ]);
+}
+
+#[test]
+fn plain_date_time() {
+    check(&[
+        (
+            "Temporal.PlainDateTime.length + Temporal.PlainDateTime.name",
+            "3PlainDateTime",
+        ),
+        (
+            "new Temporal.PlainDateTime(1976, 11, 18, 15, 23, 30, 123, 456, 789).toString()",
+            "1976-11-18T15:23:30.123456789",
+        ),
+        (
+            "new Temporal.PlainDateTime(2020, 2, 29).toString()",
+            "2020-02-29T00:00:00",
+        ),
+        (
+            "try { new Temporal.PlainDateTime(2020, 1, 1, 24); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.PlainDateTime(2020, 1, 1); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "try { new Temporal.PlainDateTime(-271821, 4, 19); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "new Temporal.PlainDateTime(-271821, 4, 19, 0, 0, 0, 0, 0, 1).toString()",
+            "-271821-04-19T00:00:00.000000001",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('2021-01-01T12:34:56.5'); \
+             [d.year, d.monthCode, d.day, d.hour, d.minute, d.second, d.millisecond, \
+              d.dayOfWeek, d.weekOfYear, d.yearOfWeek, d.calendarId, d.era].join()",
+            "2021,M01,1,12,34,56,500,5,53,2020,iso8601,",
+        ),
+        (
+            "Temporal.PlainDateTime.from({ year: 2021, month: 2, day: 31, hour: 25 }).toString()",
+            "2021-02-28T23:00:00",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from({ year: 2021, month: 2, day: 28, hour: 25 }, \
+             { overflow: 'reject' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "Temporal.PlainDateTime.from(Temporal.PlainDate.from('2020-05-17')).toString()",
+            "2020-05-17T00:00:00",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2020-05-17T12:00Z'); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('2020-01-31T23:30'); \
+             [d.add({ months: 1, hours: 2 }), d.subtract({ days: 1, minutes: 31 })].join()",
+            "2020-03-01T01:30:00,2020-01-30T22:59:00",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2020-01-31T23:30').add({ months: 1, hours: 2 }, \
+             { overflow: 'reject' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('2020-01-31T23:30'); \
+             [d.with({ month: 2, minute: 0 }), d.withPlainTime('08:15'), d.withPlainTime()].join()",
+            "2020-02-29T23:00:00,2020-01-31T08:15:00,2020-01-31T00:00:00",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2020-01-31').with({ calendar: 'iso8601' }); } \
+             catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "var a = Temporal.PlainDateTime.from('2019-01-08T08:22:36.123456789'); \
+             var b = Temporal.PlainDateTime.from('2021-09-07T12:39:40.987654321'); \
+             [a.until(b), a.until(b, { largestUnit: 'years' }), b.since(a, { smallestUnit: 'hours' }), \
+              a.since(b, { largestUnit: 'months', smallestUnit: 'days', roundingMode: 'halfExpand' })].join()",
+            "P973DT4H17M4.864197532S,P2Y7M30DT4H17M4.864197532S,P973DT4H,-P31M30D",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2020-01-01').until('2020-01-02', \
+             { largestUnit: 'hours', smallestUnit: 'days' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('1999-12-31T23:59:59.999'); \
+             [d.round('second'), d.round({ smallestUnit: 'day', roundingMode: 'floor' }), \
+              d.round({ smallestUnit: 'minute', roundingIncrement: 30 })].join()",
+            "2000-01-01T00:00:00,1999-12-31T00:00:00,2000-01-01T00:00:00",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2000-01-01').round({ smallestUnit: 'day', \
+             roundingIncrement: 2 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { new Temporal.PlainDateTime(275760, 9, 13, 12).round('day'); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('1976-11-18T15:23:30.123456789'); \
+             [d.toString({ smallestUnit: 'minute' }), d.toString({ fractionalSecondDigits: 2 }), \
+              d.toString({ calendarName: 'critical', roundingMode: 'ceil', smallestUnit: 'second' }), \
+              d.toJSON(), d.toLocaleString()].join()",
+            "1976-11-18T15:23,1976-11-18T15:23:30.12,1976-11-18T15:23:31[!u-ca=iso8601],\
+             1976-11-18T15:23:30.123456789,1976-11-18T15:23:30.123456789",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2000-01-01').toString({ smallestUnit: 'hour' }); } \
+             catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var d = Temporal.PlainDateTime.from('2020-05-17T12:00'); \
+             [Temporal.PlainDateTime.compare(d, '2020-05-17T11:59:59.999999999'), \
+              Temporal.PlainDateTime.compare('2020-05-17', d), d.equals('2020-05-17T12:00:00'), \
+              d.toPlainDate(), d.toPlainTime(), d.withCalendar('iso8601').equals(d)].join()",
+            "1,-1,true,2020-05-17,12:00:00,true",
+        ),
+        (
+            "try { Temporal.PlainDateTime.from('2020-01-01') < 1; } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "class D extends Temporal.PlainDateTime {}; var d = new D(2000, 1, 1); \
+             [d instanceof D, d.add({ days: 1 }) instanceof D].join()",
+            "true,false",
+        ),
+    ]);
+}
+
+#[test]
+fn plain_year_month_and_month_day() {
+    check(&[
+        (
+            "[Temporal.PlainYearMonth.length, Temporal.PlainMonthDay.length, \
+              typeof Temporal.PlainMonthDay.compare].join()",
+            "2,2,undefined",
+        ),
+        (
+            "var y = new Temporal.PlainYearMonth(2019, 11); \
+             [y, y.toString({ calendarName: 'always' }), y.daysInMonth, y.daysInYear, \
+              y.monthsInYear, y.inLeapYear, y.monthCode].join()",
+            "2019-11,2019-11-01[u-ca=iso8601],30,365,12,false,M11",
+        ),
+        (
+            "new Temporal.PlainYearMonth(2019, 11, 'iso8601', 30).toString({ calendarName: 'always' })",
+            "2019-11-30[u-ca=iso8601]",
+        ),
+        (
+            "Temporal.PlainYearMonth.from('2019-11-30').toString({ calendarName: 'always' })",
+            "2019-11-01[u-ca=iso8601]",
+        ),
+        (
+            "Temporal.PlainYearMonth.from({ year: 2019, month: 13 }).toString()",
+            "2019-12",
+        ),
+        (
+            "try { Temporal.PlainYearMonth.from({ year: 2019, month: 13 }, { overflow: 'reject' }); } \
+             catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.PlainYearMonth.from({ month: 1 }); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "[new Temporal.PlainYearMonth(-271821, 4), new Temporal.PlainYearMonth(275760, 9)].join()",
+            "-271821-04,+275760-09",
+        ),
+        (
+            "try { new Temporal.PlainYearMonth(-271821, 3); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var y = Temporal.PlainYearMonth.from('2019-11'); \
+             [y.add({ years: 1, months: 3 }), y.subtract({ months: 11 }), y.with({ month: 2 }), \
+              y.until('2021-02'), y.until('2021-02', { largestUnit: 'months' }), \
+              y.since('2021-02', { smallestUnit: 'years', roundingMode: 'floor' })].join()",
+            "2021-02,2018-12,2019-02,P1Y3M,P15M,-P2Y",
+        ),
+        (
+            "try { Temporal.PlainYearMonth.from('2019-11').add({ days: 1 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.PlainYearMonth.from('2019-11').until('2020-01', { largestUnit: 'weeks' }); } \
+             catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { new Temporal.PlainYearMonth(-271821, 4).add({ months: 1 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "var y = Temporal.PlainYearMonth.from('2020-02'); \
+             [y.toPlainDate({ day: 31 }), Temporal.PlainYearMonth.compare(y, '2020-03'), \
+              y.equals({ year: 2020, month: 2 })].join()",
+            "2020-02-29,-1,true",
+        ),
+        (
+            "try { Temporal.PlainYearMonth.from('2020-02').toPlainDate('2020-02-01'); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "var m = Temporal.PlainMonthDay.from({ month: 2, day: 29 }); \
+             [m, m.toString({ calendarName: 'always' }), m.monthCode, m.day, \
+              m.toPlainDate({ year: 2021 }), m.toPlainDate({ year: 2024 })].join()",
+            "02-29,1972-02-29[u-ca=iso8601],M02,29,2021-02-28,2024-02-29",
+        ),
+        (
+            "Temporal.PlainMonthDay.from({ year: 2021, month: 2, day: 29 }).toString()",
+            "02-28",
+        ),
+        (
+            "try { Temporal.PlainMonthDay.from({ year: 2021, month: 2, day: 29 }, \
+             { overflow: 'reject' }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.PlainMonthDay.from({ month: 12 }); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "[Temporal.PlainMonthDay.from('--12-25'), Temporal.PlainMonthDay.from('2001-12-25T10:00'), \
+              new Temporal.PlainMonthDay(12, 25, 'iso8601', 2001).toString({ calendarName: 'always' })].join()",
+            "12-25,12-25,2001-12-25[u-ca=iso8601]",
+        ),
+        (
+            "var m = Temporal.PlainMonthDay.from('12-25'); \
+             [m.with({ day: 31 }), m.with({ monthCode: 'M02', day: 30 }), m.equals('--12-25'), \
+              m.equals(new Temporal.PlainMonthDay(12, 25, 'iso8601', 2001))].join()",
+            "12-31,02-29,true,false",
+        ),
+        (
+            "try { new Temporal.PlainMonthDay(1, 1, 'iso8601', -271821); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { Temporal.PlainMonthDay.from('12-25').toPlainDate({}); } catch (e) { e.name }",
+            "TypeError",
+        ),
+    ]);
+}
+
+#[test]
+fn conversions_between_the_types() {
+    check(&[
+        (
+            "var d = Temporal.PlainDate.from('2020-05-17'); \
+             [d.toPlainYearMonth(), d.toPlainYearMonth().toString({ calendarName: 'always' }), \
+              d.toPlainMonthDay(), d.toPlainDateTime(), d.toPlainDateTime('12:30')].join()",
+            "2020-05,2020-05-01[u-ca=iso8601],05-17,2020-05-17T00:00:00,2020-05-17T12:30:00",
+        ),
+        (
+            "try { new Temporal.PlainDate(-271821, 4, 19).toPlainDateTime(); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "new Temporal.PlainDate(-271821, 4, 19).toPlainDateTime('00:00:00.000000001').toString()",
+            "-271821-04-19T00:00:00.000000001",
+        ),
+        (
+            "var dt = Temporal.PlainDateTime.from('2020-05-17T12:30'); \
+             [Temporal.PlainTime.from(dt), Temporal.PlainDate.from(dt), \
+              Temporal.PlainDate.compare(dt, '2020-05-17'), Temporal.PlainTime.compare(dt, '12:30')].join()",
+            "12:30:00,2020-05-17,0,0",
+        ),
+        (
+            "var dt = Temporal.PlainDateTime.from('2020-01-31T12:30'); \
+             [Temporal.Duration.from({ months: 1 }).total({ unit: 'days', relativeTo: dt }), \
+              Temporal.Duration.from({ hours: 25 }).round({ largestUnit: 'days', relativeTo: dt }), \
+              Temporal.Duration.compare({ months: 1 }, { days: 29 }, { relativeTo: dt })].join()",
+            "29,P1DT1H,0",
+        ),
+        (
+            "Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', \
+             relativeTo: { year: 2020, month: 1, day: 1, hour: 12 } })",
+            "24",
+        ),
+        (
+            "var y = Temporal.PlainYearMonth.from('2020-05'); \
+             try { y.with(Temporal.PlainDate.from('2020-01-01')); } catch (e) { e.name }",
+            "TypeError",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-05-17').withCalendar(Temporal.PlainMonthDay.from('05-01')).calendarId",
+            "iso8601",
         ),
     ]);
 }
