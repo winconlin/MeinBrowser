@@ -11,6 +11,7 @@ publish.workspace = true
 mb-base = { path = "../mb-base" }
 mb-crypto = { path = "../mb-crypto" }
 mb-json = { path = "../mb-json" }
+mb-temporal = { path = "../mb-temporal" }
 mb-unicode = { path = "../mb-unicode" }
 
 [build-dependencies]

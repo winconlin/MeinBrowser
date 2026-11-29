@@ -349,7 +349,7 @@ Objekte es schon mit allen Eigenschaften gibt: `AggregateError/`, `Array/`,
 `MapIteratorPrototype/`, `Math/`, `NativeErrors/`, `Number/`, `Object/`,
 `Promise/`, `Proxy/`, `Reflect/`, `RegExp/`, `RegExpStringIteratorPrototype/`,
 `Set/`, `SetIteratorPrototype/`, `SharedArrayBuffer/`, `String/`, `StringIteratorPrototype/`,
-`SuppressedError/`, `Symbol/`, `TypedArray/`, `TypedArrayConstructors/`, `Uint8Array/`, `WeakMap/`,
+`SuppressedError/`, `Symbol/`, `Temporal/`, `TypedArray/`, `TypedArrayConstructors/`, `Uint8Array/`, `WeakMap/`,
 `WeakRef/`, `WeakSet/` und die globalen Funktionen `eval/`, `isFinite/`,
 `isNaN/`, `parseFloat/` und `parseInt/`. Ihre erwarteten Fehlschläge stehen in
 `crates/mb-js/src/script/test262/erwartete-fehlschlaege-built-ins.txt`, mit
@@ -360,13 +360,13 @@ ein neuer Teil von `built-ins/` ändert nur die zweite. Ein dritter Lauf
 nimmt ebenso die Teile von `test/annexB/built-ins/`, bisher `Date/`,
 `Function/`, `Object/`, `RegExp/` und `String/`, gegen `erwartete-fehlschlaege-annexb-built-ins.txt`.
 
-Von 18.792 Dateien laufen 18.589. Übersprungen werden 203 mit Vorschlägen aus
+Von 23.397 Dateien laufen 23.184. Übersprungen werden 213 mit Vorschlägen aus
 `features.txt`: 89 unter `Promise/`, 61 mit `immutable-arraybuffer`, 29 unter
 `ArrayBuffer/`, elf unter `DataView/`, neun unter `Atomics/`, acht unter `TypedArray/` und je zwei
 unter `TypedArrayConstructors/` und `Uint8Array/`, 35 unter `Error/` mit
-`error-stack-accessor` und 18 unter `Iterator/prototype/join/` mit
-`Iterator.prototype.join`. Es bestehen 17.859 Dateien und 35.456 von 36.895
-Varianten:
+`error-stack-accessor`, 18 unter `Iterator/prototype/join/` mit
+`Iterator.prototype.join` und zehn unter `Temporal/` mit `Intl.Era-monthcode`.
+Es bestehen 18.305 Dateien und 36.348 von 46.085 Varianten:
 
 | Teil | Dateien | Varianten |
 | --- | ---: | ---: |
@@ -408,6 +408,7 @@ Varianten:
 | `StringIteratorPrototype/` | 7 von 7 | 14 von 14 |
 | `SuppressedError/` | 22 von 22 | 44 von 44 |
 | `Symbol/` | 98 von 98 | 192 von 192 |
+| `Temporal/` | 446 von 4.595 | 892 von 9.190 |
 | `TypedArray/` | 1.355 von 1.445 | 2.694 von 2.874 |
 | `TypedArrayConstructors/` | 731 von 736 | 1.432 von 1.442 |
 | `Uint8Array/` | 68 von 68 | 136 von 136 |
@@ -465,18 +466,19 @@ mit Tag brauchten. Mit Schritt 13c laufen `AsyncIteratorPrototype/` und
 zu @@asyncDispose an %AsyncIteratorPrototype%. Mit Schritt 13d laufen
 `DisposableStack/` und `AsyncDisposableStack/` neu mit, und alle 197 Dateien
 bestehen, auch die 29 mit dem Flag `async`, die unter anderem zählen, nach
-wie vielen Jobs `disposeAsync` sein Promise erfüllt.
-Jede der 810 Dateien, die noch scheitern, ist einem Grund
+wie vielen Jobs `disposeAsync` sein Promise erfüllt. Mit Schritt 16a läuft
+`Temporal/` neu mit; das steht im eigenen Abschnitt unten.
+Jede der 730 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
 zugeordnet, nach dem Grund, den der Läufer meldet, und den Namen in der
 Datei:
 
-| Dateien | Grund unter `built-ins/` |
+| Dateien | Grund unter `built-ins/` außerhalb von `Temporal/` |
 | ---: | --- |
-| 458 | Eine Unicode-Eigenschaft ohne Daten (`Unsupported`): 453 unter `RegExp/` und fünf unter `String/`, siehe unten |
-| 206 | Die Arbeitsschritte sind erschöpft, siehe unten |
+| 583 | Die Arbeitsschritte sind erschöpft, siehe unten; 377 davon unter `RegExp/` scheiterten bis Schritt 15 an einer Unicode-Eigenschaft ohne Daten |
 | 112 | Die Harness `atomicsHelper.js` liest `$262.agent`, das der Host noch nicht hat (alle unter `Atomics/`, siehe unten) |
 | 21 | Das Feature `caller` unter `Function/`: Die Dateien setzen die Erweiterung aus Abschnitt 17.1 voraus |
-| 8 | Temporal: die Dateien unter `Date/prototype/toTemporalInstant/` |
+| 8 | Temporal: Die Dateien unter `Date/prototype/toTemporalInstant/` brauchen `Temporal.Instant` (Teil 16d) |
+| 1 | `RegExp/property-escapes/generated/Script_Extensions_-_Devanagari.js` mit `Test262Error`, siehe unten |
 | 4 | Die globalen Funktionen für URIs fehlen: `15.2.3.3-4-9.js`, `-10.js` und `-11.js` unter `Object/getOwnPropertyDescriptor/` lesen `decodeURI`, `decodeURIComponent` und `encodeURIComponent`, `Object/getOwnPropertyNames/15.2.3.4-4-1.js` erwartet ihre Namen am globalen Objekt |
 | 1 | `Function/prototype/toString/line-terminator-normalisation-CR.js`: ein ReferenceError, obwohl die Datei keinen fehlenden Namen nennt |
 
@@ -830,6 +832,33 @@ Die Gründe aller Varianten:
 | 33 | TypeError im Test: das Feature `caller`, Temporal und die fehlenden Funktionen für URIs |
 | 12 | `Test262Error`: Eine Assertion schlug fehl |
 | 2 | ReferenceError im Test |
+
+### `Temporal/`
+
+Seit Schritt 16a gibt es den Namensraum `Temporal` und `Temporal.Duration`
+ohne `relativeTo` ([m2-temporal.md](m2-temporal.md)), und
+`tools/testdata` holt `test/built-ins/Temporal/` mit. Von den 4.605 Dateien
+laufen 4.595; die zehn mit `Intl.Era-monthcode` (vier unter `PlainDate/`, je
+drei unter `PlainDateTime/` und `ZonedDateTime/`) überspringt der Läufer als
+Vorschlag. Es bestehen 446 Dateien: 398 der 540 unter `Duration/`, vier der
+fünf direkt unter `Temporal/` und 44 unter den Klassen, die es noch nicht
+gibt. Die 44 erwarten nur einen `TypeError`, etwa beim Aufruf eines
+Konstruktors ohne `new`, und bekommen ihn, weil der Konstruktor fehlt; sie
+zählen erst als Fortschritt, wenn ihr Teil kommt. Außerhalb von `Temporal/`
+besteht keine Datei neu, und keine scheitert neu.
+
+| Dateien | Grund unter `Temporal/Duration/` |
+| ---: | --- |
+| 95 | `TypeError`: Die Datei baut für `relativeTo` ein Objekt eines anderen Typs von Temporal, selbst oder über `temporalHelpers.js` |
+| 32 | `RangeError`: `relativeTo` ist eine Zeichenkette oder ein Objekt mit Feldern, das 16a nach seiner Lesart ablehnt |
+| 12 | `Test262Error`: Die Datei erwartet für ein Feld von `relativeTo` einen anderen Fehler oder ein Lesen in fester Reihenfolge, 16a lehnt das Objekt vorher ab |
+| 2 | `TypeError`: `toString/smallestunit-plurals-accepted.js` und `total/unit-plurals-accepted-string.js` kommen in `checkPluralUnitsAccepted` aus `temporalHelpers.js` an `instanceof Temporal.Instant` |
+| 1 | Die Arbeitsschritte sind erschöpft: `total/precision-exact-mathematical-values-7.js` vergleicht in Schleifen über BigInt viele Gesamtwerte |
+
+Von den übrigen Klassen scheitert jede Datei, die nicht zu den 44 gehört,
+mit `TypeError` oder `Test262Error`, weil ihr Konstruktor fehlt, unter
+`Now/` alle 66. Direkt unter `Temporal/` scheitert `getOwnPropertyNames.js`,
+das alle Konstruktoren und `Now` erwartet.
 
 ## `annexB/language/` mit erwarteten Ergebnissen
 

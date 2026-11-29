@@ -89,6 +89,7 @@ pub fn is_callable(heap: &Heap, value: Value<'_>) -> bool {
                 | ObjectClass::RegExp
                 | ObjectClass::Date
                 | ObjectClass::DisposableStack
+                | ObjectClass::Temporal
                 | ObjectClass::WeakRef
                 | ObjectClass::FinalizationRegistry
                 | ObjectClass::ArrayBuffer

@@ -103,6 +103,7 @@ const BUILT_INS: Suite = Suite {
         "StringIteratorPrototype",
         "SuppressedError",
         "Symbol",
+        "Temporal",
         "TypedArray",
         "TypedArrayConstructors",
         "Uint8Array",

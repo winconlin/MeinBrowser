@@ -194,6 +194,7 @@ const KIND_SHARED: u64 = 34;
 const KIND_SHARED_ARRAY_BUFFER: u64 = 35;
 const KIND_NAMESPACE: u64 = 36;
 const KIND_DISPOSABLE_STACK: u64 = 37;
+const KIND_TEMPORAL: u64 = 38;
 
 /// Die Kennzeichen stehen in den Bits 8 bis 31 des Kopfworts.
 const FLAG_SHIFT: u32 = 8;
@@ -243,7 +244,7 @@ fn ephemeron_width(header: u64) -> usize {
 /// Die Arten der Objektzellen. [`is_object`] prüft sie mit Bereichen; ein
 /// Test vergleicht beides.
 #[cfg(test)]
-const OBJECT_KINDS: [u64; 25] = [
+const OBJECT_KINDS: [u64; 26] = [
     KIND_OBJECT,
     KIND_ARRAY,
     KIND_FUNCTION,
@@ -269,6 +270,7 @@ const OBJECT_KINDS: [u64; 25] = [
     KIND_SHARED_ARRAY_BUFFER,
     KIND_NAMESPACE,
     KIND_DISPOSABLE_STACK,
+    KIND_TEMPORAL,
 ];
 
 /// Die internen Felder eines Funktionsobjekts, Werte vor den eingebetteten
@@ -342,6 +344,10 @@ pub(crate) const NAMESPACE_FIELDS: usize = 1;
 /// er ~disposed~ ist und die Zelle seiner [[DisposeCapability]] mit den
 /// Ressourcen und ihrer Zahl.
 pub(crate) const DISPOSABLE_STACK_FIELDS: usize = 3;
+/// Die internen Felder eines Objekts von Temporal: die Art (Duration,
+/// PlainDate und so weiter) als Zahl, danach bis zu zehn Zahlen, etwa
+/// [[Years]] bis [[Nanoseconds]] einer Dauer.
+pub(crate) const TEMPORAL_FIELDS: usize = 11;
 
 /// Ob die Art eine aus [`OBJECT_KINDS`] ist. Die Sammlung fragt das für
 /// jede Zelle; ein Vergleich mit Bereichen ist billiger als die Suche in
@@ -354,7 +360,7 @@ fn is_object(kind: u64) -> bool {
             | KIND_ARRAY_BUFFER..=KIND_TYPED_ARRAY
             | KIND_WEAK_REF
             | KIND_FINALIZATION_REGISTRY
-            | KIND_SHARED_ARRAY_BUFFER..=KIND_DISPOSABLE_STACK
+            | KIND_SHARED_ARRAY_BUFFER..=KIND_TEMPORAL
     )
 }
 
@@ -383,6 +389,7 @@ fn object_fields(kind: u64) -> usize {
         KIND_FINALIZATION_REGISTRY => FINALIZATION_REGISTRY_FIELDS,
         KIND_NAMESPACE => NAMESPACE_FIELDS,
         KIND_DISPOSABLE_STACK => DISPOSABLE_STACK_FIELDS,
+        KIND_TEMPORAL => TEMPORAL_FIELDS,
         _ => 0,
     }
 }

@@ -240,6 +240,7 @@ pub fn get_prototype_of<'s>(
             | ObjectClass::RegExp
             | ObjectClass::Date
             | ObjectClass::DisposableStack
+            | ObjectClass::Temporal
             | ObjectClass::WeakRef
             | ObjectClass::FinalizationRegistry
             | ObjectClass::ArrayBuffer
@@ -285,6 +286,7 @@ pub fn set_prototype_of(
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -371,6 +373,7 @@ pub fn is_extensible(agent: &mut Agent, object: Local<'_>) -> Completion<bool> {
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -418,6 +421,7 @@ pub fn prevent_extensions(agent: &mut Agent, object: Local<'_>) -> Completion<bo
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -483,6 +487,7 @@ pub fn get_own_property<'s>(
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -569,6 +574,7 @@ pub fn define_own_property(
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -1319,6 +1325,7 @@ pub fn own_property_keys<'s>(
         | ObjectClass::RegExp
         | ObjectClass::Date
         | ObjectClass::DisposableStack
+        | ObjectClass::Temporal
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer

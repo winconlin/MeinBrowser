@@ -65,6 +65,7 @@ mod set;
 mod shared_array_buffer;
 mod string;
 mod symbol;
+mod temporal;
 mod typed_array;
 mod weak_collection;
 mod weak_ref;
@@ -129,6 +130,7 @@ pub(crate) fn create_intrinsics(
     proxy::create(agent, scope, realm)?;
     weak_ref::create(agent, scope, realm)?;
     disposable_stack::create(agent, scope, realm)?;
+    temporal::create(agent, scope, realm)?;
     promise::create(agent, scope, realm)
 }
 
