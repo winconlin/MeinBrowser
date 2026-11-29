@@ -65,6 +65,15 @@ fn the_namespace_and_the_constructor() {
             "RangeError",
         ),
         (
+            "try { Temporal.Duration.from({ days: 2 ** 99 }); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
+            "try { new Temporal.Duration(0, 0, 0, -3.938453320844195e24, 0, 0, 0, 0, 0, \
+             -1.0280192988231768e22); } catch (e) { e.name }",
+            "RangeError",
+        ),
+        (
             "class D extends Temporal.Duration {}; var d = new D(1); \
              [d instanceof D, d.years, D.prototype.toString.call(d)].join()",
             "true,1,P1Y",

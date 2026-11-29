@@ -313,18 +313,20 @@ pub fn is_valid(fields: &[f64; 10]) -> bool {
     if fields[..3].iter().any(|field| field.abs() >= LIMIT) {
         return false;
     }
-    // Alle Felder haben dasselbe Vorzeichen; jedes trägt mindestens eine
-    // Nanosekunde je Einheit bei. Ab 2¹⁰⁰ ist schon ein Feld allein zu
-    // groß, und darunter passt jedes Produkt in `i128`.
+    // Alle Felder haben dasselbe Vorzeichen, die Beträge der Beiträge
+    // addieren sich also zum Betrag der Summe. Ein Betrag ab 2¹²⁸ wird zu
+    // `u128::MAX`, sonst genau; läuft ein Produkt oder die Summe über, ist
+    // die Summe größer als `u128::MAX` und damit weit über maxTimeDuration.
     let units = std::iter::once(NS_PER_DAY).chain(TIME_UNITS);
-    let mut total: i128 = 0;
+    let mut total: u128 = 0;
     for (unit, &field) in units.zip(&fields[3..]) {
-        if field.abs() >= 1_267_650_600_228_229_401_496_703_205_376.0 {
-            return false;
+        let part = (field.abs() as u128).checked_mul(unit.unsigned_abs());
+        match part.and_then(|part| total.checked_add(part)) {
+            Some(sum) => total = sum,
+            None => return false,
         }
-        total += integer(field) * unit;
     }
-    total.unsigned_abs() <= MAX_TIME_DURATION.unsigned_abs()
+    total <= MAX_TIME_DURATION.unsigned_abs()
 }
 
 /// FormatFractionalSeconds: ein Punkt und die Stellen der Nanosekunden
@@ -647,6 +649,34 @@ mod tests {
             Duration::new([-0.0; 10]).map(|d| d.years.is_sign_positive()),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn validity_without_overflow() {
+        // Ein Feld unter 2¹⁰⁰, dessen Produkt mit der Einheit nicht in
+        // `i128` passt, und Felder, deren Summe genau 2¹²⁸ Nanosekunden ist,
+        // also in 128 Bits zu 0 würde.
+        let days_2_99 = 633_825_300_114_114_700_748_351_602_688.0;
+        let mut fields = [0.0; 10];
+        for sign in [1.0, -1.0] {
+            fields[3] = sign * days_2_99;
+            assert!(!is_valid(&fields));
+        }
+        let mut wrapping = [0.0; 10];
+        wrapping[3] = 3.938453320844195e24;
+        wrapping[9] = 1.0280192988231768e22;
+        assert_eq!(
+            (wrapping[3] as u128)
+                .wrapping_mul(NS_PER_DAY as u128)
+                .wrapping_add(wrapping[9] as u128),
+            0,
+            "die Felder ergeben genau 2¹²⁸",
+        );
+        assert!(!is_valid(&wrapping));
+        assert!(!is_valid(&wrapping.map(|field| -field)));
+        let mut largest = [0.0; 10];
+        largest[3] = f64::MAX;
+        assert!(!is_valid(&largest));
     }
 
     #[test]
