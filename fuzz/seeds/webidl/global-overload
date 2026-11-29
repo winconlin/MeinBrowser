@@ -1,0 +1,1 @@
+[Global=Worker] interface Scope { undefined run(); undefined run(long value); };

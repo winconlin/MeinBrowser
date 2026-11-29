@@ -18,6 +18,7 @@ mod collections;
 mod context;
 mod dictionary;
 mod forwards;
+mod global;
 mod json;
 mod lower;
 mod member_attributes;
@@ -130,6 +131,13 @@ pub enum ErrorKind {
     ContextAttributeRedundant,
     ContextAttributeInheritance,
     ContextAttributeOverload,
+    GlobalForm,
+    GlobalPlacement,
+    GlobalPartialGetter,
+    GlobalMember,
+    GlobalInheritance,
+    GlobalLegacyOverride,
+    GlobalDuplicateMember,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
@@ -259,6 +267,7 @@ pub struct Types {
     sources: Vec<Vec<Option<TypeId>>>,
     typedefs: BTreeMap<DefinitionId, TypeId>,
     facts: Vec<Facts>,
+    globals: BTreeMap<String, Vec<DefinitionId>>,
 }
 impl Types {
     pub fn len(&self) -> usize {
@@ -302,6 +311,17 @@ impl Types {
     /// Nach Auflösen von Typedefs und expliziten Annotationshüllen.
     pub fn category(&self, id: TypeId) -> Option<Category> {
         Some(self.facts.get(id.index())?.category)
+    }
+    /// Explizite Global-Namen und zugehörige Interfaces dieses Index.
+    /// Keine Exposed-Auswertung oder Zusage über Realm-/Runtime-Objekte.
+    pub fn globals(&self) -> impl ExactSizeIterator<Item = (&str, &[DefinitionId])> {
+        self.globals
+            .iter()
+            .map(|(name, ids)| (name.as_str(), ids.as_slice()))
+    }
+    /// Ein Name darf mehrere globale Interfaces bezeichnen; unbekannt ist None.
+    pub fn global_interfaces(&self, name: &str) -> Option<&[DefinitionId]> {
+        self.globals.get(name).map(Vec::as_slice)
     }
 }
 

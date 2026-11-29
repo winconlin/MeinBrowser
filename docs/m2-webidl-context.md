@@ -246,7 +246,8 @@ und Binding-Codegenerierung. Unscopable benötigt später die korrekten
 Symbol.unscopables-Eigenschaften der Webplattform. Unbekannte Attribute bleiben
 ungeprüft und dürfen keine Generatorfreigabe erteilen.
 
-Weitere WebIDL-Aufgaben sind Exposed/Global, übrige Legacy-Attribute,
+[Global-Deklarationen und Namen](m2-webidl-global.md) sind inzwischen ergänzt.
+Weitere WebIDL-Aufgaben sind Exposed, übrige Legacy-Attribute,
 vollständige Attribut-Metadaten und effektive Overload-Sets. Danach folgen
 Argumentauswahl, Konvertierung, Ausnahmen, Prototypen und GC-/Host-Anbindung.
 DOM-Bindings, Ereignisschleife, Skripte im Dokument und WPT/testharness.js dort
