@@ -3,7 +3,7 @@
 //! und Optionen in der Reihenfolge der Spezifikation und ruft dann diese
 //! Crate; was hier steht, ist nicht beobachtbar außer durch sein Ergebnis.
 //!
-//! Bis jetzt (Schritte 16a und 16b des Plans) gibt es:
+//! Bis jetzt (Schritte 16a bis 16c des Plans) gibt es:
 //!
 //! - [`unit`]: die Einheiten von Temporal mit ihren Längen und Grenzen
 //!   (Tabelle „Temporal units by descending magnitude“).
@@ -18,8 +18,14 @@
 //! - [`date`]: das Datum nach ISO 8601 mit Tagen seit 1970, Wochentag,
 //!   Woche, den Grenzen von Temporal, AddISODate und der Differenz.
 //! - [`calendar`]: der Kalender `iso8601` mit Monatscodes und den Feldern
-//!   für PrepareCalendarFields, CalendarMergeFields und
-//!   CalendarDateFromFields.
+//!   für PrepareCalendarFields, CalendarMergeFields,
+//!   CalendarDateFromFields, CalendarYearMonthFromFields und
+//!   CalendarMonthDayFromFields.
+//! - [`date_time`]: Datum mit Uhrzeit für Temporal.PlainDateTime mit
+//!   RoundISODateTime, ISODateTimeToString, Addition und Differenz.
+//! - [`year_month`]: Jahr mit Monat und Monat mit Tag für
+//!   Temporal.PlainYearMonth und Temporal.PlainMonthDay mit Addition,
+//!   Differenz und den Zeichenketten.
 //! - [`relative`]: die Rechnung mit einem Ausgangspunkt für `relativeTo`,
 //!   RoundRelativeDuration und TotalRelativeDuration.
 //! - [`time_zone`]: die Bezeichner von Zeitzonen ohne die Datenbank der
@@ -41,6 +47,7 @@
 
 pub mod calendar;
 pub mod date;
+pub mod date_time;
 pub mod duration;
 pub mod parse;
 pub mod relative;
@@ -48,6 +55,7 @@ pub mod rounding;
 pub mod time;
 pub mod time_zone;
 pub mod unit;
+pub mod year_month;
 
 pub use duration::Duration;
 pub use rounding::RoundingMode;

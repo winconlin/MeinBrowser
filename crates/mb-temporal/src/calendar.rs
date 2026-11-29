@@ -2,7 +2,9 @@
 //! eingebauter Kalender ohne ECMA-402, CanonicalizeCalendar, Monatscodes
 //! (ParseMonthCode, CreateMonthCode), Calendar Fields Records mit
 //! CalendarMergeFields, CalendarResolveFields, CalendarDateFromFields,
-//! ISODateToFields und FormatCalendarAnnotation.
+//! CalendarYearMonthFromFields, CalendarMonthDayFromFields mit
+//! CalendarMonthDayToISOReferenceDate, ISODateToFields und
+//! FormatCalendarAnnotation.
 //!
 //! AvailableCalendars enthält ohne ECMA-402 nur *"iso8601"*: Die übrigen
 //! Kalender kommen mit Intl (M5). Was eine Engine aus Objekten liest
@@ -500,19 +502,85 @@ fn date_to_iso(
     }
 }
 
+/// Das Bezugsjahr eines Monats mit Tag im Kalender iso8601: 1972, das
+/// erste Schaltjahr nach der Epoche.
+pub const MONTH_DAY_REFERENCE_YEAR: i64 = 1972;
+
+/// CalendarYearMonthFromFields: der erste Tag des Monats; ein RangeError
+/// außerhalb von ISOYearMonthWithinLimits.
+pub fn year_month_from_fields(
+    calendar: Calendar,
+    fields: &mut Fields,
+    overflow: Overflow,
+) -> Result<IsoDate, FieldsError> {
+    fields.day = Some(1.0);
+    resolve_fields(calendar, fields, FieldsType::YearMonth)?;
+    let result = date_to_iso(calendar, fields, overflow)?;
+    if !date::year_month_within_limits(result) {
+        return Err(FieldsError::Range);
+    }
+    Ok(result)
+}
+
+/// CalendarMonthDayFromFields mit CalendarMonthDayToISOReferenceDate:
+/// Monat und Tag im Bezugsjahr. Ein Jahr in den Feldern zählt nur für
+/// `overflow`, also dafür, ob es den Tag in diesem Jahr gibt.
+pub fn month_day_from_fields(
+    calendar: Calendar,
+    fields: &mut Fields,
+    overflow: Overflow,
+) -> Result<IsoDate, FieldsError> {
+    resolve_fields(calendar, fields, FieldsType::MonthDay)?;
+    match calendar {
+        Calendar::Iso8601 => {
+            // Vom Jahr zählt nur, ob es ein Schaltjahr ist, denn es fällt
+            // danach weg. Der Rest modulo 400 hat dieselben Schaltjahre;
+            // date::regulate würde ein Jahr über ±2⁴⁰ dagegen begrenzen und
+            // damit etwa aus 2⁴⁰ + 1 ein Schaltjahr machen.
+            let year = fields.year.map_or(MONTH_DAY_REFERENCE_YEAR as f64, |year| {
+                year.rem_euclid(400.0)
+            });
+            let result = date::regulate(
+                year,
+                fields.month.unwrap_or(1.0),
+                fields.day.unwrap_or(1.0),
+                overflow,
+            )?;
+            Ok(IsoDate {
+                year: MONTH_DAY_REFERENCE_YEAR,
+                month: result.month,
+                day: result.day,
+            })
+        }
+    }
+}
+
+/// ISODateToFields: [[MonthCode]] immer, [[Day]] für ~date~ und
+/// ~month-day~, [[Year]] für ~date~ und ~year-month~.
+pub fn iso_date_to_fields(calendar: Calendar, date: IsoDate, kind: FieldsType) -> Fields {
+    match calendar {
+        Calendar::Iso8601 => {
+            let mut fields = Fields {
+                month_code: Some(MonthCode {
+                    number: date.month,
+                    leap: false,
+                }),
+                ..Fields::default()
+            };
+            if matches!(kind, FieldsType::Date | FieldsType::MonthDay) {
+                fields.day = Some(f64::from(date.day));
+            }
+            if matches!(kind, FieldsType::Date | FieldsType::YearMonth) {
+                fields.year = Some(date.year as f64);
+            }
+            fields
+        }
+    }
+}
+
 /// ISODateToFields mit ~date~.
 pub fn date_to_fields(calendar: Calendar, date: IsoDate) -> Fields {
-    match calendar {
-        Calendar::Iso8601 => Fields {
-            year: Some(date.year as f64),
-            month_code: Some(MonthCode {
-                number: date.month,
-                leap: false,
-            }),
-            day: Some(f64::from(date.day)),
-            ..Fields::default()
-        },
-    }
+    iso_date_to_fields(calendar, date, FieldsType::Date)
 }
 
 #[cfg(test)]
@@ -627,5 +695,99 @@ mod tests {
                 FieldKey::Year
             ]
         );
+    }
+
+    #[test]
+    fn year_months_and_month_days() {
+        let iso = Calendar::Iso8601;
+        let date = |year, month, day| IsoDate { year, month, day };
+        let code = |number| {
+            Some(MonthCode {
+                number,
+                leap: false,
+            })
+        };
+        // Der Tag fällt weg, der erste des Monats bleibt.
+        let mut fields = iso_date_to_fields(iso, date(2020, 5, 17), FieldsType::YearMonth);
+        assert_eq!((fields.day, fields.month_code), (None, code(5)));
+        assert_eq!(
+            year_month_from_fields(iso, &mut fields, Overflow::Reject),
+            Ok(date(2020, 5, 1))
+        );
+        // An den Grenzen zählt der Monat, nicht der Tag.
+        for (year, month, ok) in [
+            (-271_821, 4, true),
+            (-271_821, 3, false),
+            (275_760, 9, true),
+            (275_760, 10, false),
+        ] {
+            let mut fields = Fields {
+                year: Some(f64::from(year)),
+                month: Some(f64::from(month)),
+                ..Fields::default()
+            };
+            let result = year_month_from_fields(iso, &mut fields, Overflow::Constrain);
+            assert_eq!(result.is_ok(), ok, "{year}-{month}");
+        }
+        let mut no_year = Fields {
+            month: Some(5.0),
+            ..Fields::default()
+        };
+        assert_eq!(
+            year_month_from_fields(iso, &mut no_year, Overflow::Constrain),
+            Err(FieldsError::Missing)
+        );
+        // Monat mit Tag: das Jahr zählt nur für overflow.
+        let month_day = |year: Option<f64>, month: f64, day: f64, overflow| {
+            let mut fields = Fields {
+                year,
+                month: Some(month),
+                day: Some(day),
+                ..Fields::default()
+            };
+            month_day_from_fields(iso, &mut fields, overflow)
+        };
+        assert_eq!(
+            month_day(None, 2.0, 29.0, Overflow::Reject),
+            Ok(date(1972, 2, 29))
+        );
+        assert_eq!(
+            month_day(Some(2021.0), 2.0, 29.0, Overflow::Constrain),
+            Ok(date(1972, 2, 28))
+        );
+        assert_eq!(
+            month_day(Some(2021.0), 2.0, 29.0, Overflow::Reject),
+            Err(FieldsError::Range)
+        );
+        assert_eq!(
+            month_day(Some(1e300), 12.0, 40.0, Overflow::Constrain),
+            Ok(date(1972, 12, 31))
+        );
+        // Auch über ±2⁴⁰ gelten die Schaltjahre des genannten Jahrs: 2⁴⁰ ist
+        // eines, 2⁴⁰ + 1 nicht, 2⁴⁰ + 24 endet auf 00 und ist nicht durch 400
+        // teilbar, 2⁴⁰ + 224 schon.
+        let limit = 2f64.powi(40);
+        for (year, leap) in [
+            (limit, true),
+            (limit + 1.0, false),
+            (limit + 24.0, false),
+            (limit + 224.0, true),
+            (-limit - 3.0, false),
+            (-limit - 176.0, true),
+        ] {
+            let constrained = if leap { 29 } else { 28 };
+            assert_eq!(
+                month_day(Some(year), 2.0, 29.0, Overflow::Constrain),
+                Ok(date(1972, 2, constrained)),
+                "{year}"
+            );
+            assert_eq!(
+                month_day(Some(year), 2.0, 29.0, Overflow::Reject).is_ok(),
+                leap,
+                "{year}"
+            );
+        }
+        let fields = iso_date_to_fields(iso, date(2021, 7, 3), FieldsType::MonthDay);
+        assert_eq!((fields.year, fields.day), (None, Some(3.0)));
     }
 }

@@ -9,18 +9,44 @@
 //! ist ([`Class`]); RequireInternalSlot mit [[InitializedTemporalDuration]]
 //! und den übrigen Feldern prüft diese Zahl. Danach folgen bis zu zehn
 //! Zahlen, bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer
-//! Uhrzeit [[Hour]] bis [[Nanosecond]], bei einem Datum Jahr, Monat, Tag
-//! und die Nummer des Kalenders.
+//! Uhrzeit [[Hour]] bis [[Nanosecond]]. Bei allem mit einem Datum
+//! (Temporal.PlainDate, Temporal.PlainDateTime, Temporal.PlainYearMonth
+//! und Temporal.PlainMonthDay) sind die ersten vier Zahlen Jahr, Monat,
+//! Tag und die Nummer des Kalenders, bei einem Datum mit Uhrzeit folgen
+//! [[Hour]] bis [[Nanosecond]].
 //!
-//! Bis jetzt (Schritt 16b) gibt es %Temporal.Duration%,
-//! %Temporal.PlainTime% und %Temporal.PlainDate%. Ein `relativeTo` mit
-//! Zeitzone wirft vorerst einen RangeError, weil Temporal.ZonedDateTime
-//! noch fehlt (Teil 16e); Methoden, die andere Typen von Temporal
-//! erzeugen (etwa `toPlainDateTime`), kommen mit diesen Typen.
+//! Bis jetzt (Schritt 16c) gibt es %Temporal.Duration%,
+//! %Temporal.PlainTime%, %Temporal.PlainDate%, %Temporal.PlainDateTime%,
+//! %Temporal.PlainYearMonth% und %Temporal.PlainMonthDay%. Ein
+//! `relativeTo` mit Zeitzone wirft vorerst einen RangeError, weil
+//! Temporal.ZonedDateTime noch fehlt (Teil 16e); die Methoden
+//! `toZonedDateTime` kommen mit diesem Typ.
+
+/// Getter, die eine Zahl aus dem Datum in *this* berechnen. `$this` liest
+/// das Datum mit dem Kalender (RequireInternalSlot) und gibt ein
+/// [`PlainDate`] zurück.
+macro_rules! date_getters {
+    ($this:ident; $($name:ident = $field:expr),* $(,)?) => {
+        $(
+            fn $name<'s>(
+                agent: &mut Agent,
+                scope: &'s Scope,
+                arguments: &BuiltinCall<'_, '_>,
+            ) -> Completion<Local<'s>> {
+                let plain = $this(agent, arguments)?;
+                let field: fn(mb_temporal::date::IsoDate) -> f64 = $field;
+                Ok(crate::builtins::string::number(agent, scope, field(plain.date)))
+            }
+        )*
+    };
+}
 
 mod duration;
 mod plain_date;
+mod plain_date_time;
+mod plain_month_day;
 mod plain_time;
+mod plain_year_month;
 
 use super::{define_to_string_tag, units};
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
@@ -48,6 +74,9 @@ enum Class {
     Duration = 0,
     PlainTime = 1,
     PlainDate = 2,
+    PlainDateTime = 3,
+    PlainYearMonth = 4,
+    PlainMonthDay = 5,
 }
 
 impl Class {
@@ -56,6 +85,9 @@ impl Class {
             0 => Some(Class::Duration),
             1 => Some(Class::PlainTime),
             2 => Some(Class::PlainDate),
+            3 => Some(Class::PlainDateTime),
+            4 => Some(Class::PlainYearMonth),
+            5 => Some(Class::PlainMonthDay),
             _ => None,
         }
     }
@@ -73,7 +105,10 @@ pub(super) fn create(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Comple
     agent.set_intrinsic(realm, Intrinsic::Temporal, temporal);
     duration::create(agent, scope, realm, temporal)?;
     plain_date::create(agent, scope, realm, temporal)?;
-    plain_time::create(agent, scope, realm, temporal)
+    plain_date_time::create(agent, scope, realm, temporal)?;
+    plain_month_day::create(agent, scope, realm, temporal)?;
+    plain_time::create(agent, scope, realm, temporal)?;
+    plain_year_month::create(agent, scope, realm, temporal)
 }
 
 /// Ein Eintrag einer Tabelle eingebauter Funktionen.
@@ -189,6 +224,52 @@ fn numbers<const N: usize>(agent: &Agent, value: Local<'_>, class: Class) -> Opt
         *number = heap.temporal_field(object, FIRST + index)?.as_number()?;
     }
     Some(numbers)
+}
+
+/// Das Datum mit Kalender eines Objekts der Art `class`, deren erste vier
+/// Zahlen Jahr, Monat, Tag und Kalender sind.
+fn calendar_date_of(agent: &Agent, value: Local<'_>, class: Class) -> Option<PlainDate> {
+    let [year, month, day, calendar] = numbers::<4>(agent, value, class)?;
+    Some(PlainDate {
+        date: date::IsoDate {
+            year: year as i64,
+            month: month as u8,
+            day: day as u8,
+        },
+        calendar: Calendar::from_index(calendar as u8)?,
+    })
+}
+
+/// Die Zahlen eines Datums mit Kalender für [`create_object`].
+fn calendar_date_numbers(plain: PlainDate) -> [f64; 4] {
+    [
+        plain.date.year as f64,
+        f64::from(plain.date.month),
+        f64::from(plain.date.day),
+        f64::from(plain.calendar.index()),
+    ]
+}
+
+/// get …calendarId: der Bezeichner des Kalenders.
+fn calendar_id_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    plain: PlainDate,
+) -> Completion<Local<'s>> {
+    crate::builtins::string::new_string(agent, scope, &units(plain.calendar.identifier()))
+}
+
+/// get …monthCode: der Monatscode des Datums im Kalender.
+fn month_code_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    plain: PlainDate,
+) -> Completion<Local<'s>> {
+    let code = MonthCode {
+        number: plain.date.month,
+        leap: false,
+    };
+    crate::builtins::string::new_string(agent, scope, &units(&code.to_code()))
 }
 
 /// Ein RangeError aus der Rechnung in [`mb_temporal`].
@@ -501,10 +582,7 @@ fn is_partial_temporal_object(
     if !is_object(agent, value) {
         return Ok(false);
     }
-    if matches!(
-        class_of(agent, value),
-        Some(Class::PlainDate | Class::PlainTime)
-    ) {
+    if class_of(agent, value).is_some_and(|class| class != Class::Duration) {
         return Ok(false);
     }
     for name in ["calendar", "timeZone"] {
@@ -525,14 +603,18 @@ struct DifferenceSettings {
     increment: i128,
 }
 
-/// GetDifferenceSettings ohne verbotene Einheiten; `since` negiert die
-/// Rundungsart.
+/// GetDifferenceSettings; `since` negiert die Rundungsart. Die Einheiten
+/// in `disallowed` sind ein RangeError; die Prüfung nach den beiden
+/// Prüfungen der Gruppe ist nicht anders beobachtbar als die Reihenfolge
+/// der Spezifikation, weil dazwischen nichts gelesen wird.
+#[allow(clippy::too_many_arguments)]
 fn get_difference_settings(
     agent: &mut Agent,
     scope: &Scope,
     since: bool,
     options: Local<'_>,
     group: UnitGroup,
+    disallowed: &[Unit],
     fallback_smallest_unit: Unit,
     smallest_largest_default_unit: Unit,
 ) -> Completion<DifferenceSettings> {
@@ -544,10 +626,16 @@ fn get_difference_settings(
         get_temporal_unit_valued_option(agent, scope, options, "smallestUnit", false)?;
     validate_temporal_unit_value(agent, largest_unit, group, &[UnitValue::Auto])?;
     validate_temporal_unit_value(agent, smallest_unit, group, &[])?;
+    if matches!(largest_unit, UnitValue::Unit(unit) if disallowed.contains(&unit)) {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
     let smallest_unit = match smallest_unit {
         UnitValue::Unit(unit) => unit,
         _ => fallback_smallest_unit,
     };
+    if disallowed.contains(&smallest_unit) {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
     let default_largest_unit = smallest_largest_default_unit.larger(smallest_unit);
     let largest_unit = match largest_unit {
         UnitValue::Unit(unit) => unit,
@@ -572,7 +660,13 @@ fn get_difference_settings(
 
 /// Der Kalender eines Objekts von Temporal mit Kalender.
 fn calendar_of(agent: &Agent, value: Local<'_>) -> Option<Calendar> {
-    plain_date::plain_date_of(agent, value).map(|plain| plain.calendar)
+    let class = class_of(agent, value)?;
+    match class {
+        Class::PlainDate | Class::PlainDateTime | Class::PlainYearMonth | Class::PlainMonthDay => {
+            calendar_date_of(agent, value, class).map(|plain| plain.calendar)
+        }
+        Class::Duration | Class::PlainTime => None,
+    }
 }
 
 /// ToTemporalCalendarIdentifier.
@@ -701,6 +795,19 @@ const DATE_KEYS: [FieldKey; 4] = [
     FieldKey::Day,
 ];
 
+/// Die Felder der Uhrzeit, die ToTemporalDateTime und `with` lesen.
+const TIME_KEYS: [FieldKey; 6] = [
+    FieldKey::Hour,
+    FieldKey::Minute,
+    FieldKey::Second,
+    FieldKey::Millisecond,
+    FieldKey::Microsecond,
+    FieldKey::Nanosecond,
+];
+
+/// Die Felder eines Jahres mit Monat.
+const YEAR_MONTH_KEYS: [FieldKey; 3] = [FieldKey::Year, FieldKey::Month, FieldKey::MonthCode];
+
 /// Die übrigen Felder, die GetTemporalRelativeToOption liest.
 const RELATIVE_TO_KEYS: [FieldKey; 8] = [
     FieldKey::Hour,
@@ -728,6 +835,12 @@ fn get_temporal_relative_to_option(
     if is_object(agent, value) {
         if let Some(plain) = plain_date::plain_date_of(agent, value) {
             return Ok(Some(plain));
+        }
+        if let Some(plain) = plain_date_time::plain_date_time_of(agent, value) {
+            return Ok(Some(PlainDate {
+                date: plain.date_time.date,
+                calendar: plain.calendar,
+            }));
         }
         let calendar = get_temporal_calendar_identifier_with_iso_default(agent, scope, value)?;
         let mut fields = prepare_calendar_fields(
