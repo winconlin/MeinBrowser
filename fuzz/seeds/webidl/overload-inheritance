@@ -1,0 +1,1 @@
+interface A { undefined run(long x); }; interface B : A { undefined run(DOMString x); };

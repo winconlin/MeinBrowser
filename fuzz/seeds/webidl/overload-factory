@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make(long x),LegacyFactoryFunction=Make(DOMString x)] interface I {};

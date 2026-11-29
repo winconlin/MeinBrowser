@@ -11,5 +11,6 @@ pub mod exposure;
 pub mod index;
 pub mod lexer;
 pub mod members;
+pub mod overloads;
 pub mod parser;
 pub mod types;

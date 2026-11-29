@@ -44,7 +44,7 @@ Overloading, Dictionaries und Enumerations. Implementiert sind:
   Kleinschreibung oder Unicode-Normalformen vereinheitlicht.
 
 Diese Prüfungen ersetzen noch keinen vollständigen WebIDL-Validator. Insbesondere
-bleiben allgemeine Extended Attributes, effektive Overload-Sets und Sprachbindungen
+bleiben allgemeine Extended Attributes, vollständige Overload-Typauflösung und Sprachbindungen
 offen. Erste Typ-/Nullable-Regeln und Typedef-Auswertung sind inzwischen in der
 [Typstufe](m2-webidl-types.md) vorhanden; dazu kommen
 [Dictionary-Typzyklen](m2-webidl-dictionary-types.md) und
@@ -202,10 +202,19 @@ und [fuzzing.md](fuzzing.md) privat.
    die [vier Memberattribute](m2-webidl-member-attributes.md) prüfen
    und weitere Extended Attributes gezielt auswerten und validieren; ihre ungeprüften
    Syntaxknoten dürfen keine Erlaubnis für die Codegenerierung sein.
-4. Effektive Overload-Sets, Unterscheidbarkeit und Binding-Reihenfolgen umsetzen.
+4. Die strukturelle [Overload-Stufe](m2-webidl-overloads.md) um vollständige
+   Unterscheidbarkeit und Binding-Reihenfolgen ergänzen.
    Danach den eigenen Binding-Generator an die aktuelle JavaScript-Engine
    anbinden und mit DOM-/WebIDL-WPT prüfen. M2 bleibt offen.
 
 Aktueller Anschluss: [typisierte Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
 sind als zusätzliches Folgepaket beschrieben. Factory-Argumente durchlaufen die
-vorhandenen Namens-, Member- und Typprüfungen; Overload-Auswahl und Runtime fehlen.
+vorhandenen Namens-, Member- und Typprüfungen; vollständige Overload-Typauswahl und Runtime fehlen.
+
+## Ergänzung: kompakte Overload-Mengen
+
+Die [Overload-Stufe](m2-webidl-overloads.md) katalogisiert jetzt Originalsignaturen,
+optionale/variadische effektive Tupel und die Auswahl nach Argumentanzahl.
+Promise-Konsistenz und Mehrdeutigkeit bei null Argumenten werden im ausdrücklichen
+CLI-Modus --overloads geprüft. Vollständige Unterscheidbarkeit, JavaScript-
+Wertauswahl, Konvertierung und Bindings bleiben offen.

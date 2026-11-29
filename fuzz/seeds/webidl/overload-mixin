@@ -1,0 +1,1 @@
+interface mixin M { undefined run(long x); undefined run(DOMString x); }; interface I {}; I includes M;

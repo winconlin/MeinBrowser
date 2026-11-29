@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mb_webidl::index::{self, Error, Limits};
-use mb_webidl::{exposure, members, types};
+use mb_webidl::{exposure, members, overloads, types};
 
 fn main() -> ExitCode {
     match run(std::env::args_os().skip(1)) {
@@ -26,7 +26,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let options = options(args, limits.sources)?;
     if options.help {
         println!(
-            "Aufruf: cargo run -p webidl-check -- [--exposure] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen sowie typisierte LegacyFactoryFunction-Signaturen, LegacyWindowAlias-Namen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen, Mixin-Host-Schnittmengen und WindowAlias-Exposure. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+            "Aufruf: cargo run -p webidl-check -- [--exposure] [--overloads] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen sowie typisierte LegacyFactoryFunction-Signaturen, LegacyWindowAlias-Namen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen, Mixin-Host-Schnittmengen und WindowAlias-Exposure. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\n--overloads baut zusätzlich kompakte Overload-Gruppen und den Anzahlauswahlplan auf; prüft Promise-Rückgabekonsistenz und Mehrdeutigkeit bei null Argumenten. Keine vollständige Overload-Unterscheidbarkeit oder JS-Wertauswahl/-Konvertierung.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
         );
         return Ok(());
     }
@@ -47,6 +47,11 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
             + types::DEFAULT_STEPS
             + if options.exposure {
                 exposure::DEFAULT_STEPS
+            } else {
+                0
+            }
+            + if options.overloads {
+                overloads::DEFAULT_STEPS
             } else {
                 0
             },
@@ -78,6 +83,22 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
             positioned_error(&paths, &sources, &error.kind, error.location.as_ref(), None)
         })?;
     }
+    let overloads = if options.overloads {
+        Some(
+            overloads::build_within(
+                &index,
+                &members,
+                &types,
+                overloads::Limits::default(),
+                &budget,
+            )
+            .map_err(|error| {
+                positioned_error(&paths, &sources, &error.kind, error.location.as_ref(), None)
+            })?,
+        )
+    } else {
+        None
+    };
     let fragments: usize = index
         .definitions()
         .map(|(_, definition)| definition.fragments.len())
@@ -116,6 +137,14 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
             "Exposed nicht geprüft; für vollständige Exposure-Deklarationen --exposure verwenden."
         );
     }
+    if let Some(overloads) = overloads {
+        println!(
+            "{} Overload-Gruppen, {} Callables, {} Originalargumente erfasst; Promise-/Nullargumentregeln geprüft. Typauflösung und JS-Konvertierung fehlen weiterhin.",
+            overloads.group_count(),
+            overloads.callable_count(),
+            overloads.argument_count()
+        );
+    }
     Ok(())
 }
 
@@ -123,12 +152,14 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
 struct Options {
     paths: Vec<OsString>,
     exposure: bool,
+    overloads: bool,
     help: bool,
 }
 fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Options, String> {
     let mut result = Options {
         paths: Vec::new(),
         exposure: false,
+        overloads: false,
         help: false,
     };
     let mut positional = false;
@@ -140,6 +171,10 @@ fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Optio
             }
             if arg == "--exposure" {
                 result.exposure = true;
+                continue;
+            }
+            if arg == "--overloads" {
+                result.overloads = true;
                 continue;
             }
             if arg == "--help" || arg == "-h" {
@@ -215,6 +250,53 @@ fn positioned_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overload_option_is_explicit_composable_and_preserves_literal_paths() {
+        let o = options(
+            ["--overloads", "--exposure", "--", "--overloads"]
+                .into_iter()
+                .map(Into::into),
+            1,
+        )
+        .unwrap();
+        assert!(o.overloads && o.exposure);
+        assert_eq!(o.paths, [OsString::from("--overloads")]);
+        assert!(
+            !options(["api.idl"].into_iter().map(Into::into), 1)
+                .unwrap()
+                .overloads
+        );
+        assert!(options(["--overloads"].into_iter().map(Into::into), 1).is_err());
+    }
+    #[test]
+    fn overload_diagnostics_keep_cross_file_callable_positions() {
+        for (base, api, token, kind) in [
+            (
+                "typedef Promise<long> P;",
+                "interface I { P run(long x); undefined run(DOMString x); };",
+                "undefined",
+                overloads::ErrorKind::PromiseReturn,
+            ),
+            (
+                "typedef long Count;",
+                "interface I { undefined run(optional Count x); undefined run(); };",
+                "undefined run();",
+                overloads::ErrorKind::ZeroArityAmbiguity,
+            ),
+        ] {
+            let paths = ["base.idl".into(), "api.idl".into()];
+            let sources = [base.to_owned(), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let t = types::build(&i, &m).unwrap();
+            let e = overloads::build(&i, &m, &t).unwrap_err();
+            assert_eq!(e.kind, kind);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                format!("api.idl:1:{}: {kind:?}", api.find(token).unwrap() + 1)
+            );
+        }
+    }
     #[test]
     fn factory_reference_and_collision_diagnostics_keep_original_rhs_columns() {
         let paths = ["base.idl".into(), "api.idl".into()];
