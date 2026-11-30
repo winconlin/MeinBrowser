@@ -170,13 +170,20 @@ pub fn round_to_increment_as_if_positive(x: i128, increment: i128, mode: Roundin
     }
     let quotient = x.div_euclid(increment);
     let remainder = x.rem_euclid(increment);
-    let rounded = match round_unsigned(
+    // Zwischen r1 = quotient und r2 = quotient + 1; bei halfEven zählt, ob
+    // r1 gerade ist, auch für ein negatives r1.
+    let parity = quotient.rem_euclid(2).unsigned_abs();
+    let up = rounds_up(
+        parity,
         remainder.unsigned_abs(),
         increment.unsigned_abs(),
-        mode.unsigned(false),
-    ) {
-        0 => quotient,
-        _ => quotient.saturating_add(1),
+        mode,
+        false,
+    );
+    let rounded = if up {
+        quotient.saturating_add(1)
+    } else {
+        quotient
     };
     rounded.saturating_mul(increment)
 }
@@ -268,6 +275,21 @@ mod tests {
             round_to_increment_as_if_positive(-15, 10, RoundingMode::HalfEven),
             -20
         );
+        // Bei Gleichstand entscheidet, ob ⌊x / 10⌋ gerade ist.
+        for (x, result) in [
+            (35, 40),
+            (25, 20),
+            (-25, -20),
+            (-35, -40),
+            (36, 40),
+            (-36, -40),
+        ] {
+            assert_eq!(
+                round_to_increment_as_if_positive(x, 10, RoundingMode::HalfEven),
+                result,
+                "{x}"
+            );
+        }
         assert_eq!(
             round_to_increment(i128::MAX, 7, RoundingMode::Ceil),
             i128::MAX

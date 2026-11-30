@@ -15,12 +15,15 @@
 //! Tag und die Nummer des Kalenders, bei einem Datum mit Uhrzeit folgen
 //! [[Hour]] bis [[Nanosecond]].
 //!
-//! Bis jetzt (Schritt 16c) gibt es %Temporal.Duration%,
+//! Bis jetzt (Schritt 16d) gibt es %Temporal.Duration%,
 //! %Temporal.PlainTime%, %Temporal.PlainDate%, %Temporal.PlainDateTime%,
-//! %Temporal.PlainYearMonth% und %Temporal.PlainMonthDay%. Ein
-//! `relativeTo` mit Zeitzone wirft vorerst einen RangeError, weil
-//! Temporal.ZonedDateTime noch fehlt (Teil 16e); die Methoden
-//! `toZonedDateTime` kommen mit diesem Typ.
+//! %Temporal.PlainYearMonth%, %Temporal.PlainMonthDay%,
+//! %Temporal.Instant% und %Temporal.Now%. Ein Temporal.Instant speichert
+//! [[EpochNanoseconds]] als zwei Zahlen, die ganzen Sekunden und die
+//! Nanosekunden darin. Ein `relativeTo` mit Zeitzone wirft vorerst einen
+//! RangeError, weil Temporal.ZonedDateTime noch fehlt (Teil 16e); die
+//! Methoden `toZonedDateTime`, `toZonedDateTimeISO` und
+//! `Temporal.Now.zonedDateTimeISO` kommen mit diesem Typ.
 
 /// Getter, die eine Zahl aus dem Datum in *this* berechnen. `$this` liest
 /// das Datum mit dem Kalender (RequireInternalSlot) und gibt ein
@@ -42,6 +45,8 @@ macro_rules! date_getters {
 }
 
 mod duration;
+pub(super) mod instant;
+mod now;
 mod plain_date;
 mod plain_date_time;
 mod plain_month_day;
@@ -77,6 +82,7 @@ enum Class {
     PlainDateTime = 3,
     PlainYearMonth = 4,
     PlainMonthDay = 5,
+    Instant = 6,
 }
 
 impl Class {
@@ -88,6 +94,7 @@ impl Class {
             3 => Some(Class::PlainDateTime),
             4 => Some(Class::PlainYearMonth),
             5 => Some(Class::PlainMonthDay),
+            6 => Some(Class::Instant),
             _ => None,
         }
     }
@@ -104,6 +111,8 @@ pub(super) fn create(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Comple
     define_to_string_tag(agent, scope, temporal, "Temporal")?;
     agent.set_intrinsic(realm, Intrinsic::Temporal, temporal);
     duration::create(agent, scope, realm, temporal)?;
+    instant::create(agent, scope, realm, temporal)?;
+    now::create(agent, scope, realm, temporal)?;
     plain_date::create(agent, scope, realm, temporal)?;
     plain_date_time::create(agent, scope, realm, temporal)?;
     plain_month_day::create(agent, scope, realm, temporal)?;
@@ -582,7 +591,11 @@ fn is_partial_temporal_object(
     if !is_object(agent, value) {
         return Ok(false);
     }
-    if class_of(agent, value).is_some_and(|class| class != Class::Duration) {
+    // Eine Dauer und ein Zeitpunkt zählen nicht zu den Typen, die
+    // IsPartialTemporalObject ausschließt.
+    if class_of(agent, value)
+        .is_some_and(|class| !matches!(class, Class::Duration | Class::Instant))
+    {
         return Ok(false);
     }
     for name in ["calendar", "timeZone"] {
@@ -665,7 +678,7 @@ fn calendar_of(agent: &Agent, value: Local<'_>) -> Option<Calendar> {
         Class::PlainDate | Class::PlainDateTime | Class::PlainYearMonth | Class::PlainMonthDay => {
             calendar_date_of(agent, value, class).map(|plain| plain.calendar)
         }
-        Class::Duration | Class::PlainTime => None,
+        Class::Duration | Class::PlainTime | Class::Instant => None,
     }
 }
 

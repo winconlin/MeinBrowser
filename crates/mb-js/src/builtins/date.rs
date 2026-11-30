@@ -1,6 +1,7 @@
 //! %Date% (Abschnitte 21.4.2 und 21.4.3) und %Date.prototype% (Abschnitt
 //! 21.4.4), ein gewöhnliches Objekt ohne [[DateValue]], dazu `getYear`,
-//! `setYear` und `toGMTString` aus Anhang B.2.3.
+//! `setYear` und `toGMTString` aus Anhang B.2.3 und `toTemporalInstant`
+//! aus dem Vorschlag Temporal.
 //!
 //! Ein Date-Objekt ist ein Objekt der Art [`ObjectClass::Date`] mit
 //! [[DateValue]] als internem Feld. Die Rechnung mit Zeitwerten steht in
@@ -63,7 +64,7 @@ const fn method(name: &'static str, length: u32, behaviour: crate::builtin::Beha
     }
 }
 
-static PROTOTYPE_FUNCTIONS: [Builtin; 44] = [
+static PROTOTYPE_FUNCTIONS: [Builtin; 45] = [
     method("getDate", 0, get_date),
     method("getDay", 0, get_day),
     method("getFullYear", 0, get_full_year),
@@ -104,6 +105,8 @@ static PROTOTYPE_FUNCTIONS: [Builtin; 44] = [
     method("toLocaleString", 0, to_locale_string),
     method("toLocaleTimeString", 0, to_locale_time_string),
     method("toString", 0, to_string_method),
+    // Aus dem Vorschlag Temporal.
+    method("toTemporalInstant", 0, to_temporal_instant),
     method("toTimeString", 0, to_time_string),
     method("valueOf", 0, get_time),
     // Anhang B.2.3.
@@ -416,6 +419,20 @@ fn get_time<'s>(
 }
 
 /// Date.prototype.getTimezoneOffset ( ) (Abschnitt 21.4.4.11).
+/// Date.prototype.toTemporalInstant ( ) (Vorschlag Temporal, Anker
+/// sec-date.prototype.totemporalinstant): NumberToBigInt(t) × 10⁶; ein
+/// ungültiges Datum (NaN) ist ein RangeError.
+fn to_temporal_instant<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    use super::temporal::instant::{create_instant, epoch_milliseconds_to_nanoseconds};
+    let tv = this_time_value(agent, arguments.this)?;
+    let epoch_nanoseconds = epoch_milliseconds_to_nanoseconds(agent, tv)?;
+    create_instant(agent, scope, epoch_nanoseconds, None, arguments.realm)
+}
+
 fn get_timezone_offset<'s>(
     agent: &mut Agent,
     scope: &'s Scope,

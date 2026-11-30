@@ -144,6 +144,9 @@ pub enum Intrinsic {
     /// %Temporal.Duration.prototype% (Anker
     /// sec-properties-of-the-temporal-duration-prototype-object).
     TemporalDurationPrototype,
+    /// %Temporal.Instant.prototype% (Anker
+    /// sec-properties-of-the-temporal-instant-prototype-object).
+    TemporalInstantPrototype,
     /// %Temporal.PlainDate.prototype% (Anker
     /// sec-properties-of-the-temporal-plaindate-prototype-object).
     TemporalPlainDatePrototype,
@@ -295,6 +298,8 @@ pub enum Intrinsic {
     Temporal,
     /// %Temporal.Duration% (Anker sec-temporal-duration-constructor).
     TemporalDuration,
+    /// %Temporal.Instant% (Anker sec-temporal-instant-constructor).
+    TemporalInstant,
     /// %Temporal.PlainDate% (Anker sec-temporal-plaindate-constructor).
     TemporalPlainDate,
     /// %Temporal.PlainDateTime% (Anker

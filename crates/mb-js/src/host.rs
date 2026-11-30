@@ -91,6 +91,18 @@ pub trait Host: Any {
         system_time()
     }
 
+    /// HostSystemUTCEpochNanoseconds (Vorschlag Temporal, Anker
+    /// sec-hostsystemutcepochnanoseconds): die aktuelle Zeit in
+    /// Nanosekunden seit dem 1. Januar 1970 UTC für `Temporal.Now`. Die
+    /// Vorgabe nimmt [`Host::current_time`] in ganzen Millisekunden, damit
+    /// ein Host mit eigener Uhr für `Date` und Temporal dieselbe Zeit
+    /// liefert; ein Host mit genauerer Uhr gibt hier mehr Stellen, die
+    /// Millisekunden sollten dann zu [`Host::current_time`] passen. Die
+    /// Engine begrenzt den Wert auf nsMinInstant bis nsMaxInstant.
+    fn current_time_nanoseconds(&self) -> i128 {
+        milliseconds_to_nanoseconds(self.current_time())
+    }
+
     /// Die Zeitzone der Umgebung, SystemTimeZoneIdentifier (Abschnitt
     /// 21.4.1.24). Die Vorgabe ist UTC wie für eine Implementierung, die
     /// nur UTC kennt; [`TimeZone::from_identifier`] liest auch einen festen
@@ -168,14 +180,37 @@ pub trait Host: Any {
 /// Die Uhr des Systems in Millisekunden seit dem 1. Januar 1970 UTC, auf
 /// ganze Millisekunden abgerundet.
 pub fn system_time() -> f64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanoseconds = match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => i128::try_from(elapsed.as_nanos()).unwrap_or(i128::MAX),
-        Err(error) => i128::try_from(error.duration().as_nanos()).map_or(i128::MIN, |value| -value),
-    };
     // Abgerundet, auch vor 1970; jeder Wert passt als Number, TimeClip
     // macht zu große zu NaN.
-    nanoseconds.div_euclid(1_000_000) as f64
+    system_time_nanoseconds().div_euclid(1_000_000) as f64
+}
+
+/// Die Uhr des Systems in Nanosekunden seit dem 1. Januar 1970 UTC.
+pub fn system_time_nanoseconds() -> i128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => i128::try_from(elapsed.as_nanos()).unwrap_or(i128::MAX),
+        Err(error) => i128::try_from(error.duration().as_nanos()).map_or(i128::MIN, |value| -value),
+    }
+}
+
+/// Millisekunden, wie [`Host::current_time`] sie liefert, als
+/// Nanosekunden: abgerundet auf ganze Millisekunden, NaN als 0; zu große
+/// Werte werden später begrenzt.
+pub fn milliseconds_to_nanoseconds(milliseconds: f64) -> i128 {
+    // `as` sättigt und macht aus NaN eine 0.
+    (milliseconds.floor() as i128).saturating_mul(1_000_000)
+}
+
+/// Die aktuelle Zeit in Nanosekunden für Temporal (SystemUTCEpochNanoseconds),
+/// vom Host des Agenten oder aus der Uhr des Systems, begrenzt auf
+/// nsMinInstant bis nsMaxInstant.
+pub(crate) fn current_epoch_nanoseconds(agent: &Agent) -> i128 {
+    use mb_temporal::date::NS_MAX_INSTANT;
+    let nanoseconds = agent.host().map_or_else(system_time_nanoseconds, |host| {
+        host.current_time_nanoseconds()
+    });
+    nanoseconds.clamp(-NS_MAX_INSTANT, NS_MAX_INSTANT)
 }
 
 /// Die aktuelle Zeit nach TimeClip, vom Host des Agenten oder aus der Uhr

@@ -16,7 +16,7 @@ Kalender mit `Intl` in M5. Test262 hat unter `test/built-ins/Temporal/`
 | 16e | `ZonedDateTime` und `relativeTo` mit Zeitzone | 901 |
 
 16d braucht nur 16a. Vor jedem Teil wird neu entschieden. Umgesetzt sind
-16a bis 16c.
+16a bis 16d.
 
 ## Bauweise
 
@@ -73,7 +73,9 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   dazu `compare`, `round` und `total` von `Duration` mit einem Datum als
   `relativeTo`.
 - `time_zone` (16b): die Bezeichner, die es ohne die Datenbank der IANA
-  gibt, also `UTC` und feste Abstände.
+  gibt, also `UTC` und feste Abstände. Seit 16d dazu
+  GetOffsetNanosecondsFor für diese Bezeichner,
+  FormatDateTimeUTCOffsetRounded und SystemTimeZoneIdentifier.
 - `date_time` (16c): `PlainDateTime` als Datum mit Uhrzeit und Kalender,
   InterpretTemporalDateTimeFields, RoundISODateTime, ISODateTimeToString und
   die Rechnung von AddDurationToDateTime und DifferenceTemporalPlainDateTime
@@ -85,19 +87,32 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   CalendarYearMonthFromFields, CalendarMonthDayFromFields und
   ISODateToFields, in `date` ISOYearMonthWithinLimits und in `relative`
   AdjustDateDurationRecord als öffentliche Funktion.
+- `instant` (16d): [[EpochNanoseconds]] als `i128` mit
+  IsValidEpochNanoseconds, AddInstant, AddDurationToInstant nach dem Lesen
+  der Dauer, DifferenceInstant, RoundTemporalInstant, TemporalInstantToString,
+  GetISODateTimeFor für einen festen Abstand und die Rechnung von
+  ToTemporalInstant nach ParseISODateTime mit CheckISODaysRange. Gültige
+  Werte liegen innerhalb von ±8,64 × 10²¹, gut 2⁷²; jede Summe mit einer
+  Zeitdauer und jede Differenz zweier gültiger Werte passt in `i128`.
+  Dazu kommen die Umwandlungen in zwei Numbers für den Heap und aus
+  Millisekunden.
 
 ### In `mb-js`
 
 Alle Objekte von Temporal sind eine Objektart, `ObjectClass::Temporal`
 (Art 38 im Heap), mit elf internen Feldern. Das erste sagt, welches Objekt
 es ist (0 `Duration`, 1 `PlainTime`, 2 `PlainDate`, 3 `PlainDateTime`,
-4 `PlainYearMonth`, 5 `PlainMonthDay`), danach folgen bis zu zehn Zahlen:
+4 `PlainYearMonth`, 5 `PlainMonthDay`, 6 `Instant`), danach folgen bis zu
+zehn Zahlen:
 bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer Uhrzeit Stunde bis
 Nanosekunde, bei einem Datum Jahr, Monat, Tag und die Nummer des Kalenders
 (0 für `iso8601`). Die Typen mit Datum fangen alle so an; ein
 `PlainDateTime` hängt Stunde bis Nanosekunde an und braucht damit alle zehn
 Zahlen, ein `PlainYearMonth` speichert den Tag des Bezugs, ein
-`PlainMonthDay` das Bezugsjahr an der Stelle des Jahrs. RequireInternalSlot prüft die
+`PlainMonthDay` das Bezugsjahr an der Stelle des Jahrs. Ein `Instant`
+speichert [[EpochNanoseconds]] als zwei Numbers, die ganzen Sekunden
+(abgerundet) und die Nanosekunden darin; beide sind ganz und kleiner als
+2⁵³, also ist jeder Wert genau. RequireInternalSlot prüft die
 Nummer im ersten Feld. So brauchen die übrigen Typen bis 16e keine neue
 Objektart und keine Änderung am Collector, solange ihnen zehn Zahlen und
 Werte reichen.
@@ -150,6 +165,20 @@ und die Methoden `with`, `equals`, `toString`, `toJSON`, `toLocaleString`,
 `valueOf` und `toPlainDate`. Die Getter der Typen mit Datum entstehen aus
 einem Makro über die gespeicherten Felder.
 
+Mit 16d hat `builtins/temporal/instant.rs` den Konstruktor (Länge 1, ein
+BigInt), `from`, `fromEpochMilliseconds`, `fromEpochNanoseconds`,
+`compare`, die Getter `epochMilliseconds` und `epochNanoseconds` und die
+Methoden `add`, `subtract`, `until`, `since`, `round`, `equals`,
+`toString`, `toLocaleString`, `toJSON` und `valueOf`. BigInt und `i128`
+werden über die Wörter des Betrags umgewandelt, ohne Rechnung in BigInt.
+`builtins/temporal/now.rs` legt %Temporal.Now% als gewöhnliches Objekt mit
+@@toStringTag `"Temporal.Now"` an, mit `timeZoneId`, `instant`,
+`plainDateTimeISO`, `plainDateISO` und `plainTimeISO`.
+`Date.prototype.toTemporalInstant` steht in `builtins/date.rs` nach
+`toString`. Die Uhr ist der neue Haken
+`Host::current_time_nanoseconds`, die Zeitzone der Umgebung der Haken
+`Host::time_zone` aus Welle 8i.
+
 ## Festlegungen und Lesarten
 
 - **`relativeTo` seit 16b:** *undefined* zählt wie ohne Option. Ein
@@ -183,10 +212,36 @@ einem Makro über die gespeicherten Felder.
   fällt das Jahr danach weg; dort zählt statt des begrenzten Jahrs sein
   Rest modulo 400, der dieselben Schaltjahre hat, damit etwa
   `{ year: 2 ** 40 + 1, month: 2, day: 29 }` den 28. Februar ergibt.
-- **Noch nicht in 16c:** `toZonedDateTime` an `PlainDate` und
-  `PlainDateTime` fehlt bis 16e. ToTemporalTime, ToTemporalDate und
-  ToTemporalDateTime kennen `ZonedDateTime` noch nicht, weil es den Typ
-  noch nicht gibt.
+- **Noch nicht in 16d:** `toZonedDateTime` an `PlainDate` und
+  `PlainDateTime`, `toZonedDateTimeISO` an `Instant` und
+  `Temporal.Now.zonedDateTimeISO` fehlen bis 16e. ToTemporalTime,
+  ToTemporalDate, ToTemporalDateTime und ToTemporalInstant kennen
+  `ZonedDateTime` noch nicht, weil es den Typ noch nicht gibt.
+- **Uhr (16d):** HostSystemUTCEpochNanoseconds ist der Haken
+  `Host::current_time_nanoseconds`. Seine Vorgabe nimmt die Millisekunden
+  von `Host::current_time` mal 10⁶, damit `Temporal.Now` und `Date.now()`
+  zur selben Uhr gehören, auch mit einer festen Zeit und der streng
+  steigenden Uhr des Test262-Hosts. Ohne Host liest die Engine die Uhr des
+  Systems in Nanosekunden. Der Wert wird auf nsMinInstant bis nsMaxInstant
+  begrenzt, wie die Spezifikation es verlangt.
+- **Zeitzone der Umgebung (16d):** SystemTimeZoneIdentifier ist `UTC`, wenn
+  `Host::time_zone` UTC liefert, sonst der feste Abstand auf ganze Minuten
+  gerundet (`halfExpand`), etwa `+01:00`. Ab 23:59:30 ergäbe die Rundung
+  `+24:00`, das kein gültiger Bezeichner ist; dann bleibt es bei `±23:59`.
+  `plainDateTimeISO`, `plainDateISO` und `plainTimeISO` ohne Argument
+  rechnen mit diesem Abstand.
+- **Texte für `Instant` (16d):** Ein Text braucht `Z` oder einen Abstand;
+  eine Sekunde 60 zählt als 59. Vor der Prüfung der Grenzen prüft
+  CheckISODaysRange, dass das Datum höchstens 10⁸ Tage von 1970 entfernt
+  ist. `toString` mit `timeZone` schreibt den Abstand auf Minuten gerundet.
+- **IsPartialTemporalObject (16d):** Die Prüfung, ob ein Objekt schon ein
+  Typ von Temporal mit Feldern ist, nimmt `Instant` wie `Duration` nicht
+  aus; ein `Instant` als Argument von `with` ist also ein Objekt mit
+  Feldern wie jedes andere, wie in der Spezifikation.
+- **halfEven bei RoundNumberToIncrementAsIfPositive (16d):** Bei
+  Gleichstand entscheidet jetzt die Parität des abgerundeten Quotienten,
+  auch wenn er negativ ist. Vorher rundete die Funktion bei Gleichstand
+  immer ab; das war nicht beobachtbar, weil sie vor 16d niemand aufrief.
 - **Jahr mit Monat (16c):** Ein `PlainYearMonth` aus `from` hat für
   `iso8601` immer den ersten Tag des Monats als Bezug, auch aus einem Text
   mit Tag; nur der Konstruktor nimmt einen anderen `referenceISODay`. `add`,
@@ -224,7 +279,10 @@ einem Makro über die gespeicherten Felder.
   `smallestUnit` und prüft erst danach; `total` liest `relativeTo` und dann
   `unit`, das Pflicht ist; `toString` liest `fractionalSecondDigits`,
   `roundingMode` (Vorgabe `trunc`) und `smallestUnit`, wobei `hour` und
-  `minute` einen RangeError ergeben. Die Felder eines Objekts für
+  `minute` einen RangeError ergeben. `Instant` liest für `round`
+  `roundingIncrement`, `roundingMode` (Vorgabe `halfExpand`) und
+  `smallestUnit` (Pflicht) und für `toString` nach `smallestUnit` noch
+  `timeZone`; dort ergibt nur `hour` einen RangeError. Die Felder eines Objekts für
   `from`, `with`, `add` und die übrigen liest
   ToTemporalPartialDurationRecord in alphabetischer Reihenfolge.
 
@@ -232,36 +290,43 @@ einem Makro über die gespeicherten Felder.
 
 `tools/testdata` holt `test/built-ins/Temporal/`, und `language.rs` nimmt
 `Temporal` in die Teile von `built-ins/`. Von 4.605 Dateien laufen 4.595;
-die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16c bestehen 2.969,
-1.448 mehr als nach 16b:
+die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16d bestehen 3.461,
+492 mehr als nach 16c:
 
 | Teil | Bestanden | Scheitern |
 | --- | ---: | ---: |
 | `Duration/` | 473 von 540 | 67 |
+| `Instant/` | 443 von 467 | 24 |
+| `Now/` | 51 von 66 | 15 |
 | `PlainDate/` | 583 von 648 | 65 |
-| `PlainDateTime/` | 718 von 770 | 52 |
+| `PlainDateTime/` | 719 von 770 | 51 |
 | `PlainMonthDay/` | 196 von 199 | 3 |
-| `PlainTime/` | 480 von 493 | 13 |
+| `PlainTime/` | 481 von 493 | 12 |
 | `PlainYearMonth/` | 503 von 509 | 6 |
 | direkt unter `Temporal/` | 4 von 5 | 1 |
-| übrige Klassen und `Now/` | 12 von 1.431 | 1.419 |
+| `ZonedDateTime/` | 8 von 898 | 890 |
 
-Von den 206 Dateien, die unter den sechs Klassen scheitern, brauchen 194
-einen späteren Teil: `toZonedDateTime` an `PlainDate` und `PlainDateTime`
-(72), ein `ZonedDateTime` oder einen anderen Typ von Temporal im Test oder
-über `temporalHelpers.js` (97) oder `relativeTo` mit Zeitzone (25). Sieben
-kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.Instant`, und
-fünf erschöpfen die Arbeitsschritte, neu die zwei Dateien
-`roundingmode-half-boundary.js` unter `PlainDateTime/prototype/since/` und
-`until/`, die jede Rundungsart für jede Einheit an der Grenze von genau
-einem halben Schritt prüfen. Die Zuordnung steht in
-[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die zwölf
-bestandenen Dateien unter den übrigen Klassen bestehen nur, weil sie einen
-TypeError erwarten; von den 33 dieser Art nach 16b gehören 21 jetzt zu
-`PlainDateTime/`, `PlainMonthDay/` und `PlainYearMonth/` und bestehen dort
-weiter. Außerhalb von `Temporal/` besteht keine Datei neu, und keine
-scheitert neu. Insgesamt bestehen damit 45.077 der 48.882 Dateien ohne
-`intl402/` und `staging/`, gut 92 Prozent.
+Von den 243 Dateien, die unter den Klassen außer `ZonedDateTime/`
+scheitern, brauchen 232 den Teil 16e: `toZonedDateTime` an `PlainDate` und
+`PlainDateTime` (72), `toZonedDateTimeISO` an `Instant` und
+`Temporal.Now.zonedDateTimeISO` (33), ein `ZonedDateTime` im Test oder über
+`temporalHelpers.js` (102) oder `relativeTo` mit Zeitzone (25). Sechs
+kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime`,
+das der Helfer für Ergebnisse ohne Typ von Temporal zuletzt prüft; nach 16c
+scheiterten dort sieben an `instanceof Temporal.Instant`, von denen die
+beiden `round/smallestunit-plurals-accepted.js` unter `PlainDateTime/` und
+`PlainTime/` jetzt bestehen. Fünf erschöpfen die Arbeitsschritte wie nach
+16c. Die Zuordnung steht in
+[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die acht
+bestandenen Dateien unter `ZonedDateTime/` bestehen nur, weil sie einen
+TypeError erwarten; von den zwölf dieser Art nach 16c gehören vier zu
+`Instant/` und bestehen dort weiter. Außerhalb von `Temporal/` bestehen
+die acht Dateien unter `Date/prototype/toTemporalInstant/` neu, und keine
+scheitert neu. Insgesamt bestehen damit 45.577 der 48.882 Dateien ohne
+`intl402/` und `staging/`, gut 93 Prozent. Gezählt wie auf test262.fyi,
+also über 48.274 Dateien, sind es 94,4 Prozent; die beste große Engine
+dort, JavaScriptCore, hat 98,9 Prozent (Stand 29. November 2026, siehe
+[architektur.md §14](architektur.md#14-offene-entscheidungen)).
 
 ## Fuzz-Ziele
 
@@ -276,17 +341,24 @@ mit BigInt im Script nachgerechnet. Seit 16c prüft `temporal-date-time`
 `Temporal.PlainMonthDay` auf dieselbe Art: Gültigkeit und Felder, `add`,
 `until`, die Rundung mit Optionen und `round` wie von `mb-temporal`
 vorhergesagt, dazu Texte, Vergleiche, die Längen von Monat und Jahr und
-die Bezugsjahre, wie sie das Script selbst rechnet. Eingabe und Prüfungen
-stehen in [fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
+die Bezugsjahre, wie sie das Script selbst rechnet. Seit 16d prüft
+`temporal-instant` `Temporal.Instant` aus einem BigInt, einem Text,
+Millisekunden und einem `Date`: Gültigkeit, Nanosekunden, `toString`,
+`add`, `round` und `until` wie von `mb-temporal` vorhergesagt, dazu
+`epochMilliseconds`, die Summen und Differenzen mit BigInt im Script
+nachgerechnet, `toString` gegen `toISOString` und `Temporal.Now.instant()`
+zwischen zwei Aufrufen von `Date.now()`. Eingabe und Prüfungen stehen in
+[fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
 jede achte Eingabe auch im Belastungsmodus des Collectors.
 
 ## Anschluss
 
-1. 16d: `Instant`, `Temporal.Now` und `Date.prototype.toTemporalInstant`;
-   danach 16e mit `ZonedDateTime`, `toZonedDateTime` und `relativeTo` mit
-   Zeitzone. Vor jedem Teil wird neu entschieden.
+1. 16e: `ZonedDateTime`, `toZonedDateTime` an `PlainDate` und
+   `PlainDateTime`, `toZonedDateTimeISO` an `Instant`,
+   `Temporal.Now.zonedDateTimeISO` und `relativeTo` mit Zeitzone, nur mit
+   UTC und festen Abständen. Vor dem Teil wird neu entschieden.
 2. Weitere Typen als Nummer im ersten Feld von `ObjectClass::Temporal`
    anlegen und ihre Rechnung in `mb-temporal`, nicht in `mb-js`.
 3. Die erwarteten Fehlschläge in `erwartete-fehlschlaege-built-ins.txt`
-   mit jedem Teil nachziehen; die zwölf zufällig bestandenen Dateien müssen
-   danach weiter bestehen.
+   mit jedem Teil nachziehen; die acht zufällig bestandenen Dateien unter
+   `ZonedDateTime/` müssen danach weiter bestehen.

@@ -3,7 +3,7 @@
 //! und Optionen in der Reihenfolge der Spezifikation und ruft dann diese
 //! Crate; was hier steht, ist nicht beobachtbar außer durch sein Ergebnis.
 //!
-//! Bis jetzt (Schritte 16a bis 16c des Plans) gibt es:
+//! Bis jetzt (Schritte 16a bis 16d des Plans) gibt es:
 //!
 //! - [`unit`]: die Einheiten von Temporal mit ihren Längen und Grenzen
 //!   (Tabelle „Temporal units by descending magnitude“).
@@ -26,10 +26,13 @@
 //! - [`year_month`]: Jahr mit Monat und Monat mit Tag für
 //!   Temporal.PlainYearMonth und Temporal.PlainMonthDay mit Addition,
 //!   Differenz und den Zeichenketten.
+//! - [`instant`]: exakte Zeitpunkte für Temporal.Instant in Nanosekunden
+//!   seit der Epoche mit AddInstant, DifferenceInstant,
+//!   RoundTemporalInstant und TemporalInstantToString.
 //! - [`relative`]: die Rechnung mit einem Ausgangspunkt für `relativeTo`,
 //!   RoundRelativeDuration und TotalRelativeDuration.
 //! - [`time_zone`]: die Bezeichner von Zeitzonen ohne die Datenbank der
-//!   IANA, also `UTC` und feste Abstände.
+//!   IANA, also `UTC` und feste Abstände, mit ihren Abständen.
 //! - [`parse`]: die Leser für Dauern nach ISO 8601
 //!   (ParseTemporalDurationString) und für Datum und Uhrzeit nach RFC 9557
 //!   (ParseISODateTime und die Leser für Abstände, Zeitzonen und Kalender).
@@ -49,6 +52,7 @@ pub mod calendar;
 pub mod date;
 pub mod date_time;
 pub mod duration;
+pub mod instant;
 pub mod parse;
 pub mod relative;
 pub mod rounding;
