@@ -7,18 +7,17 @@
 //! die Zeitzone als Zahl ([`TimeZone::code`]) und die Nummer des
 //! Kalenders. Gerechnet wird in [`mb_temporal::zoned`].
 //!
-//! `until` und `since` und ein `relativeTo` mit Zeitzone kommen in Teil
-//! 16e-2.
+//! `until` und `since` kamen mit Teil 16e-2.
 
-use super::duration::to_temporal_duration;
+use super::duration::{create_duration, to_temporal_duration};
 use super::instant::{create_instant, i128_to_bigint, to_epoch_nanoseconds};
 use super::plain_date::create_plain_date;
 use super::plain_date_time::create_plain_date_time;
 use super::plain_time::{create_plain_time, to_temporal_time};
 use super::{
     Class, DATE_KEYS, Required, UnitValue, calendar_id_value, create_constructor, create_object,
-    fields_error, get_choice_option, get_fractional_second_digits_option, get_options_object,
-    get_rounding_increment_option, get_rounding_mode_option, get_string_option,
+    fields_error, get_choice_option, get_difference_settings, get_fractional_second_digits_option,
+    get_options_object, get_rounding_increment_option, get_rounding_mode_option, get_string_option,
     get_temporal_calendar_identifier_with_iso_default, get_temporal_overflow_option,
     get_temporal_show_calendar_name_option, get_temporal_unit_valued_option, is_object,
     is_partial_temporal_object, method, month_code_value, numbers, prepare_calendar_fields,
@@ -136,15 +135,16 @@ static GETTERS: [(&str, Builtin); 28] = [
     ("offset", method("get offset", 0, offset, false)),
 ];
 
-/// Die Methoden in der Reihenfolge der Spezifikation, ohne `until` und
-/// `since` (Teil 16e-2).
-static FUNCTIONS: [Builtin; 18] = [
+/// Die Methoden in der Reihenfolge der Spezifikation.
+static FUNCTIONS: [Builtin; 20] = [
     method("with", 1, with, false),
     method("withPlainTime", 0, with_plain_time, false),
     method("withTimeZone", 1, with_time_zone, false),
     method("withCalendar", 1, with_calendar, false),
     method("add", 1, add, false),
     method("subtract", 1, subtract, false),
+    method("until", 1, until, false),
+    method("since", 1, since, false),
     method("round", 1, round, false),
     method("equals", 1, equals, false),
     method("toString", 0, to_string_method, false),
@@ -827,6 +827,64 @@ fn subtract<'s>(
     arguments: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     add_duration(agent, scope, arguments, true)
+}
+
+/// DifferenceTemporalZonedDateTime für `until` und `since`.
+fn difference<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+    since: bool,
+) -> Completion<Local<'s>> {
+    let zoned = this_zoned(agent, arguments)?;
+    let other = arguments.argument(agent, scope, 0);
+    let other = to_temporal_zoned_date_time(agent, scope, other, None)?;
+    if zoned.calendar != other.calendar {
+        return Err(agent.throw_error(ErrorKind::RangeError));
+    }
+    let options = arguments.argument(agent, scope, 1);
+    let options = get_options_object(agent, scope, options)?;
+    let settings = get_difference_settings(
+        agent,
+        scope,
+        since,
+        options,
+        UnitGroup::DateTime,
+        &[],
+        Unit::Nanosecond,
+        Unit::Hour,
+    )?;
+    let mut result = zoned::until(
+        zoned,
+        other,
+        settings.largest_unit,
+        settings.increment,
+        settings.smallest_unit,
+        settings.mode,
+    )
+    .map_err(|error| range_error(agent, error))?;
+    if since {
+        result = result.negated();
+    }
+    create_duration(agent, scope, &result, None, arguments.realm)
+}
+
+/// Temporal.ZonedDateTime.prototype.until ( other [ , options ] ).
+fn until<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    difference(agent, scope, arguments, false)
+}
+
+/// Temporal.ZonedDateTime.prototype.since ( other [ , options ] ).
+fn since<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    difference(agent, scope, arguments, true)
 }
 
 /// Ein Objekt für Optionen aus dem Argument `value`: ein String wird ein
