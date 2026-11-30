@@ -289,3 +289,11 @@ Abnahmekriterien ein. Historische Prüfergebnisse dieses Protokolls bleiben unve
 Das Folgepaket [Factory-Signaturen und Window-Aliasse](m2-webidl-legacy-names.md)
 ergänzt inzwischen deren statische Namens-/Form-/Argumentprüfung. Historische
 Prüfergebnisse und der damalige Merge-Stand dieses Protokolls bleiben unverändert.
+
+## Anschluss A1: deklarierte Attribut-Metadaten
+
+Die [Attribut-Metadaten](m2-webidl-attributmetadaten.md) erhalten jetzt die
+25 Standardnamen, strukturierte RHS-Werte und originale Listen-/Attributpositionen.
+Der CLI-Modus --attributes kombiniert Typ-, Exposure- und Metadatenprüfung und
+verweigert unbekannte Namen. Die Bibliotheksfunktion allein prüft keine Anbringung
+oder Realm-Freigabe; das folgende Binding-Modell bleibt erforderlich.

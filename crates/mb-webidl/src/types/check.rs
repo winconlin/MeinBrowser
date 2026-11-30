@@ -188,9 +188,13 @@ fn summarize(
         Kind::Record(_) => Facts::new(Category::Record),
         Kind::Union => {
             let mut result = Facts::new(Category::Union);
+            // Die Attribute müssen zu allen assoziierten Gliedern passen,
+            // etwa [AllowShared] ArrayBufferView im Standardbeispiel.
+            result.attribute_targets = u8::MAX;
             for child in children {
                 work.spend(1, Some(&ty.location))?;
                 let f = facts[child.index()].expect("Unionkind");
+                result.attribute_targets &= f.attribute_targets;
                 result.nullable = result.nullable.saturating_add(f.nullable).min(2);
                 result.dictionary |= f.dictionary;
                 result.attribute_forbidden |= f.union_attribute_forbidden;

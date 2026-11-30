@@ -1,0 +1,1 @@
+[LegacyFactoryFunction=Make(optional [Clamp] long value=0),LegacyWindowAlias=(Other,Third)] interface I {};
