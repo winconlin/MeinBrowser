@@ -47,7 +47,10 @@
 //!   Operationen `from` der anderen Typen passen zueinander.
 //! - `toString` ist wie vorhergesagt und `from` liest es zurück; mit den
 //!   Optionen der Eingabe ist es wie vorhergesagt und liest sich als
-//!   `round` auf die Stellen des Texts zurück. `toJSON` und
+//!   `round` auf die Stellen des Texts zurück. Steht ein Abstand im Text
+//!   und liegt das Datum der Ortszeit außerhalb von CheckISODaysRange
+//!   (am unteren Rand mit negativem Abstand), wirft `from` wie in der
+//!   Spezifikation einen RangeError. `toJSON` und
 //!   `toLocaleString` sind `toString()`.
 //! - `withTimeZone` ist wie vorhergesagt, zeigt denselben Zeitpunkt, und
 //!   `compare` und `equals` unterscheiden genau die Zeitzone.
@@ -145,6 +148,17 @@ function floorDiv(a, b) {
   return a % b !== 0n && (a < 0n) !== (b < 0n) ? q - 1n : q;
 }
 function mod(a, b) { var r = a % b; return r < 0n ? r + b : r; }
+// Mit einem Abstand im Text und der Option reject prüft
+// InterpretISODateTimeOffset das Datum der Ortszeit mit CheckISODaysRange.
+// Am unteren Rand liegt es mit einem negativen Abstand einen Tag davor.
+function readable(z) {
+  var days = floorDiv(z.epochNanoseconds + BigInt(z.offsetNanoseconds), DAY);
+  return days >= -100000000n && days <= 100000000n;
+}
+function readsBack(text, z, local) {
+  var back = attempt(function () { return Temporal.ZonedDateTime.from(text); });
+  return !local || readable(z) ? back !== null && back.equals(z) : back === null;
+}
 "#;
 
 const CHECKS: &str = r#"
@@ -182,16 +196,20 @@ function main() {
   var text = a.toString();
   if (text !== TEXT) fail("toString: " + text);
   if (a.toJSON() !== text || a.toLocaleString() !== text) fail("toJSON");
-  if (!Temporal.ZonedDateTime.from(text).equals(a)) fail("zurück: " + text);
+  if (!readsBack(text, a, true)) fail("zurück: " + text);
   var options = { roundingMode: MODE, timeZoneName: TZ_NAME, offset: SHOW_OFFSET, calendarName: CALENDAR_NAME };
   if (STRING_UNIT !== undefined) options.smallestUnit = STRING_UNIT;
   var shown = attempt(function () { return a.toString(options); });
   if (shown !== STRING) fail("toString mit Optionen: " + shown + " statt " + STRING);
   if (shown !== null && TZ_NAME !== "never") {
-    var exact = attempt(function () {
-      return a.round({ smallestUnit: STEP[0], roundingIncrement: STEP[1], roundingMode: MODE });
-    });
-    if (exact === null || !Temporal.ZonedDateTime.from(shown).equals(exact)) fail("zurück mit Optionen: " + shown);
+    // Bis zur Minute ist die Rundung in der Ortszeit die des Zeitpunkts.
+    var steps = { smallestUnit: STEP[0], roundingIncrement: STEP[1], roundingMode: MODE };
+    var expected = new Temporal.ZonedDateTime(a.toInstant().round(steps).epochNanoseconds, ZONE);
+    // round prüft das Datum der Ortszeit wie from mit CheckISODaysRange,
+    // außer bei Nanosekunden in Schritten von 1.
+    var exact = attempt(function () { return a.round(steps); });
+    if (exact === null ? readable(expected) : !exact.equals(expected)) fail("round auf die Stellen: " + shown);
+    if (!readsBack(shown, expected, SHOW_OFFSET !== "never")) fail("zurück mit Optionen: " + shown);
   }
   var b = a.withTimeZone(ZONE2);
   if (b.toString() !== WITH_ZONE) fail("withTimeZone: " + String(b));
@@ -918,6 +936,24 @@ mod tests {
                 [0x02, 0x00, 0x00],
                 &Values {
                     date: (2021, 0, 1),
+                    ..DEFAULT
+                },
+            ),
+            // Am unteren Rand liegt das Datum der Ortszeit vor dem Bereich
+            // von CheckISODaysRange; `from` mit dem Text wirft dann.
+            numbers(
+                [0x00, 0x00, 0x00],
+                &Values {
+                    nanoseconds: -8_640_000_000_000_000_000_000,
+                    zone: -60,
+                    ..DEFAULT
+                },
+            ),
+            numbers(
+                [0x00, 0x15, 0x00],
+                &Values {
+                    nanoseconds: -8_640_000_000_000_000_000_000,
+                    zone: -60,
                     ..DEFAULT
                 },
             ),

@@ -262,7 +262,12 @@ und `PlainDateTime` haben `toZonedDateTime`, `Instant` hat
   Zeitpunkt, ohne Abstand gilt die Ortszeit. Die Option `offset` hat für
   `from` die Vorgabe `reject`, für `with` die Vorgabe `prefer`; `with`
   rechnet mit dem Abstand des Objekts als Feld `offset`, wenn das Argument
-  keinen nennt.
+  keinen nennt. Mit `prefer` und `reject` prüft InterpretISODateTimeOffset
+  das Datum der Ortszeit mit CheckISODaysRange. Am unteren Rand mit einem
+  negativen Abstand liegt es einen Tag vor dem Bereich; dann werfen `from`
+  mit dem eigenen Text und `round` (außer auf eine Nanosekunde genau)
+  einen RangeError, obwohl der Zeitpunkt gültig ist (Codex-Review zu
+  16e-1).
 - **Reihenfolge der Optionen (16e-1):** `from`, `with` und
   `toZonedDateTime` an `PlainDateTime` lesen `disambiguation`, `offset`
   und `overflow` (soweit sie sie haben) alphabetisch. `round` liest

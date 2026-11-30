@@ -1132,6 +1132,19 @@ fn zoned_date_time() {
             "Temporal.ZonedDateTime.from('2020-01-01[+02:00]').toString()",
             "2020-01-01T00:00:00+02:00[+02:00]",
         ),
+        // Am unteren Rand liegt das Datum der Ortszeit vor dem Bereich von
+        // CheckISODaysRange: `from` mit Abstand und `round` werfen, `from`
+        // mit `use`, auf eine Nanosekunde genau und ohne Abstand nicht.
+        (
+            "var z = new Temporal.ZonedDateTime(-8_640_000_000_000_000_000_000n, '-01:00'); \
+             [function () { return Temporal.ZonedDateTime.from(z.toString()); }, \
+              function () { return Temporal.ZonedDateTime.from(z.toString(), { offset: 'use' }); }, \
+              function () { return Temporal.ZonedDateTime.from(z.toString({ offset: 'never' })); }, \
+              function () { return z.round({ smallestUnit: 'microsecond' }); }, \
+              function () { return z.round({ smallestUnit: 'nanosecond' }); }] \
+             .map(function (f) { try { return f().equals(z); } catch (e) { return e.name; } }).join()",
+            "RangeError,true,true,RangeError,true",
+        ),
         (
             "Temporal.ZonedDateTime.from('2020-01-01T00:00Z[+02:00]').hour",
             "2",
