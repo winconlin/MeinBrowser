@@ -3,12 +3,10 @@
 //! der Klasse [`ObjectClass::Temporal`](crate::heap::ObjectClass::Temporal)
 //! mit [`Class::PlainTime`] und den sechs Feldern [[Hour]] bis
 //! [[Nanosecond]] als Numbers. Gerechnet wird in [`mb_temporal::time`].
-//!
-//! ToTemporalTime kennt noch kein Temporal.ZonedDateTime (Teil 16e); es
-//! würde wie andere Objekte über seine Eigenschaften gelesen.
 
 use super::duration::{create_duration, to_temporal_duration};
 use super::plain_date_time::plain_date_time_of;
+use super::zoned_date_time::{plain_date_time_in_zone, zoned_date_time_of};
 use super::{
     Class, UnitValue, create_constructor, create_object, get_difference_settings,
     get_fractional_second_digits_option, get_options_object, get_property,
@@ -170,6 +168,11 @@ pub(super) fn to_temporal_time(
     if let Some(plain) = plain_date_time_of(agent, item) {
         read_overflow(agent, scope, options)?;
         return Ok(plain.date_time.time);
+    }
+    if let Some(zoned) = zoned_date_time_of(agent, item) {
+        let time = plain_date_time_in_zone(zoned).date_time.time;
+        read_overflow(agent, scope, options)?;
+        return Ok(time);
     }
     if matches!(agent.heap().get(item).kind(), Kind::Object(_)) {
         let record = to_temporal_time_record(agent, scope, item)?;

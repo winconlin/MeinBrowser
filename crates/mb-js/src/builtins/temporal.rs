@@ -15,15 +15,16 @@
 //! Tag und die Nummer des Kalenders, bei einem Datum mit Uhrzeit folgen
 //! [[Hour]] bis [[Nanosecond]].
 //!
-//! Bis jetzt (Schritt 16d) gibt es %Temporal.Duration%,
+//! Bis jetzt (Teil 16e-1) gibt es %Temporal.Duration%,
 //! %Temporal.PlainTime%, %Temporal.PlainDate%, %Temporal.PlainDateTime%,
 //! %Temporal.PlainYearMonth%, %Temporal.PlainMonthDay%,
-//! %Temporal.Instant% und %Temporal.Now%. Ein Temporal.Instant speichert
-//! [[EpochNanoseconds]] als zwei Zahlen, die ganzen Sekunden und die
-//! Nanosekunden darin. Ein `relativeTo` mit Zeitzone wirft vorerst einen
-//! RangeError, weil Temporal.ZonedDateTime noch fehlt (Teil 16e); die
-//! Methoden `toZonedDateTime`, `toZonedDateTimeISO` und
-//! `Temporal.Now.zonedDateTimeISO` kommen mit diesem Typ.
+//! %Temporal.Instant%, %Temporal.ZonedDateTime% und %Temporal.Now%. Ein
+//! Temporal.Instant speichert [[EpochNanoseconds]] als zwei Zahlen, die
+//! ganzen Sekunden und die Nanosekunden darin; ein Temporal.ZonedDateTime
+//! hat danach die Zeitzone und den Kalender. Ein `relativeTo` mit
+//! Zeitzone wirft vorerst einen RangeError, ebenso fehlen
+//! Temporal.ZonedDateTime.prototype.until und since; beides kommt in Teil
+//! 16e-2.
 
 /// Getter, die eine Zahl aus dem Datum in *this* berechnen. `$this` liest
 /// das Datum mit dem Kalender (RequireInternalSlot) und gibt ein
@@ -52,6 +53,7 @@ mod plain_date_time;
 mod plain_month_day;
 mod plain_time;
 mod plain_year_month;
+mod zoned_date_time;
 
 use super::{define_to_string_tag, units};
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
@@ -69,6 +71,7 @@ use mb_temporal::parse::date_time::{
 };
 use mb_temporal::relative::PlainDate;
 use mb_temporal::time::{self, Overflow};
+use mb_temporal::time_zone::TimeZone;
 use mb_temporal::unit::{UnitGroup, validate_rounding_increment};
 use mb_temporal::{RoundingMode, Unit, date};
 
@@ -83,6 +86,7 @@ enum Class {
     PlainYearMonth = 4,
     PlainMonthDay = 5,
     Instant = 6,
+    ZonedDateTime = 7,
 }
 
 impl Class {
@@ -95,6 +99,7 @@ impl Class {
             4 => Some(Class::PlainYearMonth),
             5 => Some(Class::PlainMonthDay),
             6 => Some(Class::Instant),
+            7 => Some(Class::ZonedDateTime),
             _ => None,
         }
     }
@@ -117,7 +122,8 @@ pub(super) fn create(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Comple
     plain_date_time::create(agent, scope, realm, temporal)?;
     plain_month_day::create(agent, scope, realm, temporal)?;
     plain_time::create(agent, scope, realm, temporal)?;
-    plain_year_month::create(agent, scope, realm, temporal)
+    plain_year_month::create(agent, scope, realm, temporal)?;
+    zoned_date_time::create(agent, scope, realm, temporal)
 }
 
 /// Ein Eintrag einer Tabelle eingebauter Funktionen.
@@ -678,6 +684,9 @@ fn calendar_of(agent: &Agent, value: Local<'_>) -> Option<Calendar> {
         Class::PlainDate | Class::PlainDateTime | Class::PlainYearMonth | Class::PlainMonthDay => {
             calendar_date_of(agent, value, class).map(|plain| plain.calendar)
         }
+        Class::ZonedDateTime => {
+            zoned_date_time::zoned_date_time_of(agent, value).map(|zoned| zoned.calendar)
+        }
         Class::Duration | Class::PlainTime | Class::Instant => None,
     }
 }
@@ -791,13 +800,23 @@ fn prepare_calendar_fields(
     Ok(result)
 }
 
-/// ToTemporalTimeZoneIdentifier, solange es Temporal.ZonedDateTime nicht
-/// gibt: ein TypeError für alles außer Strings.
-fn to_temporal_time_zone_identifier(agent: &mut Agent, value: Local<'_>) -> Completion<String> {
+/// ToTemporalTimeZoneIdentifier: die Zeitzone eines
+/// Temporal.ZonedDateTime, sonst ein TypeError für alles außer Strings
+/// und ein RangeError, wenn der String keine verfügbare Zeitzone nennt.
+fn to_temporal_time_zone(agent: &mut Agent, value: Local<'_>) -> Completion<TimeZone> {
+    if let Some(zoned) = zoned_date_time::zoned_date_time_of(agent, value) {
+        return Ok(zoned.time_zone);
+    }
     let Some(text) = string_units(agent, value) else {
         return Err(agent.throw_error(ErrorKind::TypeError));
     };
-    mb_temporal::time_zone::identifier_from_string(&text).map_err(|error| range_error(agent, error))
+    TimeZone::from_string(&text).map_err(|error| range_error(agent, error))
+}
+
+/// ToTemporalTimeZoneIdentifier mit dem Bezeichner als Ergebnis, wie
+/// PrepareCalendarFields ihn im Feld `timeZone` speichert.
+fn to_temporal_time_zone_identifier(agent: &mut Agent, value: Local<'_>) -> Completion<String> {
+    to_temporal_time_zone(agent, value).map(TimeZone::identifier)
 }
 
 /// Die Felder des Datums eines Ausgangspunkts.
@@ -834,8 +853,9 @@ const RELATIVE_TO_KEYS: [FieldKey; 8] = [
 ];
 
 /// GetTemporalRelativeToOption: `None` für *undefined*, sonst ein Datum.
-/// Ein Ausgangspunkt mit Zeitzone wäre ein Temporal.ZonedDateTime; bis
-/// es das gibt (Teil 16e), ist er nach allen Prüfungen ein RangeError.
+/// Ein Ausgangspunkt mit Zeitzone ist ein Temporal.ZonedDateTime; bis die
+/// Rechnung damit kommt (Teil 16e-2), ist er nach allen Prüfungen ein
+/// RangeError.
 fn get_temporal_relative_to_option(
     agent: &mut Agent,
     scope: &Scope,
@@ -846,6 +866,9 @@ fn get_temporal_relative_to_option(
         return Ok(None);
     }
     if is_object(agent, value) {
+        if zoned_date_time::zoned_date_time_of(agent, value).is_some() {
+            return Err(agent.throw_error(ErrorKind::RangeError));
+        }
         if let Some(plain) = plain_date::plain_date_of(agent, value) {
             return Ok(Some(plain));
         }
@@ -886,13 +909,9 @@ fn get_temporal_relative_to_option(
     )
     .map_err(|error| range_error(agent, error))?;
     let time_zone = match &result.time_zone.annotation {
-        Some(annotation) => {
-            let annotation = units(annotation);
-            Some(
-                mb_temporal::time_zone::identifier_from_string(&annotation)
-                    .map_err(|error| range_error(agent, error))?,
-            )
-        }
+        Some(annotation) => Some(
+            TimeZone::from_string(&units(annotation)).map_err(|error| range_error(agent, error))?,
+        ),
         None => None,
     };
     let calendar = Calendar::canonicalize(result.calendar.as_deref().unwrap_or("iso8601"))

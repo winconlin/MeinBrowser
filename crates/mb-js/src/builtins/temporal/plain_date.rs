@@ -4,21 +4,20 @@
 //! mit [`Class::PlainDate`], dem Jahr, dem Monat, dem Tag und der Nummer
 //! des Kalenders als Numbers. Gerechnet wird in [`mb_temporal::date`],
 //! [`mb_temporal::calendar`] und [`mb_temporal::relative`].
-//!
-//! `toZonedDateTime` kommt mit Temporal.ZonedDateTime (Teil 16e).
 
 use super::duration::{create_duration, to_temporal_duration};
 use super::plain_date_time::{create_plain_date_time, plain_date_time_of};
 use super::plain_month_day::create_plain_month_day;
 use super::plain_time::to_temporal_time;
 use super::plain_year_month::create_plain_year_month;
+use super::zoned_date_time::{create_zoned_date_time, plain_date_time_in_zone, zoned_date_time_of};
 use super::{
     Class, DATE_KEYS, Required, calendar_date_numbers, calendar_date_of, calendar_id_value,
     create_constructor, create_object, fields_error, get_difference_settings, get_options_object,
-    get_temporal_calendar_identifier_with_iso_default, get_temporal_overflow_option,
-    get_temporal_show_calendar_name_option, is_partial_temporal_object, method, month_code_value,
-    prepare_calendar_fields, range_error, read_overflow, string_units, to_integer_with_truncation,
-    to_temporal_calendar_identifier,
+    get_property, get_temporal_calendar_identifier_with_iso_default, get_temporal_overflow_option,
+    get_temporal_show_calendar_name_option, is_object, is_partial_temporal_object, method,
+    month_code_value, prepare_calendar_fields, range_error, read_overflow, string_units,
+    to_integer_with_truncation, to_temporal_calendar_identifier, to_temporal_time_zone,
 };
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::builtin::{Builtin, BuiltinCall};
@@ -35,6 +34,7 @@ use mb_temporal::parse::date_time::{Goal, parse_iso_date_time};
 use mb_temporal::relative::{self, InternalDuration, PlainDate, date_duration_without_time};
 use mb_temporal::time::Time;
 use mb_temporal::unit::UnitGroup;
+use mb_temporal::zoned::{self, Disambiguation, ZonedDateTime};
 use mb_temporal::{Duration, Unit};
 
 static CONSTRUCTOR: Builtin = method("PlainDate", 3, plain_date_constructor, true);
@@ -88,9 +88,8 @@ static GETTERS: [(&str, Builtin); 16] = [
     ),
 ];
 
-/// Die Methoden in der Reihenfolge der Spezifikation, ohne
-/// `toZonedDateTime`.
-static FUNCTIONS: [Builtin; 14] = [
+/// Die Methoden in der Reihenfolge der Spezifikation.
+static FUNCTIONS: [Builtin; 15] = [
     method("toPlainYearMonth", 0, to_plain_year_month, false),
     method("toPlainMonthDay", 0, to_plain_month_day, false),
     method("add", 1, add, false),
@@ -101,6 +100,7 @@ static FUNCTIONS: [Builtin; 14] = [
     method("since", 1, since, false),
     method("equals", 1, equals, false),
     method("toPlainDateTime", 0, to_plain_date_time, false),
+    method("toZonedDateTime", 1, to_zoned_date_time, false),
     method("toString", 0, to_string_method, false),
     method("toLocaleString", 0, to_json, false),
     method("toJSON", 0, to_json, false),
@@ -175,6 +175,14 @@ pub(super) fn to_temporal_date(
     if let Some(plain) = plain_date_of(agent, item) {
         read_overflow(agent, scope, options)?;
         return Ok(plain);
+    }
+    if let Some(zoned) = zoned_date_time_of(agent, item) {
+        let plain = plain_date_time_in_zone(zoned);
+        read_overflow(agent, scope, options)?;
+        return Ok(PlainDate {
+            date: plain.date_time.date,
+            calendar: plain.calendar,
+        });
     }
     if let Some(plain) = plain_date_time_of(agent, item) {
         read_overflow(agent, scope, options)?;
@@ -439,6 +447,55 @@ fn to_plain_date_time<'s>(
         None,
         arguments.realm,
     )
+}
+
+/// Temporal.PlainDate.prototype.toZonedDateTime ( item ): `item` ist eine
+/// Zeitzone oder ein Objekt mit `timeZone` und `plainTime`.
+fn to_zoned_date_time<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let plain = this_date(agent, arguments)?;
+    let item = arguments.argument(agent, scope, 0);
+    let (time_zone, time) = if is_object(agent, item) {
+        let like = get_property(agent, scope, item, "timeZone")?;
+        if agent.heap().get(like).is_undefined() {
+            (to_temporal_time_zone(agent, item)?, None)
+        } else {
+            let time_zone = to_temporal_time_zone(agent, like)?;
+            let time = get_property(agent, scope, item, "plainTime")?;
+            (time_zone, Some(time))
+        }
+    } else {
+        (to_temporal_time_zone(agent, item)?, None)
+    };
+    let time = match time {
+        Some(time) if !agent.heap().get(time).is_undefined() => {
+            Some(to_temporal_time(agent, scope, time, None)?)
+        }
+        _ => None,
+    };
+    let epoch_nanoseconds = match time {
+        None => zoned::start_of_day(time_zone, plain.date),
+        Some(time) => {
+            let date_time = DateTime {
+                date: plain.date,
+                time,
+            };
+            if !date::date_time_within_limits(date_time) {
+                return Err(agent.throw_error(ErrorKind::RangeError));
+            }
+            zoned::epoch_nanoseconds_for(time_zone, date_time, Disambiguation::Compatible)
+        }
+    }
+    .map_err(|error| range_error(agent, error))?;
+    let zoned = ZonedDateTime {
+        epoch_nanoseconds,
+        time_zone,
+        calendar: plain.calendar,
+    };
+    create_zoned_date_time(agent, scope, zoned, None, arguments.realm)
 }
 
 /// AddDurationToDate für `add` und `subtract`.

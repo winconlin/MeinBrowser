@@ -15,8 +15,12 @@ Kalender mit `Intl` in M5. Test262 hat unter `test/built-ins/Temporal/`
 | 16d | `Instant`, `Temporal.Now` und `Date.prototype.toTemporalInstant` | 541 |
 | 16e | `ZonedDateTime` und `relativeTo` mit Zeitzone | 901 |
 
-16d braucht nur 16a. Vor jedem Teil wird neu entschieden. Umgesetzt sind
-16a bis 16d.
+16d braucht nur 16a. Vor jedem Teil wird neu entschieden. 16e ist am
+30.11.2026 geteilt worden: 16e-1 bringt `ZonedDateTime` ohne `until` und
+`since`, dazu `toZonedDateTime` an `PlainDate` und `PlainDateTime`,
+`toZonedDateTimeISO` an `Instant` und `Temporal.Now.zonedDateTimeISO`;
+16e-2 bringt `until`, `since` und `relativeTo` mit Zeitzone. Umgesetzt sind
+16a bis 16d und 16e-1.
 
 ## Bauweise
 
@@ -75,7 +79,13 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
 - `time_zone` (16b): die Bezeichner, die es ohne die Datenbank der IANA
   gibt, also `UTC` und feste Abstände. Seit 16d dazu
   GetOffsetNanosecondsFor für diese Bezeichner,
-  FormatDateTimeUTCOffsetRounded und SystemTimeZoneIdentifier.
+  FormatDateTimeUTCOffsetRounded und SystemTimeZoneIdentifier. Seit 16e-1
+  ist eine verfügbare Zeitzone der Typ `TimeZone` (UTC oder ein Abstand in
+  ganzen Minuten von −1439 bis 1439) mit ToTemporalTimeZoneIdentifier für
+  Zeichenketten, ParseTimeZoneIdentifier mit
+  GetAvailableNamedTimeZoneIdentifier für den Konstruktor,
+  FormatUTCOffsetNanoseconds und einer Zahl für den Heap; TimeZoneEquals
+  ist die Gleichheit des Typs, also sind `UTC` und `+00:00` verschieden.
 - `date_time` (16c): `PlainDateTime` als Datum mit Uhrzeit und Kalender,
   InterpretTemporalDateTimeFields, RoundISODateTime, ISODateTimeToString und
   die Rechnung von AddDurationToDateTime und DifferenceTemporalPlainDateTime
@@ -96,14 +106,23 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   Zeitdauer und jede Differenz zweier gültiger Werte passt in `i128`.
   Dazu kommen die Umwandlungen in zwei Numbers für den Heap und aus
   Millisekunden.
+- `zoned` (16e-1): `ZonedDateTime` als Zeitpunkt, Zeitzone und Kalender,
+  GetISODateTimeFor, GetPossibleEpochNanoseconds mit CheckISODaysRange für
+  feste Abstände, GetEpochNanosecondsFor, GetStartOfDay,
+  InterpretISODateTimeOffset mit den drei Arten des Abstands und den vier
+  Werten der Option `offset`, AddZonedDateTime, die Rechnung von `round`
+  und `hoursInDay` und TemporalZonedDateTimeToString. Ohne Übergänge gibt
+  es zu jedem Datum mit Uhrzeit genau einen Zeitpunkt;
+  DisambiguatePossibleEpochNanoseconds hat also nichts zu wählen, und
+  jeder Tag beginnt um Mitternacht und hat 24 Stunden.
 
 ### In `mb-js`
 
 Alle Objekte von Temporal sind eine Objektart, `ObjectClass::Temporal`
 (Art 38 im Heap), mit elf internen Feldern. Das erste sagt, welches Objekt
 es ist (0 `Duration`, 1 `PlainTime`, 2 `PlainDate`, 3 `PlainDateTime`,
-4 `PlainYearMonth`, 5 `PlainMonthDay`, 6 `Instant`), danach folgen bis zu
-zehn Zahlen:
+4 `PlainYearMonth`, 5 `PlainMonthDay`, 6 `Instant`, 7 `ZonedDateTime`),
+danach folgen bis zu zehn Zahlen:
 bei einer Dauer [[Years]] bis [[Nanoseconds]], bei einer Uhrzeit Stunde bis
 Nanosekunde, bei einem Datum Jahr, Monat, Tag und die Nummer des Kalenders
 (0 für `iso8601`). Die Typen mit Datum fangen alle so an; ein
@@ -112,7 +131,9 @@ Zahlen, ein `PlainYearMonth` speichert den Tag des Bezugs, ein
 `PlainMonthDay` das Bezugsjahr an der Stelle des Jahrs. Ein `Instant`
 speichert [[EpochNanoseconds]] als zwei Numbers, die ganzen Sekunden
 (abgerundet) und die Nanosekunden darin; beide sind ganz und kleiner als
-2⁵³, also ist jeder Wert genau. RequireInternalSlot prüft die
+2⁵³, also ist jeder Wert genau. Ein `ZonedDateTime` speichert den
+Zeitpunkt ebenso und danach die Zeitzone als Zahl (der Abstand in Minuten,
+UTC als 1440) und die Nummer des Kalenders. RequireInternalSlot prüft die
 Nummer im ersten Feld. So brauchen die übrigen Typen bis 16e keine neue
 Objektart und keine Änderung am Collector, solange ihnen zehn Zahlen und
 Werte reichen.
@@ -179,14 +200,29 @@ werden über die Wörter des Betrags umgewandelt, ohne Rechnung in BigInt.
 `Host::current_time_nanoseconds`, die Zeitzone der Umgebung der Haken
 `Host::time_zone` aus Welle 8i.
 
+Mit 16e-1 hat `builtins/temporal/zoned_date_time.rs` den Konstruktor
+(Länge 2, ein BigInt, die Zeitzone und der Kalender), `from`, `compare`,
+28 Getter (die 22 von `PlainDateTime` mit `timeZoneId`,
+`epochMilliseconds`, `epochNanoseconds`, `hoursInDay`, `offsetNanoseconds`
+und `offset`) und die Methoden `with`, `withPlainTime`, `withTimeZone`,
+`withCalendar`, `add`, `subtract`, `round`, `equals`, `toString`,
+`toLocaleString`, `toJSON`, `valueOf`, `startOfDay`,
+`getTimeZoneTransition`, `toInstant`, `toPlainDate`, `toPlainTime` und
+`toPlainDateTime`. ToTemporalTimeZoneIdentifier nimmt jetzt ein
+`ZonedDateTime`, und ToTemporalTime, ToTemporalDate, ToTemporalDateTime und
+ToTemporalInstant lesen seine Ortszeit oder seinen Zeitpunkt. `PlainDate`
+und `PlainDateTime` haben `toZonedDateTime`, `Instant` hat
+`toZonedDateTimeISO`, und %Temporal.Now% hat `zonedDateTimeISO`.
+
 ## Festlegungen und Lesarten
 
 - **`relativeTo` seit 16b:** *undefined* zählt wie ohne Option. Ein
   `Temporal.PlainDate`, ein Objekt mit Feldern und eine Zeichenkette ohne
   Zeitzone sind ein Datum. Ein Ausgangspunkt mit Zeitzone, also ein Objekt
   mit `timeZone` oder eine Zeichenkette mit einer Anmerkung für die
-  Zeitzone, wäre ein `Temporal.ZonedDateTime`; bis 16e wirft er nach allen
-  Prüfungen der Spezifikation einen RangeError. Andere Typen werfen wie in
+  Zeitzone, ist ein `Temporal.ZonedDateTime`; bis 16e-2 wirft er nach allen
+  Prüfungen der Spezifikation einen RangeError, ein `Temporal.ZonedDateTime`
+  als `relativeTo` sofort. Andere Typen werfen wie in
   der Spezifikation einen TypeError. Von 16a fällt damit die Lesart weg,
   dass jede Zeichenkette und jedes Objekt ein RangeError ist.
 - **Differenz in Monaten und Jahren:** CalendarDateUntil rechnet für
@@ -212,11 +248,30 @@ werden über die Wörter des Betrags umgewandelt, ohne Rechnung in BigInt.
   fällt das Jahr danach weg; dort zählt statt des begrenzten Jahrs sein
   Rest modulo 400, der dieselben Schaltjahre hat, damit etwa
   `{ year: 2 ** 40 + 1, month: 2, day: 29 }` den 28. Februar ergibt.
-- **Noch nicht in 16d:** `toZonedDateTime` an `PlainDate` und
-  `PlainDateTime`, `toZonedDateTimeISO` an `Instant` und
-  `Temporal.Now.zonedDateTimeISO` fehlen bis 16e. ToTemporalTime,
-  ToTemporalDate, ToTemporalDateTime und ToTemporalInstant kennen
-  `ZonedDateTime` noch nicht, weil es den Typ noch nicht gibt.
+- **Noch nicht in 16e-1:** `Temporal.ZonedDateTime.prototype.until` und
+  `since` fehlen bis 16e-2, ebenso `relativeTo` mit Zeitzone (siehe oben).
+- **Feste Abstände (16e-1):** Mit UTC und festen Abständen gibt es keine
+  Übergänge. `getTimeZoneTransition` liest und prüft `direction` (ein
+  String wird zu `{ direction }`, *undefined* ist ein TypeError) und gibt
+  dann immer `null`. `disambiguation` wird gelesen und geprüft, ändert aber
+  nichts. `hoursInDay` ist 24, nur am Rand ein RangeError, wenn der nächste
+  Tag außerhalb der Grenzen beginnt, wie GetStartOfDay es verlangt.
+- **Abstände in Texten (16e-1):** `from` mit einem Text vergleicht einen
+  Abstand ohne Sekunden auch mit dem auf Minuten gerundeten Abstand der
+  Zeitzone (~match-minutes~), einen mit Sekunden genau. `Z` nimmt den
+  Zeitpunkt, ohne Abstand gilt die Ortszeit. Die Option `offset` hat für
+  `from` die Vorgabe `reject`, für `with` die Vorgabe `prefer`; `with`
+  rechnet mit dem Abstand des Objekts als Feld `offset`, wenn das Argument
+  keinen nennt.
+- **Reihenfolge der Optionen (16e-1):** `from`, `with` und
+  `toZonedDateTime` an `PlainDateTime` lesen `disambiguation`, `offset`
+  und `overflow` (soweit sie sie haben) alphabetisch. `round` liest
+  `roundingIncrement`, `roundingMode` (Vorgabe `halfExpand`) und
+  `smallestUnit` (Pflicht); `day` erlaubt nur die Schrittweite 1, die
+  Zeiteinheiten wie bei `PlainDateTime`. `toString` liest
+  `calendarName`, `fractionalSecondDigits`, `offset`, `roundingMode`
+  (Vorgabe `trunc`), `smallestUnit` und `timeZoneName` und prüft erst
+  danach; `hour` ist ein RangeError.
 - **Uhr (16d):** HostSystemUTCEpochNanoseconds ist der Haken
   `Host::current_time_nanoseconds`. Seine Vorgabe nimmt die Millisekunden
   von `Host::current_time` mal 10⁶, damit `Temporal.Now` und `Date.now()`
@@ -290,43 +345,37 @@ werden über die Wörter des Betrags umgewandelt, ohne Rechnung in BigInt.
 
 `tools/testdata` holt `test/built-ins/Temporal/`, und `language.rs` nimmt
 `Temporal` in die Teile von `built-ins/`. Von 4.605 Dateien laufen 4.595;
-die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16d bestehen 3.461,
-492 mehr als nach 16c:
+die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16e-1 bestehen
+4.345, 884 mehr als nach 16d:
 
 | Teil | Bestanden | Scheitern |
 | --- | ---: | ---: |
-| `Duration/` | 473 von 540 | 67 |
-| `Instant/` | 443 von 467 | 24 |
-| `Now/` | 51 von 66 | 15 |
-| `PlainDate/` | 583 von 648 | 65 |
-| `PlainDateTime/` | 719 von 770 | 51 |
-| `PlainMonthDay/` | 196 von 199 | 3 |
-| `PlainTime/` | 481 von 493 | 12 |
-| `PlainYearMonth/` | 503 von 509 | 6 |
-| direkt unter `Temporal/` | 4 von 5 | 1 |
-| `ZonedDateTime/` | 8 von 898 | 890 |
+| `Duration/` | 490 von 540 | 50 |
+| `Instant/` | 467 von 467 | 0 |
+| `Now/` | 66 von 66 | 0 |
+| `PlainDate/` | 646 von 648 | 2 |
+| `PlainDateTime/` | 768 von 770 | 2 |
+| `PlainMonthDay/` | 199 von 199 | 0 |
+| `PlainTime/` | 493 von 493 | 0 |
+| `PlainYearMonth/` | 509 von 509 | 0 |
+| direkt unter `Temporal/` | 5 von 5 | 0 |
+| `ZonedDateTime/` | 702 von 898 | 196 |
 
-Von den 243 Dateien, die unter den Klassen außer `ZonedDateTime/`
-scheitern, brauchen 232 den Teil 16e: `toZonedDateTime` an `PlainDate` und
-`PlainDateTime` (72), `toZonedDateTimeISO` an `Instant` und
-`Temporal.Now.zonedDateTimeISO` (33), ein `ZonedDateTime` im Test oder über
-`temporalHelpers.js` (102) oder `relativeTo` mit Zeitzone (25). Sechs
-kommen in `checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime`,
-das der Helfer für Ergebnisse ohne Typ von Temporal zuletzt prüft; nach 16c
-scheiterten dort sieben an `instanceof Temporal.Instant`, von denen die
-beiden `round/smallestunit-plurals-accepted.js` unter `PlainDateTime/` und
-`PlainTime/` jetzt bestehen. Fünf erschöpfen die Arbeitsschritte wie nach
-16c. Die Zuordnung steht in
+Die 196 Dateien unter `ZonedDateTime/`, die scheitern, liegen alle unter
+`prototype/until/` (97) und `prototype/since/` (99) und brauchen 16e-2.
+Unter `Duration/` brauchen 49 der 50 ebenfalls 16e-2: 28 geben ein
+`ZonedDateTime` als `relativeTo`, 21 eine Zeichenkette mit Zeitzone oder
+ein Objekt mit `timeZone`. Fünf erschöpfen die Arbeitsschritte wie nach
+16c: `total/precision-exact-mathematical-values-7.js` unter `Duration/`
+und je zwei unter `PlainDate/` und `PlainDateTime/`. Die Zuordnung steht in
 [m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die acht
-bestandenen Dateien unter `ZonedDateTime/` bestehen nur, weil sie einen
-TypeError erwarten; von den zwölf dieser Art nach 16c gehören vier zu
-`Instant/` und bestehen dort weiter. Außerhalb von `Temporal/` bestehen
-die acht Dateien unter `Date/prototype/toTemporalInstant/` neu, und keine
-scheitert neu. Insgesamt bestehen damit 45.577 der 48.882 Dateien ohne
-`intl402/` und `staging/`, gut 93 Prozent. Gezählt wie auf test262.fyi,
-also über 48.274 Dateien, sind es 94,4 Prozent; die beste große Engine
-dort, JavaScriptCore, hat 98,9 Prozent (Stand 29. November 2026, siehe
-[architektur.md §14](architektur.md#14-offene-entscheidungen)).
+Dateien unter `ZonedDateTime/`, die nach 16d nur bestanden, weil sie einen
+TypeError erwarteten, bestehen weiter. Außerhalb von `Temporal/` besteht
+keine Datei neu, und keine scheitert neu. Insgesamt bestehen damit 46.461
+der 48.882 Dateien ohne `intl402/` und `staging/`, gut 95 Prozent. Gezählt
+wie auf test262.fyi, also über 48.274 Dateien, sind es 96,2 Prozent; die
+beste große Engine dort, JavaScriptCore, hat 98,9 Prozent (Stand 29.
+November 2026, siehe [architektur.md §14](architektur.md#14-offene-entscheidungen)).
 
 ## Fuzz-Ziele
 
@@ -347,18 +396,25 @@ Millisekunden und einem `Date`: Gültigkeit, Nanosekunden, `toString`,
 `add`, `round` und `until` wie von `mb-temporal` vorhergesagt, dazu
 `epochMilliseconds`, die Summen und Differenzen mit BigInt im Script
 nachgerechnet, `toString` gegen `toISOString` und `Temporal.Now.instant()`
-zwischen zwei Aufrufen von `Date.now()`. Eingabe und Prüfungen stehen in
-[fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
+zwischen zwei Aufrufen von `Date.now()`. Seit 16e-1 prüft
+`temporal-zoned` `Temporal.ZonedDateTime` aus einem BigInt, einem Text,
+einem Objekt mit Feldern und über `toZonedDateTimeISO`: Gültigkeit,
+Zeitpunkt, Zeitzone, Ortszeit, `toString`, `withTimeZone`, `add`,
+`subtract`, `round` und `startOfDay` wie von `mb-temporal` vorhergesagt,
+dazu die Ortszeit gegen `Date` und BigInt, die Summen mit BigInt, `add`
+und `round` in der Ortszeit gegen `PlainDateTime`, die Umwandlungen
+zwischen den Typen und `Temporal.Now.zonedDateTimeISO`. Eingabe und
+Prüfungen stehen in [fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
 jede achte Eingabe auch im Belastungsmodus des Collectors.
 
 ## Anschluss
 
-1. 16e: `ZonedDateTime`, `toZonedDateTime` an `PlainDate` und
-   `PlainDateTime`, `toZonedDateTimeISO` an `Instant`,
-   `Temporal.Now.zonedDateTimeISO` und `relativeTo` mit Zeitzone, nur mit
-   UTC und festen Abständen. Vor dem Teil wird neu entschieden.
+1. 16e-2: `until` und `since` an `ZonedDateTime` und `relativeTo` mit
+   Zeitzone in `Duration` (`compare`, `round`, `total`), also
+   DifferenceZonedDateTimeWithRounding, NudgeToZonedTime und die Rechnung
+   mit einem `ZonedDateTime` als Ausgangspunkt, nur mit UTC und festen
+   Abständen.
 2. Weitere Typen als Nummer im ersten Feld von `ObjectClass::Temporal`
    anlegen und ihre Rechnung in `mb-temporal`, nicht in `mb-js`.
 3. Die erwarteten Fehlschläge in `erwartete-fehlschlaege-built-ins.txt`
-   mit jedem Teil nachziehen; die acht zufällig bestandenen Dateien unter
-   `ZonedDateTime/` müssen danach weiter bestehen.
+   mit jedem Teil nachziehen.

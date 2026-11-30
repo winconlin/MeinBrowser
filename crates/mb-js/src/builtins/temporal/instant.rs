@@ -5,16 +5,14 @@
 //! ganzen Sekunden und den Nanosekunden darin
 //! ([`mb_temporal::instant::to_parts`]); so ist jeder Wert genau. Gerechnet
 //! wird in [`mb_temporal::instant`] mit `i128`.
-//!
-//! `toZonedDateTimeISO` und ToTemporalInstant für ein
-//! Temporal.ZonedDateTime kommen mit diesem Typ (Teil 16e).
 
 use super::duration::{create_duration, to_temporal_duration};
+use super::zoned_date_time::{create_zoned_date_time, zoned_date_time_of};
 use super::{
     Class, UnitValue, create_constructor, create_object, get_difference_settings,
     get_fractional_second_digits_option, get_options_object, get_property,
     get_rounding_increment_option, get_rounding_mode_option, get_temporal_unit_valued_option,
-    method, numbers, range_error, string_units, to_temporal_time_zone_identifier,
+    method, numbers, range_error, string_units, to_temporal_time_zone,
     validate_temporal_unit_value,
 };
 use crate::agent::{Agent, Completion, ErrorKind};
@@ -28,10 +26,12 @@ use crate::object::ordinary_object_create;
 use crate::operations::create_data_property_or_throw;
 use crate::realm::{Intrinsic, RealmId};
 use crate::value::{Kind, Value};
+use mb_temporal::calendar::Calendar;
 use mb_temporal::duration::seconds_precision;
 use mb_temporal::instant;
 use mb_temporal::parse::date_time::{Goal, parse_iso_date_time};
 use mb_temporal::unit::{UnitGroup, validate_rounding_increment};
+use mb_temporal::zoned::ZonedDateTime;
 use mb_temporal::{RoundingMode, Unit};
 
 static CONSTRUCTOR: Builtin = method("Instant", 1, instant_constructor, true);
@@ -54,9 +54,8 @@ static GETTERS: [(&str, Builtin); 2] = [
     ),
 ];
 
-/// Die Methoden in der Reihenfolge der Spezifikation, ohne
-/// `toZonedDateTimeISO` (Teil 16e).
-static FUNCTIONS: [Builtin; 10] = [
+/// Die Methoden in der Reihenfolge der Spezifikation.
+static FUNCTIONS: [Builtin; 11] = [
     method("add", 1, add, false),
     method("subtract", 1, subtract, false),
     method("until", 1, until, false),
@@ -67,6 +66,7 @@ static FUNCTIONS: [Builtin; 10] = [
     method("toLocaleString", 0, to_json, false),
     method("toJSON", 0, to_json, false),
     method("valueOf", 0, value_of, false),
+    method("toZonedDateTimeISO", 1, to_zoned_date_time_iso, false),
 ];
 
 pub(super) fn create(
@@ -144,7 +144,11 @@ fn bigint_to_i128(value: &BigInt) -> Option<i128> {
 }
 
 /// Ein `i128` als BigInt im Heap.
-fn i128_to_bigint<'s>(agent: &mut Agent, scope: &'s Scope, value: i128) -> Completion<Local<'s>> {
+pub(super) fn i128_to_bigint<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    value: i128,
+) -> Completion<Local<'s>> {
     let magnitude = value.unsigned_abs();
     let words = vec![magnitude as u64, (magnitude >> 64) as u64];
     let value = BigInt::from_parts(value < 0, words)
@@ -154,7 +158,11 @@ fn i128_to_bigint<'s>(agent: &mut Agent, scope: &'s Scope, value: i128) -> Compl
 
 /// ToBigInt mit IsValidEpochNanoseconds: ein RangeError außerhalb der
 /// Grenzen.
-fn to_epoch_nanoseconds(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> Completion<i128> {
+pub(super) fn to_epoch_nanoseconds(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<i128> {
     let value = to_bigint(agent, scope, value)?;
     bigint::value_of(agent, value)
         .as_ref()
@@ -163,9 +171,9 @@ fn to_epoch_nanoseconds(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> C
         .ok_or_else(|| agent.throw_error(ErrorKind::RangeError))
 }
 
-/// ToTemporalInstant: ein Temporal.Instant bleibt, alles andere geht über
-/// ToPrimitive mit ~string~ und muss ein String nach
-/// |TemporalInstantString| sein.
+/// ToTemporalInstant: ein Temporal.Instant und ein Temporal.ZonedDateTime
+/// geben ihren Zeitpunkt, alles andere geht über ToPrimitive mit
+/// ~string~ und muss ein String nach |TemporalInstantString| sein.
 pub(super) fn to_temporal_instant(
     agent: &mut Agent,
     scope: &Scope,
@@ -173,6 +181,9 @@ pub(super) fn to_temporal_instant(
 ) -> Completion<i128> {
     if let Some(epoch_nanoseconds) = epoch_nanoseconds_of(agent, item) {
         return Ok(epoch_nanoseconds);
+    }
+    if let Some(zoned) = zoned_date_time_of(agent, item) {
+        return Ok(zoned.epoch_nanoseconds);
     }
     let primitive = to_primitive(agent, scope, item, Some(PreferredType::String))?;
     let Some(text) = string_units(agent, primitive) else {
@@ -457,11 +468,7 @@ fn to_string_method<'s>(
     let offset = if agent.heap().get(time_zone).is_undefined() {
         None
     } else {
-        let identifier = to_temporal_time_zone_identifier(agent, time_zone)?;
-        Some(
-            mb_temporal::time_zone::offset_nanoseconds(&identifier)
-                .map_err(|error| range_error(agent, error))?,
-        )
+        Some(to_temporal_time_zone(agent, time_zone)?.offset_nanoseconds())
     };
     let precision = seconds_precision(smallest_unit, digits);
     let rounded = instant::round(epoch_nanoseconds, precision.increment, precision.unit, mode);
@@ -493,4 +500,26 @@ fn value_of<'s>(
     _arguments: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     Err(agent.throw_error(ErrorKind::TypeError))
+}
+
+/// Temporal.Instant.prototype.toZonedDateTimeISO ( timeZone ).
+fn to_zoned_date_time_iso<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    arguments: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let epoch_nanoseconds = this_instant(agent, arguments)?;
+    let time_zone = arguments.argument(agent, scope, 0);
+    let time_zone = to_temporal_time_zone(agent, time_zone)?;
+    create_zoned_date_time(
+        agent,
+        scope,
+        ZonedDateTime {
+            epoch_nanoseconds,
+            time_zone,
+            calendar: Calendar::Iso8601,
+        },
+        None,
+        arguments.realm,
+    )
 }
