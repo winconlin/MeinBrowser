@@ -3,8 +3,9 @@
 Dieses Dokument ordnet die nächsten Pakete nach den bestehenden Abnahmekriterien
 in [Architektur 12](architektur.md#12-meilensteine). Es ersetzt weder diese Kriterien
 noch die Sicherheitsaufgaben in [8.3](architektur.md#83-sicherheit-in-jedem-meilenstein).
-Stand dieser Arbeitsaufnahme ist Main `e9be736c743ee1a4d8d58c233549b6dcd58a6df0`:
-M0 und M1 sind abgeschlossen, M2 läuft. Temporal 16b und der Exposed-PR sind gemergt.
+Dokumentationsabgleich vom 30.11.2026 anhand von Main `77dab6431c4dbef4d2dd3bd1ac22bc8f9f786f66`:
+M0 und M1 sind abgeschlossen, M2 läuft. Der WebIDL-Katalog mit effektiven
+Overload-Mengen und Anzahlauswahl ist gemergt; weitere Typ- und Binding-Stufen folgen.
 
 ## Zuerst M2 schließen
 
@@ -19,7 +20,7 @@ M0 und M1 sind abgeschlossen, M2 läuft. Temporal 16b und der Exposed-PR sind ge
 Die JavaScript-85-Prozent-Grenze ist laut bestehender Architektur bereits erreicht.
 Das allein schließt M2 nicht ab: DOM im Dokument und dessen tägliche WPT-Messung
 fehlen weiterhin. Claudes Temporal-Arbeit läuft auf einem getrennten Bereich und
-hilft außerdem dem späteren 95-Prozent-Ziel von M5. Der aktuelle Temporal-Plan
+hilft außerdem dem M5-Vergleich mit der besten großen Engine auf test262.fyi. Der aktuelle Temporal-Plan
 steht in [m2-temporal.md](m2-temporal.md).
 
 ## Danach Netzwerk und Darstellung
@@ -28,7 +29,7 @@ steht in [m2-temporal.md](m2-temporal.md).
 | --- | --- | --- |
 | M3 | DNS, HTTP/1.1, eigene TLS-1.3-/TLS-1.2- und X.509-Implementierung, Cookies, Fetch, HTTP-Cache und HSTS; vorhandenes Deflate/zlib und SHA-256 sind Vorarbeiten | HTTPS-Seiten laden; Fetch-/Cookie-WPT werden gemessen |
 | M4 | Flex, Grid, Positionierung, Floats, Tabellen, Overflow, Transformationen, Filter, Animationen, eigener GPU-Renderer und Compositor | vereinbarte CSS-WPT-Quoten und übereinstimmende CPU-/GPU-Referenzbilder |
-| M5 | Formulare, Frames, Navigation/Verlauf, Prozessisolation und Sandbox, Speicherung, weitere Bild-/Schriftformate, komplexe Schriften/Bidi, HTTP/2, Canvas 2D, SVG, Tabs/Oberfläche, Lesezeichen/Downloads, Skins und WebDriver | Zielseiten sind bedienbar, Entwickler verwenden den Browser im Alltag, Test262 ohne Intl mindestens 95 Prozent |
+| M5 | Formulare, Frames, Navigation/Verlauf, Prozessisolation und Sandbox, Speicherung, weitere Bild-/Schriftformate, komplexe Schriften/Bidi, HTTP/2, Canvas 2D, SVG, Tabs/Oberfläche, Lesezeichen/Downloads, Skins und WebDriver | Zielseiten sind bedienbar, Entwickler verwenden den Browser im Alltag, Test262 ohne Intl mindestens so gut wie die beste große Engine (V8, SpiderMonkey oder JavaScriptCore) auf test262.fyi, gezählt wie dort und in Architektur §14 |
 
 Sinnvolle Vorarbeiten dürfen parallel erfolgen, wenn Dateiumfang und Schnittstellen
 abgestimmt sind. Abnahmekriterien werden dabei nicht übersprungen. Für M3 sind
@@ -52,3 +53,12 @@ und tägliche WPT-Messung werden nur behauptet, wenn sie tatsächlich vorliegen.
 Ein einzelnes erfolgreiches Parser-, Metadata- oder Fuzz-Paket erklärt weder M2
 noch M5 für abgeschlossen. Fortschritt bis M5 wird anhand der Tabelle nachgewiesen,
 mit Schwerpunkt auf den Bindings als nächster Verbindung zum vorhandenen Renderer.
+
+## Abgleich des M5-Kriteriums am 30.11.2026
+
+Maßgeblich sind die M5-Zeile in [Architektur §12](architektur.md#12-roadmap-und-meilensteine)
+und die von Matthias beschlossene Zählweise in [§14](architektur.md#14-offene-entscheidungen):
+je Testdatei, bestanden nur bei Erfolg aller Läufe, Vorschläge im Nenner, ohne
+intl402/, staging/ und harness/. Die frühere feste 95-Prozent-Grenze gilt seit
+29.11.2026 nicht mehr. Dieser Abgleich ändert kein Abnahmekriterium und behauptet
+keine neue eigene Test262-Messung.
