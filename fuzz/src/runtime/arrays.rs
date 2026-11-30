@@ -334,11 +334,11 @@ fn check(agent: &mut Agent, roots: &[Persistent; ARRAYS], models: &[Model; ARRAY
                 let expected = key(agent, scope, expected);
                 assert!(same_key(agent.heap(), actual, expected), "array key order");
             }
-            for id in 0..KEYS {
+            for (id, expected) in model.own.iter().enumerate() {
                 let key = key(agent, scope, id);
                 let descriptor =
                     object::get_own_property(agent, scope, array, key).expect("array own property");
-                match (descriptor, &model.own[id]) {
+                match (descriptor, expected) {
                     (Some(actual), Some(expected)) => {
                         assert!(actual.is_data() && !actual.is_accessor());
                         assert_eq!(actual.writable, Some(expected.writable));
@@ -355,11 +355,11 @@ fn check(agent: &mut Agent, roots: &[Persistent; ARRAYS], models: &[Model; ARRAY
                 }
                 assert_eq!(
                     object::has_property(agent, array, key),
-                    Ok(model.own[id].is_some())
+                    Ok(expected.is_some())
                 );
                 let actual = object::get(agent, scope, array, key, array).expect("array get");
                 let value = agent.heap().get(actual);
-                if let Some(expected) = &model.own[id] {
+                if let Some(expected) = expected {
                     assert_eq!(value.as_number(), Some(expected.value as f64));
                 } else {
                     assert!(matches!(value.kind(), Kind::Undefined));
