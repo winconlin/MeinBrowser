@@ -366,7 +366,7 @@ Von 23.397 Dateien laufen 23.184. Übersprungen werden 213 mit Vorschlägen aus
 unter `TypedArrayConstructors/` und `Uint8Array/`, 35 unter `Error/` mit
 `error-stack-accessor`, 18 unter `Iterator/prototype/join/` mit
 `Iterator.prototype.join` und zehn unter `Temporal/` mit `Intl.Era-monthcode`.
-Es bestehen 22.212 Dateien und 44.162 von 46.085 Varianten:
+Es bestehen 22.453 Dateien und 44.644 von 46.085 Varianten:
 
 | Teil | Dateien | Varianten |
 | --- | ---: | ---: |
@@ -408,7 +408,7 @@ Es bestehen 22.212 Dateien und 44.162 von 46.085 Varianten:
 | `StringIteratorPrototype/` | 7 von 7 | 14 von 14 |
 | `SuppressedError/` | 22 von 22 | 44 von 44 |
 | `Symbol/` | 98 von 98 | 192 von 192 |
-| `Temporal/` | 4.345 von 4.595 | 8.690 von 9.190 |
+| `Temporal/` | 4.586 von 4.595 | 9.172 von 9.190 |
 | `TypedArray/` | 1.355 von 1.445 | 2.694 von 2.874 |
 | `TypedArrayConstructors/` | 731 von 736 | 1.432 von 1.442 |
 | `Uint8Array/` | 68 von 68 | 136 von 136 |
@@ -468,7 +468,8 @@ zu @@asyncDispose an %AsyncIteratorPrototype%. Mit Schritt 13d laufen
 bestehen, auch die 29 mit dem Flag `async`, die unter anderem zählen, nach
 wie vielen Jobs `disposeAsync` sein Promise erfüllt. Mit Schritt 16a läuft
 `Temporal/` neu mit, mit Schritt 16b bestehen dort 1.075 Dateien mehr, mit
-16c weitere 1.448, mit 16d weitere 492 und mit 16e-1 weitere 884; das
+16c weitere 1.448, mit 16d weitere 492, mit 16e-1 weitere 884 und mit 16e-2
+weitere 241; das
 steht im eigenen Abschnitt unten. Mit 16d bestehen auch die acht Dateien unter
 `Date/prototype/toTemporalInstant/`.
 Jede der 722 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
@@ -842,36 +843,33 @@ seit 16b `Temporal.PlainTime`, `Temporal.PlainDate` und `relativeTo` mit
 einem Datum, seit 16c `Temporal.PlainDateTime`, `Temporal.PlainYearMonth`,
 `Temporal.PlainMonthDay` und `relativeTo` mit einem Datum mit Uhrzeit, seit
 16d `Temporal.Instant`, `Temporal.Now` und
-`Date.prototype.toTemporalInstant` und seit 16e-1 `Temporal.ZonedDateTime`
-ohne `until` und `since` mit `toZonedDateTime`, `toZonedDateTimeISO` und
-`Temporal.Now.zonedDateTimeISO` ([m2-temporal.md](m2-temporal.md)), und
-`tools/testdata` holt `test/built-ins/Temporal/` mit. Von den 4.605 Dateien
-laufen 4.595; die zehn mit `Intl.Era-monthcode` (vier unter `PlainDate/`,
-je drei unter `PlainDateTime/` und `ZonedDateTime/`) überspringt der Läufer
-als Vorschlag. Es bestehen 4.345 Dateien: 490 der 540 unter `Duration/`,
-alle 467 unter `Instant/`, alle 66 unter `Now/`, 646 der 648 unter
-`PlainDate/`, 768 der 770 unter `PlainDateTime/`, alle 199 unter
-`PlainMonthDay/`, alle 493 unter `PlainTime/`, alle 509 unter
-`PlainYearMonth/`, alle fünf direkt unter `Temporal/` und 702 der 898 unter
-`ZonedDateTime/`. Mit 16e-1 bestehen 694 Dateien unter `ZonedDateTime/`
-neu; die acht, die vorher nur einen `TypeError` erwarteten, bestehen
-weiter. Dazu kommen 189 unter den übrigen Klassen, die ein `ZonedDateTime`
-bauten, `toZonedDateTime`, `toZonedDateTimeISO` oder
-`Temporal.Now.zonedDateTimeISO` brauchten oder in
-`checkPluralUnitsAccepted` an `instanceof Temporal.ZonedDateTime` kamen,
-und `getOwnPropertyNames.js` direkt unter `Temporal/`. Außerhalb von
+`Date.prototype.toTemporalInstant`, seit 16e-1 `Temporal.ZonedDateTime`
+mit `toZonedDateTime`, `toZonedDateTimeISO` und
+`Temporal.Now.zonedDateTimeISO` und seit 16e-2 `until` und `since` an
+`ZonedDateTime` und `relativeTo` mit Zeitzone ([m2-temporal.md](m2-temporal.md)),
+und `tools/testdata` holt `test/built-ins/Temporal/` mit. Von den 4.605
+Dateien laufen 4.595; die zehn mit `Intl.Era-monthcode` (vier unter
+`PlainDate/`, je drei unter `PlainDateTime/` und `ZonedDateTime/`)
+überspringt der Läufer als Vorschlag. Es bestehen 4.586 Dateien: 539 der
+540 unter `Duration/`, alle 467 unter `Instant/`, alle 66 unter `Now/`, 646
+der 648 unter `PlainDate/`, 768 der 770 unter `PlainDateTime/`, alle 199
+unter `PlainMonthDay/`, alle 493 unter `PlainTime/`, alle 509 unter
+`PlainYearMonth/`, alle fünf direkt unter `Temporal/` und 894 der 898 unter
+`ZonedDateTime/`. Mit 16e-2 bestehen 192 der 196 Dateien unter
+`ZonedDateTime/prototype/until/` und `prototype/since/` neu und alle 49
+unter `Duration/`, die ein `ZonedDateTime`, eine Zeichenkette mit Zeitzone
+oder ein Objekt mit `timeZone` als `relativeTo` geben. Außerhalb von
 `Temporal/` ändert sich nichts, und keine Datei scheitert neu.
 
-| Dateien | Grund unter `Temporal/ZonedDateTime/` |
-| ---: | --- |
-| 97 | `TypeError`: `prototype/until/` braucht die Methode `until`, die bis 16e-2 fehlt |
-| 99 | `TypeError`: `prototype/since/` braucht die Methode `since`, die bis 16e-2 fehlt |
+Alle neun Dateien, die noch scheitern, erschöpfen die Quote von 100.000
+Arbeitsschritten:
 
-| Dateien | Grund unter `Temporal/Duration/` |
+| Dateien | Grund unter `Temporal/` |
 | ---: | --- |
-| 28 | `RangeError`: `relativeTo` ist ein `ZonedDateTime`, das bis 16e-2 nicht als Ausgangspunkt geht |
-| 21 | `RangeError`: `relativeTo` ist eine Zeichenkette mit Zeitzone oder ein Objekt mit `timeZone`, also ein `ZonedDateTime` (16e-2) |
-| 1 | Die Arbeitsschritte sind erschöpft: `total/precision-exact-mathematical-values-7.js` vergleicht in Schleifen über BigInt viele Gesamtwerte |
+| 1 | `Duration/prototype/total/precision-exact-mathematical-values-7.js` vergleicht in Schleifen über BigInt viele Gesamtwerte |
+| 2 | `ZonedDateTime/prototype/{until,since}/same-epoch-nanoseconds.js` rufen die Methode 660 Mal, für vier Zeitzonen, drei Zeitpunkte und jedes Paar aus größter und kleinster Einheit, und prüfen jedes Ergebnis mit `assertDuration` |
+| 2 | `ZonedDateTime/prototype/{until,since}/roundingmode-half-boundary.js` prüfen jede Rundungsart für jede Einheit an der Grenze von genau einem halben Schritt |
+| 4 | unter `PlainDate/` und `PlainDateTime/`, wie nach 16c (unten) |
 
 Unter `PlainDate/` und `PlainDateTime/` scheitern nur die vier Dateien,
 die wie nach 16c die Arbeitsschritte erschöpfen: `since/basic-arithmetic.js`

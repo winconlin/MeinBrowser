@@ -35,7 +35,8 @@
 //!   IANA, also `UTC` und feste Abstände, mit ihren Abständen.
 //! - [`zoned`]: Datum mit Uhrzeit in einer Zeitzone für
 //!   Temporal.ZonedDateTime mit GetEpochNanosecondsFor,
-//!   InterpretISODateTimeOffset, AddZonedDateTime und
+//!   InterpretISODateTimeOffset, AddZonedDateTime,
+//!   DifferenceZonedDateTime mit Rundung und Summe und
 //!   TemporalZonedDateTimeToString.
 //! - [`parse`]: die Leser für Dauern nach ISO 8601
 //!   (ParseTemporalDurationString) und für Datum und Uhrzeit nach RFC 9557

@@ -15,16 +15,15 @@
 //! Tag und die Nummer des Kalenders, bei einem Datum mit Uhrzeit folgen
 //! [[Hour]] bis [[Nanosecond]].
 //!
-//! Bis jetzt (Teil 16e-1) gibt es %Temporal.Duration%,
-//! %Temporal.PlainTime%, %Temporal.PlainDate%, %Temporal.PlainDateTime%,
+//! Seit Teil 16e-2 gibt es %Temporal.Duration%, %Temporal.PlainTime%,
+//! %Temporal.PlainDate%, %Temporal.PlainDateTime%,
 //! %Temporal.PlainYearMonth%, %Temporal.PlainMonthDay%,
-//! %Temporal.Instant%, %Temporal.ZonedDateTime% und %Temporal.Now%. Ein
+//! %Temporal.Instant%, %Temporal.ZonedDateTime% und %Temporal.Now%
+//! vollständig, mit UTC und festen Abständen als Zeitzonen. Ein
 //! Temporal.Instant speichert [[EpochNanoseconds]] als zwei Zahlen, die
 //! ganzen Sekunden und die Nanosekunden darin; ein Temporal.ZonedDateTime
-//! hat danach die Zeitzone und den Kalender. Ein `relativeTo` mit
-//! Zeitzone wirft vorerst einen RangeError, ebenso fehlen
-//! Temporal.ZonedDateTime.prototype.until und since; beides kommt in Teil
-//! 16e-2.
+//! hat danach die Zeitzone und den Kalender. Ein `relativeTo` ist ein
+//! Temporal.PlainDate oder ein Temporal.ZonedDateTime.
 
 /// Getter, die eine Zahl aus dem Datum in *this* berechnen. `$this` liest
 /// das Datum mit dem Kalender (RequireInternalSlot) und gibt ein
@@ -67,13 +66,14 @@ use mb_temporal::calendar::{
     self, Calendar, Conversion, FieldKey, FieldValue, Fields, FieldsError, MonthCode, ShowCalendar,
 };
 use mb_temporal::parse::date_time::{
-    Goal, parse_calendar_string, parse_iso_date_time, parse_offset_nanoseconds,
+    Goal, offset_has_seconds, parse_calendar_string, parse_iso_date_time, parse_offset_nanoseconds,
 };
-use mb_temporal::relative::PlainDate;
-use mb_temporal::time::{self, Overflow};
+use mb_temporal::relative::{PlainDate, RelativeTo};
+use mb_temporal::time::Overflow;
 use mb_temporal::time_zone::TimeZone;
 use mb_temporal::unit::{UnitGroup, validate_rounding_increment};
-use mb_temporal::{RoundingMode, Unit, date};
+use mb_temporal::zoned::{self, Disambiguation, OffsetBehaviour, OffsetOption, ZonedDateTime};
+use mb_temporal::{RoundingMode, Unit, date, date_time};
 
 /// Welches Objekt von Temporal ein Objekt der Klasse
 /// [`ObjectClass::Temporal`] ist, im ersten internen Feld.
@@ -852,80 +852,135 @@ const RELATIVE_TO_KEYS: [FieldKey; 8] = [
     FieldKey::TimeZone,
 ];
 
-/// GetTemporalRelativeToOption: `None` für *undefined*, sonst ein Datum.
-/// Ein Ausgangspunkt mit Zeitzone ist ein Temporal.ZonedDateTime; bis die
-/// Rechnung damit kommt (Teil 16e-2), ist er nach allen Prüfungen ein
-/// RangeError.
+/// GetTemporalRelativeToOption: `None` für *undefined*, sonst ein
+/// Temporal.PlainDate oder, mit einer Zeitzone, ein Temporal.ZonedDateTime.
 fn get_temporal_relative_to_option(
     agent: &mut Agent,
     scope: &Scope,
     options: Local<'_>,
-) -> Completion<Option<PlainDate>> {
+) -> Completion<Option<RelativeTo>> {
     let value = get_property(agent, scope, options, "relativeTo")?;
     if agent.heap().get(value).is_undefined() {
         return Ok(None);
     }
-    if is_object(agent, value) {
-        if zoned_date_time::zoned_date_time_of(agent, value).is_some() {
-            return Err(agent.throw_error(ErrorKind::RangeError));
-        }
-        if let Some(plain) = plain_date::plain_date_of(agent, value) {
-            return Ok(Some(plain));
-        }
-        if let Some(plain) = plain_date_time::plain_date_time_of(agent, value) {
-            return Ok(Some(PlainDate {
-                date: plain.date_time.date,
-                calendar: plain.calendar,
-            }));
-        }
-        let calendar = get_temporal_calendar_identifier_with_iso_default(agent, scope, value)?;
-        let mut fields = prepare_calendar_fields(
-            agent,
-            scope,
-            calendar,
-            value,
-            &DATE_KEYS,
-            &RELATIVE_TO_KEYS,
-            Required::Fields(&[]),
-        )?;
-        let date = calendar::date_from_fields(calendar, &mut fields, Overflow::Constrain)
-            .map_err(|error| fields_error(agent, error))?;
-        time::regulate(fields.time(), Overflow::Constrain)
+    let (date, time, time_zone, calendar, behaviour, offset, match_minutes) =
+        if is_object(agent, value) {
+            if let Some(zoned) = zoned_date_time::zoned_date_time_of(agent, value) {
+                return Ok(Some(RelativeTo::Zoned(zoned)));
+            }
+            if let Some(plain) = plain_date::plain_date_of(agent, value) {
+                return Ok(Some(RelativeTo::Plain(plain)));
+            }
+            if let Some(plain) = plain_date_time::plain_date_time_of(agent, value) {
+                return Ok(Some(RelativeTo::Plain(PlainDate {
+                    date: plain.date_time.date,
+                    calendar: plain.calendar,
+                })));
+            }
+            let calendar = get_temporal_calendar_identifier_with_iso_default(agent, scope, value)?;
+            let mut fields = prepare_calendar_fields(
+                agent,
+                scope,
+                calendar,
+                value,
+                &DATE_KEYS,
+                &RELATIVE_TO_KEYS,
+                Required::Fields(&[]),
+            )?;
+            let date_time = date_time::interpret_fields(calendar, &mut fields, Overflow::Constrain)
+                .map_err(|error| fields_error(agent, error))?;
+            let time_zone = match &fields.time_zone {
+                Some(identifier) => Some(
+                    TimeZone::from_identifier(&units(identifier))
+                        .map_err(|error| range_error(agent, error))?,
+                ),
+                None => None,
+            };
+            let (behaviour, offset) = match &fields.offset {
+                Some(text) => (
+                    OffsetBehaviour::Option,
+                    parse_offset_nanoseconds(&units(text))
+                        .map_err(|error| range_error(agent, error))?,
+                ),
+                None => (OffsetBehaviour::Wall, 0),
+            };
+            (
+                date_time.date,
+                Some(date_time.time),
+                time_zone,
+                calendar,
+                behaviour,
+                offset,
+                false,
+            )
+        } else {
+            let Some(text) = string_units(agent, value) else {
+                return Err(agent.throw_error(ErrorKind::TypeError));
+            };
+            let result = parse_iso_date_time(
+                &text,
+                &[
+                    Goal::DateTime { zoned: true },
+                    Goal::DateTime { zoned: false },
+                ],
+            )
             .map_err(|error| range_error(agent, error))?;
-        if fields.time_zone.is_some() {
+            let time_zone = match &result.time_zone.annotation {
+                Some(annotation) => Some(
+                    TimeZone::from_string(&units(annotation))
+                        .map_err(|error| range_error(agent, error))?,
+                ),
+                None => None,
+            };
+            let offset_text = result.time_zone.offset.as_deref().map(units);
+            let (behaviour, offset) = if result.time_zone.z {
+                (OffsetBehaviour::Exact, 0)
+            } else if let Some(text) = &offset_text {
+                (
+                    OffsetBehaviour::Option,
+                    parse_offset_nanoseconds(text).map_err(|error| range_error(agent, error))?,
+                )
+            } else {
+                (OffsetBehaviour::Wall, 0)
+            };
+            let match_minutes = !offset_text.as_deref().is_some_and(offset_has_seconds);
+            let calendar = Calendar::canonicalize(result.calendar.as_deref().unwrap_or("iso8601"))
+                .map_err(|error| range_error(agent, error))?;
+            let date = date::IsoDate {
+                year: result.year.unwrap_or(0),
+                month: result.month,
+                day: result.day,
+            };
+            (
+                date,
+                result.time,
+                time_zone,
+                calendar,
+                behaviour,
+                offset,
+                match_minutes,
+            )
+        };
+    let Some(time_zone) = time_zone else {
+        if !date::within_limits(date) {
             return Err(agent.throw_error(ErrorKind::RangeError));
         }
-        return Ok(Some(PlainDate { date, calendar }));
-    }
-    let Some(text) = string_units(agent, value) else {
-        return Err(agent.throw_error(ErrorKind::TypeError));
+        return Ok(Some(RelativeTo::Plain(PlainDate { date, calendar })));
     };
-    let result = parse_iso_date_time(
-        &text,
-        &[
-            Goal::DateTime { zoned: true },
-            Goal::DateTime { zoned: false },
-        ],
+    let epoch_nanoseconds = zoned::interpret_offset(
+        date,
+        time,
+        behaviour,
+        offset,
+        time_zone,
+        Disambiguation::Compatible,
+        OffsetOption::Reject,
+        match_minutes,
     )
     .map_err(|error| range_error(agent, error))?;
-    let time_zone = match &result.time_zone.annotation {
-        Some(annotation) => Some(
-            TimeZone::from_string(&units(annotation)).map_err(|error| range_error(agent, error))?,
-        ),
-        None => None,
-    };
-    let calendar = Calendar::canonicalize(result.calendar.as_deref().unwrap_or("iso8601"))
-        .map_err(|error| range_error(agent, error))?;
-    if time_zone.is_some() {
-        return Err(agent.throw_error(ErrorKind::RangeError));
-    }
-    let date = date::IsoDate {
-        year: result.year.unwrap_or(0),
-        month: result.month,
-        day: result.day,
-    };
-    if !date::within_limits(date) {
-        return Err(agent.throw_error(ErrorKind::RangeError));
-    }
-    Ok(Some(PlainDate { date, calendar }))
+    Ok(Some(RelativeTo::Zoned(ZonedDateTime {
+        epoch_nanoseconds,
+        time_zone,
+        calendar,
+    })))
 }

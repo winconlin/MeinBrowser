@@ -1,0 +1,1 @@
+typedef (DataView or Int8Array) Views; interface I { undefined run([AllowShared,AllowResizable] Views value); };

@@ -1,0 +1,1 @@
+[Custom=(Clamp,Exposed=*,Nested=(NewObject))] interface I {};

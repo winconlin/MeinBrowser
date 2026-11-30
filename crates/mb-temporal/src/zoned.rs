@@ -2,8 +2,11 @@
 //! sec-temporal-zoneddatetime-abstract-ops und
 //! sec-temporal-timezone-abstract-ops): GetISODateTimeFor,
 //! GetPossibleEpochNanoseconds, GetEpochNanosecondsFor, GetStartOfDay,
-//! InterpretISODateTimeOffset, AddZonedDateTime, die Rechnung von
-//! `round`, `hoursInDay` und TemporalZonedDateTimeToString.
+//! InterpretISODateTimeOffset, AddZonedDateTime, DifferenceZonedDateTime
+//! mit Rundung und mit Summe, DifferenceTemporalZonedDateTime nach dem
+//! Lesen der Optionen, die Rechnung von `round`, `hoursInDay`,
+//! TemporalZonedDateTimeToString und die von `round` und `total` einer
+//! Temporal.Duration mit einem Temporal.ZonedDateTime als `relativeTo`.
 //!
 //! Ohne die Daten der IANA gibt es nur UTC und feste Abstände
 //! ([`TimeZone`]). Zu jedem Datum mit Uhrzeit gibt es dann genau einen
@@ -18,7 +21,7 @@ use crate::date::{self, DateTime, IsoDate};
 use crate::date_time;
 use crate::duration::{self, Duration, Precision};
 use crate::instant;
-use crate::relative;
+use crate::relative::{self, InternalDuration};
 use crate::rounding::{RoundingMode, round_to_increment};
 use crate::time::{self, Overflow, Time};
 use crate::time_zone::{TimeZone, format_offset_rounded};
@@ -257,14 +260,22 @@ pub fn interpret_offset(
     Ok(candidate)
 }
 
-/// AddZonedDateTime: der Datumsteil nach dem Kalender in der Ortszeit, der
-/// Zeitteil als genaue Zeit.
+/// AddZonedDateTime mit einer Temporal.Duration.
 pub fn add(
     zoned: ZonedDateTime,
     duration: &Duration,
     overflow: Overflow,
 ) -> Result<i128, RangeError> {
-    let internal = relative::to_internal(duration);
+    add_internal(zoned, &relative::to_internal(duration), overflow)
+}
+
+/// AddZonedDateTime: der Datumsteil nach dem Kalender in der Ortszeit, der
+/// Zeitteil als genaue Zeit.
+pub fn add_internal(
+    zoned: ZonedDateTime,
+    internal: &InternalDuration,
+    overflow: Overflow,
+) -> Result<i128, RangeError> {
     if internal.date.sign() == 0 {
         return instant::add_time(zoned.epoch_nanoseconds, internal.time);
     }
@@ -280,6 +291,212 @@ pub fn add(
     let intermediate =
         epoch_nanoseconds_for(zoned.time_zone, intermediate, Disambiguation::Compatible)?;
     instant::add_time(intermediate, internal.time)
+}
+
+/// DifferenceZonedDateTime: Tage und größere Einheiten nach dem Kalender
+/// in der Ortszeit, der Rest als genaue Zeit. Das Vorzeichen `sign` ist
+/// wie in der Spezifikation das umgekehrte der Differenz.
+pub fn difference(
+    one: i128,
+    two: i128,
+    time_zone: TimeZone,
+    calendar: Calendar,
+    largest_unit: Unit,
+) -> Result<InternalDuration, RangeError> {
+    if one == two {
+        return Ok(InternalDuration::default());
+    }
+    let start = date_time_for(time_zone, one);
+    let end = date_time_for(time_zone, two);
+    if start.date == end.date {
+        return Ok(InternalDuration {
+            time: two - one,
+            ..InternalDuration::default()
+        });
+    }
+    let sign: i64 = if two - one < 0 { 1 } else { -1 };
+    let max_day_correction = if sign == -1 { 2 } else { 1 };
+    let mut day_correction = 0;
+    if time::difference(start.time, end.time).signum() as i64 == sign {
+        day_correction += 1;
+    }
+    while day_correction <= max_day_correction {
+        let intermediate = DateTime {
+            date: date::add_days(end.date, day_correction * sign),
+            time: start.time,
+        };
+        let intermediate_ns =
+            epoch_nanoseconds_for(time_zone, intermediate, Disambiguation::Compatible)?;
+        let time = two - intermediate_ns;
+        if time.signum() as i64 != sign {
+            let date_largest_unit = largest_unit.larger(Unit::Day);
+            let date =
+                relative::date_until(calendar, start.date, intermediate.date, date_largest_unit);
+            return Ok(InternalDuration { date, time });
+        }
+        day_correction += 1;
+    }
+    // Ohne Übergänge passt schon die erste oder zweite Korrektur.
+    Err(RangeError)
+}
+
+/// DifferenceInstant: die Zeitdauer zwischen zwei Zeitpunkten, gerundet.
+fn difference_instant(
+    one: i128,
+    two: i128,
+    increment: i128,
+    smallest_unit: Unit,
+    mode: RoundingMode,
+) -> Result<InternalDuration, RangeError> {
+    Ok(InternalDuration {
+        time: duration::round_time(two - one, increment, smallest_unit, mode)?,
+        ..InternalDuration::default()
+    })
+}
+
+/// DifferenceZonedDateTimeWithRounding.
+#[allow(clippy::too_many_arguments)]
+pub fn difference_with_rounding(
+    one: i128,
+    two: i128,
+    time_zone: TimeZone,
+    calendar: Calendar,
+    largest_unit: Unit,
+    increment: i128,
+    smallest_unit: Unit,
+    mode: RoundingMode,
+) -> Result<InternalDuration, RangeError> {
+    if !largest_unit.is_date() {
+        return difference_instant(one, two, increment, smallest_unit, mode);
+    }
+    let difference = difference(one, two, time_zone, calendar, largest_unit)?;
+    if smallest_unit == Unit::Nanosecond && increment == 1 {
+        return Ok(difference);
+    }
+    relative::round_relative_duration(
+        difference,
+        one,
+        two,
+        date_time_for(time_zone, one),
+        Some(time_zone),
+        calendar,
+        largest_unit,
+        increment,
+        smallest_unit,
+        mode,
+    )
+}
+
+/// DifferenceZonedDateTimeWithTotal.
+pub fn difference_with_total(
+    one: i128,
+    two: i128,
+    time_zone: TimeZone,
+    calendar: Calendar,
+    unit: Unit,
+) -> Result<f64, RangeError> {
+    if !unit.is_date() {
+        return Ok(duration::total_time(two - one, unit));
+    }
+    let difference = difference(one, two, time_zone, calendar, unit)?;
+    relative::total_relative_duration(
+        difference,
+        one,
+        two,
+        date_time_for(time_zone, one),
+        Some(time_zone),
+        calendar,
+        unit,
+    )
+}
+
+/// DifferenceTemporalZonedDateTime nach CalendarEquals und
+/// GetDifferenceSettings, für `until`; `since` negiert das Ergebnis und die
+/// Rundungsart. Mit Tagen oder größeren Einheiten müssen die Zeitzonen
+/// gleich sein.
+pub fn until(
+    one: ZonedDateTime,
+    two: ZonedDateTime,
+    largest_unit: Unit,
+    increment: i128,
+    smallest_unit: Unit,
+    mode: RoundingMode,
+) -> Result<Duration, RangeError> {
+    if !largest_unit.is_date() {
+        return instant::difference(
+            one.epoch_nanoseconds,
+            two.epoch_nanoseconds,
+            increment,
+            smallest_unit,
+            mode,
+            largest_unit,
+        );
+    }
+    if one.time_zone != two.time_zone {
+        return Err(RangeError);
+    }
+    if one.epoch_nanoseconds == two.epoch_nanoseconds {
+        return Ok(Duration::default());
+    }
+    let internal = difference_with_rounding(
+        one.epoch_nanoseconds,
+        two.epoch_nanoseconds,
+        one.time_zone,
+        one.calendar,
+        largest_unit,
+        increment,
+        smallest_unit,
+        mode,
+    )?;
+    duration::from_internal(internal.date, internal.time, Unit::Hour)
+}
+
+/// Temporal.Duration.prototype.round mit einem Temporal.ZonedDateTime als
+/// `relativeTo`, nach den Prüfungen der Optionen.
+pub fn round_duration(
+    duration: &Duration,
+    largest_unit: Unit,
+    increment: i128,
+    smallest_unit: Unit,
+    mode: RoundingMode,
+    relative: ZonedDateTime,
+) -> Result<Duration, RangeError> {
+    let internal = relative::to_internal(duration);
+    let target = add_internal(relative, &internal, Overflow::Constrain)?;
+    let internal = difference_with_rounding(
+        relative.epoch_nanoseconds,
+        target,
+        relative.time_zone,
+        relative.calendar,
+        largest_unit,
+        increment,
+        smallest_unit,
+        mode,
+    )?;
+    let largest_unit = if largest_unit.is_date() {
+        Unit::Hour
+    } else {
+        largest_unit
+    };
+    duration::from_internal(internal.date, internal.time, largest_unit)
+}
+
+/// Temporal.Duration.prototype.total mit einem Temporal.ZonedDateTime als
+/// `relativeTo`.
+pub fn total_duration(
+    duration: &Duration,
+    unit: Unit,
+    relative: ZonedDateTime,
+) -> Result<f64, RangeError> {
+    let internal = relative::to_internal(duration);
+    let target = add_internal(relative, &internal, Overflow::Constrain)?;
+    difference_with_total(
+        relative.epoch_nanoseconds,
+        target,
+        relative.time_zone,
+        relative.calendar,
+        unit,
+    )
 }
 
 /// Die Rechnung von Temporal.ZonedDateTime.prototype.round nach dem Lesen
@@ -664,5 +881,159 @@ mod tests {
             ..options
         };
         assert_eq!(to_iso_string(text, options), "1969-12-31T18:31-05:30");
+    }
+
+    fn fields(hours: f64, minutes: f64, [years, months, weeks, days]: [f64; 4]) -> [f64; 10] {
+        [
+            years, months, weeks, days, hours, minutes, 0.0, 0.0, 0.0, 0.0,
+        ]
+    }
+
+    #[test]
+    fn differences() {
+        let plus_one = TimeZone::Offset(60);
+        let until_in = |one, two, largest, increment, smallest, mode| {
+            until(one, two, largest, increment, smallest, mode).map(|d| d.fields())
+        };
+        let exact = |one, two, largest| {
+            until_in(one, two, largest, 1, Unit::Nanosecond, RoundingMode::Trunc)
+        };
+        // 1970-01-01T00:00+01:00 bis 1970-02-15T12:30+01:00.
+        let one = zoned(-HOUR, plus_one);
+        let two = zoned(45 * NS_PER_DAY + 11 * HOUR + HOUR / 2, plus_one);
+        assert_eq!(
+            exact(one, two, Unit::Hour),
+            Ok(fields(1092.0, 30.0, [0.0; 4]))
+        );
+        assert_eq!(
+            exact(one, two, Unit::Month),
+            Ok(fields(12.0, 30.0, [0.0, 1.0, 0.0, 14.0]))
+        );
+        assert_eq!(
+            exact(one, two, Unit::Week),
+            Ok(fields(12.0, 30.0, [0.0, 0.0, 6.0, 3.0]))
+        );
+        assert_eq!(
+            exact(two, one, Unit::Year),
+            Ok(fields(-12.0, -30.0, [0.0, -1.0, 0.0, -14.0]))
+        );
+        // Die Uhrzeit des Ziels liegt vor der des Starts: ein Tag weniger.
+        let evening = zoned(18 * HOUR, TimeZone::Utc);
+        let morning = zoned(2 * NS_PER_DAY + 6 * HOUR, TimeZone::Utc);
+        assert_eq!(
+            exact(evening, morning, Unit::Day),
+            Ok(fields(12.0, 0.0, [0.0, 0.0, 0.0, 1.0]))
+        );
+        assert_eq!(
+            exact(morning, evening, Unit::Day),
+            Ok(fields(-12.0, 0.0, [0.0, 0.0, 0.0, -1.0]))
+        );
+        // Tage sind mit einer Zeitzone eine Einheit des Kalenders.
+        let days = |mode| until_in(evening, morning, Unit::Day, 1, Unit::Day, mode);
+        assert_eq!(
+            days(RoundingMode::HalfExpand),
+            Ok(fields(0.0, 0.0, [0.0, 0.0, 0.0, 2.0]))
+        );
+        assert_eq!(
+            days(RoundingMode::Trunc),
+            Ok(fields(0.0, 0.0, [0.0, 0.0, 0.0, 1.0]))
+        );
+        assert_eq!(
+            until_in(
+                evening,
+                morning,
+                Unit::Day,
+                8,
+                Unit::Hour,
+                RoundingMode::HalfExpand
+            ),
+            Ok(fields(16.0, 0.0, [0.0, 0.0, 0.0, 1.0]))
+        );
+        // Andere Zeitzone: nur mit Stunden oder kleineren Einheiten.
+        let elsewhere = zoned(two.epoch_nanoseconds, TimeZone::Utc);
+        assert_eq!(exact(one, elsewhere, Unit::Day), Err(RangeError));
+        assert_eq!(
+            exact(one, elsewhere, Unit::Hour),
+            Ok(fields(1092.0, 30.0, [0.0; 4]))
+        );
+        assert_eq!(exact(one, one, Unit::Year), Ok([0.0; 10]));
+        assert_eq!(
+            difference(
+                evening.epoch_nanoseconds,
+                morning.epoch_nanoseconds,
+                TimeZone::Utc,
+                Calendar::Iso8601,
+                Unit::Day
+            )
+            .map(|d| d.time),
+            Ok(12 * HOUR)
+        );
+    }
+
+    #[test]
+    fn durations_relative_to_a_zone() {
+        let start = zoned(0, TimeZone::Utc);
+        let duration = |hours, minutes, date| Duration::from_fields(fields(hours, minutes, date));
+        let round_in = |d: &Duration, largest, smallest| {
+            round_duration(d, largest, 1, smallest, RoundingMode::HalfExpand, start)
+                .map(|d| d.fields())
+        };
+        assert_eq!(
+            round_in(&duration(36.0, 0.0, [0.0; 4]), Unit::Day, Unit::Nanosecond),
+            Ok(fields(12.0, 0.0, [0.0, 0.0, 0.0, 1.0]))
+        );
+        assert_eq!(
+            round_in(&duration(36.0, 30.0, [0.0; 4]), Unit::Day, Unit::Hour),
+            Ok(fields(13.0, 0.0, [0.0, 0.0, 0.0, 1.0]))
+        );
+        // Über die Länge des Tages hinaus gerundet: ein ganzer Tag mehr.
+        assert_eq!(
+            round_in(&duration(47.0, 45.0, [0.0; 4]), Unit::Day, Unit::Hour),
+            Ok(fields(0.0, 0.0, [0.0, 0.0, 0.0, 2.0]))
+        );
+        assert_eq!(
+            round_in(
+                &duration(0.0, 0.0, [0.0, 0.0, 0.0, 1.0]),
+                Unit::Hour,
+                Unit::Nanosecond
+            ),
+            Ok(fields(24.0, 0.0, [0.0; 4]))
+        );
+        let one_and_a_half = duration(12.0, 0.0, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(total_duration(&one_and_a_half, Unit::Day, start), Ok(1.5));
+        assert_eq!(total_duration(&one_and_a_half, Unit::Hour, start), Ok(36.0));
+        // Ein Monat und 14 Tage ab dem 1. Januar (+01:00): der Februar hat
+        // 28 Tage.
+        let january = zoned(-HOUR, TimeZone::Offset(60));
+        let february = zoned(31 * NS_PER_DAY - HOUR, TimeZone::Offset(60));
+        assert_eq!(
+            total_duration(
+                &duration(0.0, 0.0, [0.0, 1.0, 0.0, 14.0]),
+                Unit::Month,
+                january
+            ),
+            Ok(1.5)
+        );
+        let month = duration(0.0, 0.0, [0.0, 1.0, 0.0, 0.0]);
+        let days = duration(0.0, 0.0, [0.0, 0.0, 0.0, 31.0]);
+        let compare_in = |relative| {
+            relative::compare(&month, &days, Some(relative::RelativeTo::Zoned(relative)))
+        };
+        assert_eq!(compare_in(january), Ok(0));
+        assert_eq!(compare_in(february), Ok(-1));
+        assert_eq!(
+            relative::compare(
+                &duration(24.0, 0.0, [0.0; 4]),
+                &duration(0.0, 0.0, [0.0, 0.0, 0.0, 1.0]),
+                Some(relative::RelativeTo::Zoned(start))
+            ),
+            Ok(0)
+        );
+        // Über den letzten Zeitpunkt hinaus.
+        let max = zoned(NS_MAX_INSTANT, TimeZone::Utc);
+        assert_eq!(
+            total_duration(&duration(0.0, 0.0, [0.0, 0.0, 0.0, 1.0]), Unit::Day, max),
+            Err(RangeError)
+        );
     }
 }

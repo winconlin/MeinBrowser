@@ -1,0 +1,1 @@
+[Global=Window,Exposed=*] interface Scope {}; [Exposed=Window] interface I {};
