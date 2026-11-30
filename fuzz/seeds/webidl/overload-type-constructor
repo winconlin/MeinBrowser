@@ -1,0 +1,1 @@
+interface I { constructor(long x); constructor(DOMString x); };

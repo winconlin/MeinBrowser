@@ -1,0 +1,1 @@
+typedef [AllowShared] (DataView or Int8Array) Views; interface I { undefined run(Views x,long y); undefined run(([AllowShared] Int8Array or [AllowShared] DataView) x,DOMString y); };

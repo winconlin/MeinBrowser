@@ -260,3 +260,10 @@ Binding-Generators fehlen mindestens:
 Ein UniqueByArity ist keine Generator- oder Aufruferlaubnis. Die 85-Prozent-Grenze
 für JavaScript allein schließt M2 weiterhin nicht ab. Dieses Paket greift nicht in
 Claudes laufende Temporal-Arbeit ein und erklärt keinen Meilenstein für fertig.
+
+## Anschluss A2.1: strukturelle Overload-Typregeln
+
+Die [Overload-Typstufe](m2-webidl-overload-typen.md) prüft jetzt den kleinsten
+gemeinsamen Unterscheidungsindex, exakte Typ-/Optionalitätspräfixe und bigint/numeric.
+--overload-types aktiviert diese zusätzliche Stufe. Konkrete JS-Wertauswahl,
+Konvertierungen und Runtime-Freigaben bleiben Folgearbeit.

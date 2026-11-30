@@ -31,7 +31,7 @@ struct Graph<'a, 'b> {
 pub(super) fn check(
     index: &Index<'_>,
     members: &Members<'_>,
-    types: &Types,
+    types: &mut Types,
     attribute_lists: &[(usize, NodeId)],
     work: &Work<'_>,
 ) -> Result<(), Error> {
@@ -74,6 +74,7 @@ pub(super) fn check(
             }
         }
     }
+    types.annotations = graph.local;
     Ok(())
 }
 impl Graph<'_, '_> {

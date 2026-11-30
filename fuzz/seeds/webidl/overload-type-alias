@@ -1,0 +1,1 @@
+typedef sequence<long> Values; interface I { undefined run(Values x,long y); undefined run(sequence<long> x,DOMString y); };

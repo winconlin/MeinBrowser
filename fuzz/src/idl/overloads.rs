@@ -69,6 +69,7 @@ pub(super) fn raw(
             }
         }
     }
+    super::overload_types::raw(i, t, &c, sources, b);
 }
 fn check(
     source: &str,

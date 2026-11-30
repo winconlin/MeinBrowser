@@ -1,0 +1,1 @@
+interface I { undefined run(Int8Array x); undefined run(Uint8Array x); };

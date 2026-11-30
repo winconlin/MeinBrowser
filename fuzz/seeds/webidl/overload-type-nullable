@@ -1,0 +1,1 @@
+dictionary D {}; interface I { undefined run(long? x,boolean tail); undefined run(D x,boolean tail); };

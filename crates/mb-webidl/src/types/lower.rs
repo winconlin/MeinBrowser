@@ -42,6 +42,7 @@ pub(super) fn lower(index: &Index<'_>, work: &Work<'_>) -> Result<Lowered, Error
             legacy_namespaces: BTreeMap::new(),
             legacy_unenumerable: std::collections::BTreeSet::new(),
             legacy_aliases: BTreeMap::new(),
+            annotations: Vec::new(),
         },
     };
     for source in 0..index.sources() {
