@@ -3,7 +3,7 @@
 //! und Optionen in der Reihenfolge der Spezifikation und ruft dann diese
 //! Crate; was hier steht, ist nicht beobachtbar außer durch sein Ergebnis.
 //!
-//! Bis jetzt (Schritte 16a bis 16d des Plans) gibt es:
+//! Bis jetzt (Schritte 16a bis 16e des Plans) gibt es:
 //!
 //! - [`unit`]: die Einheiten von Temporal mit ihren Längen und Grenzen
 //!   (Tabelle „Temporal units by descending magnitude“).
@@ -33,6 +33,10 @@
 //!   RoundRelativeDuration und TotalRelativeDuration.
 //! - [`time_zone`]: die Bezeichner von Zeitzonen ohne die Datenbank der
 //!   IANA, also `UTC` und feste Abstände, mit ihren Abständen.
+//! - [`zoned`]: Datum mit Uhrzeit in einer Zeitzone für
+//!   Temporal.ZonedDateTime mit GetEpochNanosecondsFor,
+//!   InterpretISODateTimeOffset, AddZonedDateTime und
+//!   TemporalZonedDateTimeToString.
 //! - [`parse`]: die Leser für Dauern nach ISO 8601
 //!   (ParseTemporalDurationString) und für Datum und Uhrzeit nach RFC 9557
 //!   (ParseISODateTime und die Leser für Abstände, Zeitzonen und Kalender).
@@ -60,6 +64,7 @@ pub mod time;
 pub mod time_zone;
 pub mod unit;
 pub mod year_month;
+pub mod zoned;
 
 pub use duration::Duration;
 pub use rounding::RoundingMode;

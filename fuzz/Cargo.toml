@@ -241,3 +241,10 @@ path = "fuzz_targets/temporal_instant.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "temporal-zoned"
+path = "fuzz_targets/temporal_zoned.rs"
+test = false
+doc = false
+bench = false

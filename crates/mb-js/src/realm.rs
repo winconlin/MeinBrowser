@@ -162,6 +162,9 @@ pub enum Intrinsic {
     /// %Temporal.PlainYearMonth.prototype% (Anker
     /// sec-properties-of-the-temporal-plainyearmonth-prototype-object).
     TemporalPlainYearMonthPrototype,
+    /// %Temporal.ZonedDateTime.prototype% (Anker
+    /// sec-properties-of-the-temporal-zoneddatetime-prototype-object).
+    TemporalZonedDateTimePrototype,
     /// %ArrayBuffer.prototype% (Abschnitt 25.1.6), ein gewöhnliches
     /// Objekt.
     ArrayBufferPrototype,
@@ -313,6 +316,9 @@ pub enum Intrinsic {
     /// %Temporal.PlainYearMonth% (Anker
     /// sec-temporal-plainyearmonth-constructor).
     TemporalPlainYearMonth,
+    /// %Temporal.ZonedDateTime% (Anker
+    /// sec-temporal-zoneddatetime-constructor).
+    TemporalZonedDateTime,
     /// %ArrayBuffer% (Abschnitt 25.1.4).
     ArrayBuffer,
     /// %SharedArrayBuffer% (Abschnitt 25.2.3).

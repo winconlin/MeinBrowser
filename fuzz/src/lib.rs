@@ -20,6 +20,7 @@ mod temporal;
 mod temporal_date_time;
 mod temporal_instant;
 mod temporal_plain;
+mod temporal_zoned;
 mod weak;
 pub use arraybuffer::arraybuffer;
 pub use atomics::atomics;
@@ -36,6 +37,7 @@ pub use temporal::temporal;
 pub use temporal_date_time::temporal_date_time;
 pub use temporal_instant::temporal_instant;
 pub use temporal_plain::temporal_plain;
+pub use temporal_zoned::temporal_zoned;
 pub use weak::weak;
 
 pub const MAX_INPUT: usize = 4096;
@@ -529,7 +531,7 @@ mod tests {
     #[test]
     fn start_corpora_and_empty_inputs_exercise_all_harnesses() {
         type Harness = fn(&[u8]);
-        let targets: [(&str, Harness); 26] = [
+        let targets: [(&str, Harness); 27] = [
             ("html", html),
             ("css", css),
             ("url", url),
@@ -556,6 +558,7 @@ mod tests {
             ("temporal-plain", temporal_plain),
             ("temporal-date-time", temporal_date_time),
             ("temporal-instant", temporal_instant),
+            ("temporal-zoned", temporal_zoned),
         ];
         for (name, check) in targets {
             check(&[]);

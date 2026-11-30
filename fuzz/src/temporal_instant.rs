@@ -58,7 +58,8 @@ use crate::temporal::{Outcome, literal, run};
 /// Jede so vielte Eingabe läuft auch im Belastungsmodus.
 const STRESS_EVERY: u32 = 8;
 const HEADER: usize = 3;
-const INCREMENTS: [u32; 16] = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 100, 1000, 7, 24, 60];
+pub(crate) const INCREMENTS: [u32; 16] =
+    [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 100, 1000, 7, 24, 60];
 /// Die Einheiten eines Zeitpunkts.
 const UNITS: [Unit; 6] = [
     Unit::Hour,
@@ -68,7 +69,7 @@ const UNITS: [Unit; 6] = [
     Unit::Microsecond,
     Unit::Nanosecond,
 ];
-const MODES: [RoundingMode; 9] = [
+pub(crate) const MODES: [RoundingMode; 9] = [
     RoundingMode::Ceil,
     RoundingMode::Floor,
     RoundingMode::Expand,
@@ -225,11 +226,11 @@ pub fn temporal_instant(data: &[u8]) {
 }
 
 /// Ein Byte an der Stelle `index` oder 0.
-fn byte(data: &[u8], index: usize) -> u8 {
+pub(crate) fn byte(data: &[u8], index: usize) -> u8 {
     data.get(index).copied().unwrap_or(0)
 }
 
-fn bytes<const N: usize>(data: &[u8], start: usize) -> [u8; N] {
+pub(crate) fn bytes<const N: usize>(data: &[u8], start: usize) -> [u8; N] {
     std::array::from_fn(|index| byte(data, start + index))
 }
 
@@ -261,7 +262,7 @@ fn input(data: &[u8]) -> Input {
 /// Bit 0 bis 3 schieben sie um je fünf Bits nach rechts, Bit 4 und 5 legen
 /// sie an die obere oder untere Grenze oder auf ein Vielfaches eines Tags,
 /// jeweils mit den untersten 24 Bits als Abstand.
-fn nanoseconds(rest: &[u8]) -> i128 {
+pub(crate) fn nanoseconds(rest: &[u8]) -> i128 {
     // Die zehn Bytes nach oben schieben und mit Vorzeichen zurück.
     let value = (i128::from_le_bytes(pad16(bytes(rest, 0))) << 48) >> 48;
     let control = byte(rest, 10);
@@ -416,7 +417,7 @@ fn first(input: &Input) -> (String, Option<i128>) {
 }
 
 /// Ein Text als Literal einer Zeichenkette in JavaScript.
-fn string_literal(text: &str) -> String {
+pub(crate) fn string_literal(text: &str) -> String {
     let mut literal = String::from("\"");
     for character in text.chars() {
         if character.is_ascii_alphanumeric() || " :+-.,[]=!_/".contains(character) {
@@ -429,15 +430,15 @@ fn string_literal(text: &str) -> String {
     literal
 }
 
-fn optional(value: Option<String>) -> String {
+pub(crate) fn optional(value: Option<String>) -> String {
     value.unwrap_or_else(|| "null".to_owned())
 }
 
-fn bigint(value: Option<i128>) -> String {
+pub(crate) fn bigint(value: Option<i128>) -> String {
     optional(value.map(|value| format!("{value}n")))
 }
 
-fn array(values: impl IntoIterator<Item = f64>) -> String {
+pub(crate) fn array(values: impl IntoIterator<Item = f64>) -> String {
     // Temporal kennt keine -0; `+ 0.0` macht aus -0 eine 0.
     let values: Vec<String> = values
         .into_iter()

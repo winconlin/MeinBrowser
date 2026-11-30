@@ -1089,3 +1089,208 @@ fn now_and_dates() {
         ),
     ]);
 }
+
+#[test]
+fn zoned_date_time() {
+    check(&[
+        (
+            "Temporal.ZonedDateTime.length + Temporal.ZonedDateTime.name",
+            "2ZonedDateTime",
+        ),
+        (
+            "Object.prototype.toString.call(new Temporal.ZonedDateTime(0n, 'UTC'))",
+            "[object Temporal.ZonedDateTime]",
+        ),
+        (
+            "var z = new Temporal.ZonedDateTime(1_000_000_000_123_456_789n, '+01:30'); \
+             [z.year, z.month, z.day, z.hour, z.minute, z.second, z.millisecond, \
+             z.microsecond, z.nanosecond, z.offset, z.offsetNanoseconds, z.timeZoneId, \
+             z.calendarId, z.hoursInDay, z.epochMilliseconds].join()",
+            "2001,9,9,3,16,40,123,456,789,+01:30,5400000000000,+01:30,iso8601,24,1000000000123",
+        ),
+        (
+            "new Temporal.ZonedDateTime(0n, 'utc').toString()",
+            "1970-01-01T00:00:00+00:00[UTC]",
+        ),
+        (
+            "[[1n, 'Europe/Berlin'], [0n, '+01:00:00'], [8_640_000_000_000_000_000_001n, 'UTC']] \
+             .map(function (a) { try { new Temporal.ZonedDateTime(a[0], a[1]); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError",
+        ),
+        (
+            "[[0n, 5], [0n, 'UTC', 7]].map(function (a) { \
+             try { new Temporal.ZonedDateTime(a[0], a[1], a[2]); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "TypeError,TypeError",
+        ),
+        (
+            "Temporal.ZonedDateTime.from('2020-02-29T12:30-05:00[-05:00]').toString()",
+            "2020-02-29T12:30:00-05:00[-05:00]",
+        ),
+        (
+            "Temporal.ZonedDateTime.from('2020-01-01[+02:00]').toString()",
+            "2020-01-01T00:00:00+02:00[+02:00]",
+        ),
+        // Am unteren Rand liegt das Datum der Ortszeit vor dem Bereich von
+        // CheckISODaysRange: `from` mit Abstand und `round` werfen, `from`
+        // mit `use`, auf eine Nanosekunde genau und ohne Abstand nicht.
+        (
+            "var z = new Temporal.ZonedDateTime(-8_640_000_000_000_000_000_000n, '-01:00'); \
+             [function () { return Temporal.ZonedDateTime.from(z.toString()); }, \
+              function () { return Temporal.ZonedDateTime.from(z.toString(), { offset: 'use' }); }, \
+              function () { return Temporal.ZonedDateTime.from(z.toString({ offset: 'never' })); }, \
+              function () { return z.round({ smallestUnit: 'microsecond' }); }, \
+              function () { return z.round({ smallestUnit: 'nanosecond' }); }] \
+             .map(function (f) { try { return f().equals(z); } catch (e) { return e.name; } }).join()",
+            "RangeError,true,true,RangeError,true",
+        ),
+        (
+            "Temporal.ZonedDateTime.from('2020-01-01T00:00Z[+02:00]').hour",
+            "2",
+        ),
+        (
+            "['2020-01-01T00:00+01:00[+02:00]', '2020-01-01T00:00', '2020-01-01T00:00Z'] \
+             .map(function (s) { try { Temporal.ZonedDateTime.from(s); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError",
+        ),
+        (
+            "['use', 'prefer', 'ignore'].map(function (o) { return Temporal.ZonedDateTime \
+             .from('2020-01-01T00:00+01:00[+02:00]', { offset: o }).toString(); }).join()",
+            "2020-01-01T01:00:00+02:00[+02:00],2020-01-01T00:00:00+02:00[+02:00],\
+             2020-01-01T00:00:00+02:00[+02:00]",
+        ),
+        (
+            "Temporal.ZonedDateTime.from({ year: 2021, month: 13, day: 1, timeZone: 'UTC' }).month",
+            "12",
+        ),
+        (
+            "[{ year: 2021, month: 1, day: 1 }, { year: 2021, month: 13, day: 1, timeZone: 'UTC' }] \
+             .map(function (b, i) { try { Temporal.ZonedDateTime.from(b, i ? { overflow: 'reject' } \
+             : undefined); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "TypeError,RangeError",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime.from({ year: 2021, month: 1, day: 1, offset: '+01:00', \
+             timeZone: '+01:00' }); \
+             var y = Temporal.ZonedDateTime.from({ year: 2021, month: 1, day: 1, timeZone: z }); \
+             [z.toString(), y.timeZoneId, Temporal.ZonedDateTime.compare(z, y), z.equals(y)].join()",
+            "2021-01-01T00:00:00+01:00[+01:00],+01:00,0,true",
+        ),
+        (
+            "var a = new Temporal.ZonedDateTime(0n, 'UTC'); \
+             var b = new Temporal.ZonedDateTime(0n, '+00:00'); \
+             [Temporal.ZonedDateTime.compare(a, b), a.equals(b), a.equals(a.withTimeZone('UTC'))].join()",
+            "0,false,true",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime.from('2020-01-31T10:00+01:00[+01:00]'); \
+             [z.add({ months: 1 }).toString(), z.subtract({ hours: 25 }).toString(), \
+             z.with({ day: 15, hour: 3 }).toString(), z.withPlainTime().toString(), \
+             z.withPlainTime('12:34').toString(), z.withTimeZone('-03:00').toString()].join()",
+            "2020-02-29T10:00:00+01:00[+01:00],2020-01-30T09:00:00+01:00[+01:00],\
+             2020-01-15T03:00:00+01:00[+01:00],2020-01-31T00:00:00+01:00[+01:00],\
+             2020-01-31T12:34:00+01:00[+01:00],2020-01-31T06:00:00-03:00[-03:00]",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime.from('2020-01-01T00:00+01:00[+01:00]'); \
+             [z.with({ offset: '+02:00' }, { offset: 'use' }).hour, \
+             (function () { try { z.with({ offset: '+02:00' }, { offset: 'reject' }); return 'ok'; } \
+             catch (e) { return e.name; } })(), \
+             (function () { try { z.with({ timeZone: 'UTC' }); return 'ok'; } \
+             catch (e) { return e.name; } })()].join()",
+            "23,RangeError,TypeError",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime.from('2020-01-01T13:45:30.5+05:30[+05:30]'); \
+             [z.round('hour').toString(), z.round({ smallestUnit: 'day' }).toString(), \
+             z.round({ smallestUnit: 'minute', roundingIncrement: 15, roundingMode: 'floor' }) \
+             .toString(), z.startOfDay().toString()].join()",
+            "2020-01-01T14:00:00+05:30[+05:30],2020-01-02T00:00:00+05:30[+05:30],\
+             2020-01-01T13:45:00+05:30[+05:30],2020-01-01T00:00:00+05:30[+05:30]",
+        ),
+        (
+            "var z = new Temporal.ZonedDateTime(0n, 'UTC'); \
+             [{ smallestUnit: 'day', roundingIncrement: 2 }, \
+             { smallestUnit: 'hour', roundingIncrement: 24 }, {}] \
+             .map(function (o) { try { z.round(o); return 'ok'; } catch (e) { return e.name; } }).join()",
+            "RangeError,RangeError,RangeError",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime \
+             .from('2020-01-01T12:00:00.123456789-08:00[-08:00][u-ca=iso8601]'); \
+             [z.toString({ smallestUnit: 'millisecond' }), \
+             z.toString({ timeZoneName: 'never', offset: 'never', calendarName: 'always' }), \
+             z.toString({ fractionalSecondDigits: 0, timeZoneName: 'critical' }), z.toJSON()].join()",
+            "2020-01-01T12:00:00.123-08:00[-08:00],2020-01-01T12:00:00.123456789[u-ca=iso8601],\
+             2020-01-01T12:00:00-08:00[!-08:00],2020-01-01T12:00:00.123456789-08:00[-08:00]",
+        ),
+        (
+            "var z = new Temporal.ZonedDateTime(0n, 'UTC'); \
+             [z.getTimeZoneTransition('next'), z.getTimeZoneTransition({ direction: 'previous' }), \
+             (function () { try { z.getTimeZoneTransition(); return 'ok'; } \
+             catch (e) { return e.name; } })(), \
+             (function () { try { z.getTimeZoneTransition({}); return 'ok'; } \
+             catch (e) { return e.name; } })(), \
+             (function () { try { z.valueOf(); return 'ok'; } catch (e) { return e.name; } })()] \
+             .join()",
+            ",,TypeError,RangeError,TypeError",
+        ),
+        (
+            "var z = Temporal.ZonedDateTime.from('2020-03-04T05:06:07+09:00[+09:00]'); \
+             [z.toInstant().toString(), z.toPlainDate().toString(), z.toPlainTime().toString(), \
+             z.toPlainDateTime().toString(), Temporal.PlainDate.from(z).toString(), \
+             Temporal.PlainTime.from(z).toString(), Temporal.Instant.from(z).epochMilliseconds] \
+             .join()",
+            "2020-03-03T20:06:07Z,2020-03-04,05:06:07,2020-03-04T05:06:07,2020-03-04,05:06:07,\
+             1583265967000",
+        ),
+    ]);
+}
+
+#[test]
+fn conversions_to_zoned_date_time() {
+    check(&[
+        (
+            "Temporal.Instant.from('2020-01-01T00:00Z').toZonedDateTimeISO('-05:00').toString()",
+            "2019-12-31T19:00:00-05:00[-05:00]",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01').toZonedDateTime('+01:00').toString()",
+            "2020-01-01T00:00:00+01:00[+01:00]",
+        ),
+        (
+            "Temporal.PlainDate.from('2020-01-01') \
+             .toZonedDateTime({ timeZone: 'UTC', plainTime: '12:00' }).toString()",
+            "2020-01-01T12:00:00+00:00[UTC]",
+        ),
+        (
+            "Temporal.PlainDateTime.from('2020-01-01T08:00') \
+             .toZonedDateTime('UTC', { disambiguation: 'reject' }).toString()",
+            "2020-01-01T08:00:00+00:00[UTC]",
+        ),
+        (
+            "[5, 'Europe/Berlin'].map(function (z) { \
+             try { Temporal.PlainDateTime.from('2020-01-01').toZonedDateTime(z); return 'ok'; } \
+             catch (e) { return e.name; } }).join()",
+            "TypeError,RangeError",
+        ),
+        (
+            "var z = Temporal.Now.zonedDateTimeISO(); var y = Temporal.Now.zonedDateTimeISO('+14:00'); \
+             [z instanceof Temporal.ZonedDateTime, z.timeZoneId, y.timeZoneId, y.calendarId].join()",
+            "true,UTC,+14:00,iso8601",
+        ),
+        (
+            "var z = new Temporal.ZonedDateTime(0n, '+01:00'); \
+             [Temporal.Now.plainDateTimeISO(z) instanceof Temporal.PlainDateTime, \
+             new Temporal.Instant(0n).toString({ timeZone: z })].join()",
+            "true,1970-01-01T01:00:00+01:00",
+        ),
+        (
+            "try { Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', \
+             relativeTo: new Temporal.ZonedDateTime(0n, 'UTC') }); 'ok' } catch (e) { e.name }",
+            "RangeError",
+        ),
+    ]);
+}
