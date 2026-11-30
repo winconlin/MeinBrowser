@@ -1,0 +1,1 @@
+[LegacyTreatNonObjectAsNull] callback F = undefined (); dictionary D {}; interface I { undefined run(F x,boolean tail); undefined run(D x,boolean tail); };

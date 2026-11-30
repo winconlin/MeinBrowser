@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 mod build;
 mod query;
+pub mod validation;
 pub use query::Effective;
 pub const DEFAULT_STEPS: u64 = 10_000_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -24,6 +24,7 @@ mod legacy;
 mod legacy_names;
 mod lower;
 mod member_attributes;
+pub(crate) mod relations;
 mod special;
 mod union;
 mod values;
@@ -301,6 +302,8 @@ pub struct Types {
     legacy_namespaces: BTreeMap<DefinitionId, DefinitionId>,
     legacy_unenumerable: std::collections::BTreeSet<DefinitionId>,
     legacy_aliases: BTreeMap<DefinitionId, Vec<WindowAlias>>,
+    // Bereits geprüfte lokale Assoziationen; keine Änderung geteilter Aliasse.
+    annotations: Vec<u8>,
 }
 impl Types {
     pub fn len(&self) -> usize {

@@ -16,6 +16,7 @@ mod legacy;
 mod legacy_names;
 mod member_attributes;
 mod metadata;
+mod overload_types;
 mod overloads;
 mod special;
 mod values;
@@ -48,6 +49,7 @@ pub fn webidl(data: &[u8]) {
     legacy_names::model(data);
     metadata::model(data);
     overloads::model(data);
+    overload_types::model(data);
 }
 
 fn tokens(source: &str) {

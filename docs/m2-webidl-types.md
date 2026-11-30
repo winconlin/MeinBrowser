@@ -242,3 +242,10 @@ Die [Attribut-Metadaten](m2-webidl-attributmetadaten.md) erhalten jetzt die
 Der CLI-Modus --attributes kombiniert Typ-, Exposure- und Metadatenprüfung und
 verweigert unbekannte Namen. Die Bibliotheksfunktion allein prüft keine Anbringung
 oder Realm-Freigabe; das folgende Binding-Modell bleibt erforderlich.
+
+## Anschluss A2.1: strukturelle Overload-Typregeln
+
+Die [Overload-Typstufe](m2-webidl-overload-typen.md) prüft jetzt den kleinsten
+gemeinsamen Unterscheidungsindex, exakte Typ-/Optionalitätspräfixe und bigint/numeric.
+--overload-types aktiviert diese zusätzliche Stufe. Konkrete JS-Wertauswahl,
+Konvertierungen und Runtime-Freigaben bleiben Folgearbeit.

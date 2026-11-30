@@ -26,7 +26,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let options = options(args, limits.sources)?;
     if options.help {
         println!(
-            "Aufruf: cargo run -p webidl-check -- [--exposure] [--attributes] [--overloads] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen sowie typisierte LegacyFactoryFunction-Signaturen, LegacyWindowAlias-Namen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen, Mixin-Host-Schnittmengen und WindowAlias-Exposure. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\n--overloads baut zusätzlich kompakte Overload-Gruppen und den Anzahlauswahlplan auf; prüft Promise-Rückgabekonsistenz und Mehrdeutigkeit bei null Argumenten. Keine vollständige Overload-Unterscheidbarkeit oder JS-Wertauswahl/-Konvertierung.\n--attributes aktiviert --exposure, erfasst die Metadaten der 25 WebIDL-Standardattribute und verweigert unbekannte Attributnamen. Kein Binding-Generator und keine Runtime-Freigabe.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
+            "Aufruf: cargo run -p webidl-check -- [--exposure] [--attributes] [--overloads | --overload-types] [--] DATEI.idl [WEITERE.idl ...]\nPrüft Syntax, Namen, Verweise, Vererbung, Dictionary-Typzyklen, Union-Unterscheidbarkeit, Konstanten-/Defaultwerte, Spezialoperationen/Stringifier, Collection-Deklarationen, toJSON/JSON-Typen, Array-Verwendungen, fünf standardisierte Typattribute, vier Memberattribute, PutForwards-Ziele/-Zyklen, Kontextattribute, Global, sieben Legacy-Attribute einschließlich Unforgeable-Vererbung/Namespace-Zielen sowie typisierte LegacyFactoryFunction-Signaturen, LegacyWindowAlias-Namen und erste Member-/Typregeln.\n--exposure prüft zusätzlich Exposed-Pflicht, globale Namen, Teilmengen, Mixin-Host-Schnittmengen und WindowAlias-Exposure. Dafür alle benötigten Definitionen samt globalen Interfaces gemeinsam angeben.\n--overloads baut zusätzlich kompakte Overload-Gruppen und den Anzahlauswahlplan auf; prüft Promise-Rückgabekonsistenz und Mehrdeutigkeit bei null Argumenten. Keine vollständige Overload-Unterscheidbarkeit oder JS-Wertauswahl/-Konvertierung.\n--attributes aktiviert --exposure, erfasst die Metadaten der 25 WebIDL-Standardattribute und verweigert unbekannte Attributnamen. Kein Binding-Generator und keine Runtime-Freigabe.\n--overload-types aktiviert den Katalog und die strukturellen Overload-Typregeln, aber keine JS-Wertkonvertierung.\nOhne --exposure bleiben kleine Teildefinitionen möglich; Exposed wird nicht geprüft.\nKein vollständiger WebIDL-Validator; erzeugt keine Bindings."
         );
         return Ok(());
     }
@@ -52,6 +52,11 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
             }
             + if options.overloads {
                 overloads::DEFAULT_STEPS
+            } else {
+                0
+            }
+            + if options.overload_types {
+                overloads::validation::DEFAULT_STEPS
             } else {
                 0
             }
@@ -114,6 +119,16 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     } else {
         None
     };
+    if options.overload_types {
+        overloads::validation::build_within(
+            &index,
+            &types,
+            overloads.as_ref().expect("Katalog"),
+            overloads::validation::Limits::default(),
+            &budget,
+        )
+        .map_err(|e| positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None))?;
+    }
     let fragments: usize = index
         .definitions()
         .map(|(_, definition)| definition.fragments.len())
@@ -139,7 +154,7 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
         );
     }
     println!(
-        "{} Typknoten und {} Kanten aufgebaut. Vollständige Typ-/Wertprüfung, Extended Attributes, Overload-Unterscheidbarkeit und Bindings fehlen weiterhin.",
+        "{} Typknoten und {} Kanten aufgebaut. Vollständige Typ-/Wertprüfung, weitere Extended-Attribute-Regeln und Bindings fehlen weiterhin.",
         types.len(),
         types.edge_count()
     );
@@ -160,6 +175,11 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<(), String> {
             overloads.argument_count()
         );
     }
+    if options.overload_types {
+        println!(
+            "Overload-Unterscheidungsindizes, gleiche Typ-/Optionalitätspräfixe und bigint/Zahlen-Regel geprüft; keine JS-Wertauswahl/-Konvertierung."
+        );
+    }
     if let Some(attributes) = attributes {
         println!(
             "{} Attributlisten mit {} bekannten Attributen erfasst; Anbringung und Exposure geprüft. Kein Binding-Generator und keine Runtime-Freigabe.",
@@ -176,6 +196,7 @@ struct Options {
     exposure: bool,
     overloads: bool,
     attributes: bool,
+    overload_types: bool,
     help: bool,
 }
 fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Options, String> {
@@ -184,6 +205,7 @@ fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Optio
         exposure: false,
         overloads: false,
         attributes: false,
+        overload_types: false,
         help: false,
     };
     let mut positional = false;
@@ -198,6 +220,11 @@ fn options(args: impl Iterator<Item = OsString>, maximum: usize) -> Result<Optio
                 continue;
             }
             if arg == "--overloads" {
+                result.overloads = true;
+                continue;
+            }
+            if arg == "--overload-types" {
+                result.overload_types = true;
                 result.overloads = true;
                 continue;
             }
@@ -279,6 +306,68 @@ fn positioned_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overload_types_option_implies_catalog_and_preserves_literal_paths() {
+        let o = options(
+            ["--overload-types", "--exposure", "--", "--overload-types"]
+                .into_iter()
+                .map(Into::into),
+            1,
+        )
+        .unwrap();
+        assert!(o.overloads && o.overload_types && o.exposure);
+        assert_eq!(o.paths, [OsString::from("--overload-types")]);
+        assert!(
+            !options(["--overloads", "api.idl"].into_iter().map(Into::into), 1)
+                .unwrap()
+                .overload_types
+        );
+        assert!(options(["--overload-types"].into_iter().map(Into::into), 1).is_err());
+    }
+    #[test]
+    fn overload_type_diagnostics_include_width_index_and_original_source() {
+        use overloads::validation as v;
+        for (base, api, token, expected) in [
+            (
+                "typedef long Count;",
+                "interface I { undefined run(Count x); undefined run(double bad); };",
+                "undefined run(double",
+                v::ErrorKind::Indistinguishable { arity: 1 },
+            ),
+            (
+                "typedef long Count;",
+                "interface I { undefined run(Count x,long y); undefined run(double bad,DOMString y); };",
+                "bad",
+                v::ErrorKind::PrefixType {
+                    arity: 2,
+                    argument: 0,
+                },
+            ),
+            (
+                "typedef bigint Big;",
+                "interface I { undefined run(Big x); undefined run(long bad); };",
+                "bad",
+                v::ErrorKind::BigIntNumeric {
+                    arity: 1,
+                    argument: 0,
+                },
+            ),
+        ] {
+            let paths = ["base.idl".into(), "api.idl".into()];
+            let sources = [base.to_owned(), api.to_owned()];
+            let i = index::build(&sources.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let m = members::build(&i).unwrap();
+            let t = types::build(&i, &m).unwrap();
+            let c = overloads::build(&i, &m, &t).unwrap();
+            let e = v::build(&i, &t, &c).unwrap_err();
+            assert_eq!(e.kind, expected);
+            assert_eq!(
+                positioned_error(&paths, &sources, &e.kind, e.location.as_ref(), None),
+                format!("api.idl:1:{}: {expected:?}", api.find(token).unwrap() + 1)
+            );
+        }
+    }
+
     #[test]
     fn attributes_option_requires_exposure_and_preserves_literal_paths() {
         let o = options(
