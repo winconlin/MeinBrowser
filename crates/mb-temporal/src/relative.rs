@@ -1,14 +1,15 @@
-//! Rechnungen mit einem Ausgangsdatum ohne Zeitzone: Internal Duration
-//! Records, DifferenceISODateTime, DifferencePlainDateTimeWithRounding und
+//! Rechnungen mit einem Ausgangspunkt: Internal Duration Records,
+//! DifferenceISODateTime, DifferencePlainDateTimeWithRounding und
 //! DifferencePlainDateTimeWithTotal, RoundRelativeDuration mit
-//! ComputeNudgeWindow, NudgeToCalendarUnit, NudgeToDayOrTime und
-//! BubbleRelativeDuration, TotalRelativeDuration, DateDurationDays und
-//! damit `round`, `total` und `compare` von Temporal.Duration mit einem
-//! `relativeTo`, das ein Temporal.PlainDate ist.
+//! ComputeNudgeWindow, NudgeToCalendarUnit, NudgeToZonedTime,
+//! NudgeToDayOrTime und BubbleRelativeDuration, TotalRelativeDuration,
+//! DateDurationDays und damit `round`, `total` und `compare` von
+//! Temporal.Duration mit einem `relativeTo`.
 //!
-//! Die Zeitzone ist hier immer ~unset~; mit einer Zeitzone (Teil 16e)
-//! kommen NudgeToZonedTime und GetEpochNanosecondsFor dazu. Epochzeiten
-//! sind `i128` in Nanosekunden.
+//! Ohne Zeitzone (~unset~) zählt GetUTCEpochNanoseconds, mit einer
+//! Zeitzone (seit Teil 16e-2) GetEpochNanosecondsFor mit ~compatible~; die
+//! Rechnung mit einem Temporal.ZonedDateTime als Ausgangspunkt steht in
+//! [`crate::zoned`]. Epochzeiten sind `i128` in Nanosekunden.
 
 use crate::RangeError;
 use crate::calendar::Calendar;
@@ -18,13 +19,23 @@ use crate::duration::{
 };
 use crate::rounding::{RoundingMode, divide_to_f64, round_to_increment, rounds_up};
 use crate::time::{self, Overflow, Time};
+use crate::time_zone::TimeZone;
 use crate::unit::{NS_PER_DAY, Unit, validate_rounding_increment};
+use crate::zoned::{self, Disambiguation, ZonedDateTime};
 
 /// Ein Temporal.PlainDate als Ausgangspunkt: das Datum und sein Kalender.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlainDate {
     pub date: IsoDate,
     pub calendar: Calendar,
+}
+
+/// Was GetTemporalRelativeToOption liefert, wenn `relativeTo` nicht
+/// *undefined* ist: [[PlainRelativeTo]] oder [[ZonedRelativeTo]].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelativeTo {
+    Plain(PlainDate),
+    Zoned(ZonedDateTime),
 }
 
 /// Ein Internal Duration Record: der Datumsteil und eine Zeitdauer in
@@ -123,18 +134,33 @@ fn add_24_hour_days(time: i128, days: f64) -> Result<i128, RangeError> {
     Ok(result)
 }
 
+/// Die Epochzeit eines Datums mit Uhrzeit: ohne Zeitzone
+/// GetUTCEpochNanoseconds, sonst GetEpochNanosecondsFor mit ~compatible~.
+fn epoch_for(time_zone: Option<TimeZone>, date_time: DateTime) -> Result<i128, RangeError> {
+    match time_zone {
+        None => Ok(date::utc_epoch_nanoseconds(date_time)),
+        Some(time_zone) => {
+            zoned::epoch_nanoseconds_for(time_zone, date_time, Disambiguation::Compatible)
+        }
+    }
+}
+
 /// Das Datum `date` plus `duration` mit ~constrain~ und der Uhrzeit von
-/// `start` als Epochzeit (CalendarDateAdd und GetUTCEpochNanoseconds).
+/// `start` als Epochzeit (CalendarDateAdd und [`epoch_for`]).
 fn epoch_after(
     start: DateTime,
+    time_zone: Option<TimeZone>,
     calendar: Calendar,
     duration: &DateDuration,
 ) -> Result<i128, RangeError> {
     let end = add_date(calendar, start.date, duration, Overflow::Constrain)?;
-    Ok(date::utc_epoch_nanoseconds(DateTime {
-        date: end,
-        time: start.time,
-    }))
+    epoch_for(
+        time_zone,
+        DateTime {
+            date: end,
+            time: start.time,
+        },
+    )
 }
 
 /// CalendarDateAdd.
@@ -261,13 +287,14 @@ struct Window {
     end_duration: DateDuration,
 }
 
-/// ComputeNudgeWindow ohne Zeitzone.
+/// ComputeNudgeWindow.
 #[allow(clippy::too_many_arguments)]
 fn compute_nudge_window(
     sign: i128,
     duration: &InternalDuration,
     origin: i128,
     date_time: DateTime,
+    time_zone: Option<TimeZone>,
     calendar: Calendar,
     increment: i128,
     unit: Unit,
@@ -352,9 +379,9 @@ fn compute_nudge_window(
     let start = if r1 == 0 && zero(&start_duration) {
         origin
     } else {
-        epoch_after(date_time, calendar, &start_duration)?
+        epoch_after(date_time, time_zone, calendar, &start_duration)?
     };
-    let end = epoch_after(date_time, calendar, &end_duration)?;
+    let end = epoch_after(date_time, time_zone, calendar, &end_duration)?;
     Ok(Window {
         r1,
         start,
@@ -364,8 +391,8 @@ fn compute_nudge_window(
     })
 }
 
-/// NudgeToCalendarUnit ohne Zeitzone: das Ergebnis und die genaue Summe
-/// [[Total]] als Number.
+/// NudgeToCalendarUnit: das Ergebnis und die genaue Summe [[Total]] als
+/// Number.
 #[allow(clippy::too_many_arguments)]
 fn nudge_to_calendar_unit(
     sign: i128,
@@ -373,6 +400,7 @@ fn nudge_to_calendar_unit(
     origin: i128,
     destination: i128,
     date_time: DateTime,
+    time_zone: Option<TimeZone>,
     calendar: Calendar,
     increment: i128,
     unit: Unit,
@@ -380,7 +408,7 @@ fn nudge_to_calendar_unit(
 ) -> Result<(Nudge, f64), RangeError> {
     let mut did_expand = false;
     let mut window = compute_nudge_window(
-        sign, duration, origin, date_time, calendar, increment, unit, false,
+        sign, duration, origin, date_time, time_zone, calendar, increment, unit, false,
     )?;
     let inside = |window: &Window| {
         if sign == 1 {
@@ -391,7 +419,7 @@ fn nudge_to_calendar_unit(
     };
     if !inside(&window) {
         window = compute_nudge_window(
-            sign, duration, origin, date_time, calendar, increment, unit, true,
+            sign, duration, origin, date_time, time_zone, calendar, increment, unit, true,
         )?;
         if !inside(&window) {
             return Err(RangeError);
@@ -447,6 +475,79 @@ fn nudge_to_calendar_unit(
     Ok((nudge, total))
 }
 
+/// RoundTimeDurationToIncrement: ein RangeError über maxTimeDuration.
+fn round_time_to_increment(
+    time: i128,
+    increment: i128,
+    mode: RoundingMode,
+) -> Result<i128, RangeError> {
+    let rounded = round_to_increment(time, increment, mode);
+    if rounded.unsigned_abs() > MAX_TIME_DURATION.unsigned_abs() {
+        return Err(RangeError);
+    }
+    Ok(rounded)
+}
+
+/// NudgeToZonedTime: die Zeitdauer gerundet, und wenn sie damit über den
+/// Tag hinausgeht, der Rest vom nächsten Tag aus noch einmal.
+#[allow(clippy::too_many_arguments)]
+fn nudge_to_zoned_time(
+    sign: i128,
+    duration: &InternalDuration,
+    date_time: DateTime,
+    time_zone: TimeZone,
+    calendar: Calendar,
+    increment: i128,
+    unit: Unit,
+    mode: RoundingMode,
+) -> Result<Nudge, RangeError> {
+    let start = add_date(
+        calendar,
+        date_time.date,
+        &duration.date,
+        Overflow::Constrain,
+    )?;
+    let end = date::add_days(start, sign as i64);
+    let start_epoch = epoch_for(
+        Some(time_zone),
+        DateTime {
+            date: start,
+            time: date_time.time,
+        },
+    )?;
+    let end_epoch = epoch_for(
+        Some(time_zone),
+        DateTime {
+            date: end,
+            time: date_time.time,
+        },
+    )?;
+    let day_span = end_epoch - start_epoch;
+    let length = unit
+        .nanoseconds()
+        .unwrap_or(NS_PER_DAY)
+        .saturating_mul(increment);
+    let rounded = round_time_to_increment(duration.time, length, mode)?;
+    let beyond_day_span = rounded - day_span;
+    let (time, nudged, day_delta, did_expand) = if beyond_day_span.signum() != -sign {
+        let rounded = round_time_to_increment(beyond_day_span, length, mode)?;
+        (rounded, end_epoch + rounded, sign, true)
+    } else {
+        (rounded, start_epoch + rounded, 0, false)
+    };
+    Ok(Nudge {
+        duration: InternalDuration {
+            date: DateDuration {
+                days: duration.date.days + day_delta as f64,
+                ..duration.date
+            },
+            time,
+        },
+        nudged,
+        did_expand,
+    })
+}
+
 /// NudgeToDayOrTime.
 fn nudge_to_day_or_time(
     duration: &InternalDuration,
@@ -487,13 +588,14 @@ fn nudge_to_day_or_time(
     })
 }
 
-/// BubbleRelativeDuration ohne Zeitzone.
+/// BubbleRelativeDuration.
 #[allow(clippy::too_many_arguments)]
 fn bubble_relative_duration(
     sign: i128,
     mut duration: InternalDuration,
     nudged: i128,
     date_time: DateTime,
+    time_zone: Option<TimeZone>,
     calendar: Calendar,
     largest_unit: Unit,
     smallest_unit: Unit,
@@ -516,7 +618,7 @@ fn bubble_relative_duration(
             Unit::Month => date_duration(date.years, date.months + sign_f, 0.0, 0.0)?,
             _ => date_duration(date.years, date.months, date.weeks + sign_f, 0.0)?,
         };
-        let end_epoch = epoch_after(date_time, calendar, &end)?;
+        let end_epoch = epoch_after(date_time, time_zone, calendar, &end)?;
         let beyond = (nudged - end_epoch).signum();
         if beyond != -sign {
             duration = InternalDuration { date: end, time: 0 };
@@ -540,20 +642,63 @@ pub fn round_relative(
     smallest_unit: Unit,
     mode: RoundingMode,
 ) -> Result<InternalDuration, RangeError> {
+    round_relative_duration(
+        duration,
+        origin,
+        destination,
+        date_time,
+        None,
+        calendar,
+        largest_unit,
+        increment,
+        smallest_unit,
+        mode,
+    )
+}
+
+/// RoundRelativeDuration. Mit einer Zeitzone hat auch ein Tag keine feste
+/// Länge, und Zeiteinheiten runden mit NudgeToZonedTime.
+#[allow(clippy::too_many_arguments)]
+pub fn round_relative_duration(
+    duration: InternalDuration,
+    origin: i128,
+    destination: i128,
+    date_time: DateTime,
+    time_zone: Option<TimeZone>,
+    calendar: Calendar,
+    largest_unit: Unit,
+    increment: i128,
+    smallest_unit: Unit,
+    mode: RoundingMode,
+) -> Result<InternalDuration, RangeError> {
+    let irregular_length_unit =
+        smallest_unit.is_calendar() || (time_zone.is_some() && smallest_unit == Unit::Day);
     let sign = if duration.sign() < 0 { -1 } else { 1 };
-    let nudge = if smallest_unit.is_calendar() {
+    let nudge = if irregular_length_unit {
         nudge_to_calendar_unit(
             sign,
             &duration,
             origin,
             destination,
             date_time,
+            time_zone,
             calendar,
             increment,
             smallest_unit,
             mode,
         )?
         .0
+    } else if let Some(time_zone) = time_zone {
+        nudge_to_zoned_time(
+            sign,
+            &duration,
+            date_time,
+            time_zone,
+            calendar,
+            increment,
+            smallest_unit,
+            mode,
+        )?
     } else {
         nudge_to_day_or_time(
             &duration,
@@ -572,6 +717,7 @@ pub fn round_relative(
             duration,
             nudge.nudged,
             date_time,
+            time_zone,
             calendar,
             largest_unit,
             start_unit,
@@ -589,7 +735,29 @@ pub fn total_relative(
     calendar: Calendar,
     unit: Unit,
 ) -> Result<f64, RangeError> {
-    if unit.is_calendar() {
+    total_relative_duration(
+        duration,
+        origin,
+        destination,
+        date_time,
+        None,
+        calendar,
+        unit,
+    )
+}
+
+/// TotalRelativeDuration. Mit einer Zeitzone zählt auch ein Tag wie eine
+/// Einheit des Kalenders.
+pub fn total_relative_duration(
+    duration: InternalDuration,
+    origin: i128,
+    destination: i128,
+    date_time: DateTime,
+    time_zone: Option<TimeZone>,
+    calendar: Calendar,
+    unit: Unit,
+) -> Result<f64, RangeError> {
+    if unit.is_calendar() || (time_zone.is_some() && unit == Unit::Day) {
         let sign = if duration.sign() < 0 { -1 } else { 1 };
         let (_, total) = nudge_to_calendar_unit(
             sign,
@@ -597,6 +765,7 @@ pub fn total_relative(
             origin,
             destination,
             date_time,
+            time_zone,
             calendar,
             1,
             unit,
@@ -690,21 +859,32 @@ pub fn total_relative_to(
 }
 
 /// Temporal.Duration.compare nach dem Lesen der Argumente, mit oder ohne
-/// Temporal.PlainDate als `relativeTo`.
+/// `relativeTo`. Mit einem Temporal.ZonedDateTime zählen beide Dauern ab
+/// ihm, sobald eine Tage oder größere Einheiten hat.
 pub fn compare(
     one: &Duration,
     two: &Duration,
-    relative: Option<PlainDate>,
+    relative: Option<RelativeTo>,
 ) -> Result<i32, RangeError> {
     if one.fields() == two.fields() {
         return Ok(0);
     }
+    let largest_one = one.default_largest_unit();
+    let largest_two = two.default_largest_unit();
     let first = to_internal(one);
     let second = to_internal(two);
-    let calendar_units =
-        one.default_largest_unit().is_calendar() || two.default_largest_unit().is_calendar();
+    if let Some(RelativeTo::Zoned(zoned)) = relative
+        && (largest_one.is_date() || largest_two.is_date())
+    {
+        let after_one = zoned::add_internal(zoned, &first, Overflow::Constrain)?;
+        let after_two = zoned::add_internal(zoned, &second, Overflow::Constrain)?;
+        return Ok(after_one.cmp(&after_two) as i32);
+    }
+    let calendar_units = largest_one.is_calendar() || largest_two.is_calendar();
     let (days_one, days_two) = if calendar_units {
-        let relative = relative.ok_or(RangeError)?;
+        let Some(RelativeTo::Plain(relative)) = relative else {
+            return Err(RangeError);
+        };
         (
             date_duration_days(&first.date, relative)?,
             date_duration_days(&second.date, relative)?,
@@ -718,12 +898,11 @@ pub fn compare(
 }
 
 /// Die Prüfungen von Temporal.Duration.prototype.round nach dem Lesen der
-/// Optionen und die Rechnung mit oder ohne Temporal.PlainDate als
-/// `relativeTo`.
+/// Optionen und die Rechnung mit oder ohne `relativeTo`.
 pub fn round(
     duration: &Duration,
     options: RoundOptions,
-    relative: Option<PlainDate>,
+    relative: Option<RelativeTo>,
 ) -> Result<Duration, RangeError> {
     let Some(relative) = relative else {
         return crate::duration::round(duration, options);
@@ -744,25 +923,35 @@ pub fn round(
     if options.increment > 1 && largest_unit != smallest_unit && smallest_unit.is_date() {
         return Err(RangeError);
     }
-    round_relative_to(
-        duration,
-        largest_unit,
-        options.increment,
-        smallest_unit,
-        options.mode,
-        relative,
-    )
+    match relative {
+        RelativeTo::Zoned(zoned) => zoned::round_duration(
+            duration,
+            largest_unit,
+            options.increment,
+            smallest_unit,
+            options.mode,
+            zoned,
+        ),
+        RelativeTo::Plain(relative) => round_relative_to(
+            duration,
+            largest_unit,
+            options.increment,
+            smallest_unit,
+            options.mode,
+            relative,
+        ),
+    }
 }
 
-/// Temporal.Duration.prototype.total mit oder ohne Temporal.PlainDate als
-/// `relativeTo`.
+/// Temporal.Duration.prototype.total mit oder ohne `relativeTo`.
 pub fn total(
     duration: &Duration,
     unit: Unit,
-    relative: Option<PlainDate>,
+    relative: Option<RelativeTo>,
 ) -> Result<f64, RangeError> {
     match relative {
-        Some(relative) => total_relative_to(duration, unit, relative),
+        Some(RelativeTo::Zoned(zoned)) => zoned::total_duration(duration, unit, zoned),
+        Some(RelativeTo::Plain(relative)) => total_relative_to(duration, unit, relative),
         None => crate::duration::total(duration, unit),
     }
 }
@@ -771,11 +960,11 @@ pub fn total(
 mod tests {
     use super::*;
 
-    fn plain(year: i64, month: u8, day: u8) -> PlainDate {
-        PlainDate {
+    fn plain(year: i64, month: u8, day: u8) -> RelativeTo {
+        RelativeTo::Plain(PlainDate {
             date: IsoDate { year, month, day },
             calendar: Calendar::Iso8601,
-        }
+        })
     }
 
     fn duration(fields: [f64; 10]) -> Duration {

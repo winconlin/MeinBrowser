@@ -5,10 +5,10 @@
 //! [[Nanoseconds]] als Numbers. Gerechnet wird in
 //! [`mb_temporal::duration`].
 //!
-//! `relativeTo` kann ein Temporal.PlainDate sein oder etwas, das eines
-//! wird; dann rechnen `compare`, `round` und `total` in
-//! [`mb_temporal::relative`]. Ein `relativeTo` mit Zeitzone ist bis
-//! Teil 16e ein RangeError (siehe [`super`]).
+//! `relativeTo` kann ein Temporal.PlainDate oder ein
+//! Temporal.ZonedDateTime sein oder etwas, das eines wird; dann rechnen
+//! `compare`, `round` und `total` in [`mb_temporal::relative`], mit einer
+//! Zeitzone weiter in [`mb_temporal::zoned`].
 
 use super::{
     Class, UnitValue, create_object, get_fractional_second_digits_option, get_options_object,

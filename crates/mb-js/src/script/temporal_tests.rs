@@ -2,8 +2,10 @@
 //! Temporal.PlainDate (Schritte 16a und 16b), Temporal.PlainDateTime,
 //! Temporal.PlainYearMonth und Temporal.PlainMonthDay (Schritt 16c),
 //! Temporal.Instant, Temporal.Now und Date.prototype.toTemporalInstant
-//! (Schritt 16d), mit den Hilfen aus [`super::using_tests`]. Jeder Fall
-//! läuft einmal normal und einmal im Belastungsmodus.
+//! (Schritt 16d), Temporal.ZonedDateTime mit `until` und `since` und
+//! Temporal.Duration mit einem `relativeTo` in einer Zeitzone (Schritt 16e),
+//! mit den Hilfen aus [`super::using_tests`]. Jeder Fall läuft einmal
+//! normal und einmal im Belastungsmodus.
 
 use super::using_tests::check_with;
 
@@ -491,8 +493,12 @@ fn durations_relative_to_a_date() {
             "-1",
         ),
         (
-            "try { Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: '2020-02-01[UTC]' }); } \
-             catch (e) { e.name }",
+            "Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: '2020-02-01[UTC]' })",
+            "-1",
+        ),
+        (
+            "try { Temporal.Duration.compare({ months: 1 }, { days: 30 }, \
+             { relativeTo: '2020-02-01[Europe/Berlin]' }); } catch (e) { e.name }",
             "RangeError",
         ),
         (
@@ -1288,9 +1294,94 @@ fn conversions_to_zoned_date_time() {
             "true,1970-01-01T01:00:00+01:00",
         ),
         (
-            "try { Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', \
-             relativeTo: new Temporal.ZonedDateTime(0n, 'UTC') }); 'ok' } catch (e) { e.name }",
-            "RangeError",
+            "Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', \
+             relativeTo: new Temporal.ZonedDateTime(0n, 'UTC') })",
+            "24",
+        ),
+    ]);
+}
+
+#[test]
+fn zoned_differences() {
+    check(&[
+        (
+            "Temporal.ZonedDateTime.prototype.until.length + Temporal.ZonedDateTime.prototype.since.name",
+            "1since",
+        ),
+        (
+            "var a = Temporal.ZonedDateTime.from('2020-01-01T00:00+01:00[+01:00]'); \
+             var b = Temporal.ZonedDateTime.from('2020-02-15T12:30+01:00[+01:00]'); \
+             [a.until(b), a.until(b, { largestUnit: 'month' }), b.since(a, { largestUnit: 'year' }), \
+             a.since(b, { largestUnit: 'week' })].join()",
+            "PT1092H30M,P1M14DT12H30M,P1M14DT12H30M,-P6W3DT12H30M",
+        ),
+        (
+            "var a = Temporal.ZonedDateTime.from('2020-01-01T18:00[UTC]'); \
+             var b = Temporal.ZonedDateTime.from('2020-01-03T06:00[UTC]'); \
+             [a.until(b, { largestUnit: 'day' }), \
+             a.until(b, { smallestUnit: 'day', roundingMode: 'halfExpand' }), \
+             a.until(b, { smallestUnit: 'day' }), \
+             a.until(b, { largestUnit: 'day', smallestUnit: 'hour', roundingIncrement: 8, \
+             roundingMode: 'halfExpand' }), \
+             b.since(a, { smallestUnit: 'day', roundingMode: 'floor' }), \
+             a.since(b, { smallestUnit: 'day', roundingMode: 'floor' }), \
+             b.until(a, { largestUnit: 'day' })].join()",
+            "P1DT12H,P2D,P1D,P1DT16H,P1D,-P2D,-P1DT12H",
+        ),
+        (
+            "var a = new Temporal.ZonedDateTime(0n, 'UTC'); \
+             var b = new Temporal.ZonedDateTime(90_000_000_000_000n, '+01:00'); \
+             function f(g) { try { return g().toString(); } catch (e) { return e.name; } } \
+             [f(function () { return a.until(b); }), \
+             f(function () { return a.until(b, { largestUnit: 'day' }); }), \
+             f(function () { return a.until('1970-01-02T01:00Z[UTC]'); }), \
+             f(function () { return a.until({ year: 1970, month: 1, day: 2, timeZone: 'UTC' }); }), \
+             f(function () { return a.until(b, { largestUnit: 'hour', smallestUnit: 'day' }); }), \
+             f(function () { return a.until(b, { smallestUnit: 'hour', roundingIncrement: 7 }); }), \
+             f(function () { return a.until(5); }), \
+             f(function () { return a.until(a, { largestUnit: 'year' }); }), \
+             f(function () { return a.until(b, { roundingMode: 'other' }); })].join()",
+            "PT25H,RangeError,PT25H,PT24H,RangeError,RangeError,TypeError,PT0S,RangeError",
+        ),
+    ]);
+}
+
+#[test]
+fn durations_relative_to_a_zone() {
+    check(&[
+        (
+            "var z = Temporal.ZonedDateTime.from('2020-01-31T00:00+01:00[+01:00]'); \
+             var d = Temporal.Duration.from({ months: 1 }); \
+             [d.total({ unit: 'day', relativeTo: z }), \
+             d.round({ largestUnit: 'day', relativeTo: z }), \
+             Temporal.Duration.compare(d, { days: 29 }, { relativeTo: z }), \
+             Temporal.Duration.from({ hours: 47, minutes: 45 }) \
+             .round({ largestUnit: 'day', smallestUnit: 'hour', relativeTo: z }), \
+             Temporal.Duration.from({ hours: 25 }) \
+             .round({ largestUnit: 'hour', smallestUnit: 'hour', relativeTo: z }), \
+             Temporal.Duration.from({ months: 1, days: 14 }) \
+             .total({ unit: 'month', relativeTo: '2021-01-01[UTC]' })].join()",
+            "29,P29D,0,P2D,PT25H,1.5",
+        ),
+        (
+            "var d = Temporal.Duration.from({ months: 1 }); \
+             [d.total({ unit: 'day', relativeTo: '2020-02-01T00:00+01:00[+01:00]' }), \
+             d.total({ unit: 'day', relativeTo: '2020-02-01[UTC]' }), \
+             d.total({ unit: 'day', relativeTo: { year: 2020, month: 2, day: 1, timeZone: '-05:00' } }), \
+             d.total({ unit: 'day', relativeTo: { year: 2020, month: 2, day: 1, timeZone: '+01:00', \
+             offset: '+01:00' } }), \
+             Temporal.Duration.from({ days: 1 }).total({ unit: 'hour', \
+             relativeTo: '2020-01-01T00:00Z[+05:00]' })].join()",
+            "29,29,29,29,24",
+        ),
+        (
+            "function f(r) { try { return Temporal.Duration.from({ days: 1 }) \
+             .total({ unit: 'hour', relativeTo: r }); } catch (e) { return e.name; } } \
+             [f('2020-01-01T00:00+02:00[+01:00]'), \
+             f({ year: 2020, month: 1, day: 1, timeZone: '+01:00', offset: '+02:00' }), \
+             f('2020-01-01T00:00Z'), f({ year: 2020, month: 1, day: 1, timeZone: 5 }), \
+             f('2020-01-01[Europe/Berlin]')].join()",
+            "RangeError,RangeError,RangeError,TypeError,RangeError",
         ),
     ]);
 }

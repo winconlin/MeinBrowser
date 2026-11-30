@@ -20,7 +20,7 @@ Kalender mit `Intl` in M5. Test262 hat unter `test/built-ins/Temporal/`
 `since`, dazu `toZonedDateTime` an `PlainDate` und `PlainDateTime`,
 `toZonedDateTimeISO` an `Instant` und `Temporal.Now.zonedDateTimeISO`;
 16e-2 bringt `until`, `since` und `relativeTo` mit Zeitzone. Umgesetzt sind
-16a bis 16d und 16e-1.
+alle Teile; mit 16e-2 ist Schritt 16 fertig.
 
 ## Bauweise
 
@@ -75,7 +75,13 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   ComputeNudgeWindow, NudgeToCalendarUnit, NudgeToDayOrTime,
   BubbleRelativeDuration, RoundRelativeDuration und TotalRelativeDuration,
   dazu `compare`, `round` und `total` von `Duration` mit einem Datum als
-  `relativeTo`.
+  `relativeTo`. Seit 16e-2 nehmen ComputeNudgeWindow,
+  NudgeToCalendarUnit, BubbleRelativeDuration, RoundRelativeDuration und
+  TotalRelativeDuration eine Zeitzone oder keine; mit Zeitzone zählt `day`
+  wie in der Spezifikation zu den Einheiten des Kalenders, und die
+  Zeiteinheiten rundet das neue NudgeToZonedTime. Der Ausgangspunkt von
+  `compare`, `round` und `total` ist der Typ `RelativeTo`, ein Datum oder
+  ein `ZonedDateTime`.
 - `time_zone` (16b): die Bezeichner, die es ohne die Datenbank der IANA
   gibt, also `UTC` und feste Abstände. Seit 16d dazu
   GetOffsetNanosecondsFor für diese Bezeichner,
@@ -114,7 +120,12 @@ durch ihr Ergebnis beobachtbar. Fehler der Crate sind immer ein
   und `hoursInDay` und TemporalZonedDateTimeToString. Ohne Übergänge gibt
   es zu jedem Datum mit Uhrzeit genau einen Zeitpunkt;
   DisambiguatePossibleEpochNanoseconds hat also nichts zu wählen, und
-  jeder Tag beginnt um Mitternacht und hat 24 Stunden.
+  jeder Tag beginnt um Mitternacht und hat 24 Stunden. Seit 16e-2 dazu
+  DifferenceZonedDateTime mit der Korrektur um einen oder zwei Tage,
+  DifferenceZonedDateTimeWithRounding, DifferenceZonedDateTimeWithTotal,
+  die Rechnung von DifferenceTemporalZonedDateTime nach dem Lesen der
+  Optionen und die von `round` und `total` einer `Duration` mit einem
+  `ZonedDateTime` als `relativeTo`.
 
 ### In `mb-js`
 
@@ -214,15 +225,23 @@ ToTemporalInstant lesen seine Ortszeit oder seinen Zeitpunkt. `PlainDate`
 und `PlainDateTime` haben `toZonedDateTime`, `Instant` hat
 `toZonedDateTimeISO`, und %Temporal.Now% hat `zonedDateTimeISO`.
 
+Mit 16e-2 hat `ZonedDateTime.prototype` auch `until` und `since` (Länge 1),
+die über GetDifferenceSettings mit der Vorgabe `hour` lesen und dann
+`mb-temporal` rechnen lassen. GetTemporalRelativeToOption in
+`builtins/temporal.rs` gibt jetzt ein `RelativeTo` zurück: ein
+`ZonedDateTime` unverändert, ein Objekt mit `timeZone` oder eine
+Zeichenkette mit Zeitzone über InterpretISODateTimeOffset, alles andere wie
+seit 16b als Datum.
+
 ## Festlegungen und Lesarten
 
 - **`relativeTo` seit 16b:** *undefined* zählt wie ohne Option. Ein
   `Temporal.PlainDate`, ein Objekt mit Feldern und eine Zeichenkette ohne
   Zeitzone sind ein Datum. Ein Ausgangspunkt mit Zeitzone, also ein Objekt
   mit `timeZone` oder eine Zeichenkette mit einer Anmerkung für die
-  Zeitzone, ist ein `Temporal.ZonedDateTime`; bis 16e-2 wirft er nach allen
-  Prüfungen der Spezifikation einen RangeError, ein `Temporal.ZonedDateTime`
-  als `relativeTo` sofort. Andere Typen werfen wie in
+  Zeitzone, ist ein `Temporal.ZonedDateTime`; bis 16e-2 warf er nach allen
+  Prüfungen der Spezifikation einen RangeError, seit 16e-2 rechnen
+  `compare`, `round` und `total` mit ihm. Andere Typen werfen wie in
   der Spezifikation einen TypeError. Von 16a fällt damit die Lesart weg,
   dass jede Zeichenkette und jedes Objekt ein RangeError ist.
 - **Differenz in Monaten und Jahren:** CalendarDateUntil rechnet für
@@ -248,8 +267,33 @@ und `PlainDateTime` haben `toZonedDateTime`, `Instant` hat
   fällt das Jahr danach weg; dort zählt statt des begrenzten Jahrs sein
   Rest modulo 400, der dieselben Schaltjahre hat, damit etwa
   `{ year: 2 ** 40 + 1, month: 2, day: 29 }` den 28. Februar ergibt.
-- **Noch nicht in 16e-1:** `Temporal.ZonedDateTime.prototype.until` und
-  `since` fehlen bis 16e-2, ebenso `relativeTo` mit Zeitzone (siehe oben).
+- **`until` und `since` (16e-2):** Ohne `largestUnit` ist die größte
+  Einheit `hour` (größer, wenn `smallestUnit` größer ist), die Rundungsart
+  ohne Angabe `trunc`; `since` rechnet wie `until` mit der umgekehrten
+  Rundungsart und kehrt das Ergebnis um. Mit Stunden oder kleineren
+  Einheiten ist es die genaue Zeit zwischen den Zeitpunkten, auch bei
+  verschiedenen Zeitzonen. Mit Tagen oder größeren Einheiten müssen die
+  Zeitzonen gleich sein (sonst ein RangeError), und Tage zählen in der
+  Ortszeit; ohne Übergänge ist das Ergebnis dann dasselbe wie bei
+  `PlainDateTime.prototype.until` mit den Ortszeiten. Die Schrittweite muss
+  wie bei `PlainDateTime` die nächstgrößere Einheit teilen, für Stunden
+  also 24.
+- **Korrektur um Tage (16e-2):** DifferenceZonedDateTime versucht vorwärts
+  bis zu zwei, rückwärts bis zu einem Tag Korrektur. Mit festen Abständen
+  passt immer schon die erste; der RangeError, den die Spezifikation für
+  den Fall ohne Erfolg hat, ist ohne Übergänge nicht erreichbar.
+- **`relativeTo` mit Zeitzone (16e-2):** Eine Zeichenkette mit `Z` nimmt
+  den Zeitpunkt, eine mit Abstand vergleicht ihn wie `from` (ohne Sekunden
+  auch mit dem auf Minuten gerundeten Abstand der Zeitzone) mit der Option
+  `reject`, eine ohne Abstand nimmt die Ortszeit. Ein Objekt mit
+  `timeZone` nimmt ein Feld `offset` genau, ebenfalls mit `reject`. Am
+  unteren Rand mit negativem Abstand wirft der Text eines gültigen
+  `ZonedDateTime` deshalb wie bei `from` einen RangeError.
+  `Duration.compare` zählt beide Dauern ab dem Ausgangspunkt, sobald eine
+  Tage oder größere Einheiten hat, sonst mit Tagen zu 24 Stunden. `round`
+  gibt mit Tagen oder größeren Einheiten als `largestUnit` die Zeit in
+  Stunden und kleineren Einheiten aus, wie TemporalDurationFromInternal mit
+  `hour`.
 - **Feste Abstände (16e-1):** Mit UTC und festen Abständen gibt es keine
   Übergänge. `getTimeZoneTransition` liest und prüft `direction` (ein
   String wird zu `{ direction }`, *undefined* ist ein TypeError) und gibt
@@ -350,12 +394,12 @@ und `PlainDateTime` haben `toZonedDateTime`, `Instant` hat
 
 `tools/testdata` holt `test/built-ins/Temporal/`, und `language.rs` nimmt
 `Temporal` in die Teile von `built-ins/`. Von 4.605 Dateien laufen 4.595;
-die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16e-1 bestehen
-4.345, 884 mehr als nach 16d:
+die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16e-2 bestehen
+4.586, 241 mehr als nach 16e-1 und 1.125 mehr als nach 16d:
 
 | Teil | Bestanden | Scheitern |
 | --- | ---: | ---: |
-| `Duration/` | 490 von 540 | 50 |
+| `Duration/` | 539 von 540 | 1 |
 | `Instant/` | 467 von 467 | 0 |
 | `Now/` | 66 von 66 | 0 |
 | `PlainDate/` | 646 von 648 | 2 |
@@ -364,23 +408,24 @@ die zehn mit `Intl.Era-monthcode` sind Vorschläge. Nach 16e-1 bestehen
 | `PlainTime/` | 493 von 493 | 0 |
 | `PlainYearMonth/` | 509 von 509 | 0 |
 | direkt unter `Temporal/` | 5 von 5 | 0 |
-| `ZonedDateTime/` | 702 von 898 | 196 |
+| `ZonedDateTime/` | 894 von 898 | 4 |
 
-Die 196 Dateien unter `ZonedDateTime/`, die scheitern, liegen alle unter
-`prototype/until/` (97) und `prototype/since/` (99) und brauchen 16e-2.
-Unter `Duration/` brauchen 49 der 50 ebenfalls 16e-2: 28 geben ein
-`ZonedDateTime` als `relativeTo`, 21 eine Zeichenkette mit Zeitzone oder
-ein Objekt mit `timeZone`. Fünf erschöpfen die Arbeitsschritte wie nach
-16c: `total/precision-exact-mathematical-values-7.js` unter `Duration/`
-und je zwei unter `PlainDate/` und `PlainDateTime/`. Die Zuordnung steht in
-[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal). Die acht
-Dateien unter `ZonedDateTime/`, die nach 16d nur bestanden, weil sie einen
-TypeError erwarteten, bestehen weiter. Außerhalb von `Temporal/` besteht
-keine Datei neu, und keine scheitert neu. Insgesamt bestehen damit 46.461
-der 48.882 Dateien ohne `intl402/` und `staging/`, gut 95 Prozent. Gezählt
-wie auf test262.fyi, also über 48.274 Dateien, sind es 96,2 Prozent; die
-beste große Engine dort, JavaScriptCore, hat 98,9 Prozent (Stand 29.
-November 2026, siehe [architektur.md §14](architektur.md#14-offene-entscheidungen)).
+Alle neun Dateien, die noch scheitern, erschöpfen die Quote von 100.000
+Arbeitsschritten, weil sie hunderte Rechnungen in Schleifen machen: die
+fünf aus 16c (`total/precision-exact-mathematical-values-7.js` unter
+`Duration/`, je zwei unter `PlainDate/` und `PlainDateTime/`) und vier
+unter `ZonedDateTime/`, `roundingmode-half-boundary.js` und
+`same-epoch-nanoseconds.js` je unter `prototype/until/` und
+`prototype/since/`. Die Quote bleibt. Die Zuordnung steht in
+[m2-test262-ausfuehrung.md](m2-test262-ausfuehrung.md#temporal).
+Außerhalb von `Temporal/` besteht keine Datei neu, und keine scheitert neu.
+Insgesamt bestehen damit 46.702 der 48.882 Dateien ohne `intl402/` und
+`staging/`, gut 95 Prozent (nach 16e-1 46.461). Gezählt wie auf
+test262.fyi, also über 48.274 Dateien, sind es 96,7 Prozent (nach 16e-1
+96,2); die beste große Engine dort, JavaScriptCore, hat 98,9 Prozent (Stand
+29. November 2026, siehe [architektur.md §14](architektur.md#14-offene-entscheidungen)).
+Bis dahin fehlen rund 1.040 Dateien, alle außerhalb von Temporal bis auf
+die neun oben.
 
 ## Fuzz-Ziele
 
@@ -408,17 +453,24 @@ Zeitpunkt, Zeitzone, Ortszeit, `toString`, `withTimeZone`, `add`,
 `subtract`, `round` und `startOfDay` wie von `mb-temporal` vorhergesagt,
 dazu die Ortszeit gegen `Date` und BigInt, die Summen mit BigInt, `add`
 und `round` in der Ortszeit gegen `PlainDateTime`, die Umwandlungen
-zwischen den Typen und `Temporal.Now.zonedDateTimeISO`. Eingabe und
+zwischen den Typen und `Temporal.Now.zonedDateTimeISO`. Seit 16e-2 prüft
+es auch `until` und `since` mit den Optionen der Eingabe und `round`,
+`total` und `compare` einer `Duration` mit dem Datum als `relativeTo`, als
+Objekt oder als Text: wie von `mb-temporal` vorhergesagt, dazu die genaue
+Differenz mit BigInt, `since` als umgekehrtes `until`, `until` gegen
+`PlainDateTime.prototype.until` mit den Ortszeiten, `add` mit dem Ergebnis
+zurück zum Ziel und `round` mit `relativeTo` wie `until` zum Ende der
+Dauer. Eingabe und
 Prüfungen stehen in [fuzzing.md](fuzzing.md#ziele-und-grenzen). Wie bei `date` läuft
 jede achte Eingabe auch im Belastungsmodus des Collectors.
 
 ## Anschluss
 
-1. 16e-2: `until` und `since` an `ZonedDateTime` und `relativeTo` mit
-   Zeitzone in `Duration` (`compare`, `round`, `total`), also
-   DifferenceZonedDateTimeWithRounding, NudgeToZonedTime und die Rechnung
-   mit einem `ZonedDateTime` als Ausgangspunkt, nur mit UTC und festen
-   Abständen.
+1. Die Zeitzonen der IANA als eigener Schritt mit einer Kopie der
+   Datenbank unter `data/`. Erst dann gibt es Übergänge, und
+   DisambiguatePossibleEpochNanoseconds, `getTimeZoneTransition`,
+   `hoursInDay` außer 24 und die Korrektur um zwei Tage in
+   DifferenceZonedDateTime werden beobachtbar.
 2. Weitere Typen als Nummer im ersten Feld von `ObjectClass::Temporal`
    anlegen und ihre Rechnung in `mb-temporal`, nicht in `mb-js`.
 3. Die erwarteten Fehlschläge in `erwartete-fehlschlaege-built-ins.txt`

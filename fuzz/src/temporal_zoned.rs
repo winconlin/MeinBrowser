@@ -1,6 +1,7 @@
-//! `Temporal.ZonedDateTime` über JavaScript ohne `until` und `since`,
-//! dazu `Temporal.Now.zonedDateTimeISO`, `Instant.prototype.toZonedDateTimeISO`
-//! und die Methoden `toZonedDateTime` von `PlainDate` und `PlainDateTime`,
+//! `Temporal.ZonedDateTime` über JavaScript, dazu
+//! `Temporal.Now.zonedDateTimeISO`, `Instant.prototype.toZonedDateTimeISO`,
+//! die Methoden `toZonedDateTime` von `PlainDate` und `PlainDateTime` und
+//! `Temporal.Duration` mit einem `ZonedDateTime` als `relativeTo`,
 //! verglichen mit der Rechnung in `mb-temporal` und mit unabhängigen
 //! Rechnungen im Script, mit BigInt, mit `Date` und mit
 //! `Temporal.PlainDateTime`.
@@ -27,14 +28,19 @@
 //! Dauer aus Jahren, Monaten und Wochen zu je einem Byte, Tagen zu zwei,
 //! Stunden zu vier, Minuten zu zwei, Sekunden und Nanosekunden zu je vier
 //! Bytes und ein Byte, das die Zeitfelder verkleinert und den Datumsteil
-//! weglassen kann. Bei einem Text ist der Rest der Text in Latin-1, und das
-//! Übrige steht fest.
+//! weglassen kann. Das letzte Byte gilt den Differenzen: Bit 0 bis 3 wählen
+//! `largestUnit` (keine oder Jahre bis Nanosekunden), Bit 4 legt das Ziel
+//! in die zweite Zeitzone, Bit 5 nimmt `since` statt `until`, Bit 6 gibt
+//! `smallestUnit`, `roundingIncrement` und `roundingMode` des zweiten und
+//! dritten Bytes mit, und Bit 7 gibt `relativeTo` als Text. Bei einem Text
+//! ist der Rest der Text in Latin-1, und das Übrige steht fest.
 //!
 //! Rust sagt mit `mb_temporal` voraus, ob das Datum mit Zeitzone gültig
 //! ist, welchen Zeitpunkt und welche Zeitzone es hat, dazu die Felder der
 //! Ortszeit, den Abstand, `toString` mit und ohne Optionen,
-//! `withTimeZone`, `add`, `subtract`, `round` und `startOfDay`. Das Script
-//! prüft:
+//! `withTimeZone`, `add`, `subtract`, `round` und `startOfDay`, dazu
+//! `until` oder `since` zum Ergebnis von `add` und `round` und `total` der
+//! Dauer mit dem Datum als `relativeTo`. Das Script prüft:
 //!
 //! - Konstruktor, `from` und `toZonedDateTimeISO` werfen genau für
 //!   ungültige Eingaben einen RangeError und haben sonst den
@@ -72,6 +78,24 @@
 //!   passen zu den Wegen über `Temporal.PlainDateTime`.
 //! - `Temporal.Now.zonedDateTimeISO` liegt zwischen zwei Aufrufen von
 //!   `Date.now()` und hat die Zeitzone der Eingabe.
+//! - `until` ohne Optionen ist die Differenz der Nanosekunden mit BigInt,
+//!   `since` ohne Optionen ihre Umkehrung, und `add` führt mit ihr zum
+//!   Ziel.
+//! - `until` und `since` mit den Optionen der Eingabe sind wie
+//!   vorhergesagt; `since` ist `until` mit der umgekehrten Rundungsart,
+//!   umgekehrt. In derselben Zeitzone ist das Ergebnis das von
+//!   `PlainDateTime.prototype.until` mit den Ortszeiten. Ohne Rundung wirft
+//!   es nur mit Tagen oder größeren Einheiten bei verschiedenen Zeitzonen
+//!   oder außerhalb von CheckISODaysRange, und bis zu Sekunden als größter
+//!   Einheit führt `add` mit dem Ergebnis zum Ziel, und `Duration.compare`
+//!   findet es gleich der genauen Differenz.
+//! - `round` und `total` der Dauer mit dem Datum als `relativeTo` sind wie
+//!   vorhergesagt, mit dem Text am unteren Rand ein RangeError; `compare`
+//!   findet die Dauer gleich der genauen Differenz und unterscheidet sie in
+//!   der richtigen Richtung von einer um eine Nanosekunde kürzeren. In
+//!   derselben Zeitzone ist `round` wie `until` zum
+//!   Ende der Dauer und `total` der Dauer wie `total` des Ergebnisses von
+//!   `until`.
 //!
 //! Erlaubt sind ein bestandenes Script und das Ende einer Quote. Wie beim
 //! Ziel `temporal` läuft jede achte Eingabe außerdem im Belastungsmodus.
@@ -79,11 +103,12 @@
 use mb_temporal::calendar::{Calendar, Fields, ShowCalendar};
 use mb_temporal::date::{self, DateTime, IsoDate};
 use mb_temporal::date_time;
-use mb_temporal::duration::{Duration, Precision, seconds_precision};
+use mb_temporal::duration::{Duration, LargestUnit, Precision, RoundOptions, seconds_precision};
 use mb_temporal::instant;
 use mb_temporal::parse::date_time::{
     Goal, offset_has_seconds, parse_iso_date_time, parse_offset_nanoseconds,
 };
+use mb_temporal::relative::{self, RelativeTo};
 use mb_temporal::time::Overflow;
 use mb_temporal::time_zone::{TimeZone, format_utc_offset_nanoseconds};
 use mb_temporal::unit::validate_rounding_increment;
@@ -126,6 +151,24 @@ const TIME_ZONE_NAMES: [(ShowTimeZone, &str); 4] = [
 /// Die Dauer bei einem Text: Jahre, Monate, Wochen, Tage, Stunden,
 /// Minuten, Sekunden und Nanosekunden.
 const TEXT_DURATION: [i64; 8] = [0, 1, 0, 1, 25, 1, 1, 1];
+/// Die Option `largestUnit` von `until`, `since` und `round`; `None` lässt
+/// sie weg.
+const LARGEST_UNITS: [Option<Unit>; 11] = [
+    None,
+    Some(Unit::Year),
+    Some(Unit::Month),
+    Some(Unit::Week),
+    Some(Unit::Day),
+    Some(Unit::Hour),
+    Some(Unit::Minute),
+    Some(Unit::Second),
+    Some(Unit::Millisecond),
+    Some(Unit::Microsecond),
+    Some(Unit::Nanosecond),
+];
+/// Das Byte für die Differenzen bei einem Text: Monate mit den
+/// Rundungsoptionen.
+const TEXT_DIFFERENCE: u8 = 0x42;
 
 const PRELUDE: &str = r#"
 function fail(what) { throw "Fehler: " + what; }
@@ -262,6 +305,71 @@ function main() {
   var x = attempt(function () { return a.with({ day: 1 }); });
   var y = attempt(function () { return p.with({ day: 1 }).toZonedDateTime(ZONE); });
   sameNs(ns(x), ns(y), "with");
+  var other = added === null ? a : added;
+  if (DIFF_ZONE) other = other.withTimeZone(ZONE2);
+  var gap = other.epochNanoseconds - NS;
+  var exact = a.until(other);
+  if (exact.years !== 0 || exact.months !== 0 || exact.weeks !== 0 || exact.days !== 0 ||
+      BigInt(exact.hours) * LENGTHS.hour + BigInt(exact.minutes) * LENGTHS.minute +
+      BigInt(exact.seconds) * LENGTHS.second + BigInt(exact.milliseconds) * LENGTHS.millisecond +
+      BigInt(exact.microseconds) * LENGTHS.microsecond + BigInt(exact.nanoseconds) !== gap) fail("until mit BigInt: " + exact);
+  if (a.since(other).toString() !== exact.negated().toString() ||
+      a.add(exact).epochNanoseconds !== other.epochNanoseconds) fail("since und add nach until: " + exact);
+  var settings = {};
+  if (LU !== undefined) settings.largestUnit = LU;
+  if (ROUNDED) { settings.smallestUnit = SU; settings.roundingIncrement = INC; settings.roundingMode = MODE; }
+  var v = attempt(function () { return SINCE ? a.since(other, settings) : a.until(other, settings); });
+  if ((v === null ? null : v.toString()) !== UNTIL) fail("until oder since: " + String(v) + " statt " + UNTIL);
+  if (v !== null && SINCE) {
+    // since rechnet wie until mit der umgekehrten Rundungsart und kehrt
+    // das Ergebnis um.
+    var w = attempt(function () {
+      return a.until(other, { largestUnit: LU, smallestUnit: settings.smallestUnit,
+        roundingIncrement: settings.roundingIncrement, roundingMode: ROUNDED ? NEG_MODE : undefined });
+    });
+    if (w === null || w.negated().toString() !== v.toString()) fail("since als umgekehrtes until: " + String(w));
+  }
+  // Ohne Übergänge ist die Differenz in einer Zeitzone die der Ortszeiten.
+  var sameZone = other.timeZoneId === ZONE;
+  if (v !== null && LU !== undefined && sameZone) {
+    var pv = attempt(function () {
+      var o = other.toPlainDateTime();
+      return SINCE ? p.since(o, settings) : p.until(o, settings);
+    });
+    if (pv !== null && pv.toString() !== v.toString()) fail("until wie PlainDateTime: " + pv);
+  }
+  // Ohne Rundung wirft until nur mit Tagen oder größeren Einheiten, bei
+  // verschiedenen Zeitzonen oder außerhalb von CheckISODaysRange.
+  if (v === null && !ROUNDED && (!DATE_UNIT || (sameZone && readable(a) && readable(other)))) fail("until wirft");
+  // Ohne Rundung und mit Feldern, die die Zahl genau halten, führt das
+  // Ergebnis von until zum Ziel.
+  var direct = v !== null && !ROUNDED && !SINCE && EXACT_UNIT;
+  if (direct && (a.add(v).epochNanoseconds !== other.epochNanoseconds ||
+      Temporal.Duration.compare(v, exact, { relativeTo: a }) !== 0)) fail("add und compare nach until: " + v);
+  var rel = REL_TEXT ? text : a, relOk = !REL_TEXT || readable(a);
+  var dur = attempt(function () { return Temporal.Duration.from(duration); });
+  if (dur !== null) {
+    settings.relativeTo = rel;
+    var q = attempt(function () { return dur.round(settings); });
+    if ((q === null ? null : q.toString()) !== (relOk ? ROUND_REL : null)) fail("round mit relativeTo: " + String(q));
+    var total = attempt(function () { return dur.total({ unit: TOTAL_UNIT, relativeTo: rel }); });
+    if (!Object.is(total, relOk ? TOTAL_REL : null)) fail("total mit relativeTo: " + total);
+    if (added !== null && attempt(function () {
+      return Temporal.Duration.compare(dur, exact, { relativeTo: rel });
+    }) !== (relOk ? 0 : null)) fail("compare mit relativeTo");
+    // Eine Nanosekunde weniger weit liegt das Ende zwischen Start und Ziel.
+    if (added !== null && gap !== 0n && attempt(function () {
+      var shorter = exact.add({ nanoseconds: gap > 0n ? -1 : 1 });
+      return Temporal.Duration.compare(dur, shorter, { relativeTo: rel });
+    }) !== (relOk ? (gap > 0n ? 1 : -1) : null)) fail("compare mit kürzerer Dauer");
+    // round mit relativeTo rechnet wie until zum Ende der Dauer.
+    var sameEnd = !SINCE && !DIFF_ZONE && added !== null && gap !== 0n && LU !== undefined;
+    if (sameEnd && q !== null && v !== null && q.toString() !== v.toString()) fail("round wie until: " + q);
+    if (sameEnd && direct) {
+      var tv = attempt(function () { return v.total({ unit: TOTAL_UNIT, relativeTo: rel }); });
+      if (!Object.is(tv, total)) fail("total von until: " + tv);
+    }
+  }
   return true;
 }
 main();
@@ -299,6 +407,20 @@ struct Bag {
     nanosecond: u16,
     /// Der Text im Feld `offset`, wenn es eines gibt.
     offset: Option<String>,
+}
+
+/// Was das Byte für die Differenzen festlegt.
+struct Difference {
+    /// Die Option `largestUnit`.
+    largest: Option<Unit>,
+    /// Das Ziel in der zweiten Zeitzone.
+    other_zone: bool,
+    /// `since` statt `until`.
+    since: bool,
+    /// Mit `smallestUnit`, `roundingIncrement` und `roundingMode`.
+    rounded: bool,
+    /// `relativeTo` als Text statt als Temporal.ZonedDateTime.
+    text: bool,
 }
 
 pub fn temporal_zoned(data: &[u8]) {
@@ -676,6 +798,45 @@ fn round(zoned: ZonedDateTime, increment: i128, unit: Unit, mode: RoundingMode) 
     zoned::round(zoned, increment, unit, mode).ok()
 }
 
+fn difference(input: &Input) -> Difference {
+    let control = if input.kind == Kind::Text {
+        TEXT_DIFFERENCE
+    } else {
+        byte(&input.rest, 52)
+    };
+    Difference {
+        largest: LARGEST_UNITS[usize::from(control & 0x0F) % LARGEST_UNITS.len()],
+        other_zone: control & 0x10 != 0,
+        since: control & 0x20 != 0,
+        rounded: control & 0x40 != 0,
+        text: control & 0x80 != 0,
+    }
+}
+
+/// GetDifferenceSettings mit den Optionen der Eingabe: größte Einheit,
+/// Schrittweite, kleinste Einheit und Rundungsart; `None` für einen
+/// RangeError.
+fn difference_settings(
+    largest: Option<Unit>,
+    rounded: Option<(Unit, i128, RoundingMode)>,
+    since: bool,
+) -> Option<(Unit, i128, Unit, RoundingMode)> {
+    let (smallest, increment, mode) = rounded.unwrap_or((Unit::Nanosecond, 1, RoundingMode::Trunc));
+    let mode = if since { mode.negate() } else { mode };
+    let largest = largest.unwrap_or(Unit::Hour.larger(smallest));
+    if largest.larger(smallest) != largest {
+        return None;
+    }
+    if let Some(maximum) = smallest.maximum_increment() {
+        validate_rounding_increment(increment, maximum, false).ok()?;
+    }
+    Some((largest, increment, smallest, mode))
+}
+
+fn duration_text(duration: Duration) -> String {
+    string_literal(&duration.to_iso_string(Precision::Auto))
+}
+
 fn script(input: &Input) -> String {
     let smallest = UNITS[usize::from(input.rounding & 0x0F) % UNITS.len()];
     let mode = MODES[usize::from(input.rounding >> 4) % MODES.len()];
@@ -732,6 +893,54 @@ fn script(input: &Input) -> String {
     let rounded = first.and_then(|zoned| round(zoned, i128::from(increment), smallest, mode));
     // Am Rand fehlt der Anfang des nächsten Tags; dann ist es ein RangeError.
     let hours = first.and_then(|zoned| zoned::hours_in_day(zoned).ok());
+    let difference = difference(input);
+    let rounding = difference
+        .rounded
+        .then_some((smallest, i128::from(increment), mode));
+    let settings = difference_settings(difference.largest, rounding, difference.since);
+    // Das Ziel ist das Ergebnis von `add` oder ohne es das Datum selbst.
+    let other = first.map(|zoned| ZonedDateTime {
+        epoch_nanoseconds: add(false).unwrap_or(zoned.epoch_nanoseconds),
+        time_zone: if difference.other_zone {
+            second_zone
+        } else {
+            zoned.time_zone
+        },
+        ..zoned
+    });
+    let until = first.zip(other).and_then(|(one, two)| {
+        let (largest, increment, smallest, mode) = settings?;
+        let result = zoned::until(one, two, largest, increment, smallest, mode).ok()?;
+        Some(if difference.since {
+            result.negated()
+        } else {
+            result
+        })
+    });
+    let round_options = RoundOptions {
+        largest_unit: difference
+            .largest
+            .map_or(LargestUnit::Unset, LargestUnit::Unit),
+        smallest_unit: rounding.map(|(unit, _, _)| unit),
+        increment: rounding.map_or(1, |(_, increment, _)| increment),
+        mode: rounding.map_or(RoundingMode::HalfExpand, |(_, _, mode)| mode),
+    };
+    let round_relative = first.and_then(|zoned| {
+        relative::round(&duration?, round_options, Some(RelativeTo::Zoned(zoned))).ok()
+    });
+    let total_unit = difference.largest.unwrap_or(smallest);
+    let total_relative = first.and_then(|zoned| {
+        relative::total(&duration?, total_unit, Some(RelativeTo::Zoned(zoned))).ok()
+    });
+    // Bis zu Sekunden halten die Felder des Ergebnisses die Zahl genau.
+    let exact_unit = difference
+        .largest
+        .is_none_or(|unit| unit.larger(Unit::Second) == unit);
+    let date_unit = difference.largest.is_some_and(Unit::is_date);
+    let largest_unit = difference.largest.map_or_else(
+        || "undefined".to_owned(),
+        |unit| format!("\"{}\"", unit.singular()),
+    );
     let string_unit = options.unit.map_or_else(
         || "undefined".to_owned(),
         |unit| format!("\"{}\"", unit.singular()),
@@ -743,7 +952,10 @@ fn script(input: &Input) -> String {
          var SHOW_OFFSET = \"{}\";\nvar CALENDAR_NAME = \"{}\";\nvar STRING_UNIT = {string_unit};\n\
          var STRING = {string};\nvar STEP = {step};\nvar WITH_ZONE = {};\nvar DUR = {};\n\
          var ADD = {};\nvar SUB = {};\nvar SU = \"{}\";\nvar INC = {increment};\n\
-         var ROUND = {};\nvar START = {};\nvar HOURS = {};\n{PRELUDE}{CHECKS}",
+         var ROUND = {};\nvar START = {};\nvar HOURS = {};\nvar LU = {largest_unit};\n\
+         var DIFF_ZONE = {};\nvar SINCE = {};\nvar ROUNDED = {};\nvar REL_TEXT = {};\n\
+         var NEG_MODE = \"{}\";\nvar EXACT_UNIT = {exact_unit};\nvar DATE_UNIT = {date_unit};\nvar UNTIL = {};\n\
+         var ROUND_REL = {};\nvar TOTAL_UNIT = \"{}\";\nvar TOTAL_REL = {};\n{PRELUDE}{CHECKS}",
         bigint(first.map(|zoned| zoned.epoch_nanoseconds)),
         string_literal(&time_zone.identifier()),
         string_literal(&second_zone.identifier()),
@@ -766,6 +978,15 @@ fn script(input: &Input) -> String {
         bigint(rounded),
         bigint(start),
         optional(hours.map(literal)),
+        difference.other_zone,
+        difference.since,
+        difference.rounded,
+        difference.text,
+        mode.negate().name(),
+        optional(until.map(duration_text)),
+        optional(round_relative.map(duration_text)),
+        total_unit.singular(),
+        optional(total_relative.map(literal)),
     )
 }
 
@@ -793,6 +1014,7 @@ mod tests {
         delta: i16,
         duration: [i64; 8],
         duration_control: u8,
+        difference: u8,
     }
 
     const DEFAULT: Values = Values {
@@ -806,6 +1028,7 @@ mod tests {
         delta: 0,
         duration: [0, 1, 0, 1, 25, 1, 1, 1],
         duration_control: 0,
+        difference: 0,
     };
 
     fn numbers(header: [u8; 3], values: &Values) -> Vec<u8> {
@@ -829,6 +1052,7 @@ mod tests {
         data.extend_from_slice(&(d[6] as i32).to_le_bytes());
         data.extend_from_slice(&(d[7] as i32).to_le_bytes());
         data.push(values.duration_control);
+        data.push(values.difference);
         data
     }
 
@@ -954,6 +1178,95 @@ mod tests {
                 &Values {
                     nanoseconds: -8_640_000_000_000_000_000_000,
                     zone: -60,
+                    ..DEFAULT
+                },
+            ),
+        ] {
+            assert_eq!(outcome(&data), Outcome::Passed, "{data:?}");
+        }
+    }
+
+    #[test]
+    fn differences_reach_the_engine_and_its_checks() {
+        let with = |header, difference, values: &Values| {
+            numbers(
+                header,
+                &Values {
+                    difference,
+                    ..*values
+                },
+            )
+        };
+        let negative = Values {
+            nanoseconds: -1_000_000_123_987_500,
+            zone: -1439,
+            duration: [-1, -13, -2, -40, -25, -1, -1, -1],
+            ..DEFAULT
+        };
+        let lower = Values {
+            nanoseconds: -8_640_000_000_000_000_000_000,
+            zone: -60,
+            ..DEFAULT
+        };
+        for data in [
+            with([0x00, 0x00, 0x00], 0x02, &DEFAULT),
+            with([0x00, 0x00, 0x00], 0x14, &DEFAULT),
+            with([0x00, 0x00, 0x00], 0x15, &DEFAULT),
+            with([0x00, 0x61, 0x12], 0x64, &DEFAULT),
+            with([0x00, 0x30, 0x0E], 0x44, &DEFAULT),
+            with([0x00, 0x00, 0x00], 0x81, &DEFAULT),
+            with([0x00, 0x26, 0x13], 0xC5, &DEFAULT),
+            with([0x00, 0x00, 0x00], 0x0A, &DEFAULT),
+            with([0x00, 0x83, 0x26], 0x23, &negative),
+            with([0x00, 0x83, 0x26], 0x61, &negative),
+            with([0x00, 0x00, 0x00], 0x87, &lower),
+            with([0x00, 0x15, 0x00], 0xC1, &lower),
+            with([0x00, 0x00, 0x00], 0x41, &DEFAULT),
+            with([0x00, 0x02, 0x00], 0x62, &DEFAULT),
+            with([0x00, 0x10, 0x00], 0x64, &DEFAULT),
+            with([0x00, 0x00, 0x00], 0x46, &DEFAULT),
+            // Auf Stunden gerundet geht die Zeit über den Tag hinaus.
+            with(
+                [0x00, 0x61, 0x00],
+                0x44,
+                &Values {
+                    duration: [0, 0, 0, 1, 23, 45, 0, 0],
+                    ..DEFAULT
+                },
+            ),
+            // Die Uhrzeit des Ziels liegt vor der des Starts (vorwärts) und
+            // danach (rückwärts): ein Tag weniger.
+            with(
+                [0x00, 0x00, 0x00],
+                0x04,
+                &Values {
+                    duration: [0, 0, 0, 1, 20, 0, 0, 0],
+                    ..DEFAULT
+                },
+            ),
+            with(
+                [0x00, 0x00, 0x00],
+                0x04,
+                &Values {
+                    duration: [0, 0, 0, -1, -20, 0, 0, -1],
+                    ..DEFAULT
+                },
+            ),
+            with(
+                [0x03, 0x22, 0xA3],
+                0x44,
+                &Values {
+                    control: 0x30,
+                    duration_control: 0x10,
+                    ..DEFAULT
+                },
+            ),
+            with(
+                [0x00, 0x40, 0x10],
+                0x83,
+                &Values {
+                    control: 0x10,
+                    zone: 1439,
                     ..DEFAULT
                 },
             ),
