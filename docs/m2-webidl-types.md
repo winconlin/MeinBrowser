@@ -234,3 +234,11 @@ optionale/variadische effektive Tupel und die Auswahl nach Argumentanzahl.
 Promise-Konsistenz und Mehrdeutigkeit bei null Argumenten werden im ausdrücklichen
 CLI-Modus --overloads geprüft. Vollständige Unterscheidbarkeit, JavaScript-
 Wertauswahl, Konvertierung und Bindings bleiben offen.
+
+## Anschluss A1: deklarierte Attribut-Metadaten
+
+Die [Attribut-Metadaten](m2-webidl-attributmetadaten.md) erhalten jetzt die
+25 Standardnamen, strukturierte RHS-Werte und originale Listen-/Attributpositionen.
+Der CLI-Modus --attributes kombiniert Typ-, Exposure- und Metadatenprüfung und
+verweigert unbekannte Namen. Die Bibliotheksfunktion allein prüft keine Anbringung
+oder Realm-Freigabe; das folgende Binding-Modell bleibt erforderlich.

@@ -49,10 +49,12 @@ zusätzlich gegen die Listen des Standardstands abgeglichen.
 
 Boolean, BigInt und die Float-/Double-Typen sind keine integer types dieser
 Regeln. Buffer Views umfassen DataView und alle im Standardstand vorhandenen
-typisierten Arrays, einschließlich Float16Array. Eine Union aus passenden
-Blättern wird nicht selbst zur Ganzzahl oder zum Buffer View. Die Regeln
-werden daher am assoziierten Typ geprüft und nicht auf beliebige passende
-Nachfahren umgedeutet.
+typisierten Arrays, einschließlich Float16Array. Eine Union behält ihre eigene Kategorie; für die
+Zulässigkeit eines Typattributes müssen jedoch alle assoziierten Glieder passen.
+A1 korrigiert dafür die Zielmaske zur Schnittmenge der Gliedmasken. Dadurch ist
+das normative [AllowShared] ArrayBufferView zulässig; eine gemischte Union etwa
+mit DOMString bleibt unzulässig. Containerparameter sind keine Ersatz-Zieltypen.
+Der Nachweis steht im [A1-Protokoll](m2-webidl-attributmetadaten.md).
 
 Die fünf erkannten Namen werden in der bloßen Flag-Form unterstützt. Zusätze
 wie `Clamp=Value`, `Clamp()` oder `AllowShared=(A,B)` ergeben eine Formdiagnose.

@@ -15,6 +15,7 @@ mod json;
 mod legacy;
 mod legacy_names;
 mod member_attributes;
+mod metadata;
 mod overloads;
 mod special;
 mod values;
@@ -45,6 +46,7 @@ pub fn webidl(data: &[u8]) {
     exposure::model(data);
     legacy::model(data);
     legacy_names::model(data);
+    metadata::model(data);
     overloads::model(data);
 }
 
@@ -192,6 +194,7 @@ fn names(sources: &[&str]) {
                     ) {
                         Ok(types) => {
                             check_types(&index, &model, &types);
+                            metadata::raw(&index, sources, &budget);
                             exposure::raw(&index, &model, &types, sources, &budget);
                             overloads::raw(&index, &model, &types, sources, &budget);
                         }

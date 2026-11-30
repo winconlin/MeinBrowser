@@ -356,3 +356,21 @@ fn shared_container_diamonds_do_not_expand_paths_exponentially() {
         super::super::build_within(&index,&members,Limits::default(),&Budget::new(1_500_000)).unwrap();
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn normative_array_buffer_view_and_allow_shared_buffer_source_typedefs_are_valid() {
+    // WHATWG WebIDL 296213a1d9c8293850295c6e77d3b13dce8681a9,
+    // Abschnitte ArrayBufferView und AllowSharedBufferSource.
+    check(&["typedef (Int8Array or Int16Array or Int32Array or Uint8Array or Uint16Array or Uint32Array or Uint8ClampedArray or BigInt64Array or BigUint64Array or Float16Array or Float32Array or Float64Array or DataView) ArrayBufferView; typedef (ArrayBuffer or ArrayBufferView) BufferSource; typedef (ArrayBuffer or SharedArrayBuffer or [AllowShared] ArrayBufferView) AllowSharedBufferSource; interface I { undefined write([AllowShared,AllowResizable] ArrayBufferView value); };"]).unwrap();
+}
+#[test]
+fn union_attribute_targets_require_every_member_and_do_not_enter_container_parameters() {
+    check(&["typedef [AllowShared,AllowResizable] (DataView or Int8Array?) Views; typedef [AllowResizable] (ArrayBuffer or Int8Array) Buffers;"]).unwrap();
+    for source in [
+        "typedef [AllowShared] (DataView or ArrayBuffer) Invalid;",
+        "typedef [AllowResizable] (DataView or DOMString) Invalid;",
+        "typedef [AllowShared] sequence<(DataView or Int8Array)> Invalid;",
+    ] {
+        invalid(source, ErrorKind::TypeAttributeTarget);
+    }
+}

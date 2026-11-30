@@ -1,0 +1,1 @@
+[LegacyOverrideBuiltIns,LegacyUnenumerableNamedProperties] interface I { getter DOMString namedItem(DOMString name); };
