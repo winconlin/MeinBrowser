@@ -446,6 +446,14 @@ def main():
     weak("sets-and-errors", [(4, 0, 0, 0), (7, 0, 0, 0), (9, 0, 0, 0), (10, 0, 0, 0), (0, 0, 0, 0), (9, 0, 0, 8),
                              (6, 0, 0, 0), (6, 0, 0, 0), (1, 1, 0, 0), (6, 1, 0, 0), (6, 0, 0, 1), (5, 0, 0, 0),
                              (4, 1, 0, 9), (5, 1, 0, 1), (7, 1, 3, 0), (2, 1, 0, 0), (11, 0, 0, 0), (8, 2, 3, 0)])
+    # Both run with forced GC (byte sum divisible by 8): a held value that only the record keeps
+    # is lost once its callback ran, and a lost value can be a target with its own callback.
+    weak("lost-held-value", [(1, 2, 0, 3), (1, 0, 0, 0), (7, 0, 0, 0), (9, 2, 0, 45), (0, 2, 0, 0), (0, 0, 0, 0)])
+    weak("lost-target-cascade", [(0, 0, 0, 0), (0, 1, 0, 0), (9, 1, 0, 0), (0, 0, 0, 0), (9, 4, 0, 0), (1, 0, 0, 0),
+                                 (9, 0, 0, 0), (9, 0, 1, 8), (11, 0, 0, 0), (0, 0, 0, 0), (0, 9, 0, 0)])
+    # With forced GC the target is emptied before a cleanup job runs; unregister still finds it.
+    weak("unregister-emptied", [(0, 0, 0, 0), (0, 1, 0, 0), (9, 0, 8, 16), (2, 0, 0, 0), (0, 2, 0, 0), (0, 3, 0, 0),
+                                (0, 4, 0, 0), (10, 1, 0, 0)])
     def atomics(name, header, steps):
         # Lengths, extra maximum and growth, then twelve bytes per step: the operation (modulo 13),
         # the element type with switches, an index, switches for the value and eight value bytes,

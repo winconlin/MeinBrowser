@@ -36,11 +36,21 @@
 //! Eingabe (nach der Summe ihrer Bytes) läuft außerdem mit ihren ersten
 //! [`STRESS_STEPS`] Schritten im Belastungsmodus des Collectors, der vor
 //! jeder Anforderung sammelt. Dort leert er Ziele auch mitten in einer
-//! Runde, und die Aufräum-Jobs können früher laufen; geprüft wird nach dem
-//! Sammeln am Ende einer Runde dasselbe. Die Zahl der Arbeitsschritte hängt
-//! dabei vom Collector ab, denn jedes Sammeln, das ein Ziel leert, stellt
-//! einen Aufräum-Job ein; darum vergleicht das Ziel die beiden Läufe nicht,
-//! jeder prüft sich selbst.
+//! Runde, und die Aufräum-Jobs können früher laufen, auch vor dem Sammeln
+//! am Ende der Runde. Ein Aufräum-Job gibt mit jedem Callback dessen
+//! gehaltenen Wert frei, und das nächste Sammeln, mitten im Aufräum-Job
+//! oder im Prüfscript, darf dann alles leeren, was nur noch an ihm hing,
+//! samt den Records mit solchen Zielen, deren Callbacks wieder Werte
+//! freigeben. Wann das geschieht, hängt an der Folge der Anforderungen.
+//! Darum rechnet das Modell dort nach dem Sammeln weiter: Was ohne die
+//! gehaltenen Werte der geleerten Records nicht mehr erreichbar ist, ist
+//! *verloren* (bis keins mehr dazukommt). Eine WeakRef auf ein verlorenes
+//! Ziel darf es liefern oder *undefined*, und die Callbacks der Records mit
+//! verlorenen Zielen dürfen in dieser oder einer späteren Runde kommen,
+//! jeder höchstens einmal; die übrigen Prüfungen bleiben genau. Die Zahl der
+//! Arbeitsschritte hängt dabei vom Collector ab, denn jedes Sammeln, das ein
+//! Ziel leert, stellt einen Aufräum-Job ein; darum vergleicht das Ziel die
+//! beiden Läufe nicht, jeder prüft sich selbst.
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -68,7 +78,7 @@ const REGISTRIES: usize = 2;
 const EDGES: usize = 4;
 
 const PRELUDE: &str = r#"
-var S = [], R = [], L = [];
+var S = [], R = [], L = [], P = [];
 var M = [new WeakMap(), new WeakMap()], W = new WeakSet();
 function fail(what) { throw "Fehler: " + what; }
 function name(v) {
@@ -101,6 +111,9 @@ struct Node {
     edges: [Option<usize>; EDGES],
     /// Gesammelt; das bleibt so.
     dead: bool,
+    /// Verloren (nur im Belastungsmodus): nicht mehr erreichbar, aber der
+    /// Collector darf es noch eine Weile behalten; das bleibt so.
+    lost: bool,
 }
 
 /// Ein Record einer FinalizationRegistry.
@@ -112,6 +125,8 @@ struct Record {
 
 #[derive(Default)]
 struct Model {
+    /// Für den Belastungsmodus, mit verlorenen Zielen.
+    stress: bool,
     nodes: Vec<Node>,
     slots: [Option<usize>; SLOTS],
     maps: [Vec<(usize, Held)>; MAPS],
@@ -122,6 +137,9 @@ struct Model {
     kept: Vec<usize>,
     /// Die Namen, die die Callbacks seit der letzten Prüfung bekommen.
     log: Vec<String>,
+    /// Die Namen, die die Callbacks der Records mit verlorenen Zielen seit
+    /// der letzten Prüfung bekommen dürfen, jetzt oder später.
+    maybe: Vec<String>,
 }
 
 impl Model {
@@ -177,15 +195,41 @@ impl Model {
         }
     }
 
-    /// Das Sammeln nach ClearKeptObjects mit den Aufräum-Jobs danach.
+    /// Das Sammeln nach ClearKeptObjects mit den Aufräum-Jobs danach. Im
+    /// Belastungsmodus folgen die verlorenen Ziele.
     fn collect(&mut self) {
         self.kept.clear();
         let live = self.reachable(false);
         for (node, live) in self.nodes.iter_mut().zip(&live) {
-            if !live {
+            if !live && !node.lost {
                 node.dead = true;
             }
         }
+        self.drop_unreachable(&live, false);
+        if !self.stress {
+            return;
+        }
+        loop {
+            let live = self.reachable(false);
+            let mut lost = false;
+            for (node, live) in self.nodes.iter_mut().zip(&live) {
+                if !live && !node.dead && !node.lost {
+                    node.lost = true;
+                    lost = true;
+                }
+            }
+            if !lost {
+                return;
+            }
+            self.drop_unreachable(&live, true);
+        }
+    }
+
+    /// Entfernt die Einträge und Records mit Zielen, die nicht in `live`
+    /// sind, und vergisst Abmeldemarken, die es nicht sind. Die gehaltenen
+    /// Werte der Records gehen an die Callbacks, sicher oder, wenn `lost`,
+    /// vielleicht.
+    fn drop_unreachable(&mut self, live: &[bool], lost: bool) {
         for map in &mut self.maps {
             map.retain(|&(key, _)| live[key]);
         }
@@ -195,7 +239,11 @@ impl Model {
             for mut record in records {
                 if !live[record.target] {
                     let name = self.name(record.held);
-                    self.log.push(name);
+                    if lost {
+                        self.maybe.push(name);
+                    } else {
+                        self.log.push(name);
+                    }
                     continue;
                 }
                 if record.token.is_some_and(|token| !live[token]) {
@@ -212,6 +260,7 @@ impl Model {
             symbol,
             edges: [None; EDGES],
             dead: false,
+            lost: false,
         });
         self.nodes.len() - 1
     }
@@ -397,6 +446,17 @@ impl Model {
                 _ => "u".to_owned(),
             })
             .collect();
+        // Was eine WeakRef außerdem liefern darf: undefined für ein
+        // verlorenes Ziel.
+        let other: Vec<String> = self
+            .refs
+            .iter()
+            .zip(&refs)
+            .map(|(reference, name)| match reference {
+                Some(node) if self.nodes[*node].lost => "u".to_owned(),
+                _ => name.clone(),
+            })
+            .collect();
         let maps: Vec<String> = self
             .maps
             .iter()
@@ -422,15 +482,52 @@ impl Model {
             .collect();
         let mut log = std::mem::take(&mut self.log);
         log.sort();
+        let mut maybe = std::mem::take(&mut self.maybe);
+        maybe.sort();
         self.kept.clear();
+        let refs_check = if self.stress {
+            format!(
+                "if (name(r) !== refs[i] && name(r) !== other[i]) \
+                 fail(\"Runde {round}: WeakRef \" + i + \" ist \" + name(r));"
+            )
+        } else {
+            format!(
+                "if (name(r) !== refs[i]) fail(\"Runde {round}: WeakRef \" + i + \" ist \" + name(r));"
+            )
+        };
+        let log_check = if self.stress {
+            // Erst die sicheren Namen, dann die vielleicht fälligen dieser
+            // und früherer Runden in P, jeder höchstens einmal.
+            format!(
+                "var sure = {sure}, maybe = {maybe};\n\
+                 for (var i = 0; i < maybe.length; i++) P.push(maybe[i]);\n\
+                 var log = L.splice(0, L.length);\n\
+                 for (var i = 0; i < log.length; i++) {{\n\
+                   var k = sure.indexOf(log[i]);\n\
+                   if (k >= 0) {{ sure.splice(k, 1); continue; }}\n\
+                   k = P.indexOf(log[i]);\n\
+                   if (k < 0) fail(\"Runde {round}: Callback \" + log[i]);\n\
+                   P.splice(k, 1);\n\
+                 }}\n\
+                 if (sure.length !== 0) fail(\"Runde {round}: Callbacks fehlen \" + sure.join());",
+                sure = quoted(log),
+                maybe = quoted(maybe),
+            )
+        } else {
+            format!(
+                "var log = L.splice(0, L.length).sort().join();\n\
+                 if (log !== \"{log}\") fail(\"Runde {round}: Callbacks \" + log);",
+                log = log.join(","),
+            )
+        };
         let mut text = String::new();
         let _ = write!(
             text,
             "(function () {{\n\
-             var refs = {refs}, maps = [{maps}], set = [{set}];\n\
+             var refs = {refs}, other = {other}, maps = [{maps}], set = [{set}];\n\
              for (var i = 0; i < {REFS}; i++) {{\n\
                var r = R[i] === undefined ? undefined : R[i].deref();\n\
-               if (name(r) !== refs[i]) fail(\"Runde {round}: WeakRef \" + i + \" ist \" + name(r));\n\
+               {refs_check}\n\
              }}\n\
              for (var i = 0; i < {SLOTS}; i++) {{\n\
                if (S[i] === undefined) continue;\n\
@@ -440,14 +537,13 @@ impl Model {
                }}\n\
                if (W.has(S[i]) !== set[i]) fail(\"Runde {round}: WeakSet an \" + i);\n\
              }}\n\
-             var log = L.splice(0, L.length).sort().join();\n\
-             if (log !== \"{log}\") fail(\"Runde {round}: Callbacks \" + log);\n\
+             {log_check}\n\
              return true;\n\
              }})()",
             refs = quoted(refs),
+            other = quoted(other),
             maps = maps.join(", "),
             set = set.join(", "),
-            log = log.join(","),
         );
         text
     }
@@ -461,9 +557,13 @@ enum Outcome {
 }
 
 /// Die Scripts einer Eingabe: das Vorspiel, dann je Runde die Schritte und
-/// die Prüfung. Zwischen beiden sammelt [`run`].
-fn scripts(data: &[u8], limit: usize) -> Vec<(String, String)> {
-    let mut model = Model::default();
+/// die Prüfung. Zwischen beiden sammelt [`run`]. Mit `stress` für den
+/// Belastungsmodus, mit verlorenen Zielen.
+fn scripts(data: &[u8], limit: usize, stress: bool) -> Vec<(String, String)> {
+    let mut model = Model {
+        stress,
+        ..Model::default()
+    };
     let mut scripts = Vec::new();
     let mut steps = String::from("(function () {\n");
     let mut round = 0;
@@ -591,12 +691,12 @@ pub fn weak(data: &[u8]) {
     if data.len() > crate::MAX_INPUT {
         return;
     }
-    let _ = run(&scripts(data, MAX_STEPS), false);
+    let _ = run(&scripts(data, MAX_STEPS, false), false);
     let sum = data
         .iter()
         .fold(0u32, |sum, &byte| sum.wrapping_add(u32::from(byte)));
     if sum % STRESS_EVERY == 0 {
-        let _ = run(&scripts(data, STRESS_STEPS), true);
+        let _ = run(&scripts(data, STRESS_STEPS, true), true);
     }
 }
 
@@ -628,7 +728,7 @@ mod tests {
             [8, 2, 0, 0],
             [8, 3, 1, 0],
         ]);
-        let scripts = scripts(&data, MAX_STEPS);
+        let scripts = scripts(&data, MAX_STEPS, false);
         assert_eq!(scripts.len(), 3);
         assert_eq!(run(&scripts, false), Outcome::Passed);
         assert_eq!(run(&scripts, true), Outcome::Passed);
@@ -668,7 +768,7 @@ mod tests {
             [2, 4, 0, 0],
             [2, 5, 0, 0],
         ]);
-        let scripts = scripts(&data, MAX_STEPS);
+        let scripts = scripts(&data, MAX_STEPS, false);
         assert_eq!(scripts.len(), 3);
         for stress in [false, true] {
             assert_eq!(run(&scripts, stress), Outcome::Passed);
@@ -687,6 +787,96 @@ mod tests {
     }
 
     #[test]
+    fn lost_targets_under_forced_collection() {
+        // Ein Symbol als Ziel mit einem zweiten als gehaltenem Wert, auf
+        // das eine WeakRef zeigt; dann hält nur noch der Record den Wert.
+        // Läuft der Aufräum-Job vor dem Sammeln, ist der Wert danach weg.
+        let data = steps(&[
+            [1, 2, 0, 3],
+            [1, 0, 0, 0],
+            [7, 0, 0, 0],
+            [9, 2, 0, 45],
+            [0, 2, 0, 0],
+            [0, 0, 0, 0],
+        ]);
+        let stressed = scripts(&data, STRESS_STEPS, true);
+        assert_eq!(run(&stressed, true), Outcome::Passed);
+        let check = &stressed[0].1;
+        assert!(check.contains("var refs = [\"s1\", \"u\""), "{check}");
+        assert!(check.contains("other = [\"u\", \"u\""), "{check}");
+        assert!(check.contains("var sure = [\"s1\"], maybe = []"), "{check}");
+        let plain = scripts(&data, MAX_STEPS, false);
+        assert_eq!(run(&plain, false), Outcome::Passed);
+        assert!(
+            plain[0].1.contains("other = [\"s1\", \"u\""),
+            "{}",
+            plain[0].1
+        );
+        assert!(plain[0].1.contains("if (log !== \"s1\")"), "{}", plain[0].1);
+
+        // Ziel 1 hält nur noch der gehaltene Wert eines Records mit Ziel s5;
+        // ist dessen Callback gelaufen, darf auch 1 gehen und mit ihm der
+        // Callback seines eigenen Records, in dieser Runde oder später.
+        let data = steps(&[
+            [0, 0, 0, 0],
+            [0, 1, 0, 0],
+            [9, 1, 0, 0],
+            [0, 0, 0, 0],
+            [9, 4, 0, 0],
+            [1, 0, 0, 0],
+            [9, 0, 0, 0],
+            [9, 0, 1, 8],
+            [11, 0, 0, 0],
+            [0, 0, 0, 0],
+            [0, 9, 0, 0],
+        ]);
+        let stressed = scripts(&data, STRESS_STEPS, true);
+        assert_eq!(run(&stressed, true), Outcome::Passed);
+        let check = &stressed[1].1;
+        assert!(
+            check.contains("var sure = [\"n6\", \"o1\"], maybe = [\"n2\"]"),
+            "{check}"
+        );
+        let plain = scripts(&data, MAX_STEPS, false);
+        assert_eq!(run(&plain, false), Outcome::Passed);
+        assert!(
+            plain[1].1.contains("if (log !== \"n6,o1\")"),
+            "{}",
+            plain[1].1
+        );
+        weak(&data);
+    }
+
+    #[test]
+    fn unregister_finds_emptied_records_under_forced_collection() {
+        // Ziel 0 mit Abmeldemarke 1, dann frei; die Anforderungen danach
+        // leeren das Ziel, bevor ein Aufräum-Job läuft. Das Abmelden muss
+        // den geleerten Record trotzdem finden und true geben.
+        let data = steps(&[
+            [0, 0, 0, 0],
+            [0, 1, 0, 0],
+            [9, 0, 8, 16],
+            [2, 0, 0, 0],
+            [0, 2, 0, 0],
+            [0, 3, 0, 0],
+            [0, 4, 0, 0],
+            [10, 1, 0, 0],
+        ]);
+        let stressed = scripts(&data, STRESS_STEPS, true);
+        assert!(
+            stressed[0].0.contains("F[0].unregister(S[1]) !== true"),
+            "{}",
+            stressed[0].0
+        );
+        assert_eq!(run(&stressed, true), Outcome::Passed);
+        assert_eq!(
+            run(&scripts(&data, MAX_STEPS, false), false),
+            Outcome::Passed
+        );
+        weak(&data);
+    }
+
+    #[test]
     fn errors_and_empty_inputs_pass() {
         weak(&[]);
         let data = steps(&[
@@ -699,6 +889,9 @@ mod tests {
             [6, 0, 0, 1],
             [5, 0, 0, 0],
         ]);
-        assert_eq!(run(&scripts(&data, MAX_STEPS), false), Outcome::Passed);
+        assert_eq!(
+            run(&scripts(&data, MAX_STEPS, false), false),
+            Outcome::Passed
+        );
     }
 }
