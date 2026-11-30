@@ -1,37 +1,45 @@
-# Vorbereiteter Minimalfix für Fuzz-Clippy
+# Array-Fuzzmodell: Iterator statt Indexschleife
 
-## Ausgangspunkt und Freigabe
+## Ausgangspunkt und ausdrückliche Freigabe
 
-Der zusätzliche strenge Fuzz-Clippy-Lauf unter Rust 1.100.1 meldete auf
-unverändertem Main einen `needless_range_loop` in `fuzz/src/runtime/arrays.rs`.
-Matthias hat am 30.11.2026 ausdrücklich den vorbereiteten Minimalpatch auf einem
-eigenen Codex-Branch erlaubt; die sonstige JS-/Temporal-Zuständigkeit bleibt bei Claude.
+Rust 1.100.1 meldete auf unverändertem Main needless_range_loop in
+fuzz/src/runtime/arrays.rs. Matthias hat am 30.11.2026 den vorbereiteten
+Minimalpatch ausdrücklich auf einem eigenen Codex-Branch erlaubt. Die sonstige
+JS-/Temporal-Zuständigkeit bleibt bei Claude.
 
 ## Änderung und Erhalt der Erwartungen
 
-`Model::own` ist ein festes `[Option<Property>; KEYS]`. Die Schleife durchläuft
-nun `model.own.iter().enumerate()` statt `0..KEYS` und bezieht den erwarteten
-Eintrag direkt aus dem Iterator. Länge, Reihenfolge, Schlüssel und Prüfungen
-bleiben identisch. Keine Assertion, kein erwarteter Wert, kein Seed und keine
-JS-Laufzeitdatei wird geändert; es gibt keine Lint-Unterdrückung.
+Model::own ist ein festes [Option<Property>; KEYS]. Die Schleife durchläuft
+model.own.iter().enumerate() statt 0..KEYS und verwendet den gebundenen erwarteten
+Eintrag. Länge, Reihenfolge, Schlüssel, Assertions und erwartete Werte bleiben
+identisch. Keine Lint-Unterdrückung, keine neuen Seeds oder Abhängigkeiten,
+keine Änderung an mb-js, mb-temporal oder Ergebnislisten.
 
-## Abnahme und Veröffentlichung
+## Integration und tatsächliche lokale Abnahme
 
-Lokal unter Rust 1.100.1 bestanden: strenges Fuzz-Clippy über alle Ziele mit
--D warnings; vollständige Fuzz-Library (169 Tests); beide Formatprüfungen;
-sieben Python-Läufertests. Das unveränderte ASAN-Ziel js-runtime wurde neu gebaut,
-__asan_init nachgewiesen und 30 Sekunden mit Seed 1 geprüft: 869 Ausführungen,
-275 MiB Spitzen-RSS, kein Fund in diesem begrenzten Lauf. Der erste ASAN-Build
-scheiterte an vollem Cloud-Speicher; nach Entfernen regenerierbarer
-Inkrementaldateien bestanden Neubau und Lauf ohne Änderung der Prüfkonfiguration.
-Native Workspace-Prüfungen, Plattform-CI und Veröffentlichung werden hier nicht
-als erledigt ausgegeben. Der
-betroffene Modus bleibt im bestehenden `js-runtime`-ASAN-Ziel und der gesamten
-Fuzz-Library enthalten. Rohlogs und Artefakte bleiben gemäß SECURITY.md privat.
-Der PR wartet gegebenenfalls auf einen freien Platz unter höchstens zwei offenen
-Codex-PRs; Matthias mergt. Dies ändert keine Webfunktion und keine Test262-Quote.
+Aktuelle Main-Basis: 50d90199a1a7a4bb9a417e049b6eff98a14ecd52. Sie wurde mit einem
+echten Merge übernommen; der vorherige eigene Branch wurde nicht umgeschrieben.
+Claudes unveränderte JS-/Temporal-Quellen sind bytegleich mit Main. Dessen
+Temporal-PR #179 hat 34 erfolgreiche CI-Checks; das ist die CI der übernommenen
+Basis und keine Behauptung über die noch nicht gestartete CI dieses PRs.
+
+Auf integrierter Basis bestanden: strenges Fuzz-Clippy über alle Ziele mit
+-D warnings; vollständige Fuzz-Library mit 176 Tests. Neu gebautes js-runtime-
+ASAN-Ziel mit __asan_init-Nachweis, Seed 1 und 30 Sekunden: 853 Ausführungen,
+297 MiB Spitzen-RSS, kein Fund in diesem begrenzten Lauf. Zuvor waren auf der
+ursprünglichen Basis alle 169 Fuzz-Tests, beide Formatprüfungen, sieben Python-
+Tests und der dortige ASAN-Lauf bestanden. Der anfänglich volle Cloud-Speicher
+wurde ausschließlich durch Entfernen regenerierbarer Inkrementalcaches behoben;
+keine Prüfung und kein Sanitizer wurde deaktiviert.
+
+Die geänderte Datei liegt im getrennten Fuzz-Workspace; nativer Browsercode
+bleibt unverändert. Der gemeinsame lokale JS-/Temporal-Integrationsnachlauf
+wird mit der Overload-Stufe dokumentiert. Der Veröffentlichungskommitt erhält
+zusätzlich einen frischen CRLF-Checkout mit beiden Formatprüfungen, sechs LF-
+Tabellen und den betroffenen Array-Modelltests; veröffentlicht wird erst nach
+diesem Nachweis. Rohlogs und Artefakte bleiben nach SECURITY.md privat.
 
 ## Für README und Stand
 
-Reine Wartung des unabhängigen Array-Fuzzmodells: Iterator statt Indexschleife,
-keine neue Funktion und keine geänderte Konformitätsaussage.
+Reine Wartung des unabhängigen Array-Fuzzmodells für Rust 1.100.1. Keine neue
+Webfunktion, keine geänderte Test262-Quote und kein Meilensteinabschluss.
