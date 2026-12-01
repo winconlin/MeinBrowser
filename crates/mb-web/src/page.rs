@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use mb_base::{Budget, Exhausted};
-use mb_dom::{Document, NodeId, NodeKind, QuirksMode};
+use mb_dom::{Change, Document, NodeId, NodeKind, QuirksMode};
 use mb_encoding::Encoding;
 use mb_html::encoding::Confidence;
 use mb_html::{DocumentParser, Options, Pause, ScriptingMode, parse_bytes};
@@ -617,14 +617,15 @@ fn parse_with_scripts(
         let mut document = Document::new();
         let mut scripts = ScriptsOnDemand::new(scripting);
         let mut deferred = Vec::new();
+        let mut base = BaseTracker::new(url);
         loop {
             match parser.resume(&mut document) {
                 Pause::Script(node) => {
                     // *tree construction*, „text“, `</script>`: erst die
                     // Mikroaufgaben, dann das Skript.
                     document.perform_microtask_checkpoint();
-                    let base = document_base(&document, url);
-                    match element::prepare(&document, node, &base) {
+                    let base = base.base(&mut document);
+                    match element::prepare(&document, node, base) {
                         Prepared::Skip => {}
                         Prepared::Inline(source) => {
                             if let Some(scripts) = scripts.get() {
@@ -682,6 +683,56 @@ fn parse_with_scripts(
                 }
             }
         }
+    }
+}
+
+/// Die Basis-URL des Dokuments, während der Parser läuft. Sie ändert sich
+/// nur, wenn ein `base` dazukommt oder, sobald es eins gibt, wenn Knoten
+/// umziehen; nur dann sucht sie [`document_base`] im ganzen Baum. So kostet
+/// ein `script` ohne `base` im Dokument nicht den ganzen Baum, wie in den
+/// Browsern, die die Basis-URL auch nur beim Einfügen eines `base` neu
+/// bestimmen.
+struct BaseTracker {
+    url: Url,
+    base: Url,
+    /// Ob es schon ein HTML-`base` gab.
+    seen: bool,
+    /// Ob `base` neu zu bestimmen ist.
+    dirty: bool,
+}
+
+impl BaseTracker {
+    fn new(url: &Url) -> BaseTracker {
+        BaseTracker {
+            url: url.clone(),
+            base: url.clone(),
+            seen: false,
+            dirty: false,
+        }
+    }
+
+    /// Die Basis-URL nach den Änderungen am Dokument seit dem letzten
+    /// Aufruf, die das Journal des Dokuments nennt.
+    fn base(&mut self, document: &mut Document) -> &Url {
+        for change in document.take_changes() {
+            match change {
+                Change::Inserted(node)
+                    if document
+                        .element(node)
+                        .is_some_and(|element| element.is_html("base")) =>
+                {
+                    self.seen = true;
+                    self.dirty = true;
+                }
+                Change::Inserted(_) | Change::Data(_) => {}
+                Change::Removed { .. } | Change::Attributes(_) => self.dirty |= self.seen,
+            }
+        }
+        if self.dirty {
+            self.base = document_base(document, &self.url);
+            self.dirty = false;
+        }
+        &self.base
     }
 }
 

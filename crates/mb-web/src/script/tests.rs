@@ -133,6 +133,29 @@ fn scripts_run_when_the_parser_reaches_them() {
 }
 
 #[test]
+fn src_follows_the_first_base_parsed_so_far() {
+    // Ein Skript vor dem `base` lädt relativ zum Dokument, danach gilt das
+    // erste `base` im Baum.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script><script src=b.js></script>\
+                  <base href=sub/><script src=b.js></script>\
+                  <base href=other/><script src=c.js></script>",
+            ),
+            ("b.js", b"log.push('dokument')"),
+            ("sub/b.js", b"log.push('base')"),
+            ("sub/c.js", b"log.push('erstes base')"),
+            ("other/c.js", b"log.push('zweites base')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "dokument,base,erstes base");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
 fn load_waits_for_async_scripts() {
     // `DOMContentLoaded` kommt nach dem `async`-Skript, das schon vorher in
     // der Warteschlange stand; `load` erst, wenn alle `async`-Skripte
