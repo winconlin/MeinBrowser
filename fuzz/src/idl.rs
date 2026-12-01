@@ -16,9 +16,11 @@ mod legacy;
 mod legacy_names;
 mod member_attributes;
 mod metadata;
+mod numeric;
 mod overload_types;
 mod overloads;
 mod special;
+mod string_conversion;
 mod values;
 
 pub fn webidl(data: &[u8]) {
@@ -48,6 +50,8 @@ pub fn webidl(data: &[u8]) {
     legacy::model(data);
     legacy_names::model(data);
     metadata::model(data);
+    numeric::model(data);
+    string_conversion::model(data);
     overloads::model(data);
     overload_types::model(data);
 }

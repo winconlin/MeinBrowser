@@ -249,3 +249,10 @@ Die [Overload-Typstufe](m2-webidl-overload-typen.md) prüft jetzt den kleinsten
 gemeinsamen Unterscheidungsindex, exakte Typ-/Optionalitätspräfixe und bigint/numeric.
 --overload-types aktiviert diese zusätzliche Stufe. Konkrete JS-Wertauswahl,
 Konvertierungen und Runtime-Freigaben bleiben Folgearbeit.
+
+## Zahlen- und UTF-16-Konvertierungskerne
+
+Die [geprüften Kerne](m2-webidl-konvertierungskerne.md) ergänzen die Modelle nach
+ToNumber/ToString; die [Laufzeitzuordnung](m2-bindings-schnittstelle.md) richtet
+den späteren Generator an Claudes platform-Schnittstelle aus. JS-Wertauswahl,
+Defaults und zusammengesetzte Konvertierungen bleiben Folgearbeit.

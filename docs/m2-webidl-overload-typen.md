@@ -238,3 +238,10 @@ und der symbol-Auswahl werden als nicht unterstützt gemeldet; die übrige
 Wertauswahl folgt dem gelesenen Normalgorithmus. Es wird kein zusätzlicher
 Auswahlzweig geraten. Diese Vorgabe betrifft die spätere Wert-/Hoststufe; die
 normativen strukturellen Typregeln dieses Pakets bleiben unverändert.
+
+## Zahlen- und UTF-16-Konvertierungskerne
+
+Die [geprüften Kerne](m2-webidl-konvertierungskerne.md) ergänzen die Modelle nach
+ToNumber/ToString; die [Laufzeitzuordnung](m2-bindings-schnittstelle.md) richtet
+den späteren Generator an Claudes platform-Schnittstelle aus. JS-Wertauswahl,
+Defaults und zusammengesetzte Konvertierungen bleiben Folgearbeit.
