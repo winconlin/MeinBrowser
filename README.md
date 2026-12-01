@@ -1,5 +1,5 @@
 # MeinBrowser
-Ein unabhängiger, ressourcenschonender Open-Source-Browser mit eigener Engine. Ziel ist die Unterstützung von Chrome- und Firefox-Erweiterungen; implementiert sind bisher die Grundlagen zur Darstellung lokaler HTML- und XHTML-Dateien (M0 und M1, abgeschlossen) und große Teile der JavaScript-Engine (M2, läuft); Skripte in Seiten laufen aber noch nicht. Netzwerk, Oberfläche und Erweiterungen fehlen noch.
+Ein unabhängiger, ressourcenschonender Open-Source-Browser mit eigener Engine. Ziel ist die Unterstützung von Chrome- und Firefox-Erweiterungen; implementiert sind bisher die Grundlagen zur Darstellung lokaler HTML- und XHTML-Dateien (M0 und M1, abgeschlossen) und große Teile der JavaScript-Engine (M2, läuft); Skripte in Seiten laufen im Programm aber noch nicht. Netzwerk, Oberfläche und Erweiterungen fehlen noch.
 
 Architekturkonzept (Deutsch): [docs/architektur.md](docs/architektur.md). Wo die Ziele und die Meilensteine heute stehen, zeigen dort die Abschnitte [1.3](docs/architektur.md#13-stand-der-ziele) und [12.1](docs/architektur.md#121-stand-der-meilensteine).
 
@@ -9,13 +9,13 @@ Sicherheitslücken bitte vertraulich melden, siehe [SECURITY.md](SECURITY.md).
 
 ## Entwicklungsstand
 
-Stand 1.12.2026, nach PR #184. Bis M5 ist der Browser nur für Entwicklung und Tests gedacht: Es gibt noch kein Netzwerk, keine Sandbox und keine Oberfläche. Ausführlich stehen der Stand je Ziel in [1.3](docs/architektur.md#13-stand-der-ziele), je Meilenstein in [12.1](docs/architektur.md#121-stand-der-meilensteine) und die nächsten Schritte in [12.2](docs/architektur.md#122-nächste-schritte) der Architektur.
+Stand 1.12.2026, nach PR #188. Bis M5 ist der Browser nur für Entwicklung und Tests gedacht: Es gibt noch kein Netzwerk, keine Sandbox und keine Oberfläche. Ausführlich stehen der Stand je Ziel in [1.3](docs/architektur.md#13-stand-der-ziele), je Meilenstein in [12.1](docs/architektur.md#121-stand-der-meilensteine) und die nächsten Schritte in [12.2](docs/architektur.md#122-nächste-schritte) der Architektur.
 
 | Meilenstein | Stand | Erreicht |
 |---|---|---|
 | M0 Fundament | abgeschlossen | Workspace, CI für Linux, Windows und macOS, Abhängigkeitswächter, Fenster mit Eingabe und CPU-Bildausgabe über einen eigenen X11-Client, Win32 und AppKit |
 | M1 Erstes Dokument | abgeschlossen am 26.10.2026 | Lokale HTML- und XHTML-Dateien werden angezeigt, mit Scrollen und hohen Auflösungen. Alle 398 Referenztests aus `css/CSS2/normal-flow/` der WPT bestehen. |
-| M2 JavaScript | läuft seit 30.10.2026 | Die Engine `mb-js` mit allen zwölf Schritten des Plans, Schritt 13 mit den übrigen Lücken in der Sprache, Schritt 15 mit allen Unicode-Eigenschaften für `\p{…}` und Schritt 16 mit `Temporal`. Test262 ohne Intl besteht zu gut 95 Prozent, die Grenze von 85 Prozent für M2 ist damit erreicht (siehe unten). testharness.js läuft bisher in einer JavaScript-Shell ohne DOM, nachts über alle Dateien `*.any.js` der WPT (Schritt 14). WebIDL-Parser mit Namensindex und ersten Typ- und Memberprüfungen. Aus Schritt 17 (Skripte im Dokument) die Laufzeit für Plattformobjekte und Bindings mit DOMException. |
+| M2 JavaScript | läuft seit 30.10.2026 | Die Engine `mb-js` mit allen zwölf Schritten des Plans, Schritt 13 mit den übrigen Lücken in der Sprache, Schritt 15 mit allen Unicode-Eigenschaften für `\p{…}` und Schritt 16 mit `Temporal`. Test262 ohne Intl besteht zu gut 95 Prozent, die Grenze von 85 Prozent für M2 ist damit erreicht (siehe unten). testharness.js läuft bisher in einer JavaScript-Shell ohne DOM, nachts über alle Dateien `*.any.js` der WPT (Schritt 14). WebIDL-Parser mit Namensindex und ersten Typ- und Memberprüfungen. Aus Schritt 17 (Skripte im Dokument) die Laufzeit für Plattformobjekte und Bindings mit DOMException (17a) sowie der Realm mit `Window` und die Ereignisschleife in `mb-web` (17b). |
 | M3 Netzwerk | Vorarbeiten | Deflate und zlib (`mb-compress`), SHA-256 mit den Testvektoren des NIST (`mb-crypto`) |
 | M4 Modernes Layout und GPU | Vorarbeiten | Scrollen des Viewports, Skalierung für hohe Auflösungen |
 | M5 Alltagstauglich | Vorarbeiten | PNG und das erste Einzelbild von GIF, in `mb-storage` ein Zwischenspeicher auf der Platte (bisher für Bytecode) |
@@ -29,6 +29,7 @@ Stand 1.12.2026, nach PR #184. Bis M5 ist der Browser nur für Entwicklung und T
 - **Kryptografie (`mb-crypto`):** SHA-256 nach FIPS 180-4 hinter einer schmalen Anbieter-Schnittstelle, geprüft mit den Testvektoren des NIST aus CAVP und ACVP. Weitere Verfahren und TLS fehlen noch.
 - **WebIDL (`mb-webidl`):** Tokenizer, Syntaxparser, Namensindex über mehrere Quellen und erste semantische Prüfungen für Typen und Member, aufrufbar mit `webidl-check`.
 - **Laufzeit für Bindings (`mb_js::platform`, Schritt 17a):** Schnittstellen- und Prototypobjekte nach WebIDL je Realm, Plattformobjekte mit Plätzen für den Host und Markenprüfung, das globale Objekt mit [Global] über einen Hook des Hosts, die Umwandlungen in die Typen von WebIDL und DOMException. Bindings für das DOM gibt es damit noch nicht; die ersten entstehen ab 17d von Hand, später erzeugt sie der Generator, siehe [docs/m2-bindings-laufzeit.md](docs/m2-bindings-laufzeit.md).
+- **Window und Ereignisschleife (`mb-web`, Schritt 17b):** Über `Page::load_with_scripts` führt eine Seite ihre eingebetteten klassischen Skripte aus, mit eigenem Agent und einem Realm, dessen globales Objekt `Window` ist (`window`, `self`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `reportError`). Dazu kommen eine Warteschlange für Tasks, Microtask-Checkpoints nach jedem Skript und jeder Task, eine Quote je Task und eine virtuelle Uhr für Tests; mit Skripten trifft `@media (scripting)` zu. Bis 17c laufen die Skripte erst nach dem Parsen in Baumreihenfolge, das Programm `meinbrowser` schaltet sie noch nicht ein, und das DOM kommt mit 17d, siehe [docs/m2-ereignisschleife.md](docs/m2-ereignisschleife.md).
 - **Absicherung:** Abhängigkeitswächter, 30 Fuzz-Ziele bei Pull Requests mit Codeänderungen und nachts, Arbeits- und Bytebudgets für Seiten, ein Schrittbudget für JavaScript und nachts Belastungstests für den Garbage Collector, Test262 über die Zwischenspeicher für Bytecode und mit jedem Funktionsrumpf nur vorgeprüft sowie große Nachrichten bei SHA-256.
 
 ### Test262
@@ -47,11 +48,11 @@ Das sind gut 95 Prozent der 48.882 Testdateien ohne `intl402/` und `staging/`. F
 
 ### Was noch fehlt
 
-- **Skripte in Seiten:** `mb-web` bindet `mb-js` noch nicht ein. Von Schritt 17 fehlen 17b bis 17f: der Realm mit `Window` und die Ereignisschleife, ein fortsetzbarer Parser mit dem Ausführen von `script`-Elementen, der erste Umfang des DOM mit Bindings von Hand, testharness.js im Dokument und `document.write`. Dazu fehlt der Binding-Generator für WebIDL.
+- **Skripte in Seiten:** Das Programm `meinbrowser` führt noch keine Skripte aus. Von Schritt 17 fehlen 17c bis 17f: ein fortsetzbarer Parser mit dem Ausführen von `script`-Elementen (auch externe Skripte und Module fehlen noch), der erste Umfang des DOM mit Bindings von Hand, testharness.js im Dokument und `document.write`. Dazu fehlt der Binding-Generator für WebIDL.
 - **In `mb-js`:** unter anderem die Funktionen für URIs, `Intl` und für `Temporal` die Zeitzonen der IANA, die später als eigener Schritt kommen, und andere Kalender, die mit `Intl` in M5 kommen.
 - **Alles ab M3:** Netzwerk und TLS, modernes Layout wie Flex, Grid, Floats, Positionierung und Tabellen, Ausgabe über die GPU, Prozessisolation und Sandbox, Speicherung, Oberfläche, Erweiterungen, Medien und WebAssembly. Die Crates dafür (`mb-net`, `mb-gpu`, `mb-shader`, `mb-ipc`, `mb-ui`, `mb-ext`, `mb-media`, `mb-wasm`, `mb-devtools`) sind noch leer, `mb-crypto` hat bisher nur SHA-256 und `mb-storage` nur den Zwischenspeicher auf der Platte.
 
-Der Plan in zwölf Schritten für `mb-js`, Schritt 13 mit den übrigen Lücken in der Sprache, Schritt 14 mit dem Läufer für testharness.js, Schritt 15 mit den Unicode-Eigenschaften der regulären Ausdrücke und Schritt 16 mit `Temporal` sind umgesetzt, von Schritt 17 mit den Skripten im Dokument der Teil 17a. Für M2 fehlen noch die geprüfte Beschreibung der Typen und Member in WebIDL mit dem Binding-Generator und die Teile 17b bis 17f bis zum Läufer für testharness.js im Dokument, danach folgt M3.
+Der Plan in zwölf Schritten für `mb-js`, Schritt 13 mit den übrigen Lücken in der Sprache, Schritt 14 mit dem Läufer für testharness.js, Schritt 15 mit den Unicode-Eigenschaften der regulären Ausdrücke und Schritt 16 mit `Temporal` sind umgesetzt, von Schritt 17 mit den Skripten im Dokument die Teile 17a und 17b. Für M2 fehlen noch die geprüfte Beschreibung der Typen und Member in WebIDL mit dem Binding-Generator und die Teile 17c bis 17f bis zum Läufer für testharness.js im Dokument, danach folgt M3.
 
 ## Bauen und prüfen
 
