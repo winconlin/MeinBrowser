@@ -1,7 +1,9 @@
-//! Exakte IDL-Ganzzahlliterale, keine JS-Konvertierung und kein Clamp/Modulo.
-//! WHATWG WebIDL: §idl-byte bis §idl-unsigned-long-long und §prod-integer.
+//! IDL-Literalwerte: exakte Ganzzahlen und String-Defaults ohne JS-Aufrufe.
+//! WHATWG WebIDL: §idl-const, §string-literal und die jeweiligen Tokenregeln.
 use super::numeric::{Integer, IntegerType};
 use mb_base::{Budget, Exhausted};
+mod text;
+pub use text::{DEFAULT_STRING_STEPS, string, string_within};
 
 pub const DEFAULT_BYTES: usize = 4096;
 pub const DEFAULT_STEPS: u64 = 8193;
