@@ -11,6 +11,7 @@ mod context;
 mod exposure;
 mod forwards;
 mod global;
+mod integer_literals;
 mod json;
 mod legacy;
 mod legacy_names;
@@ -21,6 +22,7 @@ mod overload_types;
 mod overloads;
 mod special;
 mod string_conversion;
+mod string_literals;
 mod values;
 
 pub fn webidl(data: &[u8]) {
@@ -54,6 +56,8 @@ pub fn webidl(data: &[u8]) {
     string_conversion::model(data);
     overloads::model(data);
     overload_types::model(data);
+    integer_literals::model(data);
+    string_literals::model(data);
 }
 
 fn tokens(source: &str) {
