@@ -849,6 +849,8 @@ fn builtin_tag(agent: &mut Agent, object: Local<'_>) -> Completion<&'static str>
     }
     Ok(match class {
         Some(ObjectClass::Error) => "Error",
+        // Ausnahmen der Plattform wie DOMException haben [[ErrorData]].
+        Some(ObjectClass::Platform) if crate::platform::has_error_data(agent, reference) => "Error",
         Some(ObjectClass::RegExp) => "RegExp",
         Some(ObjectClass::Date) => "Date",
         Some(ObjectClass::Primitive) => match heap.primitive_data(reference).map(Value::kind) {

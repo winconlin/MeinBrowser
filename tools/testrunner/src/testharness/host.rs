@@ -3,6 +3,9 @@
 //! wie in den Shells der großen Engines und `mbWpt`, über das
 //! `report.js` die Ergebnisse meldet.
 //!
+//! DOMException gibt es wie in jedem Realm des Browsers, aus der Laufzeit
+//! für Plattformobjekte in mb-js (`mb_js::platform`).
+//!
 //! Dazu kommt ein kleines `addEventListener` für die Ereignisse `error`
 //! und `unhandledrejection` am globalen Objekt. Mit ihnen meldet HTML eine
 //! Ausnahme, die kein Skript fing, und ein abgelehntes Promise ohne
@@ -35,6 +38,7 @@ use mb_js::object::ordinary_object_create;
 use mb_js::operations::{
     call, create_data_property_or_throw, define_property_or_throw, is_callable,
 };
+use mb_js::platform::{DOM_EXCEPTION, define_interface};
 use mb_js::realm::{Intrinsic, RealmId};
 use mb_js::value::{Kind, Value};
 
@@ -217,6 +221,7 @@ impl Host for ShellHost {
         for builtin in &GLOBAL_FUNCTIONS {
             define_builtin_function(agent, scope, realm, global, builtin)?;
         }
+        define_interface(agent, scope, realm, &DOM_EXCEPTION)?;
         let prototype = agent.intrinsic(scope, realm, Intrinsic::ObjectPrototype);
         let report = ordinary_object_create(agent, scope, Some(prototype))?;
         for builtin in &REPORT_FUNCTIONS {

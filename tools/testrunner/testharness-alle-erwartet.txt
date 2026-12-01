@@ -5,7 +5,7 @@
 # Untertests; Tabulatoren trennen die Felder. Bei einer Abweichung
 # schreibt `testrunner --testharness --alle --pruefen` die neue Fassung
 # nach target/testrunner/testharness-alle-erwartet.txt.
-# 1783 Dateien, Harness OK in 1194; bestanden 110 von 11964 Untertests
+# 1783 Dateien, Harness OK in 1194; bestanden 228 von 12014 Untertests
 # FileAPI	36	31	0	274
 # IndexedDB	210	190	5	933
 # WebCryptoAPI	133	44	3	903
@@ -74,13 +74,13 @@
 # webcodecs	67	51	2	1006
 # webgl	1	1	0	1
 # webhid	1	1	0	1
-# webidl	13	11	2	95
+# webidl	13	11	119	145
 # webmessaging	25	20	0	59
 # webnn	180	0	0	1096
 # websockets	80	5	0	18
 # webtransport	33	30	0	218
 # webusb	17	17	0	123
-# workers	31	27	51	192
+# workers	31	27	52	192
 # worklets	1	1	0	1
 # xhr	80	66	0	368
 FileAPI/blob/Blob-array-buffer.any.js	OK	0	5
@@ -1409,12 +1409,12 @@ webhid/idlharness.https.any.js	OK	0	1
 webidl/ecmascript-binding/builtin-function-properties.any.js	OK	0	3
 webidl/ecmascript-binding/class-string-interface.any.js	OK	0	8
 webidl/ecmascript-binding/class-string-iterator-prototype-object.any.js	ERROR	0	0
-webidl/ecmascript-binding/es-exceptions/DOMException-constants.any.js	OK	0	1
-webidl/ecmascript-binding/es-exceptions/DOMException-constructor-and-prototype.any.js	OK	0	3
-webidl/ecmascript-binding/es-exceptions/DOMException-constructor-behavior.any.js	OK	0	46
-webidl/ecmascript-binding/es-exceptions/DOMException-custom-bindings.any.js	OK	1	15
-webidl/ecmascript-binding/es-exceptions/DOMException-is-error.any.js	OK	0	1
-webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js	OK	0	8
+webidl/ecmascript-binding/es-exceptions/DOMException-constants.any.js	OK	51	51
+webidl/ecmascript-binding/es-exceptions/DOMException-constructor-and-prototype.any.js	OK	3	3
+webidl/ecmascript-binding/es-exceptions/DOMException-constructor-behavior.any.js	OK	46	46
+webidl/ecmascript-binding/es-exceptions/DOMException-custom-bindings.any.js	OK	15	15
+webidl/ecmascript-binding/es-exceptions/DOMException-is-error.any.js	OK	1	1
+webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js	OK	2	8
 webidl/ecmascript-binding/global-immutable-prototype.any.js	OK	1	2
 webidl/ecmascript-binding/global-object-implicit-this-value.any.js	ERROR	0	3
 webidl/ecmascript-binding/no-regexp-special-casing.any.js	OK	0	4
@@ -1782,7 +1782,7 @@ workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin
 workers/modules/dedicated-worker-import-blob-url.any.js	OK	0	9
 workers/modules/dedicated-worker-import-data-url.any.js	OK	0	9
 workers/modules/dedicated-worker-import.any.js	OK	0	9
-workers/semantics/interface-objects/003.any.js	OK	12	62
+workers/semantics/interface-objects/003.any.js	OK	13	62
 workers/semantics/interface-objects/004.any.js	OK	27	27
 workers/semantics/multiple-workers/exposure.any.js	OK	1	2
 worklets/idlharness.https.any.js	OK	0	1

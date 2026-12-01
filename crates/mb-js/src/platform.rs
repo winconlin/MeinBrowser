@@ -1,0 +1,674 @@
+//! Plattformobjekte nach WebIDL (Abschnitt 3, „JavaScript binding“): die
+//! Laufzeit, auf der die Bindings des Browsers sitzen.
+//!
+//! Eine Schnittstelle ([`Interface`]) ist eine feste Tabelle wie die der
+//! eingebauten Funktionen: Name, Elternschnittstelle, das
+//! Schnittstellenobjekt als [`Builtin`], Konstanten, Attribute und
+//! Operationen. Der Agent nummeriert die Schnittstellen, sobald er eine
+//! braucht. Je Realm entstehen Schnittstellen- und Prototypobjekt beim
+//! ersten Zugriff ([`interface_object`], [`interface_prototype_object`]),
+//! die der Vorfahren mit. Dabei läuft kein JavaScript, also merkt kein
+//! Skript, wann es geschieht (`docs/architektur.md`, Abschnitt 2.5).
+//! Welche Schnittstellen ein Realm als globale Eigenschaft sieht, bestimmt
+//! der Host ([`define_interface`]).
+//!
+//! Ein Plattformobjekt ist ein Objekt der Art [`ObjectClass::Platform`] mit
+//! gewöhnlichen internen Methoden und vier internen Feldern: der Nummer
+//! seiner Schnittstelle und [`SLOTS`] Plätzen für den Host, etwa für die
+//! Nummer eines Knotens. Die Plätze sind Werte des Heaps, der Garbage
+//! Collector verfolgt sie. Die Markenprüfung ([`implements`],
+//! [`this_object`]) vergleicht die Schnittstelle des Objekts und ihre
+//! Vorfahren mit der verlangten.
+//!
+//! Die Bindings einer Schnittstelle sind die Rust-Funktionen ihrer
+//! Einträge. Sie prüfen `this` mit [`this_object`], wandeln ihre Argumente
+//! mit den Funktionen aus [`idl`] um und werfen Fehler als TypeError oder
+//! DOMException ([`throw_dom_exception`]). Ein Konstruktor prüft
+//! new.target ([`require_new_target`]) und legt sein Objekt mit
+//! [`create_platform_object_for`] an; eine Schnittstelle ohne Konstruktor
+//! nimmt [`illegal_constructor`].
+//!
+//! Was es noch nicht gibt: [LegacyNoInterfaceObject], Operationen mit
+//! [LegacyUnforgeable], Overloads (eine Operation wählt selbst nach ihren
+//! Argumenten), Deklarationen mit iterable, maplike und setlike,
+//! Plattformobjekte mit eigenen internen Methoden (*legacy platform
+//! objects*, etwa mit Indizes), das Objekt der benannten Eigenschaften
+//! eines globalen Objekts und Callback-Schnittstellen.
+
+#![forbid(unsafe_code)]
+
+mod dom_exception;
+pub mod idl;
+
+#[cfg(test)]
+mod tests;
+
+pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
+
+use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
+use crate::builtin::{
+    Builtin, BuiltinCall, builtin_function_with_prototype, create_builtin_function,
+};
+use crate::descriptor::PropertyDescriptor;
+use crate::function::get_function_realm;
+use crate::heap::{Local, ObjectClass, OutOfMemory, PLATFORM_FIELDS, Scope};
+use crate::key::{PropertyKey, WellKnownSymbol};
+use crate::object::{
+    INLINE, get_own_property, make_prototype_immutable, ordinary_object_create, own_property_keys,
+};
+use crate::operations::{define_property_or_throw, get};
+use crate::realm::{Intrinsic, PlatformObjects, RealmId};
+use crate::value::{Kind, Ref, Value};
+
+/// Wie viele Plätze ein Plattformobjekt für den Host hat.
+pub const SLOTS: usize = PLATFORM_FIELDS - 1;
+
+/// Das interne Feld mit der Nummer der Schnittstelle.
+const INTERFACE: usize = 0;
+
+/// Eine Konstante (WebIDL, Abschnitt 3.7.5). Konstanten der Plattform sind
+/// Zahlen; ihr Wert steht als Number da.
+pub struct Constant {
+    pub name: &'static str,
+    pub value: f64,
+}
+
+/// Ein Attribut (Abschnitt 3.7.6). Die Einträge heißen wie ihre
+/// Funktionen, also `get name` und `set name`. Ohne Setter ist das
+/// Attribut nur lesbar.
+pub struct Attribute {
+    pub name: &'static str,
+    pub getter: &'static Builtin,
+    pub setter: Option<&'static Builtin>,
+    /// [LegacyUnforgeable]: Das Attribut steht an jedem Objekt selbst und
+    /// ist nicht konfigurierbar.
+    pub unforgeable: bool,
+}
+
+impl Attribute {
+    /// Ein Attribut ohne Setter.
+    pub const fn readonly(name: &'static str, getter: &'static Builtin) -> Attribute {
+        Attribute {
+            name,
+            getter,
+            setter: None,
+            unforgeable: false,
+        }
+    }
+
+    /// Ein Attribut mit Getter und Setter.
+    pub const fn writable(
+        name: &'static str,
+        getter: &'static Builtin,
+        setter: &'static Builtin,
+    ) -> Attribute {
+        Attribute {
+            name,
+            getter,
+            setter: Some(setter),
+            unforgeable: false,
+        }
+    }
+}
+
+/// Eine Schnittstelle (*interface*) mit dem, was ihre Objekte in
+/// JavaScript tragen.
+pub struct Interface {
+    /// Der Bezeichner der Schnittstelle, zugleich der Name ihres
+    /// Schnittstellenobjekts und ihre *class string*.
+    pub name: &'static str,
+    /// Die Schnittstelle, von der sie erbt.
+    pub parent: Option<&'static Interface>,
+    /// Das Schnittstellenobjekt: ein Eintrag mit demselben Namen und
+    /// [[Construct]]. `length` ist die kürzeste Liste von Argumenten des
+    /// Konstruktors, 0 ohne Konstruktor.
+    pub object: &'static Builtin,
+    pub constants: &'static [Constant],
+    /// Die regulären Attribute.
+    pub attributes: &'static [Attribute],
+    /// Die regulären Operationen.
+    pub operations: &'static [Builtin],
+    pub static_attributes: &'static [Attribute],
+    pub static_operations: &'static [Builtin],
+    /// [Global]: Die regulären Attribute und Operationen stehen am
+    /// globalen Objekt selbst ([`create_global_object`]), nicht am
+    /// Prototyp.
+    pub global: bool,
+    /// Ob die Objekte Ausnahmen sind wie die von DOMException: Sie haben
+    /// [[ErrorData]] (für `Error.isError`), und ohne Elternschnittstelle
+    /// ist %Error.prototype% der Prototyp des Prototyps.
+    pub exception: bool,
+}
+
+impl Interface {
+    /// Eine Schnittstelle ohne Eltern und ohne Mitglieder; die übrigen
+    /// Felder setzt eine Tabelle mit `..Interface::new(name, object)`.
+    pub const fn new(name: &'static str, object: &'static Builtin) -> Interface {
+        Interface {
+            name,
+            parent: None,
+            object,
+            constants: &[],
+            attributes: &[],
+            operations: &[],
+            static_attributes: &[],
+            static_operations: &[],
+            global: false,
+            exception: false,
+        }
+    }
+
+    /// Ob diese Schnittstelle `other` ist oder von ihr erbt.
+    pub fn inherits(&'static self, other: &'static Interface) -> bool {
+        let mut current = Some(self);
+        while let Some(interface) = current {
+            if std::ptr::eq(interface, other) {
+                return true;
+            }
+            current = interface.parent;
+        }
+        false
+    }
+
+    /// Ob die Objekte [[ErrorData]] haben.
+    fn has_error_data(&'static self) -> bool {
+        let mut current = Some(self);
+        while let Some(interface) = current {
+            if interface.exception {
+                return true;
+            }
+            current = interface.parent;
+        }
+        false
+    }
+}
+
+impl Agent {
+    /// Die Nummer der Schnittstelle, beim ersten Mal neu vergeben.
+    fn interface_number(&mut self, interface: &'static Interface) -> Result<i32, OutOfMemory> {
+        let address = std::ptr::from_ref(interface).addr();
+        if let Some(&number) = self.interface_numbers.get(&address) {
+            return Ok(number);
+        }
+        let number = i32::try_from(self.interfaces.len()).map_err(|_| OutOfMemory)?;
+        self.interfaces.push(interface);
+        self.interface_numbers.insert(address, number);
+        Ok(number)
+    }
+
+    /// Die Objekte der Schnittstelle mit der Nummer `number` im Realm.
+    fn platform_objects(&self, realm: RealmId, number: i32) -> Option<&PlatformObjects> {
+        self.realms.get(realm.index())?.platform.get(&number)
+    }
+}
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// Die Schnittstelle des Plattformobjekts `object`, `None` für andere
+/// Zellen.
+fn interface_of(agent: &Agent, object: Ref<'_>) -> Option<&'static Interface> {
+    let heap = agent.heap();
+    if heap.object_class(object) != Some(ObjectClass::Platform) {
+        return None;
+    }
+    let number = heap.platform_field(object, INTERFACE)?.as_int32()?;
+    agent.interfaces.get(usize::try_from(number).ok()?).copied()
+}
+
+/// Die Schnittstelle von `value`, wenn es ein Plattformobjekt ist.
+pub fn platform_interface(agent: &Agent, value: Local<'_>) -> Option<&'static Interface> {
+    match agent.heap().get(value).kind() {
+        Kind::Object(object) => interface_of(agent, object),
+        _ => None,
+    }
+}
+
+/// Ob `value` ein Plattformobjekt ist, das `interface` implementiert.
+pub fn implements(agent: &Agent, value: Local<'_>, interface: &'static Interface) -> bool {
+    platform_interface(agent, value).is_some_and(|own| own.inherits(interface))
+}
+
+/// Ob das Objekt [[ErrorData]] hat, weil es ein Plattformobjekt einer
+/// Ausnahme ist ([`Interface::exception`]).
+pub(crate) fn has_error_data(agent: &Agent, object: Ref<'_>) -> bool {
+    interface_of(agent, object).is_some_and(Interface::has_error_data)
+}
+
+/// Der Platz `index` (kleiner als [`SLOTS`]) des Plattformobjekts
+/// `object`, *undefined* für andere Werte.
+pub fn slot<'s>(agent: &Agent, scope: &'s Scope, object: Local<'_>, index: usize) -> Local<'s> {
+    let heap = agent.heap();
+    let value = match heap.get(object).kind() {
+        Kind::Object(cell) if index < SLOTS => heap
+            .platform_field(cell, index + 1)
+            .unwrap_or(Value::UNDEFINED),
+        _ => Value::UNDEFINED,
+    };
+    heap.local(scope, value)
+}
+
+/// Schreibt den Platz `index` des Plattformobjekts `object`. `false`, wenn
+/// es keins ist oder den Platz nicht gibt.
+pub fn set_slot(agent: &Agent, object: Local<'_>, index: usize, value: Local<'_>) -> bool {
+    let heap = agent.heap();
+    match heap.get(object).kind() {
+        Kind::Object(cell) if index < SLOTS => {
+            heap.set_platform_field(cell, index + 1, heap.get(value))
+        }
+        _ => false,
+    }
+}
+
+/// Das Schnittstellenobjekt von `interface` im Realm `realm` (Abschnitt
+/// 3.7.1, *create an interface object*). Beim ersten Mal entsteht es mit
+/// seinem Prototyp und denen der Vorfahren.
+pub fn interface_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    let number = ensure_objects(agent, scope, realm, interface)?;
+    let value = agent
+        .platform_objects(realm, number)
+        .map_or(Value::UNDEFINED, |objects| {
+            agent.heap().get_persistent(&objects.interface)
+        });
+    Ok(agent.heap().local(scope, value))
+}
+
+/// Das Prototypobjekt von `interface` im Realm `realm` (Abschnitt 3.7.3,
+/// *create an interface prototype object*), wie [`interface_object`].
+pub fn interface_prototype_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    let number = ensure_objects(agent, scope, realm, interface)?;
+    let value = agent
+        .platform_objects(realm, number)
+        .map_or(Value::UNDEFINED, |objects| {
+            agent.heap().get_persistent(&objects.prototype)
+        });
+    Ok(agent.heap().local(scope, value))
+}
+
+/// Macht `interface` im Realm sichtbar: das Schnittstellenobjekt als
+/// Eigenschaft des globalen Objekts, beschreibbar und konfigurierbar,
+/// nicht aufzählbar (Abschnitt 3.7, *define the global property
+/// references*). Für den Hook
+/// [`Host::define_global_properties`](crate::host::Host::define_global_properties).
+pub fn define_interface(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+) -> Completion<()> {
+    let object = interface_object(agent, scope, realm, interface)?;
+    let global = agent.global_object(scope, realm);
+    let key = agent.key_from_units(scope, &units(interface.name))?;
+    let descriptor = PropertyDescriptor::data(object, true, false, true);
+    define_property_or_throw(agent, scope, global, key, &descriptor)
+}
+
+/// Legt die Objekte von `interface` im Realm an, wenn es sie noch nicht
+/// gibt, und gibt die Nummer der Schnittstelle zurück.
+fn ensure_objects(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+) -> Completion<i32> {
+    let number = agent.interface_number(interface)?;
+    if agent.realms.get(realm.index()).is_none() {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    if agent.platform_objects(realm, number).is_none() {
+        create_objects(agent, scope, realm, interface, number)?;
+    }
+    Ok(number)
+}
+
+/// *create an interface object* (Abschnitt 3.7.1) mit *create an
+/// interface prototype object* (Abschnitt 3.7.3).
+fn create_objects(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    number: i32,
+) -> Completion<()> {
+    debug_assert!(interface.object.constructor && interface.object.name == interface.name);
+    let (constructor_prototype, prototype_parent) = match interface.parent {
+        Some(parent) => (
+            interface_object(agent, scope, realm, parent)?,
+            interface_prototype_object(agent, scope, realm, parent)?,
+        ),
+        None => {
+            let parent = if interface.exception {
+                Intrinsic::ErrorPrototype
+            } else {
+                Intrinsic::ObjectPrototype
+            };
+            (
+                agent.intrinsic(scope, realm, Intrinsic::FunctionPrototype),
+                agent.intrinsic(scope, realm, parent),
+            )
+        }
+    };
+    // Die Schritte 4 bis 11: das Funktionsobjekt mit `length` und `name`.
+    let function = builtin_function_with_prototype(
+        agent,
+        scope,
+        realm,
+        interface.object,
+        constructor_prototype,
+    )?;
+    // Schritte 5 bis 8: [[Unforgeables]].
+    let unforgeables = if !interface.global && interface.attributes.iter().any(|a| a.unforgeable) {
+        let object = ordinary_object_create(agent, scope, None)?;
+        for attribute in interface.attributes.iter().filter(|a| a.unforgeable) {
+            define_attribute(agent, scope, realm, object, attribute)?;
+        }
+        Some(object)
+    } else {
+        None
+    };
+    // Schritt 12, *create an interface prototype object*.
+    let prototype = ordinary_object_create(agent, scope, Some(prototype_parent))?;
+    if !interface.global {
+        for attribute in interface.attributes.iter().filter(|a| !a.unforgeable) {
+            define_attribute(agent, scope, realm, prototype, attribute)?;
+        }
+        define_operations(agent, scope, realm, prototype, interface.operations)?;
+    }
+    define_constants(agent, scope, prototype, interface.constants)?;
+    let key = agent.key_from_units(scope, &units("constructor"))?;
+    let descriptor = PropertyDescriptor::data(function, true, false, true);
+    define_property_or_throw(agent, scope, prototype, key, &descriptor)?;
+    let tag = agent
+        .heap_mut()
+        .alloc_string(scope, &units(interface.name))?;
+    let key = PropertyKey::Symbol(agent.well_known_symbol(scope, WellKnownSymbol::ToStringTag));
+    let descriptor = PropertyDescriptor::data(tag, false, false, true);
+    define_property_or_throw(agent, scope, prototype, key, &descriptor)?;
+    // Schritte 13 bis 16.
+    let key = agent.key_from_units(scope, &units("prototype"))?;
+    let descriptor = PropertyDescriptor::data(prototype, false, false, false);
+    define_property_or_throw(agent, scope, function, key, &descriptor)?;
+    define_constants(agent, scope, function, interface.constants)?;
+    for attribute in interface.static_attributes {
+        define_attribute(agent, scope, realm, function, attribute)?;
+    }
+    define_operations(agent, scope, realm, function, interface.static_operations)?;
+    let heap = agent.heap_mut();
+    let objects = PlatformObjects {
+        interface: heap.persist(function),
+        prototype: heap.persist(prototype),
+        unforgeables: unforgeables.map(|object| heap.persist(object)),
+    };
+    let old = agent
+        .realms
+        .get_mut(realm.index())
+        .and_then(|entry| entry.platform.insert(number, objects));
+    if let Some(old) = old {
+        let heap = agent.heap_mut();
+        heap.release(old.interface);
+        heap.release(old.prototype);
+        if let Some(unforgeables) = old.unforgeables {
+            heap.release(unforgeables);
+        }
+    }
+    Ok(())
+}
+
+/// *define the constants* (Abschnitt 3.7.5): nicht beschreibbar, nicht
+/// konfigurierbar, aufzählbar.
+fn define_constants(
+    agent: &mut Agent,
+    scope: &Scope,
+    target: Local<'_>,
+    constants: &'static [Constant],
+) -> Completion<()> {
+    for constant in constants {
+        let value = agent.heap().local(scope, Value::number(constant.value));
+        let key = agent.key_from_units(scope, &units(constant.name))?;
+        let descriptor = PropertyDescriptor::data(value, false, true, false);
+        define_property_or_throw(agent, scope, target, key, &descriptor)?;
+    }
+    Ok(())
+}
+
+/// Ein Attribut als Accessor (Abschnitt 3.7.6): aufzählbar und, außer mit
+/// [LegacyUnforgeable], konfigurierbar.
+fn define_attribute(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    target: Local<'_>,
+    attribute: &'static Attribute,
+) -> Completion<()> {
+    let getter = create_builtin_function(agent, scope, realm, attribute.getter)?;
+    let setter = match attribute.setter {
+        Some(setter) => create_builtin_function(agent, scope, realm, setter)?,
+        None => agent.heap().local(scope, Value::UNDEFINED),
+    };
+    let key = agent.key_from_units(scope, &units(attribute.name))?;
+    let descriptor = PropertyDescriptor::accessor(getter, setter, true, !attribute.unforgeable);
+    define_property_or_throw(agent, scope, target, key, &descriptor)
+}
+
+/// Operationen (Abschnitt 3.7.7): beschreibbar, aufzählbar und
+/// konfigurierbar.
+fn define_operations(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    target: Local<'_>,
+    operations: &'static [Builtin],
+) -> Completion<()> {
+    for operation in operations {
+        let function = create_builtin_function(agent, scope, realm, operation)?;
+        let key = agent.key_from_units(scope, &units(operation.name))?;
+        let descriptor = PropertyDescriptor::data(function, true, true, true);
+        define_property_or_throw(agent, scope, target, key, &descriptor)?;
+    }
+    Ok(())
+}
+
+/// Ein neues Plattformobjekt von `interface` mit dem Prototyp `prototype`
+/// und den Plätzen `slots` (die übrigen *undefined*), dazu die Attribute
+/// mit [LegacyUnforgeable] der Schnittstelle und ihrer Vorfahren aus
+/// [[Unforgeables]] im Realm `realm`.
+fn new_platform_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    prototype: Local<'_>,
+    slots: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    if slots.len() > SLOTS {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    let number = agent.interface_number(interface)?;
+    let shape = agent.empty_shape(scope);
+    let object = agent.heap_mut().alloc_object(
+        scope,
+        ObjectClass::Platform,
+        INLINE,
+        shape,
+        Some(prototype),
+    )?;
+    let heap = agent.heap();
+    if let Kind::Object(cell) = heap.get(object).kind() {
+        heap.set_platform_field(cell, INTERFACE, Value::int32(number));
+        for (index, &value) in slots.iter().enumerate() {
+            heap.set_platform_field(cell, index + 1, heap.get(value));
+        }
+    }
+    copy_unforgeables(agent, scope, realm, interface, object)?;
+    Ok(object)
+}
+
+/// Schritt 7 von *internally create a new object implementing the
+/// interface* (Abschnitt 3.8): die Eigenschaften aus [[Unforgeables]] der
+/// Schnittstelle und ihrer Vorfahren.
+fn copy_unforgeables(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    object: Local<'_>,
+) -> Completion<()> {
+    let mut current = Some(interface);
+    while let Some(entry) = current {
+        current = entry.parent;
+        if entry.global || !entry.attributes.iter().any(|a| a.unforgeable) {
+            continue;
+        }
+        let number = ensure_objects(agent, scope, realm, entry)?;
+        let source = agent
+            .platform_objects(realm, number)
+            .and_then(|objects| objects.unforgeables.as_ref())
+            .map(|handle| agent.heap().get_persistent(handle));
+        let Some(source) = source else {
+            continue;
+        };
+        let source = agent.heap().local(scope, source);
+        for key in own_property_keys(agent, scope, source)? {
+            if let Some(descriptor) = get_own_property(agent, scope, source, key)? {
+                define_property_or_throw(agent, scope, object, key, &descriptor)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ein neues Plattformobjekt von `interface` mit dem Prototyp aus dem Realm
+/// `realm` (*internally create a new object implementing the interface*
+/// ohne new.target, Abschnitt 3.8). Für Objekte, die der Host anlegt, etwa
+/// den Wrapper eines Knotens.
+pub fn create_platform_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    slots: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    let prototype = interface_prototype_object(agent, scope, realm, interface)?;
+    new_platform_object(agent, scope, realm, interface, prototype, slots)
+}
+
+/// Ein neues Plattformobjekt für den Konstruktor, den `call` aufruft
+/// (*internally create a new object implementing the interface* mit
+/// new.target, Abschnitt 3.8): Der Prototyp ist `prototype` von
+/// new.target, sonst der von `interface` im Realm von new.target. Ohne
+/// new.target wirft es einen TypeError.
+pub fn create_platform_object_for<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+    slots: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    let new_target = require_new_target(agent, call)?;
+    let key = agent.key_from_units(scope, &units("prototype"))?;
+    let found = get(agent, scope, new_target, key)?;
+    let prototype = if matches!(agent.heap().get(found).kind(), Kind::Object(_)) {
+        found
+    } else {
+        let heap = agent.heap();
+        let Some(target_realm) = get_function_realm(heap, heap.get(new_target), call.realm) else {
+            return Err(agent.throw_error(ErrorKind::TypeError));
+        };
+        interface_prototype_object(agent, scope, target_realm, interface)?
+    };
+    new_platform_object(agent, scope, call.realm, interface, prototype, slots)
+}
+
+/// new.target eines Konstruktors; ein Aufruf ohne `new` wirft einen
+/// TypeError (Abschnitt 3.7.1, Schritt 1.1).
+pub fn require_new_target<'l>(
+    agent: &mut Agent,
+    call: &BuiltinCall<'_, 'l>,
+) -> Completion<Local<'l>> {
+    call.new_target
+        .ok_or_else(|| agent.throw_error(ErrorKind::TypeError))
+}
+
+/// Das Verhalten des Schnittstellenobjekts einer Schnittstelle ohne
+/// Konstruktor: Aufruf und `new` werfen einen TypeError (Abschnitt 3.7.1,
+/// Schritte 1.1 und 1.2).
+pub fn illegal_constructor<'s>(
+    agent: &mut Agent,
+    _scope: &'s Scope,
+    _call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    Err(agent.throw_error(ErrorKind::TypeError))
+}
+
+/// `this` eines Attributs oder einer regulären Operation als
+/// Plattformobjekt von `interface` (Abschnitte 3.7.6 und 3.7.7): Für
+/// *undefined* und *null* gilt das globale Objekt des aktuellen Realms.
+/// Implementiert der Wert die Schnittstelle nicht, wirft es einen
+/// TypeError.
+pub fn this_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    let value = agent.heap().get(call.this);
+    let this = if value.is_undefined() || value.is_null() {
+        agent.global_object(scope, call.realm)
+    } else {
+        agent.heap().local(scope, value)
+    };
+    if implements(agent, this, interface) {
+        Ok(this)
+    } else {
+        Err(agent.throw_error(ErrorKind::TypeError))
+    }
+}
+
+/// Das globale Objekt eines Realms als Plattformobjekt der Schnittstelle
+/// `interface` mit [Global], für den Hook
+/// [`Host::create_global_object`](crate::host::Host::create_global_object).
+/// Ihre regulären Attribute und Operationen stehen am Objekt selbst
+/// (Abschnitt 3.7.7 und 3.8). Das Objekt und die Prototypen von
+/// `interface` und ihren Vorfahren haben einen unveränderlichen Prototyp
+/// (Abschnitte 3.7.3 und 3.8.1).
+pub fn create_global_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    slots: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    if !interface.global {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    let object = create_platform_object(agent, scope, realm, interface, slots)?;
+    make_prototype_immutable(agent, object);
+    for attribute in interface.attributes {
+        define_attribute(agent, scope, realm, object, attribute)?;
+    }
+    define_operations(agent, scope, realm, object, interface.operations)?;
+    let mut current = Some(interface);
+    while let Some(entry) = current {
+        let prototype = interface_prototype_object(agent, scope, realm, entry)?;
+        make_prototype_immutable(agent, prototype);
+        current = entry.parent;
+    }
+    Ok(object)
+}
+
+/// Wirft einen TypeError, zum Beispiel für ein Argument, das sich nicht
+/// umwandeln lässt.
+pub fn throw_type_error(agent: &mut Agent) -> Abrupt {
+    agent.throw_error(ErrorKind::TypeError)
+}

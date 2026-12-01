@@ -170,6 +170,11 @@ pub struct Agent {
     pub(crate) builtins: Vec<&'static Builtin>,
     /// Die Nummern der Einträge nach ihrer Adresse.
     pub(crate) builtin_numbers: BTreeMap<usize, i32>,
+    /// Die Schnittstellen der Plattformobjekte (WebIDL), nach ihrer Nummer
+    /// ([`crate::platform`]).
+    pub(crate) interfaces: Vec<&'static crate::platform::Interface>,
+    /// Die Nummern der Schnittstellen nach ihrer Adresse.
+    pub(crate) interface_numbers: BTreeMap<usize, i32>,
     /// Der Host, der neue Realms um seine globalen Eigenschaften ergänzt.
     host: Option<Rc<dyn Host>>,
     exception: Option<Pending>,
@@ -240,6 +245,8 @@ impl Agent {
             functions: Vec::new(),
             builtins: Vec::new(),
             builtin_numbers: BTreeMap::new(),
+            interfaces: Vec::new(),
+            interface_numbers: BTreeMap::new(),
             host: None,
             exception: None,
             runs: 0,
