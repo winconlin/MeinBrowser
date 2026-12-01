@@ -8,6 +8,7 @@ mod arrays;
 mod attributes;
 mod collections;
 mod context;
+mod defaults;
 mod exposure;
 mod forwards;
 mod global;
@@ -58,6 +59,7 @@ pub fn webidl(data: &[u8]) {
     overload_types::model(data);
     integer_literals::model(data);
     string_literals::model(data);
+    defaults::model(data);
 }
 
 fn tokens(source: &str) {

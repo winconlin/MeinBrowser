@@ -1,0 +1,1 @@
+typedef [Clamp] long N; dictionary V { N value=7; };
