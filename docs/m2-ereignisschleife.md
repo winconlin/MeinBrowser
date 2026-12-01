@@ -45,12 +45,14 @@ let (reports, dropped) = page.script_reports();
 - Nach jedem Skript und jeder Task kommt ein Microtask-Checkpoint. Promise-
   Jobs und `queueMicrotask` stehen in derselben Warteschlange des Agents:
   `Agent::enqueue_host_job` stellt einen Wert dorthin, und der Host führt
-  ihn mit `Host::run_job` aus.
+  ihn mit `Host::run_job` aus. Bleiben Jobs übrig, weil die Quote
+  verbraucht war, gibt `run_tasks` ihnen eine eigene Task.
 - Zeitgeber folgen den *timer initialization steps*: negative Zeiten
   zählen als 0, ab einer Verschachtelung über 5 wartet ein Zeitgeber
-  mindestens 4 ms, `setInterval` läuft nach seiner Task mit derselben
-  Nummer wieder an, und `clearTimeout` und `clearInterval` nehmen aus
-  derselben Liste. Ein Zeitgeber mit Text statt Funktion läuft als
+  mindestens 4 ms, auch wenn eine Mikroaufgabe aus seiner Task ihn stellt,
+  `setInterval` läuft nach dem Checkpoint seiner Task mit derselben
+  Nummer wieder an (*clean up after running a callback*), und
+  `clearTimeout` und `clearInterval` nehmen aus derselben Liste. Ein Zeitgeber mit Text statt Funktion läuft als
   klassisches Skript.
 
 ## Uhr
@@ -61,7 +63,11 @@ steht, solange Tasks laufen, und springt in `run_until_idle` erst dann zum
 nächsten Zeitgeber, wenn nichts anderes mehr wartet. `Date.now` und die
 Zeitgeber von `Atomics.waitAsync` folgen ihr (`Host::current_time`,
 `Host::monotonic_now`). So ist jeder Lauf gleich und dauert nicht länger
-als die Arbeit selbst; Tests und Läufer nehmen diese Uhr.
+als die Arbeit selbst; Tests und Läufer nehmen diese Uhr. Eine Task, die
+ihre Quote verbraucht, kostet auf ihr 1 ms, wie sie auf der Uhr des
+Systems Zeit kostet; so endet `run_until_idle` auch bei endlosen
+Mikroaufgaben an seiner Grenze. Mit endloser Arbeit, etwa einem Intervall,
+endet `run_until_idle` erst dort.
 
 ## Grenzen
 
@@ -74,7 +80,10 @@ als die Arbeit selbst; Tests und Läufer nehmen diese Uhr.
 
 Ein Bericht über einen Wert ruft ToString mit einer eigenen kleinen Quote
 auf; wirft das oder ist sie verbraucht, steht „Ausnahme ohne Text“ im
-Bericht.
+Bericht. Ist der Heap dabei voll, hält die Seite an wie sonst auch. Eine
+Meldung hat höchstens 4.096 Codeeinheiten, danach steht „…“. Sind
+`MAX_REPORTS` Berichte da, ruft der Host für weitere kein ToString mehr
+auf.
 
 ## Berichte
 
@@ -126,7 +135,8 @@ kommen mit 17d.
   Mikroaufgaben und Zeitgebern, `reportError`, abgelehnte Promises mit und
   ohne späteren Handler, verbrauchte Quoten, den vollen Heap, die
   Eigenschaften von `window` und `self`, Zeitgeber über Sammlungen des
-  Garbage Collectors, `MAX_TIMERS` und `Atomics.waitAsync` mit der
-  virtuellen Uhr.
+  Garbage Collectors, `MAX_TIMERS`, `Atomics.waitAsync` mit der virtuellen
+  Uhr, Mikroaufgaben nach einer verbrauchten Quote, endlose Mikroaufgaben,
+  den vollen Heap beim Melden und `@media (scripting)`.
 - `cargo test -p mb-js host` prüft die Host-Jobs in der Warteschlange der
   Promise-Jobs.

@@ -230,6 +230,35 @@ fn nested_timers_are_clamped_to_four_milliseconds() {
 }
 
 #[test]
+fn microtasks_of_a_timer_keep_its_nesting_level() {
+    // Die Mikroaufgaben laufen noch in der Task des Zeitgebers (*clean up
+    // after running a callback*), also zählen ihre Zeitgeber als
+    // verschachtelt.
+    let mut page = load(
+        "<script>var log = []; var start = Date.now();\
+         setTimeout(function f() {\
+           log.push(Date.now() - start);\
+           if (log.length < 9) Promise.resolve().then(() => setTimeout(f));\
+         });</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "0,0,0,0,0,0,4,8,12");
+}
+
+#[test]
+fn an_interval_restarts_after_its_microtasks() {
+    let mut page = load(
+        "<script>var log = []; var count = 0; var id = setInterval(() => {\
+           log.push('i');\
+           if (++count === 2) clearInterval(id);\
+           Promise.resolve().then(() => setTimeout(() => log.push('t'), 10));\
+         }, 10);</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "i,t,i,t");
+}
+
+#[test]
 fn intervals_repeat_until_cleared() {
     let mut page = load(
         "<script>var log = []; var id = setInterval((a) => {\
@@ -432,6 +461,75 @@ fn an_exhausted_task_ends_and_the_page_goes_on() {
         reports(&page),
         [exhausted.clone(), exhausted.clone(), exhausted]
     );
+}
+
+#[test]
+fn microtasks_left_after_an_exhausted_task_get_their_own_task() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_with(
+        "<script>var log = []; queueMicrotask(() => log.push('danach')); for (;;) {}</script>",
+        small,
+    );
+    assert_eq!(log(&mut page), "");
+    assert_eq!(page.run_tasks(), None);
+    assert_eq!(log(&mut page), "danach");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(reports(&page), std::slice::from_ref(&exhausted));
+
+    // Endlose Mikroaufgaben kosten auf der virtuellen Uhr je Quote 1 ms,
+    // also endet `run_until_idle` an seiner Grenze.
+    let mut page = load_with(
+        "<script>(function f() { queueMicrotask(f); for (let i = 0; i < 100000; i++); })()</script>",
+        small,
+    );
+    assert_eq!(page.clock_time(), 1.0);
+    assert_eq!(page.run_until_idle(10.0), Some(11.0));
+    assert_eq!(page.clock_time(), 11.0);
+    assert_eq!(reports(&page), vec![exhausted; 11]);
+}
+
+#[test]
+fn long_messages_are_cut() {
+    let mut page = load("<script>reportError('y'.repeat(5000))</script>");
+    assert_eq!(page.run_tasks(), None);
+    let message = format!("{}…", "y".repeat(4096));
+    assert_eq!(reports(&page), [report(ReportKind::Exception, &message)]);
+}
+
+#[test]
+fn a_full_heap_while_reporting_stops_all_scripts() {
+    let full = report(ReportKind::OutOfMemory, "Speicher der Seite erschöpft");
+    for (source, expected) in [
+        (
+            "reportError({ toString() { return 'x'.repeat(10000000) } }); reportError('weiter');",
+            vec![full.clone()],
+        ),
+        (
+            "throw { toString() { return 'x'.repeat(10000000) } };",
+            vec![full.clone()],
+        ),
+        // Die Meldung kommt erst in einer Task nach dem zweiten Skript.
+        (
+            "Promise.reject({ toString() { return 'x'.repeat(10000000) } });",
+            vec![report(ReportKind::Exception, "zwei"), full.clone()],
+        ),
+    ] {
+        let mut page = load_with(
+            &format!(
+                "<script>setTimeout(() => reportError('zeitgeber')); {source}</script>\
+                 <script>reportError('zwei')</script>"
+            ),
+            Scripting {
+                heap_bytes: 8 << 20,
+                ..VIRTUAL
+            },
+        );
+        assert_eq!(page.run_until_idle(f64::INFINITY), None, "{source}");
+        assert_eq!(reports(&page), expected, "{source}");
+    }
 }
 
 #[test]

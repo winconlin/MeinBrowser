@@ -132,7 +132,7 @@ fn report_error<'s>(
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let host = window_host(agent)?;
-    host.report_value(agent, scope, value);
+    host.report_value(agent, scope, value)?;
     Ok(idl::undefined(agent, scope))
 }
 

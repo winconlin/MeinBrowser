@@ -8,7 +8,6 @@ use std::rc::Rc;
 use mb_base::Budget;
 use mb_js::agent::{Abrupt, Agent};
 use mb_js::heap::{Local, Options, Persistent};
-use mb_js::host::Host;
 use mb_js::operations::{call, is_callable};
 use mb_js::platform::idl::string_units;
 use mb_js::realm::RealmId;
@@ -17,6 +16,11 @@ use mb_js::value::Value;
 
 use super::host::{Task, WindowHost, describe, error_name, release_timer};
 use super::{Clock, ReportKind, ScriptReport, Scripting};
+
+/// So viele Millisekunden kostet eine Task, die ihre Quote verbraucht, auf
+/// der virtuellen Uhr. So endet [`Scripts::run_until_idle`] auch bei
+/// endlosen Mikroaufgaben an seiner Grenze.
+const EXHAUSTED_MS: f64 = 1.0;
 
 /// Die Skripte einer Seite: der Agent mit dem Realm des Dokuments und
 /// seinem Host.
@@ -118,13 +122,22 @@ impl Scripts {
 
     /// Meldet einen abrupten Abschluss. Bei vollem Heap hält die Seite an:
     /// Sie verwirft ihre Tasks und Zeitgeber und führt nichts mehr aus.
+    /// Eine verbrauchte Quote kostet auf der virtuellen Uhr
+    /// [`EXHAUSTED_MS`], wie sie auf der Uhr des Systems Zeit kostet.
     fn abrupt(&mut self, abrupt: Abrupt) {
         match abrupt {
-            Abrupt::Throw => self.host.report_thrown(&mut self.agent),
-            Abrupt::Exhausted(_) => self.host.report(
-                ReportKind::Exhausted,
-                "Arbeitsschritte der Task verbraucht".to_owned(),
-            ),
+            Abrupt::Throw => {
+                if let Err(abrupt) = self.host.report_thrown(&mut self.agent) {
+                    self.abrupt(abrupt);
+                }
+            }
+            Abrupt::Exhausted(_) => {
+                self.host.report(
+                    ReportKind::Exhausted,
+                    "Arbeitsschritte der Task verbraucht".to_owned(),
+                );
+                self.host.advance(self.host.now() + EXHAUSTED_MS);
+            }
             Abrupt::Unsupported(position) => self.host.report(
                 ReportKind::Unsupported,
                 format!("nicht unterstützt an Codeeinheit {position}"),
@@ -143,12 +156,15 @@ impl Scripts {
     /// *perform a microtask checkpoint*: die Jobs des Agents, bis keine
     /// mehr warten, aus der Quote der Task. Eine Ausnahme aus einer
     /// Mikroaufgabe wird gemeldet, dann geht es weiter; ist die Quote
-    /// verbraucht, warten die übrigen bis zum nächsten Checkpoint. Zuletzt
+    /// verbraucht, warten die übrigen, bis [`Scripts::run_tasks`] ihnen eine
+    /// eigene Task gibt. Zuletzt
     /// *notify about rejected promises*: Waren Promises ohne Handler
     /// abgelehnt, kommt eine Task, die sie meldet, wenn sie bis dahin
     /// keinen Handler haben.
     fn checkpoint(&mut self, budget: &Rc<Budget>) {
-        while !self.stopped {
+        // Ist die Quote schon verbraucht, warten die Jobs auf die nächste
+        // Task, und der Bericht steht schon da.
+        while !self.stopped && budget.exhausted().is_none() {
             let budget = Rc::clone(budget);
             match self.agent.with_execution_budget(budget, Agent::run_jobs) {
                 Ok(()) => break,
@@ -199,13 +215,10 @@ impl Scripts {
                 return None;
             }
         }
-        // Abgelaufene Zeitgeber von `Atomics.waitAsync` erledigt der Agent
-        // selbst in `run_jobs`; sie bekommen eine eigene Task.
-        if self
-            .agent
-            .next_timer()
-            .is_some_and(|deadline| deadline <= self.host.monotonic_now())
-        {
+        // Mikroaufgaben, die nach einer verbrauchten Quote übrig blieben,
+        // und abgelaufene Zeitgeber von `Atomics.waitAsync`, die der Agent
+        // selbst in `run_jobs` erledigt, bekommen eine eigene Task.
+        if self.agent.has_pending_jobs() {
             let budget = self.budget();
             self.checkpoint(&budget);
             if self.stopped {
@@ -215,10 +228,10 @@ impl Scripts {
         self.next_wake()
     }
 
-    /// Wann wieder etwas ansteht: jetzt, wenn Tasks warten, sonst der
-    /// nächste Zeitgeber von `setTimeout` oder von `Atomics.waitAsync`.
+    /// Wann wieder etwas ansteht: jetzt, wenn Tasks oder Jobs warten, sonst
+    /// der nächste Zeitgeber von `setTimeout` oder von `Atomics.waitAsync`.
     fn next_wake(&self) -> Option<f64> {
-        if !self.host.state.borrow().tasks.is_empty() {
+        if !self.host.state.borrow().tasks.is_empty() || self.agent.has_pending_jobs() {
             return Some(self.host.now());
         }
         let engine = self
@@ -256,17 +269,19 @@ impl Scripts {
     }
 
     /// Führt eine Task aus, mit eigener Quote und dem Checkpoint danach.
+    /// Die Verschachtelung eines Zeitgebers gilt bis zum Ende seiner Task,
+    /// auch für die Mikroaufgaben, die er anstößt.
     fn run_task(&mut self, task: Task) {
         let budget = self.budget();
         match task {
             Task::Timer { id, nesting } => {
                 self.host.nesting.set(Some(nesting));
                 self.fire_timer(id, &budget);
-                self.host.nesting.set(None);
             }
             Task::Rejections(promises) => self.notify_rejections(promises),
         }
         self.checkpoint(&budget);
+        self.host.nesting.set(None);
     }
 
     /// Die Task eines Zeitgebers (HTML, *timer initialization steps*,
@@ -314,11 +329,15 @@ impl Scripts {
             return;
         };
         self.script_result(result);
+        // *clean up after running a callback*: Die Mikroaufgaben laufen vor
+        // den Schritten 9.6 bis 9.9, also bevor ein Intervall wieder
+        // anläuft.
+        self.checkpoint(budget);
         if self.stopped {
             return;
         }
-        // Schritte 9.5 bis 9.7: Hat der Handler ihn gelöscht, bleibt es
-        // dabei.
+        // Schritte 9.6 bis 9.9: Hat der Handler oder eine Mikroaufgabe ihn
+        // gelöscht, bleibt es dabei.
         let repeat = match self.host.state.borrow().timers.get(&id) {
             Some(timer) => timer.repeat,
             None => return,
@@ -338,7 +357,8 @@ impl Scripts {
     /// Grund.
     fn notify_rejections(&mut self, promises: Vec<Persistent>) {
         let host = Rc::clone(&self.host);
-        for promise in promises {
+        let mut promises = promises.into_iter();
+        while let Some(promise) = promises.next() {
             let message = self.agent.scope(|agent, scope| {
                 let heap = agent.heap();
                 let local = heap.local(scope, heap.get_persistent(&promise));
@@ -355,8 +375,16 @@ impl Scripts {
                     .unwrap_or_else(|| agent.heap().local(scope, Value::UNDEFINED));
                 Some(describe(agent, scope, reason))
             });
-            if let Some(message) = message {
-                self.host.report(ReportKind::UnhandledRejection, message);
+            match message {
+                Some(Ok(message)) => self.host.report(ReportKind::UnhandledRejection, message),
+                Some(Err(abrupt)) => {
+                    for promise in promises {
+                        self.agent.heap_mut().release(promise);
+                    }
+                    self.abrupt(abrupt);
+                    return;
+                }
+                None => {}
             }
         }
     }
@@ -382,7 +410,9 @@ impl Scripts {
                     Kind::Null => "null".to_owned(),
                     _ => "object".to_owned(),
                 },
-                Err(ScriptError::Abrupt(Abrupt::Throw)) => describe_thrown(agent),
+                Err(ScriptError::Abrupt(Abrupt::Throw)) => {
+                    describe_thrown(agent).unwrap_or_else(|abrupt| format!("{abrupt:?}"))
+                }
                 Err(error) => format!("{error:?}"),
             }
         })

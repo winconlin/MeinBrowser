@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mb_base::Budget;
-use mb_js::agent::{Agent, Completion, ErrorKind, Exception};
+use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind, Exception};
 use mb_js::conversion::to_string;
 use mb_js::heap::{Local, Persistent, Scope};
 use mb_js::host::{Host, RejectionOperation, system_time};
@@ -32,6 +32,10 @@ use crate::bindings::window::WINDOW;
 /// kosten (ToString, das ein Objekt mit eigener `toString` aufruft).
 /// Festgelegt von diesem Browser.
 const REPORT_STEPS: u64 = 100_000;
+
+/// So viele Codeeinheiten hat die Meldung eines Berichts höchstens; der
+/// Rest fällt weg. Festgelegt von diesem Browser.
+const MESSAGE_UNITS: usize = 4096;
 
 /// Ein Zeitgeber aus `setTimeout` oder `setInterval` in der *map of active
 /// timers* (HTML, Abschnitt 8.6).
@@ -306,24 +310,33 @@ impl WindowHost {
     /// die der Agent nach [`mb_js::agent::Abrupt::Throw`] hält. Das
     /// Ereignis `error` am globalen Objekt kommt mit `EventTarget`; bis
     /// dahin geht der Fehler gleich in den Bericht.
-    pub(super) fn report_thrown(&self, agent: &mut Agent) {
+    /// Ist der Heap dabei voll, kommt das zurück.
+    pub(super) fn report_thrown(&self, agent: &mut Agent) -> Completion<()> {
         if self.reports_full() {
             agent.scope(|agent, scope| agent.take_exception(scope).is_some());
             self.drop_report();
-            return;
+            return Ok(());
         }
-        let message = describe_thrown(agent);
+        let message = describe_thrown(agent)?;
         self.report(ReportKind::Exception, message);
+        Ok(())
     }
 
     /// *report an exception* für den Wert `value`, etwa aus `reportError`.
-    pub(crate) fn report_value(&self, agent: &mut Agent, scope: &Scope, value: Local<'_>) {
+    /// Ist der Heap dabei voll, kommt das zurück.
+    pub(crate) fn report_value(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        value: Local<'_>,
+    ) -> Completion<()> {
         if self.reports_full() {
             self.drop_report();
-            return;
+            return Ok(());
         }
-        let message = describe(agent, scope, value);
+        let message = describe(agent, scope, value)?;
         self.report(ReportKind::Exception, message);
+        Ok(())
     }
 
     /// Nimmt die Liste der abgelehnten Promises ohne Handler.
@@ -377,29 +390,41 @@ pub(super) fn error_name(kind: ErrorKind) -> &'static str {
 }
 
 /// Die Meldung für die Ausnahme, die der Agent hält, und nimmt sie heraus.
-pub(super) fn describe_thrown(agent: &mut Agent) -> String {
+/// Ist der Heap dabei voll, kommt das zurück.
+pub(super) fn describe_thrown(agent: &mut Agent) -> Completion<String> {
     agent.scope(|agent, scope| match agent.take_exception(scope) {
         Some(Exception::Value(value)) => describe(agent, scope, value),
-        Some(Exception::Error(kind)) => error_name(kind).to_owned(),
-        None => "Ausnahme".to_owned(),
+        Some(Exception::Error(kind)) => Ok(error_name(kind).to_owned()),
+        None => Ok("Ausnahme".to_owned()),
     })
 }
 
 /// Eine Meldung für einen geworfenen Wert: ToString, mit höchstens
-/// [`REPORT_STEPS`] Arbeitsschritten. Wirft das selbst oder dauert es zu
-/// lange, steht da nur, dass es eine Ausnahme war. HTML überlässt die
-/// Meldung dem Browser.
-pub(super) fn describe(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> String {
+/// [`REPORT_STEPS`] Arbeitsschritten und höchstens [`MESSAGE_UNITS`]
+/// Codeeinheiten. Wirft das selbst oder dauert es zu lange, steht da nur,
+/// dass es eine Ausnahme war; ist der Heap voll, kommt das zurück, damit die
+/// Seite anhält. HTML überlässt die Meldung dem Browser.
+pub(super) fn describe(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> Completion<String> {
     if let Kind::Symbol(_) = agent.heap().get(value).kind() {
-        return "Symbol".to_owned();
+        return Ok("Symbol".to_owned());
     }
     let budget = Rc::new(Budget::new(REPORT_STEPS));
     let text = agent.with_execution_budget(budget, |agent| to_string(agent, scope, value));
     match text {
-        Ok(text) => String::from_utf16_lossy(&platform::idl::string_units(agent, text)),
+        Ok(text) => {
+            let mut units = platform::idl::string_units(agent, text);
+            let long = units.len() > MESSAGE_UNITS;
+            units.truncate(MESSAGE_UNITS);
+            let mut message = String::from_utf16_lossy(&units);
+            if long {
+                message.push('…');
+            }
+            Ok(message)
+        }
+        Err(Abrupt::OutOfMemory) => Err(Abrupt::OutOfMemory),
         Err(_) => {
             let _ = agent.take_exception(scope);
-            "Ausnahme ohne Text".to_owned()
+            Ok("Ausnahme ohne Text".to_owned())
         }
     }
 }
