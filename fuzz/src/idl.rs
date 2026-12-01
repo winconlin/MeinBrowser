@@ -22,6 +22,7 @@ mod overload_types;
 mod overloads;
 mod special;
 mod string_conversion;
+mod string_literals;
 mod values;
 
 pub fn webidl(data: &[u8]) {
@@ -56,6 +57,7 @@ pub fn webidl(data: &[u8]) {
     overloads::model(data);
     overload_types::model(data);
     integer_literals::model(data);
+    string_literals::model(data);
 }
 
 fn tokens(source: &str) {
