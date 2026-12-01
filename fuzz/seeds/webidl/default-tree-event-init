@@ -1,0 +1,1 @@
+dictionary D { boolean composed=false; boolean bubbles=false; }; dictionary V { D value={}; };
