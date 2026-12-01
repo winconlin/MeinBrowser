@@ -41,6 +41,28 @@ Agenten abgestimmte Größen-/Abbruchprüfung. Die konkrete Anbindung wird mit
 Claude anhand der dann benötigten Bindings beschrieben, ohne eine nicht
 vorhandene Laufzeitfunktion als bereits verfügbar auszugeben.
 
+## Bereits aufgelöste Iteratormethode bei Overloads
+
+WebIDL §js-overloads löst bei einem Sequenzkandidaten die Iteratormethode auf,
+um den Callable auszuwählen, und verwendet genau diese Methode anschließend
+für die Konvertierung. Der gelesene Einstieg idl::to_sequence holt @@iterator
+selbst. Ein Generator, der ihn nach der Overload-Auswahl aufruft, würde den
+Getter ein zweites Mal ausführen; das verändert die vorgeschriebene Reihenfolge
+und kann einen anderen Iterator oder eine zusätzliche Ausnahme erzeugen.
+
+Benötigt wird deshalb ein Laufzeit-Einstieg, der den gerooteten Eingabewert,
+die bereits gerootete Methode, Scope und Elementkonvertierung übernimmt und die
+Sequenzkonvertierung ohne erneutes GetMethod ausführt. Ausnahmen, Elementreihenfolge
+und Abbruch-/Größengrenzen bleiben erhalten. Asynchrone Sequenzen brauchen ihren
+eigenen dokumentierten Vertrag; sie werden nicht über einen vermuteten synchronen
+Einstieg ausgegeben. Der genaue neue Funktionsname wird von Claude festgelegt.
+
+Diese Anforderung folgt aus dem tatsächlich gelesenen Normalgorithmus und dem
+gepinnten WPT sequence-conversion.html: unter anderem URLSearchParams verlangt
+bei der Auswahl zwischen sequence<sequence> und record genau einen @@iterator-
+Getter-Aufruf. Der eigene Ablauf-/Test-Host muss einen solchen Methoden-Token
+bis zur Konvertierung erhalten; er ersetzt keine reale JS-Implementierung.
+
 ## Tabellen und Funktionsform für A3/A4
 
 Der Generator liefert static Interface-, Attribute-, Constant- und Builtin-
