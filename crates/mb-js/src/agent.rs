@@ -480,6 +480,23 @@ impl Agent {
         self.jobs.push_back(Job { cell, realm });
     }
 
+    /// Stellt einen Job des Hosts in die Warteschlange der Promise-Jobs,
+    /// die in HTML die *microtask queue* ist (HostEnqueuePromiseJob,
+    /// Abschnitt 9.5.5, stellt Promise-Jobs dort hinein). Läuft er, ruft
+    /// der Agent
+    /// [`Host::run_job`](crate::host::Host::run_job) mit `realm` und
+    /// `value`; der Job hält `value` bis dahin am Leben. So bringt ein
+    /// Browser `queueMicrotask` und die Mikroaufgaben des DOM in dieselbe
+    /// Ordnung wie die Promise-Jobs.
+    pub fn enqueue_host_job(
+        &mut self,
+        scope: &Scope,
+        realm: RealmId,
+        value: Local<'_>,
+    ) -> Completion<()> {
+        crate::promise::enqueue_host_job(self, scope, realm, value)
+    }
+
     /// Ob Jobs warten, auch Aufräum-Jobs von FinalizationRegistries und
     /// Aufgaben für geweckte Warter von `Atomics.waitAsync`. Zeitgeber, die
     /// noch nicht abgelaufen sind, zählen nicht; siehe

@@ -300,6 +300,7 @@ static NO_DEVICE: Device = Device {
     viewport_height: 0.0,
     device_pixel_ratio: 1.0,
     system_color: black,
+    scripting: false,
 };
 
 /// Die Systemfarben von [`NO_DEVICE`]; berechnete Werte entstehen damit

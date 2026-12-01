@@ -56,6 +56,9 @@ const ON_REJECTED: usize = 4;
 const JOB_KIND: usize = 0;
 const REACTION_JOB: i32 = 0;
 const THENABLE_JOB: i32 = 1;
+const HOST_JOB: i32 = 2;
+/// Die Plätze eines Jobs des Hosts: Art und Wert.
+const HOST_JOB_SLOTS: usize = 2;
 /// Die Plätze eines Jobs aus NewPromiseReactionJob: Art, die drei Teile der
 /// Capability, Handler, [[Type]] und Argument.
 const REACTION_JOB_SLOTS: usize = 7;
@@ -315,6 +318,15 @@ impl crate::agent::Agent {
             State::Fulfilled => PromiseState::Fulfilled,
             State::Rejected => PromiseState::Rejected,
         })
+    }
+
+    /// [[PromiseIsHandled]] des Werts, `None`, wenn er kein Promise ist.
+    /// HTML fragt es, bevor es ein abgelehntes Promise ohne Handler meldet
+    /// (*notify about rejected promises*).
+    pub fn promise_is_handled(&self, promise: Local<'_>) -> Option<bool> {
+        let heap = self.heap();
+        let value = heap.get(promise);
+        is_promise(heap, value).then(|| is_handled(heap, value))
     }
 
     /// [[PromiseResult]] eines erfüllten oder abgelehnten Promise.
@@ -822,6 +834,24 @@ fn enqueue_thenable_job(
     Ok(())
 }
 
+/// Stellt einen Job des Hosts mit dem Wert `value` in die Warteschlange,
+/// siehe [`Agent::enqueue_host_job`].
+pub(crate) fn enqueue_host_job(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    value: Local<'_>,
+) -> Completion<()> {
+    let cell = agent.heap_mut().alloc_slots(scope, HOST_JOB_SLOTS)?;
+    let heap = agent.heap();
+    if let Kind::Internal(job) = heap.get(cell).kind() {
+        heap.set_slot(job, JOB_KIND, Value::int32(HOST_JOB));
+        heap.set_slot(job, 1, heap.get(value));
+    }
+    agent.enqueue_promise_job(cell, Some(realm));
+    Ok(())
+}
+
 /// Führt den Job in der Zelle `cell` aus, mit seinem Realm `realm`.
 pub(crate) fn run_job(
     agent: &mut Agent,
@@ -838,6 +868,13 @@ pub(crate) fn run_job(
     if kind == Some(THENABLE_JOB) {
         let (promise, thenable, then) = (read(1), read(2), read(3));
         return thenable_job(agent, scope, realm, promise, thenable, then);
+    }
+    if kind == Some(HOST_JOB) {
+        let value = read(1);
+        return match (agent.host(), realm) {
+            (Some(host), Some(realm)) => host.run_job(agent, scope, realm, value),
+            _ => Ok(()),
+        };
     }
     let capability = [read(1), read(2), read(3)];
     let handler = read(4);

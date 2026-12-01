@@ -9,10 +9,11 @@
 //! und die Einstellungen der Nutzer gibt (siehe [`FEATURES`]): ein Bildschirm
 //! mit 8 Bit je Farbkanal im sRGB-Farbraum ohne HDR, eine Maus
 //! (`pointer: fine`, `hover: hover`), ein helles Farbschema ohne weitere
-//! Vorlieben, Anzeige im Browserfenster und `scripting: none`, solange Seiten
-//! keine Skripte ausführen. Die Merkmale `device-width`, `device-height` und
-//! `device-aspect-ratio` haben die Werte des Viewports, denn die Größe des
-//! Bildschirms ist nicht bekannt.
+//! Vorlieben und Anzeige im Browserfenster. `scripting` ist `enabled`, wenn
+//! das Dokument Skripte ausführt ([`Device::scripting`]), sonst `none`. Die
+//! Merkmale `device-width`, `device-height` und `device-aspect-ratio` haben
+//! die Werte des Viewports, denn die Größe des Bildschirms ist nicht
+//! bekannt.
 //!
 //! Lesarten nach den WPT, wo der Entwurf nichts oder anderes sagt:
 //! - Nur Leerraum ergibt eine leere Liste, die immer zutrifft, und ein Komma
@@ -559,7 +560,7 @@ static FEATURES: &[Definition] = &[
     discrete(
         "scripting",
         &["none", "initial-only", "enabled"],
-        |_| "none",
+        |device| if device.scripting { "enabled" } else { "none" },
     ),
     preference("prefers-reduced-motion", &["no-preference", "reduce"]),
     preference("prefers-reduced-transparency", &["no-preference", "reduce"]),
@@ -1315,6 +1316,13 @@ mod tests {
         assert!(!matches("(scripting)"));
         assert!(matches("(scripting: none)"));
         assert!(!matches("not (scripting: 0)"));
+        let scripting = Device {
+            scripting: true,
+            ..test_device()
+        };
+        assert!(matches_on(&scripting, "(scripting)"));
+        assert!(matches_on(&scripting, "(scripting: enabled)"));
+        assert!(!matches_on(&scripting, "(scripting: initial-only)"));
         assert!(!matches("(prefers-reduced-motion)"));
         assert!(matches("(prefers-reduced-motion: no-preference)"));
         assert!(!matches("(prefers-contrast)"));

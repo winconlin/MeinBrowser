@@ -56,6 +56,8 @@ use mb_style::{
 };
 use mb_url::Url;
 
+use crate::script::{ScriptReport, Scripting, Scripts, inline_classic_scripts};
+
 /// Ein Viewport: seine Größe in CSS-Pixeln und wie viele Gerätepixel auf
 /// einen CSS-Pixel kommen (`devicePixelRatio`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +134,10 @@ pub struct Page {
     images: Mutex<BTreeMap<String, Option<Arc<Image>>>>,
     /// Was von [`PAGE_BYTES`] übrig ist.
     bytes: Bytes,
+    /// Ob die Seite Skripte ausführt; dann trifft `@media (scripting)` zu.
+    scripting: bool,
+    /// Die Skripte, wenn die Seite sie ausführt und eins hatte.
+    scripts: Option<Scripts>,
 }
 
 /// Ein Budget an Bytes, das mehrere Fäden teilen können.
@@ -220,6 +226,29 @@ impl Page {
     /// Wie [`Page::load`], aber mit `bytes` statt [`PAGE_BYTES`] für alles,
     /// was die Seite lädt und dekodiert.
     pub fn load_within(url: Url, fetch: Fetch, bytes: u64) -> Option<Page> {
+        Page::load_inner(url, fetch, bytes, None)
+    }
+
+    /// Wie [`Page::load_within`], und die Seite führt Skripte aus, wie
+    /// `scripting` es sagt: Der HTML-Parser liest mit Skripten
+    /// (*scripting flag*), danach laufen die eingebetteten klassischen
+    /// Skripte in Baumreihenfolge (`script.rs`). Was sie an Tasks und
+    /// Zeitgebern anstoßen, führt [`Page::run_tasks`] aus.
+    pub fn load_with_scripts(
+        url: Url,
+        fetch: Fetch,
+        bytes: u64,
+        scripting: Scripting,
+    ) -> Option<Page> {
+        Page::load_inner(url, fetch, bytes, Some(scripting))
+    }
+
+    fn load_inner(
+        url: Url,
+        fetch: Fetch,
+        bytes: u64,
+        scripting: Option<Scripting>,
+    ) -> Option<Page> {
         let budget = Bytes(AtomicU64::new(bytes));
         let bytes = budget.fetch(&fetch, &url)?;
         let pathname = url.pathname().to_ascii_lowercase();
@@ -231,7 +260,11 @@ impl Page {
             (parsed.document, parsed.encoding.unwrap_or(Encoding::Utf8))
         } else {
             let options = Options {
-                scripting: ScriptingMode::Disabled,
+                scripting: if scripting.is_some() {
+                    ScriptingMode::Normal
+                } else {
+                    ScriptingMode::Disabled
+                },
                 collect_errors: false,
             };
             let parsed = parse_bytes(&bytes, Encoding::Utf8, options);
@@ -307,6 +340,20 @@ impl Page {
                 sheets.push(sheet);
             }
         }
+        // Bis der Parser an jedem `script` anhält, laufen die Skripte
+        // danach. Ohne Skript entsteht kein Agent; das merkt kein Skript.
+        let mut scripts = None;
+        if let Some(scripting) = scripting {
+            let sources = inline_classic_scripts(&document);
+            if !sources.is_empty() {
+                scripts = Scripts::new(scripting);
+                if let Some(scripts) = scripts.as_mut() {
+                    for source in &sources {
+                        scripts.run_classic_script(source);
+                    }
+                }
+            }
+        }
         Some(Page {
             document,
             base,
@@ -316,7 +363,46 @@ impl Page {
             fetch,
             images: Mutex::new(BTreeMap::new()),
             bytes: budget,
+            scripting: scripting.is_some(),
+            scripts,
         })
+    }
+
+    /// Führt die Tasks aus, die jetzt anstehen, mit den abgelaufenen
+    /// Zeitgebern; Tasks, die dabei dazukommen, warten auf den nächsten
+    /// Aufruf. Gibt zurück, wann wieder etwas ansteht, in Millisekunden
+    /// der Uhr der Seite ([`Page::clock_time`]), `None`, wenn nichts mehr
+    /// wartet oder die Seite keine Skripte ausführt.
+    pub fn run_tasks(&mut self) -> Option<f64> {
+        self.scripts.as_mut()?.run_tasks()
+    }
+
+    /// Wie [`Page::run_tasks`], bis nichts mehr ansteht oder das Nächste
+    /// nach `limit` Millisekunden käme. Mit [`crate::Clock::Virtual`]
+    /// springt die Uhr zum nächsten Zeitgeber, mit der Uhr des Systems
+    /// wartet der Faden.
+    pub fn run_until_idle(&mut self, limit: f64) -> Option<f64> {
+        self.scripts.as_mut()?.run_until_idle(limit)
+    }
+
+    /// Die Uhr der Seite in Millisekunden seit ihrem Zeitursprung; 0 ohne
+    /// Skripte.
+    pub fn clock_time(&self) -> f64 {
+        self.scripts.as_ref().map_or(0.0, Scripts::now)
+    }
+
+    /// Die Berichte über Fehler in Skripten, höchstens
+    /// [`crate::MAX_REPORTS`], und wie viele darüber hinaus fehlen.
+    pub fn script_reports(&self) -> (Vec<ScriptReport>, usize) {
+        self.scripts
+            .as_ref()
+            .map_or_else(|| (Vec::new(), 0), Scripts::reports)
+    }
+
+    /// Die Skripte der Seite, für Tests.
+    #[cfg(test)]
+    pub(crate) fn scripts_mut(&mut self) -> Option<&mut Scripts> {
+        self.scripts.as_mut()
     }
 
     /// Die Regeln für ein Gerät: die vorigen, wenn jede Media Query dort
@@ -390,7 +476,7 @@ impl Page {
             height,
             device_pixel_ratio: 1.0,
         };
-        let device = device(viewport);
+        let device = device(viewport, self.scripting);
         let stylist = self
             .stylist(&device, fonts, &Budget::unlimited())
             .expect("unbegrenztes Budget");
@@ -433,7 +519,7 @@ impl Page {
         viewport: Viewport,
         budget: &Budget,
     ) -> Result<FragmentTree, Exhausted> {
-        let device = device(viewport);
+        let device = device(viewport, self.scripting);
         let stylist = self.stylist(&device, fonts, budget)?;
         let images = |url: &Url| self.image(url);
         let input = LayoutInput {
@@ -507,12 +593,13 @@ impl Imports<'_> {
     }
 }
 
-fn device(viewport: Viewport) -> Device {
+fn device(viewport: Viewport, scripting: bool) -> Device {
     Device {
         viewport_width: viewport.width,
         viewport_height: viewport.height,
         device_pixel_ratio: viewport.device_pixel_ratio,
         system_color,
+        scripting,
     }
 }
 

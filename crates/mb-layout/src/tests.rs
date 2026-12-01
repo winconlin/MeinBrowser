@@ -89,6 +89,7 @@ fn load_scaled(html: &str, css: &str, scale: f64) -> Page {
         viewport_height: 600.0,
         device_pixel_ratio: scale,
         system_color,
+        scripting: false,
     };
     let fonts = Fonts::new(library());
     let tree = layout(&LayoutInput {

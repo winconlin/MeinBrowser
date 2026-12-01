@@ -90,6 +90,24 @@ pub trait Host: Any {
         Ok(())
     }
 
+    /// Ein Job des Hosts aus [`Agent::enqueue_host_job`] läuft, mit dem
+    /// Wert, den der Host dafür hinterlegt hat, und dem Realm des Jobs. Er
+    /// steht in derselben Warteschlange wie die Promise-Jobs, so laufen
+    /// etwa `queueMicrotask` und die Mikroaufgaben des DOM in der Ordnung,
+    /// in der HTML sie in die *microtask queue* stellt. Der Hook darf
+    /// JavaScript ausführen; endet er abrupt, gibt [`Agent::run_jobs`] das
+    /// zurück, und die übrigen Jobs warten weiter. Die Vorgabe tut nichts.
+    fn run_job(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+        value: Local<'_>,
+    ) -> Completion<()> {
+        let _ = (agent, scope, realm, value);
+        Ok(())
+    }
+
     /// HostPromiseRejectionTracker (Abschnitt 27.5.1.9) für `promise`. Der
     /// Hook führt kein JavaScript aus und kann nicht scheitern; die Vorgabe
     /// tut wie die der Spezifikation nichts.
