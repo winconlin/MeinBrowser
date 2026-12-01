@@ -6,12 +6,12 @@ use super::{
     Heap, KIND_ARGUMENTS, KIND_ARRAY, KIND_ARRAY_BUFFER, KIND_ASYNC_FROM_SYNC,
     KIND_ASYNC_GENERATOR, KIND_BOUND_FUNCTION, KIND_BUILTIN, KIND_COLLECTION, KIND_DATA_VIEW,
     KIND_DATE, KIND_DISPOSABLE_STACK, KIND_ERROR, KIND_FINALIZATION_REGISTRY, KIND_FUNCTION,
-    KIND_GENERATOR, KIND_ITERATOR, KIND_NAMESPACE, KIND_OBJECT, KIND_PRIMITIVE, KIND_PROMISE,
-    KIND_PROXY, KIND_REGEXP, KIND_SHAPE, KIND_SHARED_ARRAY_BUFFER, KIND_SLOTS, KIND_SPARSE,
-    KIND_SYMBOL, KIND_TEMPORAL, KIND_TYPED_ARRAY, KIND_WEAK, KIND_WEAK_REF, Local, NONE,
-    OBJECT_REFS, OutOfMemory, PAGE_WORDS, Scope, cell_words, header, header_flags, header_kind,
-    header_length, is_object, is_value_cell, object_fields, packed, packed_high, packed_low,
-    to_usize, with_flags,
+    KIND_GENERATOR, KIND_ITERATOR, KIND_NAMESPACE, KIND_OBJECT, KIND_PLATFORM, KIND_PRIMITIVE,
+    KIND_PROMISE, KIND_PROXY, KIND_REGEXP, KIND_SHAPE, KIND_SHARED_ARRAY_BUFFER, KIND_SLOTS,
+    KIND_SPARSE, KIND_SYMBOL, KIND_TEMPORAL, KIND_TYPED_ARRAY, KIND_WEAK, KIND_WEAK_REF, Local,
+    NONE, OBJECT_REFS, OutOfMemory, PAGE_WORDS, Scope, cell_words, header, header_flags,
+    header_kind, header_length, is_object, is_value_cell, object_fields, packed, packed_high,
+    packed_low, to_usize, with_flags,
 };
 use crate::value::{Ref, RefKind, Value};
 
@@ -168,6 +168,11 @@ pub(crate) enum ObjectClass {
     /// [`TEMPORAL_FIELDS`](super::TEMPORAL_FIELDS) internen Feldern, sonst
     /// gewöhnlich.
     Temporal,
+    /// Ein Plattformobjekt nach WebIDL (Abschnitt 3.8 dort) mit
+    /// [`PLATFORM_FIELDS`](super::PLATFORM_FIELDS) internen Feldern, sonst
+    /// gewöhnlich: die Nummer seiner Schnittstelle und die Plätze des
+    /// Hosts.
+    Platform,
 }
 
 impl ObjectClass {
@@ -199,6 +204,7 @@ impl ObjectClass {
             ObjectClass::Namespace => KIND_NAMESPACE,
             ObjectClass::DisposableStack => KIND_DISPOSABLE_STACK,
             ObjectClass::Temporal => KIND_TEMPORAL,
+            ObjectClass::Platform => KIND_PLATFORM,
         }
     }
 
@@ -230,6 +236,7 @@ impl ObjectClass {
             KIND_NAMESPACE => Some(ObjectClass::Namespace),
             KIND_DISPOSABLE_STACK => Some(ObjectClass::DisposableStack),
             KIND_TEMPORAL => Some(ObjectClass::Temporal),
+            KIND_PLATFORM => Some(ObjectClass::Platform),
             _ => None,
         }
     }
@@ -981,6 +988,23 @@ impl Heap {
         value: Value<'_>,
     ) -> bool {
         self.field_word(object, KIND_TEMPORAL, index)
+            .is_some_and(|word| self.store(object.offset(), word, value.bits()))
+    }
+    /// Ein internes Feld eines Plattformobjekts, `None` für andere Zellen.
+    pub(crate) fn platform_field(&self, object: Ref<'_>, index: usize) -> Option<Value<'_>> {
+        let word = self.field_word(object, KIND_PLATFORM, index)?;
+        self.word(object.offset(), word).map(Value::from_bits)
+    }
+
+    /// Schreibt ein internes Feld eines Plattformobjekts. `false`, wenn es
+    /// das Feld nicht gibt.
+    pub(crate) fn set_platform_field(
+        &self,
+        object: Ref<'_>,
+        index: usize,
+        value: Value<'_>,
+    ) -> bool {
+        self.field_word(object, KIND_PLATFORM, index)
             .is_some_and(|word| self.store(object.offset(), word, value.bits()))
     }
 }

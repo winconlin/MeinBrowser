@@ -1,0 +1,712 @@
+//! Tests der Laufzeit für Plattformobjekte mit einer kleinen
+//! Testplattform: `Base` ohne Konstruktor, `Derived` mit Konstruktor, ein
+//! globales `TestGlobal` über `TestTarget` und DOMException.
+
+use std::rc::Rc;
+
+use super::idl::{
+    Integer, convert_to_int, scalar_values, to_float, to_long, to_unrestricted_float,
+};
+use super::*;
+use crate::agent::Exception;
+use crate::builtin::{Builtin, BuiltinCall};
+use crate::heap::Options;
+use crate::host::Host;
+use crate::script::ScriptError;
+use crate::value::{Kind, Value};
+
+/// Die Plätze der Testobjekte.
+const KIND: usize = 0;
+const LABEL: usize = 1;
+const ID: usize = 2;
+
+const fn entry(name: &'static str, length: u32, behaviour: crate::builtin::Behaviour) -> Builtin {
+    Builtin {
+        name,
+        length,
+        constructor: false,
+        behaviour,
+    }
+}
+
+static BASE_OBJECT: Builtin = Builtin {
+    name: "Base",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static KIND_GETTER: Builtin = entry("get kind", 0, kind);
+static LABEL_GETTER: Builtin = entry("get label", 0, label);
+static LABEL_SETTER: Builtin = entry("set label", 1, set_label);
+static ID_GETTER: Builtin = entry("get id", 0, id);
+static BASE_ATTRIBUTES: [Attribute; 3] = [
+    Attribute::readonly("kind", &KIND_GETTER),
+    Attribute::writable("label", &LABEL_GETTER, &LABEL_SETTER),
+    Attribute {
+        name: "id",
+        getter: &ID_GETTER,
+        setter: None,
+        unforgeable: true,
+    },
+];
+static BASE_OPERATIONS: [Builtin; 2] = [entry("twice", 1, twice), entry("fail", 0, fail)];
+static BASE_STATIC: [Builtin; 1] = [entry("make", 0, make)];
+static COUNT_GETTER: Builtin = entry("get count", 0, count);
+static BASE_STATIC_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("count", &COUNT_GETTER)];
+static BASE_CONSTANTS: [Constant; 2] = [
+    Constant {
+        name: "ONE",
+        value: 1.0,
+    },
+    Constant {
+        name: "HALF",
+        value: 0.5,
+    },
+];
+
+static BASE: Interface = Interface {
+    constants: &BASE_CONSTANTS,
+    attributes: &BASE_ATTRIBUTES,
+    operations: &BASE_OPERATIONS,
+    static_operations: &BASE_STATIC,
+    static_attributes: &BASE_STATIC_ATTRIBUTES,
+    ..Interface::new("Base", &BASE_OBJECT)
+};
+
+static DERIVED_OBJECT: Builtin = Builtin {
+    name: "Derived",
+    length: 0,
+    constructor: true,
+    behaviour: construct_derived,
+};
+static DERIVED_OPERATIONS: [Builtin; 1] = [entry("describe", 0, describe)];
+
+static DERIVED: Interface = Interface {
+    parent: Some(&BASE),
+    operations: &DERIVED_OPERATIONS,
+    ..Interface::new("Derived", &DERIVED_OBJECT)
+};
+
+static TARGET_OBJECT: Builtin = Builtin {
+    name: "TestTarget",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static TARGET_OPERATIONS: [Builtin; 1] = [entry("ping", 0, ping)];
+
+static TARGET: Interface = Interface {
+    operations: &TARGET_OPERATIONS,
+    ..Interface::new("TestTarget", &TARGET_OBJECT)
+};
+
+static GLOBAL_OBJECT: Builtin = Builtin {
+    name: "TestGlobal",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static ANSWER_GETTER: Builtin = entry("get answer", 0, answer);
+static GLOBAL_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("answer", &ANSWER_GETTER)];
+static GLOBAL_OPERATIONS: [Builtin; 1] = [entry("hello", 0, hello)];
+
+static GLOBAL: Interface = Interface {
+    parent: Some(&TARGET),
+    attributes: &GLOBAL_ATTRIBUTES,
+    operations: &GLOBAL_OPERATIONS,
+    global: true,
+    ..Interface::new("TestGlobal", &GLOBAL_OBJECT)
+};
+
+fn kind<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &BASE)?;
+    Ok(slot(agent, scope, this, KIND))
+}
+
+fn label<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &BASE)?;
+    Ok(slot(agent, scope, this, LABEL))
+}
+
+fn set_label<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &BASE)?;
+    let value = call.argument(agent, scope, 0);
+    set_slot(agent, this, LABEL, value);
+    Ok(idl::undefined(agent, scope))
+}
+
+fn id<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &BASE)?;
+    Ok(slot(agent, scope, this, ID))
+}
+
+/// `long twice(long value)`: die Umwandlung ohne erweiterte Attribute.
+fn twice<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &BASE)?;
+    let value = call.argument(agent, scope, 0);
+    let value = to_long(agent, scope, value, Integer::Wrap)?;
+    Ok(agent
+        .heap()
+        .local(scope, Value::number(f64::from(value) * 2.0)))
+}
+
+fn fail<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &BASE)?;
+    Err(throw_dom_exception(
+        agent,
+        scope,
+        call.realm,
+        "InvalidStateError",
+        "nicht jetzt",
+    ))
+}
+
+/// `static Base make()`: ein Objekt, das der Host anlegt.
+fn make<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let kind = agent.heap_mut().alloc_string(scope, &units("made"))?;
+    let id = agent.heap().local(scope, Value::int32(7));
+    let undefined = idl::undefined(agent, scope);
+    create_platform_object(agent, scope, call.realm, &BASE, &[kind, undefined, id])
+}
+
+/// `static readonly attribute long count`: ohne Markenprüfung.
+fn count<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    _: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    Ok(agent.heap().local(scope, Value::int32(3)))
+}
+
+/// `constructor(optional long kind = 0)`.
+fn construct_derived<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_new_target(agent, call)?;
+    let value = call.argument(agent, scope, 0);
+    let kind = if agent.heap().get(value).is_undefined() {
+        0
+    } else {
+        to_long(agent, scope, value, Integer::EnforceRange)?
+    };
+    let kind = agent.heap().local(scope, Value::int32(kind));
+    let undefined = idl::undefined(agent, scope);
+    let id = agent.heap().local(scope, Value::int32(9));
+    create_platform_object_for(agent, scope, call, &DERIVED, &[kind, undefined, id])
+}
+
+fn describe<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &DERIVED)?;
+    Ok(agent.heap_mut().alloc_string(scope, &units("derived"))?)
+}
+
+fn ping<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &TARGET)?;
+    Ok(agent.heap_mut().alloc_string(scope, &units("pong"))?)
+}
+
+fn answer<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &GLOBAL)?;
+    Ok(slot(agent, scope, this, 0))
+}
+
+fn hello<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &GLOBAL)?;
+    Ok(agent.heap_mut().alloc_string(scope, &units("hallo"))?)
+}
+
+/// Der Host der Testplattform: ein globales `TestGlobal` und alle
+/// Schnittstellen als globale Eigenschaften.
+struct Platform;
+
+impl Host for Platform {
+    fn create_global_object<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        realm: RealmId,
+    ) -> Completion<Option<Local<'s>>> {
+        let answer = agent.heap().local(scope, Value::int32(42));
+        create_global_object(agent, scope, realm, &GLOBAL, &[answer]).map(Some)
+    }
+
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        for interface in [&BASE, &DERIVED, &TARGET, &GLOBAL, &DOM_EXCEPTION] {
+            define_interface(agent, scope, realm, interface)?;
+        }
+        Ok(())
+    }
+}
+
+/// Ein Host, der nur DOMException zeigt, mit gewöhnlichem globalem Objekt.
+struct Shell;
+
+impl Host for Shell {
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        define_interface(agent, scope, realm, &DOM_EXCEPTION)
+    }
+}
+
+fn agent_with(host: Rc<dyn Host>, stress: bool) -> (Agent, RealmId) {
+    let mut agent = Agent::with_options(Options {
+        verify: true,
+        stress,
+        ..Options::default()
+    })
+    .expect("Speicher");
+    agent.set_host(host);
+    let realm = agent.create_realm().expect("Realm");
+    (agent, realm)
+}
+
+fn platform() -> (Agent, RealmId) {
+    agent_with(Rc::new(Platform), false)
+}
+
+fn run(agent: &mut Agent, realm: RealmId, source: &str) -> String {
+    let units: Vec<u16> = source.encode_utf16().collect();
+    agent.scope(
+        |agent, scope| match agent.evaluate_script(scope, realm, &units) {
+            Ok(value) => match agent.heap().get(value).kind() {
+                Kind::Boolean(value) => value.to_string(),
+                Kind::Number(number) => number.to_string(),
+                Kind::String(string) => {
+                    String::from_utf16(&agent.heap().string_units(string)).expect("UTF-16")
+                }
+                kind => format!("{kind:?}"),
+            },
+            Err(ScriptError::Abrupt(crate::agent::Abrupt::Throw)) => {
+                match agent.take_exception(scope) {
+                    Some(Exception::Error(kind)) => format!("{kind:?}"),
+                    _ => "throw".to_owned(),
+                }
+            }
+            Err(error) => format!("{error:?}"),
+        },
+    )
+}
+
+/// Prüft, dass jedes Script `true` ergibt.
+fn check(agent: &mut Agent, realm: RealmId, sources: &[&str]) {
+    for source in sources {
+        assert_eq!(run(agent, realm, source), "true", "{source}");
+    }
+}
+
+#[test]
+fn interface_objects_have_the_properties_from_webidl() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "typeof Base === 'function' && Base.name === 'Base' && Base.length === 0",
+            "Reflect.ownKeys(Base).slice(0, 3).join() === 'length,name,prototype'",
+            "Object.getPrototypeOf(Base) === Function.prototype",
+            "Object.getPrototypeOf(Derived) === Base",
+            "Object.getPrototypeOf(Base.prototype) === Object.prototype",
+            "Object.getPrototypeOf(Derived.prototype) === Base.prototype",
+            "Base.prototype.constructor === Base && Derived.prototype.constructor === Derived",
+            "var d = Object.getOwnPropertyDescriptor(globalThis, 'Base'); \
+             d.writable && !d.enumerable && d.configurable",
+            "var d = Object.getOwnPropertyDescriptor(Base, 'prototype'); \
+             !d.writable && !d.enumerable && !d.configurable",
+            "var d = Object.getOwnPropertyDescriptor(Base.prototype, 'constructor'); \
+             d.writable && !d.enumerable && d.configurable",
+            "var d = Object.getOwnPropertyDescriptor(Base.prototype, Symbol.toStringTag); \
+             d.value === 'Base' && !d.writable && !d.enumerable && d.configurable",
+            "Object.prototype.toString.call(Base.prototype) === '[object Base]'",
+            "Object.prototype.toString.call(Base.make()) === '[object Base]'",
+            "!Object.prototype.hasOwnProperty.call(Base.make(), Symbol.toStringTag)",
+            "Object.prototype.toString.call(Object.setPrototypeOf(Base.make(), null)) \
+             === '[object Object]'",
+        ],
+    );
+}
+
+#[test]
+fn members_have_the_descriptors_from_webidl() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var d = Object.getOwnPropertyDescriptor(Base.prototype, 'kind'); \
+             typeof d.get === 'function' && d.set === undefined && d.enumerable && d.configurable",
+            "var g = Object.getOwnPropertyDescriptor(Base.prototype, 'kind').get; \
+             g.name === 'get kind' && g.length === 0 && Reflect.ownKeys(g).join() === 'length,name'",
+            "var s = Object.getOwnPropertyDescriptor(Base.prototype, 'label').set; \
+             s.name === 'set label' && s.length === 1",
+            "var d = Object.getOwnPropertyDescriptor(Base.prototype, 'twice'); \
+             d.writable && d.enumerable && d.configurable && d.value.name === 'twice' \
+             && d.value.length === 1",
+            "var d = Object.getOwnPropertyDescriptor(Base, 'count'); \
+             typeof d.get === 'function' && d.set === undefined && d.enumerable && d.configurable \
+             && Base.count === 3 && d.get.call(1) === 3 && Derived.count === 3",
+            "!Object.prototype.hasOwnProperty.call(Derived, 'count') \
+             && !('count' in Base.prototype)",
+            "var d = Object.getOwnPropertyDescriptor(Base, 'make'); \
+             d.writable && d.enumerable && d.configurable",
+            "Base.ONE === 1 && Base.prototype.ONE === 1 && Derived.HALF === 0.5",
+            "var d = Object.getOwnPropertyDescriptor(Base.prototype, 'ONE'); \
+             !d.writable && d.enumerable && !d.configurable",
+            "!Object.prototype.hasOwnProperty.call(Derived, 'ONE')",
+            "!Object.prototype.hasOwnProperty.call(Base.prototype, 'id')",
+            "typeof Base.prototype.describe === 'undefined' \
+             && typeof Derived.prototype.describe === 'function'",
+        ],
+    );
+}
+
+#[test]
+fn constructors_need_new_and_follow_new_target() {
+    let (mut agent, realm) = platform();
+    assert_eq!(run(&mut agent, realm, "Base()"), "TypeError");
+    assert_eq!(run(&mut agent, realm, "new Base()"), "TypeError");
+    assert_eq!(run(&mut agent, realm, "Derived()"), "TypeError");
+    assert_eq!(run(&mut agent, realm, "new Derived(2 ** 31)"), "TypeError");
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var d = new Derived(5); d.kind === 5 && d.describe() === 'derived' \
+             && d.twice(4) === 8 && d instanceof Base",
+            "new Derived().kind === 0",
+            "class Sub extends Derived { extra() { return this.kind + 1; } } \
+             var s = new Sub(3); s instanceof Sub && Object.getPrototypeOf(s) === Sub.prototype \
+             && s.extra() === 4 && s.describe() === 'derived'",
+            "var f = function () {}; f.prototype = 1; \
+             Object.getPrototypeOf(Reflect.construct(Derived, [], f)) === Derived.prototype",
+            "var order = []; var t = new Proxy(function () {}, { get(target, key) { \
+             order.push('get ' + String(key)); return target[key]; } }); \
+             Reflect.construct(Derived, [{ valueOf() { order.push('kind'); return 1; } }], t); \
+             order.join() === 'kind,get prototype'",
+        ],
+    );
+}
+
+#[test]
+fn brand_checks_reject_other_objects() {
+    let (mut agent, realm) = platform();
+    for source in [
+        "Object.getOwnPropertyDescriptor(Base.prototype, 'kind').get.call({})",
+        "Base.prototype.twice.call(Object.create(Base.prototype), 1)",
+        "Derived.prototype.describe.call(Base.make())",
+        "Base.prototype.kind",
+        "Object.getOwnPropertyDescriptor(Base.prototype, 'kind').get.call(undefined)",
+        "TestTarget.prototype.ping.call(new Derived())",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Base.prototype.twice.call(new Derived(), 3) === 6",
+            "Base.make().kind === 'made'",
+        ],
+    );
+}
+
+#[test]
+fn unforgeable_attributes_stand_on_each_object() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var a = Base.make(); var d = Object.getOwnPropertyDescriptor(a, 'id'); \
+             d.enumerable && !d.configurable && d.set === undefined && a.id === 7",
+            "var a = Base.make(), b = new Derived(); \
+             Object.getOwnPropertyDescriptor(a, 'id').get \
+             === Object.getOwnPropertyDescriptor(b, 'id').get && b.id === 9",
+            "var a = Base.make(); delete a.id; a.id === 7",
+        ],
+    );
+}
+
+#[test]
+fn the_global_object_is_a_platform_object() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Object.getPrototypeOf(globalThis) === TestGlobal.prototype",
+            "Object.getPrototypeOf(TestGlobal.prototype) === TestTarget.prototype",
+            "answer === 42 && hello() === 'hallo' && ping() === 'pong'",
+            "Object.prototype.hasOwnProperty.call(globalThis, 'hello') \
+             && !Object.prototype.hasOwnProperty.call(TestGlobal.prototype, 'hello') \
+             && !Object.prototype.hasOwnProperty.call(TestGlobal.prototype, 'answer')",
+            "Object.getOwnPropertyDescriptor(globalThis, 'answer').get.call(null) === 42",
+            "var f = hello; f() === 'hallo'",
+            "Object.prototype.toString.call(globalThis) === '[object TestGlobal]'",
+            "typeof Array === 'function' && globalThis.globalThis === globalThis",
+        ],
+    );
+    for source in [
+        "Object.create(globalThis).answer",
+        "hello.call({})",
+        "new Proxy(globalThis, {}).hello()",
+        "Object.setPrototypeOf(globalThis, {})",
+        "Object.setPrototypeOf(TestGlobal.prototype, {})",
+        "Object.setPrototypeOf(TestTarget.prototype, {})",
+        "new TestGlobal()",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Object.setPrototypeOf(globalThis, TestGlobal.prototype) === globalThis",
+            "Object.setPrototypeOf(Base.prototype, null) === Base.prototype",
+        ],
+    );
+}
+
+#[test]
+fn dom_exception_follows_webidl() {
+    let (mut agent, realm) = agent_with(Rc::new(Shell), false);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var e = new DOMException(); e.name === 'Error' && e.message === '' && e.code === 0",
+            "var e = new DOMException(null); e.message === 'null' && e.name === 'Error'",
+            "var e = new DOMException(undefined, undefined); e.message === '' && e.name === 'Error'",
+            "var e = new DOMException('m', 'SyntaxError'); e.code === 12 \
+             && e.code === DOMException.SYNTAX_ERR && String(e) === 'SyntaxError: m'",
+            "new DOMException('m', 'QuotaExceededError').code === 22 \
+             && new DOMException('m', 'ValidationError').code === 0 \
+             && new DOMException('m', 'NotAllowedError').code === 0",
+            "DOMException.DATA_CLONE_ERR === 25 && DOMException.prototype.INDEX_SIZE_ERR === 1",
+            "Object.getPrototypeOf(DOMException.prototype) === Error.prototype \
+             && Object.getPrototypeOf(DOMException) === Function.prototype",
+            "Error.isError(new DOMException()) && !Error.isError(Object.create(DOMException.prototype))",
+            "var e = new DOMException('m', 'n'); !e.hasOwnProperty('name') \
+             && !e.hasOwnProperty('message') && !e.hasOwnProperty('code')",
+            "Object.prototype.toString.call(new DOMException()) === '[object DOMException]'",
+            "var e = new DOMException(); Object.setPrototypeOf(e, null); \
+             Object.prototype.toString.call(e) === '[object Error]'",
+            "class E extends DOMException {} var e = new E('x', 'AbortError'); \
+             e instanceof E && e.code === 20 && Error.isError(e)",
+            "var d = Object.getOwnPropertyDescriptor(DOMException.prototype, 'message'); \
+             typeof d.get === 'function' && d.set === undefined && d.enumerable && d.configurable",
+            "DOMException.length === 0 && DOMException.name === 'DOMException'",
+        ],
+    );
+    assert_eq!(run(&mut agent, realm, "DOMException()"), "TypeError");
+    assert_eq!(
+        run(
+            &mut agent,
+            realm,
+            "Object.getOwnPropertyDescriptor(DOMException.prototype, 'name').get.apply({})"
+        ),
+        "TypeError"
+    );
+    assert_eq!(
+        run(&mut agent, realm, "new DOMException(Symbol())"),
+        "TypeError"
+    );
+}
+
+#[test]
+fn bindings_throw_dom_exceptions_from_their_realm() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "try { Base.make().fail(); false } catch (e) { e instanceof DOMException \
+           && e.name === 'InvalidStateError' && e.code === 11 && e.message === 'nicht jetzt' }",
+        ],
+    );
+}
+
+#[test]
+fn slots_survive_collections() {
+    for stress in [false, true] {
+        let (mut agent, realm) = agent_with(Rc::new(Platform), stress);
+        check(
+            &mut agent,
+            realm,
+            &[
+                "var kept = new Derived(3); kept.label = { value: 'bleibt' }; \
+               for (var i = 0; i < 200; i++) new Derived(i).label = [i]; true",
+            ],
+        );
+        agent.heap_mut().collect();
+        agent.heap().verify().expect("gültiger Heap");
+        check(
+            &mut agent,
+            realm,
+            &["kept.label.value === 'bleibt' && kept.kind === 3 && kept.id === 9"],
+        );
+    }
+}
+
+#[test]
+fn every_realm_has_its_own_objects() {
+    let (mut agent, first) = platform();
+    let second = agent.create_realm().expect("Realm");
+    check(&mut agent, first, &["globalThis.mark = Base; true"]);
+    check(&mut agent, second, &["typeof mark === 'undefined'"]);
+    let same = agent.scope(|agent, scope| {
+        let one = interface_object(agent, scope, first, &BASE).expect("Base");
+        let two = interface_object(agent, scope, second, &BASE).expect("Base");
+        let again = interface_object(agent, scope, first, &BASE).expect("Base");
+        let heap = agent.heap();
+        (
+            heap.get(one).bits() == heap.get(two).bits(),
+            heap.get(one).bits() == heap.get(again).bits(),
+        )
+    });
+    assert_eq!(same, (false, true));
+}
+
+#[test]
+fn integers_convert_like_webidl() {
+    use Integer::{Clamp, EnforceRange, Wrap};
+    let two = |exponent: i32| 2f64.powi(exponent);
+    let cases: &[(f64, u32, bool, Integer, Option<i128>)] = &[
+        (128.0, 8, true, Wrap, Some(-128)),
+        (255.0, 8, true, Wrap, Some(-1)),
+        (256.0, 8, false, Wrap, Some(0)),
+        (-129.0, 8, true, Wrap, Some(127)),
+        (1.9, 32, true, Wrap, Some(1)),
+        (-1.9, 32, true, Wrap, Some(-1)),
+        (f64::NAN, 32, true, Wrap, Some(0)),
+        (f64::INFINITY, 16, false, Wrap, Some(0)),
+        (-1.0, 32, false, Wrap, Some(4_294_967_295)),
+        (two(31), 32, true, Wrap, Some(-2_147_483_648)),
+        (two(31), 32, true, EnforceRange, None),
+        (-two(31), 32, true, EnforceRange, Some(-2_147_483_648)),
+        (f64::NAN, 32, true, EnforceRange, None),
+        (-0.9, 16, false, EnforceRange, Some(0)),
+        (65_535.5, 16, false, EnforceRange, Some(65_535)),
+        (2.5, 8, false, Clamp, Some(2)),
+        (3.5, 8, false, Clamp, Some(4)),
+        (-0.5, 8, true, Clamp, Some(0)),
+        (300.0, 8, false, Clamp, Some(255)),
+        (-300.0, 8, true, Clamp, Some(-128)),
+        (f64::NAN, 8, false, Clamp, Some(0)),
+        (f64::NEG_INFINITY, 32, true, Clamp, Some(-2_147_483_648)),
+        (-1.0, 64, false, Wrap, Some(18_446_744_073_709_551_615)),
+        (two(64), 64, false, Wrap, Some(0)),
+        (two(63), 64, true, Wrap, Some(-9_223_372_036_854_775_808)),
+        (two(64) + two(12), 64, false, Wrap, Some(4096)),
+        (1e300, 64, true, Wrap, Some(0)),
+        (two(53), 64, true, EnforceRange, None),
+        (
+            two(53) - 1.0,
+            64,
+            true,
+            EnforceRange,
+            Some(9_007_199_254_740_991),
+        ),
+        (-two(53), 64, true, Clamp, Some(-9_007_199_254_740_991)),
+        (-1.0, 64, false, Clamp, Some(0)),
+    ];
+    for &(x, bits, signed, mode, expected) in cases {
+        assert_eq!(
+            convert_to_int(x, bits, signed, mode),
+            expected,
+            "{x} mit {bits} Bits, Vorzeichen {signed}, {mode:?}"
+        );
+    }
+    // −0 wird mit [Clamp] +0.
+    let clamped = convert_to_int(-0.4, 8, true, Clamp).expect("Zahl");
+    assert_eq!(clamped, 0);
+}
+
+#[test]
+fn floats_round_like_webidl() {
+    let mut agent = Agent::new().expect("Speicher");
+    let results = agent.scope(|agent, scope| {
+        let mut results = Vec::new();
+        for x in [1.0e40, f64::NAN, 0.1, -0.0, 3.402_823_466_385_288_6e38] {
+            let value = agent.heap().local(scope, Value::number(x));
+            results.push((to_float(agent, scope, value).ok(), {
+                let value = agent.heap().local(scope, Value::number(x));
+                to_unrestricted_float(agent, scope, value).ok()
+            }));
+        }
+        results
+    });
+    assert_eq!(results[0], (None, Some(f32::INFINITY)));
+    assert!(results[1].0.is_none() && results[1].1.is_some_and(f32::is_nan));
+    #[allow(clippy::cast_possible_truncation)]
+    let tenth = 0.1f64 as f32;
+    assert_eq!(results[2], (Some(tenth), Some(tenth)));
+    assert!(
+        results[3]
+            .0
+            .is_some_and(|y| y == 0.0 && y.is_sign_negative())
+    );
+    assert_eq!(results[4], (Some(f32::MAX), Some(f32::MAX)));
+}
+
+#[test]
+fn lone_surrogates_become_replacement_characters() {
+    assert_eq!(
+        scalar_values(&[0x61, 0xD800, 0x62, 0xDC00, 0xD83D, 0xDE00, 0xD83D]),
+        [0x61, 0xFFFD, 0x62, 0xFFFD, 0xD83D, 0xDE00, 0xFFFD]
+    );
+}

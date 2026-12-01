@@ -1,0 +1,217 @@
+# M2: Laufzeit für Plattformobjekte und Bindings (Schritt 17a)
+
+`mb_js::platform` ist die Laufzeit, auf der die Bindings des Browsers
+sitzen: Schnittstellen- und Prototypobjekte nach WebIDL, Plattformobjekte
+mit Plätzen für den Host, die Markenprüfung, das globale Objekt mit
+[Global], DOMException und die Umwandlungen von JavaScript-Werten in
+WebIDL-Typen. Sie ist der erste Teil von „Skripte im Dokument“
+(Schritt 17). Die ersten Bindings schreibt Claude ab 17d von Hand in
+`crates/mb-web/src/bindings/`; später erzeugt der Generator aus
+`mb-webidl` dieselben Tabellen und Funktionen. Dieses Dokument beschreibt,
+was ein Binding braucht, damit der Generator genau das ausgeben kann.
+
+Grundlage ist WebIDL Abschnitt 3 („JavaScript binding“), derselbe
+Quellstand wie beim [Parser](m2-webidl-parser.md).
+
+## Bausteine
+
+| Baustein | Wo | Zweck |
+|---|---|---|
+| `Interface` | `platform.rs` | Feste Tabelle einer Schnittstelle: Name, Eltern, Schnittstellenobjekt, Konstanten, Attribute, Operationen, statische Mitglieder, `global`, `exception` |
+| `Attribute`, `Constant` | `platform.rs` | Einträge der Tabelle |
+| `ObjectClass::Platform` | `heap/cells.rs` | Objektart mit vier internen Feldern: Nummer der Schnittstelle, dann `SLOTS` = 3 Plätze für den Host |
+| `Host::create_global_object` | `host.rs` | Hook, mit dem der Host das globale Objekt eines neuen Realms selbst anlegt |
+| `idl` | `platform/idl.rs` | Umwandlungen nach Abschnitt 3.2 |
+| `DOM_EXCEPTION` | `platform/dom_exception.rs` | DOMException als gewöhnliche Schnittstelle der Laufzeit |
+
+Eine Schnittstelle ist eine `static`-Tabelle wie die eingebauten Funktionen
+(`Builtin`). Der Agent nummeriert sie beim ersten Gebrauch nach ihrer
+Adresse. Je Realm entstehen Schnittstellen- und Prototypobjekt beim ersten
+Zugriff, die der Vorfahren mit; dabei läuft kein JavaScript, also merkt
+kein Skript, wann es geschieht.
+
+## Was der Generator je Schnittstelle ausgibt
+
+Für
+
+```webidl
+[Exposed=Window]
+interface Beispiel : Basis {
+  constructor(DOMString text);
+  const unsigned short EINS = 1;
+  readonly attribute DOMString text;
+  attribute long zahl;
+  [LegacyUnforgeable] readonly attribute boolean echt;
+  undefined tu(long wert);
+  static Beispiel neu();
+};
+```
+
+entsteht:
+
+```rust
+static OBJECT: Builtin = Builtin { name: "Beispiel", length: 1, constructor: true, behaviour: construct };
+static TEXT: Builtin = Builtin { name: "get text", length: 0, constructor: false, behaviour: get_text };
+static GET_ZAHL: Builtin = Builtin { name: "get zahl", length: 0, constructor: false, behaviour: get_zahl };
+static SET_ZAHL: Builtin = Builtin { name: "set zahl", length: 1, constructor: false, behaviour: set_zahl };
+static ECHT: Builtin = Builtin { name: "get echt", length: 0, constructor: false, behaviour: get_echt };
+
+static ATTRIBUTES: [Attribute; 3] = [
+    Attribute::readonly("text", &TEXT),
+    Attribute::writable("zahl", &GET_ZAHL, &SET_ZAHL),
+    Attribute { name: "echt", getter: &ECHT, setter: None, unforgeable: true },
+];
+static OPERATIONS: [Builtin; 1] = [Builtin { name: "tu", length: 1, constructor: false, behaviour: tu }];
+static STATIC_OPERATIONS: [Builtin; 1] = [Builtin { name: "neu", length: 0, constructor: false, behaviour: neu }];
+static CONSTANTS: [Constant; 1] = [Constant { name: "EINS", value: 1.0 }];
+
+pub static BEISPIEL: Interface = Interface {
+    parent: Some(&BASIS),
+    constants: &CONSTANTS,
+    attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
+    static_operations: &STATIC_OPERATIONS,
+    ..Interface::new("Beispiel", &OBJECT)
+};
+```
+
+Regeln für die Tabelle:
+
+- `object.name` ist der Name der Schnittstelle und `object.constructor` ist
+  immer `true`, auch ohne Konstruktor. `length` ist die kürzeste Liste von
+  Argumenten des Konstruktors, ohne Konstruktor 0. Eine Schnittstelle ohne
+  Konstruktor nimmt `behaviour: illegal_constructor`.
+- Getter heißen `get name`, Setter `set name` mit `length` 1, wie
+  `Function.prototype.toString` und `name` es verlangen.
+- `length` einer Operation ist die kürzeste Liste ihrer Argumente
+  (Abschnitt 3.7.7). Overloads gibt es in der Tabelle nicht: Eine
+  Operation mit Overloads ist ein Eintrag, dessen Funktion selbst nach der
+  Zahl und den Typen der Argumente wählt (*overload resolution algorithm*).
+- Die Reihenfolge der Einträge ist die der IDL-Datei. Die Laufzeit
+  definiert in der Reihenfolge Attribute, Operationen, Konstanten,
+  `constructor`, `@@toStringTag`.
+- Konstanten sind Zahlen (`f64`); `boolean`-Konstanten gibt es in der
+  Plattform nicht.
+- `global: true` bei [Global], `exception: true` nur bei DOMException und
+  Schnittstellen, die von ihr erben, ohne eigene Elternschnittstelle.
+
+## Die Funktionen eines Bindings
+
+Jede Funktion hat die Form von `Behaviour`:
+
+```rust
+fn tu<'s>(agent: &mut Agent, scope: &'s Scope, call: &BuiltinCall<'_, '_>) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &BEISPIEL)?;           // 1. Markenprüfung
+    let wert = call.argument(agent, scope, 0);
+    let wert = idl::to_long(agent, scope, wert, idl::Integer::Wrap)?;  // 2. Argumente der Reihe nach
+    let knoten = slot(agent, scope, this, 0);                          // 3. Arbeit mit den Plätzen
+    // … Algorithmus der Spezifikation …
+    Ok(idl::undefined(agent, scope))                                   // 4. Ergebnis
+}
+```
+
+- **Markenprüfung:** `this_object(agent, scope, call, &SCHNITTSTELLE)`
+  nimmt bei *null* und *undefined* das globale Objekt des Realms der
+  Funktion (`call.realm`) und wirft TypeError, wenn das Objekt die
+  Schnittstelle nicht implementiert. Statische Mitglieder prüfen `this`
+  nicht.
+- **Argumente:** `call.argument(agent, scope, i)` gibt *undefined* für
+  fehlende Argumente. Ein fehlendes Pflichtargument wirft TypeError, bevor
+  irgendein Argument umgewandelt wird (Abschnitt 3.7.7, Schritt 2 der
+  *overload resolution*). Optionale Argumente mit Vorgabewert prüfen
+  *undefined* selbst.
+- **Plätze:** `slot` und `set_slot` lesen und schreiben die drei Plätze.
+  Was in welchem Platz steht, legt der Host fest; mb-web legt dort etwa die
+  Nummer eines Knotens ab. Die Plätze sind Werte des Heaps, der Garbage
+  Collector verfolgt sie.
+- **Fehler:** TypeError mit `throw_type_error(agent)`, DOMException mit
+  `throw_dom_exception(agent, scope, call.realm, "NotFoundError",
+  "Meldung")`. Der Realm ist der aktuelle, also der der Funktion.
+- **Konstruktor:** `require_new_target(agent, call)?` zuerst, dann die
+  Argumente umwandeln, dann `create_platform_object_for(agent, scope, call,
+  &SCHNITTSTELLE, &[plätze])`. Das holt den Prototyp aus new.target, mit
+  dem Prototyp der Schnittstelle im Realm von new.target als Rückfall
+  (Abschnitt 3.7.1, *internally create a new object implementing the
+  interface*). Unterklassen in JavaScript funktionieren damit.
+- **Objekte des Hosts:** `create_platform_object(agent, scope, realm,
+  &SCHNITTSTELLE, &[plätze])` legt ein Objekt mit dem Prototyp der
+  Schnittstelle in `realm` an, etwa den Wrapper eines Knotens.
+
+## Umwandlungen (`platform::idl`)
+
+| WebIDL | Funktion | Bemerkung |
+|---|---|---|
+| `byte` … `unsigned long long` | `to_byte`, `to_octet`, `to_short`, `to_unsigned_short`, `to_long`, `to_unsigned_long`, `to_long_long`, `to_unsigned_long_long` | `Integer::Wrap`, `Integer::EnforceRange`, `Integer::Clamp` für die erweiterten Attribute; `convert_to_int` ist ConvertToInt aus 3.2.4.9 |
+| `boolean` | `to_boolean` | |
+| `double`, `unrestricted double` | `to_double`, `to_unrestricted_double` | `double` wirft TypeError bei NaN und ±∞ |
+| `float`, `unrestricted float` | `to_float`, `to_unrestricted_float` | runden auf `f32` wie IEEE 754 |
+| `DOMString` | `to_dom_string`, `to_dom_string_null_empty` | Letzteres für [LegacyNullToEmptyString] |
+| `USVString` | `to_usv_string` | einzelne Surrogate werden U+FFFD (`scalar_values`) |
+| `ByteString` | `to_byte_string` | TypeError bei Einheiten über 0xFF |
+| `object` | `to_object_value` | TypeError, wenn kein Objekt |
+| Callback-Funktion | `to_callback_function` | mit [LegacyTreatNonObjectAsNull] |
+| `sequence<T>` | `to_sequence(agent, scope, wert, umwandlung)` | über `@@iterator`; die Umwandlung je Element gibt der Aufrufer |
+| Dictionary | `dictionary`, `dictionary_member` | erst prüfen, dann die Mitglieder in lexikographischer Reihenfolge lesen, wie 3.2.17 es vorschreibt; die Reihenfolge erzeugt der Generator |
+| `undefined` | `undefined` | |
+
+Nullable Typen (`T?`) prüft das Binding mit `is_nullish` vor der
+Umwandlung. Unions, `Promise<T>`, `record<K, V>`, Puffertypen und
+Enumerationen fehlen noch; sie kommen, wenn das erste Binding sie braucht.
+
+## Das globale Objekt
+
+Der Host legt das globale Objekt in `Host::create_global_object` an, nach
+den Intrinsics und vor `define_global_properties`. Mit
+`create_global_object(agent, scope, realm, &WINDOW, &[plätze])` wird es ein
+Plattformobjekt der Schnittstelle mit [Global]:
+
+- Die regulären Attribute und Operationen stehen am Objekt selbst, nicht
+  am Prototyp (Abschnitt 3.7.6 und 3.7.7 für [Global]).
+- Das Objekt und alle Prototypen der Schnittstelle und ihrer Vorfahren
+  haben einen unveränderlichen Prototyp (*immutable prototype exotic
+  objects*, Abschnitt 3.7.4).
+- Getter und Operationen nehmen bei *null* und *undefined* das globale
+  Objekt (Abschnitt 3.7.6, Schritt 1.1.2.1), Aufrufe wie `hello()` oder
+  `(0, setInterval)(…)` gehen also.
+
+Welche Schnittstellen ein Realm als globale Eigenschaft sieht, bestimmt
+der Host in `define_global_properties` mit `define_interface(agent, scope,
+realm, &SCHNITTSTELLE)` ({w: true, e: false, c: true}). Für [Exposed]
+ruft der Host das nur für die Schnittstellen seiner Art von Realm auf. Die
+Shell des WPT-Läufers zeigt so DOMException.
+
+## DOMException
+
+DOMException ist eine Schnittstelle der Laufzeit selbst (`DOM_EXCEPTION`),
+denn jeder Host mit WebIDL braucht sie, auch die Shell. Ihr Prototyp erbt
+von `%Error.prototype%`, ihre Objekte haben [[ErrorData]], also gibt
+`Error.isError` für sie *true*. `code` kommt aus der Tabelle der Namen
+(Abschnitt 2.8.1). [Serializable] fehlt noch, ebenso die Eigenschaft
+`stack` aus dem Vorschlag „Error.prototype.stack“, den mb-js noch nicht
+hat.
+
+## Was noch fehlt
+
+- [LegacyNoInterfaceObject], [LegacyFactoryFunction] (etwa `Image`),
+  [LegacyWindowAlias]
+- Operationen mit [LegacyUnforgeable] (nur Attribute gehen)
+- Overloads in der Tabelle (siehe oben)
+- `iterable`, `maplike`, `setlike` und die Iteratorprototypen
+- Plattformobjekte mit eigenen internen Methoden (*legacy platform
+  objects*, etwa für Indizes und benannte Eigenschaften), das Objekt der
+  benannten Eigenschaften des globalen Objekts und `document.all`
+- Callback-Schnittstellen (etwa `EventListener` als Objekt mit
+  `handleEvent`)
+- Namespaces (etwa `console`, `CSS`)
+- Wrapper freigeben: Bis auf Weiteres lebt ein Wrapper so lange wie der
+  Realm (Entscheidung vom 1.12.2026)
+
+## Prüfung
+
+- `cargo test -p mb-js platform` prüft die Laufzeit mit einer kleinen
+  Testplattform: Deskriptoren, Reihenfolge der Schlüssel, Konstruktoren mit
+  und ohne new.target, Unterklassen, Markenprüfung, [LegacyUnforgeable],
+  das globale Objekt mit [Global], DOMException, Plätze über Sammlungen
+  des Garbage Collectors (auch im Belastungsmodus) und die Umwandlungen.
+- Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`
+  in der Shell (`tools/testrunner/testharness-alle-erwartet.txt`).

@@ -241,6 +241,7 @@ pub fn get_prototype_of<'s>(
             | ObjectClass::Date
             | ObjectClass::DisposableStack
             | ObjectClass::Temporal
+            | ObjectClass::Platform
             | ObjectClass::WeakRef
             | ObjectClass::FinalizationRegistry
             | ObjectClass::ArrayBuffer
@@ -287,6 +288,7 @@ pub fn set_prototype_of(
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -374,6 +376,7 @@ pub fn is_extensible(agent: &mut Agent, object: Local<'_>) -> Completion<bool> {
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -422,6 +425,7 @@ pub fn prevent_extensions(agent: &mut Agent, object: Local<'_>) -> Completion<bo
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -488,6 +492,7 @@ pub fn get_own_property<'s>(
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -575,6 +580,7 @@ pub fn define_own_property(
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer
@@ -1326,6 +1332,7 @@ pub fn own_property_keys<'s>(
         | ObjectClass::Date
         | ObjectClass::DisposableStack
         | ObjectClass::Temporal
+        | ObjectClass::Platform
         | ObjectClass::WeakRef
         | ObjectClass::FinalizationRegistry
         | ObjectClass::ArrayBuffer

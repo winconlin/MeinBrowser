@@ -376,6 +376,20 @@ pub(crate) struct Realm {
     /// Der Zustand von `Math.random`: Jeder Realm hat seine eigene Folge
     /// (Abschnitt 21.3.2.27).
     random: [u64; 2],
+    /// Die Objekte der Schnittstellen von Plattformobjekten (WebIDL), nach
+    /// der Nummer der Schnittstelle im Agent ([`crate::platform`]).
+    pub(crate) platform: BTreeMap<i32, PlatformObjects>,
+}
+
+/// Was ein Realm zu einer Schnittstelle von Plattformobjekten hält.
+pub(crate) struct PlatformObjects {
+    /// Das Schnittstellenobjekt (WebIDL, *interface object*).
+    pub(crate) interface: Persistent,
+    /// Das Prototypobjekt (*interface prototype object*).
+    pub(crate) prototype: Persistent,
+    /// [[Unforgeables]] des Schnittstellenobjekts, wenn die Schnittstelle
+    /// selbst Attribute mit [LegacyUnforgeable] hat.
+    pub(crate) unforgeables: Option<Persistent>,
 }
 
 /// Was GetIdentifierReference (Abschnitt 9.1.2.1) in der globalen Umgebung
@@ -414,9 +428,10 @@ fn units(text: &str) -> Vec<u16> {
 impl Agent {
     /// InitializeHostDefinedRealm (Abschnitt 9.3.1) ohne den
     /// Ausführungskontext: CreateIntrinsics (Abschnitt 9.3.2) für die
-    /// Intrinsics aus [`Intrinsic`], das globale Objekt als gewöhnliches
-    /// Objekt mit %Object.prototype% als Prototyp, SetDefaultGlobalBindings
-    /// (Abschnitt 9.3.3) für die Eigenschaften, die es schon gibt, und
+    /// Intrinsics aus [`Intrinsic`], das globale Objekt vom Host
+    /// ([`Host::create_global_object`](crate::host::Host::create_global_object))
+    /// oder als gewöhnliches Objekt mit %Object.prototype% als Prototyp,
+    /// SetDefaultGlobalBindings (Abschnitt 9.3.3) für die Eigenschaften, die es schon gibt, und
     /// zuletzt die Eigenschaften des Hosts
     /// ([`Host::define_global_properties`](crate::host::Host::define_global_properties)).
     /// Scheitert das, gibt es den Realm nicht. Im Belastungsmodus des Heaps
@@ -444,6 +459,7 @@ impl Agent {
             global_object,
             declarative: BTreeMap::new(),
             random: builtins::random_seed(),
+            platform: BTreeMap::new(),
         });
         if pause_stress {
             self.heap_mut().pause_stress();
@@ -479,6 +495,13 @@ impl Agent {
             heap.release(binding.value);
         }
         heap.release(old.global_object);
+        for (_, objects) in old.platform {
+            heap.release(objects.interface);
+            heap.release(objects.prototype);
+            if let Some(unforgeables) = objects.unforgeables {
+                heap.release(unforgeables);
+            }
+        }
     }
 
     /// Setzt ein Intrinsic des Realms, während er entsteht.
@@ -812,8 +835,17 @@ impl Agent {
 /// Der Aufbau eines neuen Realms in [`Agent::create_realm`].
 fn initialize_realm(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Completion<()> {
     create_intrinsics(agent, scope, realm)?;
-    let prototype = agent.intrinsic(scope, realm, Intrinsic::ObjectPrototype);
-    let global = ordinary_object_create(agent, scope, Some(prototype))?;
+    let exotic = match agent.host() {
+        Some(host) => host.create_global_object(agent, scope, realm)?,
+        None => None,
+    };
+    let global = match exotic {
+        Some(global) => global,
+        None => {
+            let prototype = agent.intrinsic(scope, realm, Intrinsic::ObjectPrototype);
+            ordinary_object_create(agent, scope, Some(prototype))?
+        }
+    };
     agent.set_global_object(realm, global);
     set_default_global_bindings(agent, scope, realm, global)?;
     if let Some(host) = agent.host() {

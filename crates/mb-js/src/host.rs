@@ -2,17 +2,17 @@
 //! der Browser, in den Tests der Läufer für Test262.
 //!
 //! Die Hooks aus Anhang D.1 werden Methoden des Traits [`Host`], sobald die
-//! Engine die Teile hat, die sie aufrufen. Bisher gibt es den Schritt aus
-//! InitializeHostDefinedRealm (Abschnitt 9.3.1), in dem der Host dem
-//! globalen Objekt eigene Eigenschaften gibt, HostPromiseRejectionTracker
-//! (Abschnitt 27.5.1.9) und für Module HostLoadImportedModule und
-//! HostGetSupportedImportAttributes (Abschnitte 16.2.1.10 und 16.2.1.12.1)
-//! sowie HostGetImportMetaProperties und HostFinalizeImportMeta (Abschnitte
-//! 13.3.12.1.1 und 13.3.12.1.2). Dazu kommt, was die
-//! Spezifikation für `Date` der Umgebung überlässt: die aktuelle Zeit und
-//! die Zeitzone (SystemTimeZoneIdentifier, Abschnitt 21.4.1.24), und die
-//! Uhr für die Zeitgeber von `Atomics.waitAsync`. Ohne Host
-//! gelten dieselben Vorgaben wie für einen Host, der sie nicht ändert.
+//! Engine die Teile hat, die sie aufrufen. Bisher gibt es die Schritte aus
+//! InitializeHostDefinedRealm (Abschnitt 9.3.1), in denen der Host das
+//! globale Objekt anlegen kann und ihm eigene Eigenschaften gibt,
+//! HostPromiseRejectionTracker (Abschnitt 27.5.1.9) und für Module
+//! HostLoadImportedModule und HostGetSupportedImportAttributes (Abschnitte
+//! 16.2.1.10 und 16.2.1.12.1) sowie HostGetImportMetaProperties und
+//! HostFinalizeImportMeta (Abschnitte 13.3.12.1.1 und 13.3.12.1.2). Dazu
+//! kommt, was die Spezifikation für `Date` der Umgebung überlässt: die
+//! aktuelle Zeit und die Zeitzone (SystemTimeZoneIdentifier, Abschnitt
+//! 21.4.1.24), und die Uhr für die Zeitgeber von `Atomics.waitAsync`. Ohne
+//! Host gelten dieselben Vorgaben wie für einen Host, der sie nicht ändert.
 //!
 //! HostEnqueuePromiseJob (Abschnitt 9.5.5) ist kein Hook: Jobs halten Werte
 //! des Heaps, darum führt der Agent ihre Warteschlange, und der Host
@@ -51,6 +51,27 @@ pub enum RejectionOperation {
 /// Die Hooks, die ein Host umsetzt. Jede Methode hat eine Vorgabe, die
 /// nichts tut.
 pub trait Host: Any {
+    /// Das globale Objekt eines neuen Realms, wenn der Host eins braucht,
+    /// das kein gewöhnliches Objekt ist: „If the host requires use of an
+    /// exotic object to serve as *realm*'s global object, let *global* be
+    /// such an object created in a host-defined manner“
+    /// (InitializeHostDefinedRealm, Abschnitt 9.3.1). Ein Browser legt hier
+    /// sein `Window` an ([`crate::platform::create_global_object`]).
+    ///
+    /// Der Realm hat dann alle Intrinsics, aber noch kein globales Objekt.
+    /// Der Hook führt kein JavaScript aus; endet er abrupt, gibt es den
+    /// Realm nicht. Die Vorgabe `None` steht für ein gewöhnliches Objekt
+    /// mit %Object.prototype% als Prototyp.
+    fn create_global_object<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        realm: RealmId,
+    ) -> Completion<Option<Local<'s>>> {
+        let _ = (agent, scope, realm);
+        Ok(None)
+    }
+
     /// „Create any host-defined global object properties on *global*“
     /// (InitializeHostDefinedRealm, Abschnitt 9.3.1, vorletzter Schritt).
     /// Der Realm hat dann alle Intrinsics, sein globales Objekt und die

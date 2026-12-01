@@ -410,7 +410,8 @@ fn uri_error<'s>(
 }
 
 /// Error.isError ( arg ) (Abschnitt 20.5.2.1): ob `arg` ein Objekt mit
-/// [[ErrorData]] ist.
+/// [[ErrorData]] ist. Das haben auch Plattformobjekte von Ausnahmen wie
+/// DOMException (WebIDL, Abschnitt 3.14.1).
 fn is_error<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -419,10 +420,13 @@ fn is_error<'s>(
     let value = arguments.argument(agent, scope, 0);
     let heap = agent.heap();
     let error = match heap.get(value).kind() {
-        Kind::Object(object) => heap.object_class(object) == Some(ObjectClass::Error),
+        Kind::Object(object) => {
+            heap.object_class(object) == Some(ObjectClass::Error)
+                || crate::platform::has_error_data(agent, object)
+        }
         _ => false,
     };
-    Ok(heap.local(scope, Value::boolean(error)))
+    Ok(agent.heap().local(scope, Value::boolean(error)))
 }
 
 /// Error.prototype.toString ( ) (Abschnitt 20.5.3.4).
