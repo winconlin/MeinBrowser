@@ -17,7 +17,7 @@ pub enum IntegerType {
 }
 
 impl IntegerType {
-    fn shape(self) -> (u32, bool) {
+    pub(super) fn shape(self) -> (u32, bool) {
         match self {
             Self::Byte => (8, true),
             Self::Octet => (8, false),
