@@ -180,6 +180,14 @@ realm, &SCHNITTSTELLE)` ({w: true, e: false, c: true}). Für [Exposed]
 ruft der Host das nur für die Schnittstellen seiner Art von Realm auf. Die
 Shell des WPT-Läufers zeigt so DOMException.
 
+Das erste Binding von Hand ist `Window` in
+`crates/mb-web/src/bindings/window.rs` (Schritt 17b,
+[m2-ereignisschleife.md](m2-ereignisschleife.md)). Eine Operation, die den
+Host braucht, holt ihn über `Agent::host` und wandelt ihn mit `Rc<dyn Any>`
+in seinen Typ um. Eine Mikroaufgabe stellt sie mit
+`Agent::enqueue_host_job` in die Warteschlange der Promise-Jobs, und der
+Host führt sie in `Host::run_job` aus.
+
 ## DOMException
 
 DOMException ist eine Schnittstelle der Laufzeit selbst (`DOM_EXCEPTION`),

@@ -100,6 +100,9 @@ pub struct Device {
     /// Die Farbe einer ⟨system-color⟩. ⟨deprecated-color⟩s sind dann schon
     /// auf ihre Systemfarbe abgebildet.
     pub system_color: fn(SystemColor) -> Rgba,
+    /// Ob das Dokument Skripte ausführt: Das Merkmal `scripting` ist dann
+    /// `enabled`, sonst `none`.
+    pub scripting: bool,
 }
 
 /// Der Vorschub eines Zeichens in `px`, waagrecht und senkrecht gesetzt.
@@ -1480,5 +1483,6 @@ pub(crate) fn test_device() -> Device {
         viewport_height: 600.0,
         device_pixel_ratio: 1.0,
         system_color,
+        scripting: false,
     }
 }

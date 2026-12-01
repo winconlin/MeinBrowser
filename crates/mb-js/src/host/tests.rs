@@ -232,3 +232,85 @@ fn jobs_never_run_inside_a_script() {
     assert!(!agent.has_pending_jobs());
     assert_eq!(run(&mut agent, realm, "log"), "script,truejob,");
 }
+
+/// Ein Host mit `later(f)`: stellt `f` als Job des Hosts in die
+/// Warteschlange und ruft es, wenn er läuft.
+struct Later;
+
+static LATER: Builtin = Builtin {
+    name: "later",
+    length: 1,
+    constructor: false,
+    behaviour: later,
+};
+
+fn later<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let callback = call.argument(agent, scope, 0);
+    agent.enqueue_host_job(scope, call.realm, callback)?;
+    Ok(agent.heap().local(scope, Value::UNDEFINED))
+}
+
+impl Host for Later {
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        let global = agent.global_object(scope, realm);
+        define_builtin_function(agent, scope, realm, global, &LATER)?;
+        Ok(())
+    }
+
+    fn run_job(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        _: RealmId,
+        value: Local<'_>,
+    ) -> Completion<()> {
+        let undefined = agent.heap().local(scope, Value::UNDEFINED);
+        crate::operations::call(agent, scope, value, undefined, &[])?;
+        Ok(())
+    }
+}
+
+#[test]
+fn host_jobs_share_the_queue_with_promise_jobs() {
+    let mut agent = agent();
+    agent.set_host(Rc::new(Later));
+    let realm = agent.create_realm().expect("Realm");
+    let source = "var log = [];
+        Promise.resolve().then(function () { log.push('p1'); later(function () { log.push('h3'); }); });
+        later(function () { log.push('h1'); Promise.resolve().then(function () { log.push('p3'); }); });
+        Promise.resolve().then(function () { log.push('p2'); });
+        later(function () { log.push('h2'); throw 'aus h2'; });
+        later(function () { log.push('h4'); });
+        'ok'";
+    assert_eq!(run(&mut agent, realm, source), "ok");
+    // Ein Job, der wirft, hält die Warteschlange an; die übrigen warten.
+    assert_eq!(agent.run_jobs(), Err(Abrupt::Throw));
+    let thrown = agent.scope(|agent, scope| match agent.take_exception(scope) {
+        Some(crate::agent::Exception::Value(value)) => {
+            crate::platform::idl::string_units(agent, value)
+        }
+        _ => Vec::new(),
+    });
+    assert_eq!(String::from_utf16_lossy(&thrown), "aus h2");
+    assert!(agent.has_pending_jobs());
+    assert_eq!(agent.run_jobs(), Ok(()));
+    assert_eq!(run(&mut agent, realm, "log.join()"), "p1,h1,p2,h2,h4,h3,p3");
+    // Werte in wartenden Jobs überleben eine Sammlung.
+    run(
+        &mut agent,
+        realm,
+        "later(function () { log.push('nach gc'); })",
+    );
+    agent.heap_mut().collect();
+    assert_eq!(agent.run_jobs(), Ok(()));
+    assert_eq!(run(&mut agent, realm, "log[log.length - 1]"), "nach gc");
+}

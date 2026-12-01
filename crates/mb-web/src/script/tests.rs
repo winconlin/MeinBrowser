@@ -1,0 +1,543 @@
+//! Tests für Skripte im Dokument: Reihenfolge von Skripten, Tasks,
+//! Mikroaufgaben und Zeitgebern, mit der virtuellen Uhr.
+
+use mb_layout::Fonts;
+use mb_scene::{Color, Item, Rect};
+use mb_text::FontLibrary;
+use mb_url::Url;
+
+use crate::{Clock, MAX_TIMERS, PAGE_BYTES, Page, ReportKind, ScriptReport, Scripting};
+
+/// Mit der virtuellen Uhr und sonst den Grenzen des Programms.
+const VIRTUAL: Scripting = Scripting {
+    clock: Clock::Virtual,
+    task_steps: crate::TASK_STEPS,
+    heap_bytes: crate::HEAP_BYTES,
+};
+
+/// Eine Seite mit `html` unter `file:///t/a.html`, die Skripte ausführt.
+fn load_with(html: &str, scripting: Scripting) -> Page {
+    let bytes = html.as_bytes().to_vec();
+    let url = Url::parse("file:///t/a.html", None).expect("URL");
+    Page::load_with_scripts(
+        url,
+        Box::new(move |url: &Url, _| {
+            (url.serialize(true) == "file:///t/a.html").then(|| bytes.clone())
+        }),
+        PAGE_BYTES,
+        scripting,
+    )
+    .expect("Seite")
+}
+
+/// Wie [`load_with`], mit der virtuellen Uhr.
+fn load(html: &str) -> Page {
+    load_with(html, VIRTUAL)
+}
+
+/// Das Ergebnis von `source` als Text.
+fn eval(page: &mut Page, source: &str) -> String {
+    page.scripts_mut().expect("Skripte").evaluate(source)
+}
+
+/// Der Inhalt des globalen Arrays `log`, mit Kommas verbunden.
+fn log(page: &mut Page) -> String {
+    eval(page, "log.join()")
+}
+
+/// Die Berichte der Seite.
+fn reports(page: &Page) -> Vec<ScriptReport> {
+    let (reports, dropped) = page.script_reports();
+    assert_eq!(dropped, 0);
+    reports
+}
+
+fn report(kind: ReportKind, message: &str) -> ScriptReport {
+    ScriptReport {
+        kind,
+        message: message.to_owned(),
+    }
+}
+
+#[test]
+fn scripts_run_in_tree_order_with_shared_globals() {
+    let mut page = load(
+        "<!DOCTYPE html><script>var log = ['eins'];</script>\
+         <p><script type=' TEXT/JavaScript '>log.push('zwei')</script></p>\
+         <script type=text/plain>log.push('daten')</script>\
+         <script type=module>log.push('modul')</script>\
+         <script type=importmap>{}</script>\
+         <script nomodule>log.push('nomodule')</script>\
+         <script src=x.js>log.push('src')</script>\
+         <script language=vbscript>log.push('vbscript')</script>\
+         <script language=JavaScript>log.push('drei')</script>\
+         <script type=''>log.push('vier')</script>\
+         <noscript><script>log.push('noscript')</script></noscript>\
+         <svg><script>log.push('svg')</script></svg>",
+    );
+    assert_eq!(log(&mut page), "eins,zwei,drei,vier");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn a_page_without_scripts_has_no_agent() {
+    let mut page = load("<!DOCTYPE html><p>kein Skript</p>");
+    assert!(page.scripts_mut().is_none());
+    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(page.clock_time(), 0.0);
+    assert_eq!(page.script_reports(), (Vec::new(), 0));
+
+    // Ohne Skripte lädt die Seite wie bisher, auch mit `script`.
+    let url = Url::parse("file:///t/a.html", None).expect("URL");
+    let mut page = Page::load(
+        url,
+        Box::new(|_: &Url, _| Some(b"<script>throw 1</script>".to_vec())),
+    )
+    .expect("Seite");
+    assert!(page.scripts_mut().is_none());
+    assert_eq!(page.script_reports(), (Vec::new(), 0));
+}
+
+#[test]
+fn pages_with_scripts_match_the_scripting_media_feature() {
+    // Mit Skripten ist `noscript` Rohtext und verborgen (`@media
+    // (scripting)` im Stylesheet des Browsers), auch ohne `script`.
+    let page = load(
+        "<!DOCTYPE html><style>body { margin: 0 } div { height: 10px }\
+         @media (scripting) { div { background: green } }\
+         @media not (scripting) { div { background: red } }</style>\
+         <div></div><noscript><div></div></noscript>",
+    );
+    let library = FontLibrary::new(Box::new(|_| None));
+    let fonts = Fonts::new(&library);
+    let rects: Vec<(Rect, Color)> = page
+        .render(&fonts, 800.0, 600.0)
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect { rect, color } => Some((*rect, *color)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rects,
+        [(Rect::new(0.0, 0.0, 800.0, 10.0), Color::rgb(0, 128, 0))]
+    );
+}
+
+#[test]
+fn microtasks_run_after_each_script() {
+    let mut page = load(
+        "<script>var log = []; Promise.resolve().then(() => log.push('m1'));\
+         log.push('s1');</script>\
+         <script>log.push('s2'); queueMicrotask(() => log.push('m2'));</script>",
+    );
+    assert_eq!(log(&mut page), "s1,m1,s2,m2");
+}
+
+#[test]
+fn timers_run_by_due_time_then_by_order() {
+    let mut page = load(
+        "<script>var log = [];\
+         setTimeout(() => log.push('b'), 10);\
+         setTimeout(() => log.push('a'), 5);\
+         setTimeout(() => log.push('c'), 10);\
+         setTimeout(() => log.push('null'));\
+         setTimeout(() => log.push('negativ'), -20);\
+         Promise.resolve().then(() => log.push('p'));</script>",
+    );
+    assert_eq!(log(&mut page), "p");
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "p,null,negativ,a,b,c");
+    assert_eq!(page.clock_time(), 10.0);
+}
+
+#[test]
+fn a_timer_task_ends_with_a_microtask_checkpoint() {
+    let mut page = load(
+        "<script>var log = []; setTimeout(() => {\
+         setTimeout(() => log.push('t2'));\
+         queueMicrotask(() => log.push('m'));\
+         log.push('t1');\
+         }); setTimeout(() => log.push('t3'));</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "t1,m,t3,t2");
+}
+
+#[test]
+fn run_tasks_leaves_new_tasks_for_the_next_call() {
+    let mut page = load(
+        "<script>var log = [];\
+         setTimeout(function f() { log.push(log.length); if (log.length < 3) setTimeout(f); });\
+         setTimeout(() => log.push('spaeter'), 7);</script>",
+    );
+    assert_eq!(page.run_tasks(), Some(0.0));
+    assert_eq!(log(&mut page), "0");
+    assert_eq!(page.run_tasks(), Some(0.0));
+    assert_eq!(log(&mut page), "0,1");
+    assert_eq!(page.run_tasks(), Some(7.0));
+    assert_eq!(log(&mut page), "0,1,2");
+    // Mit der virtuellen Uhr läuft ohne `run_until_idle` keine Zeit ab.
+    assert_eq!(page.run_tasks(), Some(7.0));
+    assert_eq!(page.clock_time(), 0.0);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "0,1,2,spaeter");
+}
+
+#[test]
+fn wait_async_follows_the_page_clock() {
+    let mut page = load(
+        "<script>var log = []; var start = Date.now();\
+         var array = new Int32Array(new SharedArrayBuffer(4));\
+         var result = Atomics.waitAsync(array, 0, 0, 10);\
+         result.value.then((value) => log.push(value, Date.now() - start));\
+         setTimeout(() => log.push('zeitgeber'), 5);</script>",
+    );
+    assert_eq!(page.run_tasks(), Some(5.0));
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "zeitgeber,timed-out,10");
+    assert_eq!(page.clock_time(), 10.0);
+}
+
+#[test]
+fn run_until_idle_stops_before_the_limit() {
+    let mut page = load(
+        "<script>var log = []; setTimeout(() => log.push('a'), 30);\
+         setTimeout(() => log.push('b'), 100);</script>",
+    );
+    assert_eq!(page.run_until_idle(50.0), Some(100.0));
+    assert_eq!(log(&mut page), "a");
+    assert_eq!(page.clock_time(), 30.0);
+    assert_eq!(page.run_until_idle(100.0), None);
+    assert_eq!(log(&mut page), "a,b");
+}
+
+#[test]
+fn nested_timers_are_clamped_to_four_milliseconds() {
+    // HTML, *timer initialization steps*, Schritt 10: Ab einer
+    // Verschachtelung über 5 wartet ein Zeitgeber mindestens 4 ms.
+    let mut page = load(
+        "<script>var log = []; var start = Date.now();\
+         setTimeout(function f() {\
+           log.push(Date.now() - start);\
+           if (log.length < 9) setTimeout(f, 1);\
+         });</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "0,1,2,3,4,5,9,13,17");
+}
+
+#[test]
+fn intervals_repeat_until_cleared() {
+    let mut page = load(
+        "<script>var log = []; var id = setInterval((a) => {\
+           log.push(a + Date.now() % 1 + log.length);\
+           if (log.length === 3) clearInterval(id);\
+         }, 10, 'x');</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "x00,x01,x02");
+    assert_eq!(page.clock_time(), 30.0);
+}
+
+#[test]
+fn intervals_and_timeouts_share_their_ids() {
+    let mut page = load(
+        "<script>var log = [];\
+         var a = setTimeout(() => log.push('a'), 5);\
+         var b = setInterval(() => log.push('b'), 5);\
+         var c = setTimeout(() => log.push('c'), 5);\
+         log.push(a > 0, b > a, c > b);\
+         clearInterval(a); clearTimeout(b); clearTimeout(12345); clearTimeout();\
+         clearTimeout('x');</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "true,true,true,c");
+}
+
+#[test]
+fn a_cleared_timer_does_not_run_even_if_its_task_waits() {
+    let mut page = load(
+        "<script>var log = []; var b;\
+         setTimeout(() => { log.push('a'); clearTimeout(b); }, 5);\
+         b = setTimeout(() => log.push('b'), 5);</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "a");
+}
+
+#[test]
+fn timer_handlers_get_arguments_and_the_window_as_this() {
+    let mut page = load(
+        "<script>var log = [];\
+         setTimeout(function (a, b) { 'use strict'; log.push(this === window, a, b) }, 0, 1, 'zwei');\
+         setTimeout(\"log.push('text', typeof this, this === window)\");\
+         setTimeout({ toString() { return 'log.push(\\'objekt\\')' } });</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "true,1,zwei,text,object,true,objekt");
+}
+
+#[test]
+fn queue_microtask_shares_the_queue_with_promise_jobs() {
+    let mut page = load(
+        "<script>var log = [];\
+         Promise.resolve().then(() => log.push(1));\
+         queueMicrotask(() => { log.push(2); queueMicrotask(() => log.push(5)); });\
+         Promise.resolve().then(() => log.push(3)).then(() => log.push(6));\
+         queueMicrotask(function () { 'use strict'; log.push(this === undefined); });\
+         </script>",
+    );
+    assert_eq!(log(&mut page), "1,2,3,true,5,6");
+}
+
+#[test]
+fn a_throwing_microtask_is_reported_and_the_others_run() {
+    let mut page = load(
+        "<script>var log = [];\
+         queueMicrotask(() => { throw new TypeError('aus der Mikroaufgabe') });\
+         queueMicrotask(() => log.push('danach'));</script>",
+    );
+    assert_eq!(log(&mut page), "danach");
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::Exception,
+            "TypeError: aus der Mikroaufgabe"
+        )]
+    );
+}
+
+#[test]
+fn missing_and_wrong_arguments_throw_type_errors() {
+    let mut page = load(
+        "<script>var log = [];\
+         for (const f of [() => setTimeout(), () => setInterval(), () => queueMicrotask(),\
+                          () => queueMicrotask(1), () => reportError(),\
+                          () => setTimeout.call({}, 'x'), () => new Window()]) {\
+           try { f(); log.push('kein Fehler'); } catch (e) { log.push(e instanceof TypeError); }\
+         }</script>",
+    );
+    assert_eq!(log(&mut page), "true,true,true,true,true,true,true");
+}
+
+#[test]
+fn exceptions_and_early_errors_are_reported_and_the_next_script_runs() {
+    let mut page = load(
+        "<script>var log = []; throw new RangeError('eins');</script>\
+         <script>log.push(</script>\
+         <script>log.push('weiter'); throw 'zwei';</script>\
+         <script>setTimeout(() => { throw Symbol('drei') });\
+         setTimeout(() => log.push('danach'));</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "weiter,danach");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "RangeError: eins"),
+            report(ReportKind::Exception, "SyntaxError bei Codeeinheit 9"),
+            report(ReportKind::Exception, "zwei"),
+            report(ReportKind::Exception, "Symbol"),
+        ]
+    );
+}
+
+#[test]
+fn report_error_reports_without_throwing() {
+    let mut page = load(
+        "<script>var log = []; reportError(new Error('gemeldet'));\
+         reportError({ toString() { throw 1 } }); log.push('weiter');</script>",
+    );
+    assert_eq!(log(&mut page), "weiter");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "Error: gemeldet"),
+            report(ReportKind::Exception, "Ausnahme ohne Text"),
+        ]
+    );
+}
+
+#[test]
+fn unhandled_rejections_are_reported_in_a_task() {
+    let mut page = load(
+        "<script>var log = [];\
+         Promise.reject(new Error('nicht behandelt'));\
+         var spaeter = Promise.reject(2);\
+         var imCheckpoint = Promise.reject(3);\
+         Promise.resolve().then(() => imCheckpoint.catch(() => {}));\
+         Promise.reject(4).catch(() => {});</script>\
+         <script>spaeter.catch(() => log.push('behandelt'));</script>",
+    );
+    // Die Meldung ist eine eigene Task; bis dahin bekam `spaeter` einen
+    // Handler.
+    assert_eq!(reports(&page), []);
+    assert_eq!(page.run_tasks(), None);
+    assert_eq!(log(&mut page), "behandelt");
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::UnhandledRejection,
+            "Error: nicht behandelt"
+        )]
+    );
+}
+
+#[test]
+fn rejections_in_timers_are_reported_too() {
+    let mut page = load(
+        "<script>setTimeout(async () => { await null; throw new Error('async'); }, 5);</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(ReportKind::UnhandledRejection, "Error: async")]
+    );
+}
+
+#[test]
+fn reports_beyond_the_limit_are_only_counted() {
+    let mut page = load(
+        "<script>var log = [];\
+         for (let i = 0; i < 1100; i++) reportError(i);\
+         for (let i = 0; i < 10; i++) Promise.reject(i);</script>\
+         <script>throw 1</script>",
+    );
+    assert_eq!(page.run_tasks(), None);
+    let (reports, dropped) = page.script_reports();
+    assert_eq!(reports.len(), crate::MAX_REPORTS);
+    assert_eq!(reports.last(), Some(&report(ReportKind::Exception, "1023")));
+    assert_eq!(dropped, 1100 + 10 + 1 - crate::MAX_REPORTS);
+}
+
+#[test]
+fn an_exhausted_task_ends_and_the_page_goes_on() {
+    let mut page = load_with(
+        "<script>var log = []; for (;;) {}</script>\
+         <script>log.push('zwei'); setTimeout(() => { for (;;) {} });\
+         setTimeout(() => log.push('drei'), 1);\
+         Promise.resolve().then(() => { for (;;) {} });</script>",
+        Scripting {
+            task_steps: 1_000_000,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "zwei,drei");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(
+        reports(&page),
+        [exhausted.clone(), exhausted.clone(), exhausted]
+    );
+}
+
+#[test]
+fn a_full_heap_stops_all_scripts() {
+    let mut page = load_with(
+        "<script>var log = []; setTimeout(() => log.push('zeitgeber'));\
+         var all = []; for (;;) all.push(new Array(1000).fill(1.5));</script>\
+         <script>log.push('danach')</script>",
+        Scripting {
+            heap_bytes: 8 << 20,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+}
+
+#[test]
+fn window_is_the_global_object() {
+    let mut page = load("<script>var log = [];</script>");
+    for (source, expected) in [
+        (
+            "window === globalThis && self === window && window.window === window",
+            "true",
+        ),
+        ("Object.getPrototypeOf(window) === Window.prototype", "true"),
+        ("window instanceof Window", "true"),
+        ("Object.prototype.toString.call(window)", "[object Window]"),
+        ("typeof DOMException", "function"),
+        ("Window.length", "0"),
+        (
+            "setTimeout.length + ',' + clearTimeout.length + ',' + queueMicrotask.length",
+            "1,0,1",
+        ),
+        (
+            "Object.getOwnPropertyNames(window).filter(n => /Timeout|Interval|Microtask|reportError/.test(n)).join()",
+            "reportError,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask",
+        ),
+        // [Global]: Der Prototyp ist nicht zu ändern.
+        (
+            "try { Object.setPrototypeOf(window, {}); false } catch (e) { e instanceof TypeError }",
+            "true",
+        ),
+        ("Reflect.setPrototypeOf(Window.prototype, null)", "false"),
+        // [LegacyUnforgeable]: `window` bleibt.
+        ("window = 1; window === globalThis", "true"),
+        (
+            "Object.getOwnPropertyDescriptor(window, 'window').configurable",
+            "false",
+        ),
+        ("delete window.window", "false"),
+        // [Replaceable]: `self` wird zur Dateneigenschaft.
+        ("self = 5; self", "5"),
+        ("Object.getOwnPropertyDescriptor(window, 'self').value", "5"),
+    ] {
+        assert_eq!(eval(&mut page, source), expected, "{source}");
+    }
+}
+
+#[test]
+fn replacing_self_checks_the_receiver_first() {
+    let mut page = load("<script>var log = [];</script>");
+    assert_eq!(
+        eval(
+            &mut page,
+            "var set = Object.getOwnPropertyDescriptor(window, 'self').set;\
+             try { set.call({}, 1); 'kein Fehler' } catch (e) { e instanceof TypeError }"
+        ),
+        "true"
+    );
+    assert_eq!(eval(&mut page, "self === window"), "true");
+}
+
+#[test]
+fn timers_keep_their_handlers_and_arguments_alive() {
+    let mut page = load(
+        "<script>var log = [];\
+         (function () {\
+           const captured = { text: 'gefangen' };\
+           setTimeout((argument) => log.push(captured.text, argument.text), 5, { text: 'argument' });\
+           window.id = setInterval(\"log.push('text'); clearInterval(id)\", 6);\
+         })();</script>",
+    );
+    page.scripts_mut().expect("Skripte").collect();
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "gefangen,argument,text");
+}
+
+#[test]
+fn a_page_has_a_limited_number_of_timers() {
+    let mut page = load(
+        "<script>var log = []; var count = 0;\
+         var f = () => {};\
+         try { for (;;) { setTimeout(f, 1000); count++; } }\
+         catch (e) { log.push(e instanceof RangeError, count); }</script>",
+    );
+    assert_eq!(log(&mut page), format!("true,{MAX_TIMERS}"));
+    // Ist einer wieder frei, gibt es Platz für den nächsten.
+    assert_eq!(
+        eval(&mut page, "clearTimeout(7); setTimeout(() => {}) > 0"),
+        "true"
+    );
+}

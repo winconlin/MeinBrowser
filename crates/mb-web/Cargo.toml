@@ -14,6 +14,7 @@ mb-dom = { path = "../mb-dom" }
 mb-encoding = { path = "../mb-encoding" }
 mb-html = { path = "../mb-html" }
 mb-image = { path = "../mb-image" }
+mb-js = { path = "../mb-js" }
 mb-layout = { path = "../mb-layout" }
 mb-platform = { path = "../mb-platform" }
 mb-scene = { path = "../mb-scene" }
