@@ -45,7 +45,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mb_base::{Budget, Exhausted};
 use mb_dom::{Document, NodeId, NodeKind, QuirksMode};
 use mb_encoding::Encoding;
-use mb_html::{Options, ScriptingMode, parse_bytes};
+use mb_html::encoding::Confidence;
+use mb_html::{DocumentParser, Options, Pause, ScriptingMode, parse_bytes};
 use mb_layout::{Fonts, FragmentTree, LayoutInput};
 use mb_scene::{Image, Scene};
 use mb_style::values::ParseContext;
@@ -56,7 +57,8 @@ use mb_style::{
 };
 use mb_url::Url;
 
-use crate::script::{ScriptReport, Scripting, Scripts, inline_classic_scripts};
+use crate::script::element::{self, Prepared, ScriptType, Timing};
+use crate::script::{DocumentReadiness, ReportKind, ScriptReport, Scripting, Scripts};
 
 /// Ein Viewport: seine Größe in CSS-Pixeln und wie viele Gerätepixel auf
 /// einen CSS-Pixel kommen (`devicePixelRatio`).
@@ -231,9 +233,12 @@ impl Page {
 
     /// Wie [`Page::load_within`], und die Seite führt Skripte aus, wie
     /// `scripting` es sagt: Der HTML-Parser liest mit Skripten
-    /// (*scripting flag*), danach laufen die eingebetteten klassischen
-    /// Skripte in Baumreihenfolge (`script.rs`). Was sie an Tasks und
-    /// Zeitgebern anstoßen, führt [`Page::run_tasks`] aus.
+    /// (*scripting flag*) und hält an jedem `script` an. Ein eingebettetes
+    /// oder externes klassisches Skript läuft dann gleich, eins mit `defer`
+    /// nach dem Parsen, eins mit `async` in einer eigenen Task
+    /// (`script/element.rs`). Was sie an Tasks und Zeitgebern anstoßen,
+    /// führt [`Page::run_tasks`] aus, auch die Tasks für
+    /// `DOMContentLoaded` und `load` ([`Page::ready_state`]).
     pub fn load_with_scripts(
         url: Url,
         fetch: Fetch,
@@ -255,20 +260,22 @@ impl Page {
         let xml = [".xht", ".xhtml", ".xml"]
             .iter()
             .any(|extension| pathname.ends_with(extension));
-        let (document, encoding) = if xml {
+        let (document, encoding, scripts) = if xml {
             let parsed = mb_xml::parse(&bytes, &mb_xml::Options::default());
-            (parsed.document, parsed.encoding.unwrap_or(Encoding::Utf8))
+            (
+                parsed.document,
+                parsed.encoding.unwrap_or(Encoding::Utf8),
+                None,
+            )
+        } else if let Some(scripting) = scripting {
+            parse_with_scripts(&bytes, &url, &fetch, &budget, scripting)
         } else {
             let options = Options {
-                scripting: if scripting.is_some() {
-                    ScriptingMode::Normal
-                } else {
-                    ScriptingMode::Disabled
-                },
+                scripting: ScriptingMode::Disabled,
                 collect_errors: false,
             };
             let parsed = parse_bytes(&bytes, Encoding::Utf8, options);
-            (parsed.document, parsed.encoding)
+            (parsed.document, parsed.encoding, None)
         };
         let mut document = document;
         document.perform_microtask_checkpoint();
@@ -340,20 +347,6 @@ impl Page {
                 sheets.push(sheet);
             }
         }
-        // Bis der Parser an jedem `script` anhält, laufen die Skripte
-        // danach. Ohne Skript entsteht kein Agent; das merkt kein Skript.
-        let mut scripts = None;
-        if let Some(scripting) = scripting {
-            let sources = inline_classic_scripts(&document);
-            if !sources.is_empty() {
-                scripts = Scripts::new(scripting);
-                if let Some(scripts) = scripts.as_mut() {
-                    for source in &sources {
-                        scripts.run_classic_script(source);
-                    }
-                }
-            }
-        }
         Some(Page {
             document,
             base,
@@ -383,6 +376,14 @@ impl Page {
     /// wartet der Faden.
     pub fn run_until_idle(&mut self, limit: f64) -> Option<f64> {
         self.scripts.as_mut()?.run_until_idle(limit)
+    }
+
+    /// Wie weit das Dokument geladen ist. Ohne Skripte ist es gleich
+    /// `complete`, denn niemand sieht die Zwischenstände.
+    pub fn ready_state(&self) -> DocumentReadiness {
+        self.scripts
+            .as_ref()
+            .map_or(DocumentReadiness::Complete, Scripts::readiness)
     }
 
     /// Die Uhr der Seite in Millisekunden seit ihrem Zeitursprung; 0 ohne
@@ -591,6 +592,132 @@ impl Imports<'_> {
             pending.load(imported);
         }
     }
+}
+
+/// Parst ein HTML-Dokument mit Skripten: An jedem `script` hält der Parser
+/// an, und die Seite bereitet es vor und führt es aus (*prepare the script
+/// element*, *execute the script element*); nach dem Dateiende kommt *the
+/// end* ([`Scripts::finish_parsing`]). Den Agent gibt es erst, wenn ein
+/// Skript laufen soll. Verlangt ein `meta` eine andere Kodierung, beginnt
+/// alles neu, auch die Skripte, so wie der Standard das Dokument neu lädt.
+fn parse_with_scripts(
+    bytes: &[u8],
+    url: &Url,
+    fetch: &Fetch,
+    budget: &Bytes,
+    scripting: Scripting,
+) -> (Document, Encoding, Option<Scripts>) {
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    let mut parser = DocumentParser::from_bytes(bytes, Encoding::Utf8, options);
+    loop {
+        let encoding = parser.encoding();
+        let mut document = Document::new();
+        let mut scripts = ScriptsOnDemand::new(scripting);
+        let mut deferred = Vec::new();
+        loop {
+            match parser.resume(&mut document) {
+                Pause::Script(node) => {
+                    // *tree construction*, „text“, `</script>`: erst die
+                    // Mikroaufgaben, dann das Skript.
+                    document.perform_microtask_checkpoint();
+                    let base = document_base(&document, url);
+                    match element::prepare(&document, node, &base) {
+                        Prepared::Skip => {}
+                        Prepared::Inline(source) => {
+                            if let Some(scripts) = scripts.get() {
+                                scripts.run_classic_script(&source);
+                            }
+                        }
+                        Prepared::External {
+                            url,
+                            encoding: charset,
+                            timing,
+                        } => {
+                            let Some(scripts) = scripts.get() else {
+                                continue;
+                            };
+                            let source =
+                                load_script(fetch, budget, &url, charset.unwrap_or(encoding));
+                            let url = url.serialize(false);
+                            match timing {
+                                Timing::Blocking => scripts.execute_script(source.as_deref(), &url),
+                                Timing::Defer => deferred.push((source, url)),
+                                Timing::Async => scripts.queue_async_script(source, url),
+                            }
+                        }
+                        Prepared::Error(message) => {
+                            if let Some(scripts) = scripts.get() {
+                                scripts.report(ReportKind::LoadFailed, message);
+                            }
+                        }
+                        Prepared::Unsupported(kind) => {
+                            if let Some(scripts) = scripts.get() {
+                                let what = match kind {
+                                    ScriptType::ImportMap => "Importmaps",
+                                    _ => "Modulskripte",
+                                };
+                                scripts.report(
+                                    ReportKind::Unsupported,
+                                    format!("{what} gibt es noch nicht"),
+                                );
+                            }
+                        }
+                    }
+                }
+                Pause::ChangeEncoding(new) => {
+                    parser =
+                        DocumentParser::with_encoding(bytes, new, Confidence::Certain, options);
+                    break;
+                }
+                Pause::Finished => {
+                    document.perform_microtask_checkpoint();
+                    let mut scripts = scripts.into_inner();
+                    if let Some(scripts) = scripts.as_mut() {
+                        scripts.finish_parsing(deferred);
+                    }
+                    return (document, encoding, scripts);
+                }
+            }
+        }
+    }
+}
+
+/// Der Agent einer Seite, der erst entsteht, wenn ein Skript ihn braucht;
+/// reicht der Heap dafür nicht, wird es nicht noch einmal versucht.
+struct ScriptsOnDemand {
+    scripting: Scripting,
+    scripts: Option<Option<Scripts>>,
+}
+
+impl ScriptsOnDemand {
+    fn new(scripting: Scripting) -> ScriptsOnDemand {
+        ScriptsOnDemand {
+            scripting,
+            scripts: None,
+        }
+    }
+
+    fn get(&mut self) -> Option<&mut Scripts> {
+        let scripting = self.scripting;
+        self.scripts
+            .get_or_insert_with(|| Scripts::new(scripting))
+            .as_mut()
+    }
+
+    fn into_inner(self) -> Option<Scripts> {
+        self.scripts.flatten()
+    }
+}
+
+/// Lädt ein klassisches Skript aus dem Budget der Seite und dekodiert es:
+/// Eine Byte-Order-Mark geht vor `encoding` (*fetch a classic script*).
+fn load_script(fetch: &Fetch, budget: &Bytes, url: &Url, encoding: Encoding) -> Option<Vec<u16>> {
+    let bytes = budget.fetch(fetch, url)?;
+    let (text, _) = mb_encoding::decode(&bytes, encoding);
+    Some(text.encode_utf16().collect())
 }
 
 fn device(viewport: Viewport, scripting: bool) -> Device {

@@ -20,7 +20,7 @@ use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind, Exception};
 use mb_js::conversion::to_string;
 use mb_js::heap::{Local, Persistent, Scope};
 use mb_js::host::{Host, RejectionOperation, system_time};
-use mb_js::operations::{call, is_callable};
+use mb_js::operations::{call, delete_property_or_throw, is_callable};
 use mb_js::platform::{self, DOM_EXCEPTION};
 use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
@@ -65,6 +65,18 @@ pub(super) enum Task {
     /// Checkpoint ohne Handler abgelehnt waren (*DOM manipulation task
     /// source*).
     Rejections(Vec<Persistent>),
+    /// Ein `async`-Skript, das geladen ist oder nicht (*networking task
+    /// source*), mit seiner URL für den Bericht.
+    Script {
+        source: Option<Vec<u16>>,
+        url: String,
+    },
+    /// *the end*: das Ereignis `DOMContentLoaded` (*DOM manipulation task
+    /// source*).
+    ContentLoaded,
+    /// *the end*: `readyState` wird `complete`, und das Ereignis `load`
+    /// kommt (*DOM manipulation task source*).
+    Load,
 }
 
 /// Was der Host zwischen den Läufen hält.
@@ -449,6 +461,11 @@ impl Host for WindowHost {
         platform::create_global_object(agent, scope, realm, &WINDOW, &[]).map(Some)
     }
 
+    /// Die Schnittstellen des Fensters. `SharedArrayBuffer` verschwindet,
+    /// weil keine Seite *cross-origin isolated* ist: Das verlangt
+    /// COOP/COEP aus HTTP (M3), und ohne Prozesse je Herkunft wären
+    /// geteilte Puffer ein genauer Zeitgeber für Spectre. So machen es auch
+    /// die Browser (HTML, *cross-origin isolated capability*).
     fn define_global_properties(
         &self,
         agent: &mut Agent,
@@ -456,7 +473,11 @@ impl Host for WindowHost {
         realm: RealmId,
     ) -> Completion<()> {
         platform::define_interface(agent, scope, realm, &WINDOW)?;
-        platform::define_interface(agent, scope, realm, &DOM_EXCEPTION)
+        platform::define_interface(agent, scope, realm, &DOM_EXCEPTION)?;
+        let global = agent.global_object(scope, realm);
+        let units: Vec<u16> = "SharedArrayBuffer".encode_utf16().collect();
+        let key = agent.key_from_units(scope, &units)?;
+        delete_property_or_throw(agent, scope, global, key)
     }
 
     /// Eine Mikroaufgabe aus `queueMicrotask`: die Funktion ohne

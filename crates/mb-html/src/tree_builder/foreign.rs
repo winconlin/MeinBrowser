@@ -235,7 +235,7 @@ fn is_breakout(tag: &Tag) -> bool {
             }))
 }
 
-impl TreeBuilder<'_> {
+impl TreeBuilder {
     /// „The rules for parsing tokens in foreign content“
     pub(super) fn foreign_content(&mut self, token: Token) -> Flow {
         match token {

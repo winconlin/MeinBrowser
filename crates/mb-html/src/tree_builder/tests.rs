@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use mb_base::{CodePoint, DomString};
 use mb_dom::{Document, Namespace, NodeId, NodeKind};
 
-use super::{Options, ScriptingMode, parse_document, parse_fragment};
+use super::{DocumentParser, Options, Pause, ScriptingMode, parse_document, parse_fragment};
 use crate::error::ErrorCode;
 
 /// Diese Dateien erwarten, dass Skripte laufen und den Baum ändern; das
@@ -281,7 +281,14 @@ fn run(data: &str, fragment: Option<&str>, scripting: bool) -> DomString {
                 },
                 collect_errors: false,
             };
-            parse_document(&mut document, input, options);
+            if scripting {
+                // Mit Skripten hält der Parser an jedem `script` an; ohne
+                // Skript, das etwas tut, entsteht derselbe Baum.
+                let mut parser = DocumentParser::new(input, options);
+                while let Pause::Script(_) = parser.resume(&mut document) {}
+            } else {
+                parse_document(&mut document, input, options);
+            }
             // `test.js` liest den Baum erst beim Ereignis `load`; bis dahin
             // hat die Ereignisschleife die Mikroaufgaben ausgeführt.
             document.perform_microtask_checkpoint();
@@ -360,6 +367,60 @@ fn wpt_tree_construction() {
         "{} von {total} Läufen ergeben einen anderen Baum:\n{}",
         failures.len(),
         shown.join("\n")
+    );
+}
+
+/// Die Pausen von [`DocumentParser`] für `input`, je mit dem Namen des
+/// Elements, dem seines Elternknotens (leer bei einem Fragment) und der Zahl
+/// der Knoten, die es bis dahin gibt.
+fn pauses(input: &str) -> Vec<String> {
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    let mut document = Document::new();
+    let mut pauses = Vec::new();
+    loop {
+        match parser.resume(&mut document) {
+            Pause::Script(script) => {
+                let name = |node: Option<NodeId>| {
+                    node.and_then(|node| document.element(node))
+                        .map(|element| element.local_name.to_string_lossy())
+                        .unwrap_or_default()
+                };
+                pauses.push(format!(
+                    "{} in {} bei {}",
+                    name(Some(script)),
+                    name(document.parent(script)),
+                    document.len()
+                ));
+            }
+            Pause::ChangeEncoding(_) => pauses.push("Kodierung".to_owned()),
+            Pause::Finished => break,
+        }
+    }
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    pauses
+}
+
+#[test]
+fn the_parser_pauses_after_each_script() {
+    // Dokument, `html`, `head`, `script` und sein Text: Vor `body` hält der
+    // Parser an. Das zweite `script` liegt im ersten `p`, das zweite `p`
+    // gibt es noch nicht.
+    assert_eq!(
+        pauses("<script>a</script><p>x<script src=b></script><p>"),
+        ["script in head bei 5", "script in p bei 9"]
+    );
+    // Auch im Inhalt eines `template` (ob es läuft, entscheidet der
+    // Aufrufer); nicht bei Text in `title`, der nur so aussieht, nicht bei
+    // SVG und nicht am Dateiende ohne End-Tag.
+    assert_eq!(
+        pauses(
+            "<template><script></script></template><title></script></title><svg><script></script></svg><script>"
+        ),
+        ["script in  bei 6"]
     );
 }
 

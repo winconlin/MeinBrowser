@@ -8,8 +8,10 @@
 //!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
-//! - Skripte: Ein `script` wird eingefügt, aber nie ausgeführt;
-//!   `document.write()` und Nachladen kommen mit der Skriptanbindung.
+//! - `document.write()` und die Verschachtelung von Skripten (*script
+//!   nesting level*): Ein `script` bereitet der Aufrufer von
+//!   [`DocumentParser`] vor, wenn der Parser an seinem Ende anhält; aus dem
+//!   Skript heraus schreibt noch nichts in den Eingabestrom.
 //! - Der Sanitizer (*parser sanitizer configuration* bleibt null) und
 //!   deklarative Shadow Roots (*allow declarative shadow roots* bleibt
 //!   false).
@@ -60,6 +62,8 @@ pub struct Options {
 
 /// Parst ein ganzes Dokument in `document`, das noch leer sein sollte. Gibt
 /// die Parse-Fehler zurück, falls [`Options::collect_errors`] gesetzt ist.
+/// Ein `script` hält den Parser nicht an; dafür gibt es
+/// [`DocumentParser`].
 ///
 /// Mikroaufgaben, die beim Aufbau entstehen (etwa beim Umhängen einer
 /// `option`), bleiben im Dokument liegen, bis der Aufrufer
@@ -74,9 +78,11 @@ pub fn parse_document(
     if options.collect_errors {
         tokenizer.collect_errors();
     }
-    let mut builder = TreeBuilder::new(document, tokenizer, options.scripting);
+    let mut builder = TreeBuilder::new(std::mem::take(document), tokenizer, options.scripting);
     builder.run();
-    builder.tokenizer.take_errors()
+    let errors = builder.tokenizer.take_errors();
+    *document = builder.document;
+    errors
 }
 
 /// Das Ergebnis von [`parse_bytes`].
@@ -113,22 +119,132 @@ fn parse_with_encoding(
     options: Options,
 ) -> (Parsed, Option<Encoding>) {
     let (text, encoding) = mb_encoding::decode(bytes, encoding);
-    let mut document = Document::new();
     let mut tokenizer = Tokenizer::from_code_points(text.chars().map(CodePoint::from));
     if options.collect_errors {
         tokenizer.collect_errors();
     }
-    let mut builder = TreeBuilder::new(&mut document, tokenizer, options.scripting);
+    let mut builder = TreeBuilder::new(Document::new(), tokenizer, options.scripting);
     builder.encoding = Some((encoding, confidence));
     builder.run();
     let restart = builder.restart;
     let errors = builder.tokenizer.take_errors();
     let parsed = Parsed {
-        document,
+        document: builder.document,
         encoding,
         errors,
     };
     (parsed, restart)
+}
+
+/// Wo [`DocumentParser::resume`] anhält.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    /// Am End-Tag eines HTML-`script` (*tree construction*, Modus „text“,
+    /// „An end tag whose tag name is "script"“): Das Element ist vom Stapel
+    /// genommen. Jetzt bereitet der Aufrufer es vor und führt es aus
+    /// (*prepare the script element*), dann setzt er fort.
+    Script(NodeId),
+    /// Ein `meta` nennt eine andere Kodierung, und die bisherige war nicht
+    /// sicher (*change the encoding*). Der Aufrufer verwirft das Dokument
+    /// und alles, was seine Skripte getan haben, und parst mit
+    /// [`DocumentParser::with_encoding`] und [`Confidence::Certain`] neu, so
+    /// wie der Standard das Dokument neu lädt.
+    ChangeEncoding(Encoding),
+    /// Das Dateiende ist verarbeitet (*stop parsing*); jetzt kommt beim
+    /// Aufrufer *the end*.
+    Finished,
+}
+
+/// Ein Parser für ein ganzes Dokument, der am Ende jedes HTML-`script`
+/// anhält (*parser pause flag*), damit der Aufrufer es ausführen kann,
+/// bevor der Rest des Dokuments entsteht. Das Dokument gehört dem
+/// Aufrufer; der Parser leiht es sich für jeden Schritt.
+pub struct DocumentParser {
+    builder: TreeBuilder,
+    encoding: Encoding,
+    finished: bool,
+}
+
+impl std::fmt::Debug for DocumentParser {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DocumentParser")
+            .field("encoding", &self.encoding)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DocumentParser {
+    /// Ein Parser für Zeichen, die schon dekodiert sind; die Kodierung gilt
+    /// als sicher UTF-8.
+    pub fn new(input: impl IntoIterator<Item = CodePoint>, options: Options) -> DocumentParser {
+        let mut tokenizer = Tokenizer::from_code_points(input);
+        if options.collect_errors {
+            tokenizer.collect_errors();
+        }
+        let mut builder = TreeBuilder::new(Document::new(), tokenizer, options.scripting);
+        builder.pause_at_scripts = true;
+        DocumentParser {
+            builder,
+            encoding: Encoding::Utf8,
+            finished: false,
+        }
+    }
+
+    /// Ein Parser für Bytes, deren Kodierung [`encoding::sniff`] mit
+    /// `fallback` als Ersatzkodierung bestimmt, wie bei [`parse_bytes`].
+    pub fn from_bytes(bytes: &[u8], fallback: Encoding, options: Options) -> DocumentParser {
+        let (encoding, confidence) = encoding::sniff(bytes, fallback);
+        DocumentParser::with_encoding(bytes, encoding, confidence, options)
+    }
+
+    /// Ein Parser für Bytes in der Kodierung `encoding`, wie sicher sie
+    /// auch ist; eine BOM geht vor.
+    pub fn with_encoding(
+        bytes: &[u8],
+        encoding: Encoding,
+        confidence: Confidence,
+        options: Options,
+    ) -> DocumentParser {
+        let (text, encoding) = mb_encoding::decode(bytes, encoding);
+        let mut parser = DocumentParser::new(text.chars().map(CodePoint::from), options);
+        parser.builder.encoding = Some((encoding, confidence));
+        parser.encoding = encoding;
+        parser
+    }
+
+    /// Die Kodierung des Dokuments.
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// Parst in `document` weiter, bis zum nächsten `script` oder zum
+    /// Dateiende. Beim ersten Aufruf ist `document` leer, danach ist es
+    /// immer dasselbe Dokument. Nach [`Pause::Finished`] und
+    /// [`Pause::ChangeEncoding`] tut der Parser nichts mehr.
+    pub fn resume(&mut self, document: &mut Document) -> Pause {
+        if self.finished {
+            return Pause::Finished;
+        }
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.run();
+        std::mem::swap(&mut self.builder.document, document);
+        if let Some(script) = self.builder.paused.take() {
+            return Pause::Script(script);
+        }
+        self.finished = true;
+        match self.builder.restart {
+            Some(encoding) => Pause::ChangeEncoding(encoding),
+            None => Pause::Finished,
+        }
+    }
+
+    /// Die Parse-Fehler bis jetzt, falls [`Options::collect_errors`]
+    /// gesetzt ist.
+    pub fn take_errors(&mut self) -> Vec<ParseError> {
+        self.builder.tokenizer.take_errors()
+    }
 }
 
 /// „HTML fragment parsing algorithm“ mit dem Element `context` aus
@@ -184,7 +300,7 @@ pub fn parse_fragment(
     }
     let root = document.create_element(Some(Namespace::Html), DomString::from("html"), Vec::new());
     let fragment = document.create_fragment();
-    let mut builder = TreeBuilder::new(document, tokenizer, options.scripting);
+    let mut builder = TreeBuilder::new(std::mem::take(document), tokenizer, options.scripting);
     builder.context = Some(context);
     if integration_point {
         builder.integration_points.insert(context);
@@ -212,7 +328,9 @@ pub fn parse_fragment(
         node = builder.document.parent(current);
     }
     builder.run();
-    Some((fragment, builder.tokenizer.take_errors()))
+    let errors = builder.tokenizer.take_errors();
+    *document = builder.document;
+    Some((fragment, errors))
 }
 
 /// Die Einfügemodi (*insertion mode*).
@@ -438,8 +556,9 @@ fn same_token(a: &Tag, b: &Tag) -> bool {
         })
 }
 
-struct TreeBuilder<'a> {
-    document: &'a mut Document,
+struct TreeBuilder {
+    /// Das Dokument; bei [`DocumentParser`] nur während eines Schritts.
+    document: Document,
     tokenizer: Tokenizer,
     mode: Mode,
     original_mode: Mode,
@@ -473,14 +592,15 @@ struct TreeBuilder<'a> {
     /// Ein `meta` verlangt, mit dieser Kodierung neu zu parsen; der
     /// Durchlauf endet dann.
     restart: Option<Encoding>,
+    /// Ob der Durchlauf am Ende jedes HTML-`script` anhält
+    /// ([`DocumentParser`]).
+    pause_at_scripts: bool,
+    /// Das `script`, an dessen Ende der Durchlauf angehalten hat.
+    paused: Option<NodeId>,
 }
 
-impl<'a> TreeBuilder<'a> {
-    fn new(
-        document: &'a mut Document,
-        tokenizer: Tokenizer,
-        scripting: ScriptingMode,
-    ) -> TreeBuilder<'a> {
+impl TreeBuilder {
+    fn new(document: Document, tokenizer: Tokenizer, scripting: ScriptingMode) -> TreeBuilder {
         TreeBuilder {
             document,
             tokenizer,
@@ -502,11 +622,16 @@ impl<'a> TreeBuilder<'a> {
             self_closing_pending: false,
             encoding: None,
             restart: None,
+            pause_at_scripts: false,
+            paused: None,
         }
     }
 
     /// Verarbeitet Token um Token bis zum Dateiende. Jeder Einfügemodus
-    /// beendet das Parsen beim Dateiende („stop parsing“).
+    /// beendet das Parsen beim Dateiende („stop parsing“). Mit
+    /// `pause_at_scripts` hält der Durchlauf nach dem End-Tag eines
+    /// `script` an und geht beim nächsten Aufruf mit dem nächsten Token
+    /// weiter.
     fn run(&mut self) {
         // Beim Fragment-Parsen ist der Kontext schon vor dem ersten Token der
         // angepasste aktuelle Knoten; ein `<![CDATA[` am Anfang braucht das.
@@ -515,7 +640,7 @@ impl<'a> TreeBuilder<'a> {
             let token = self.tokenizer.next_token();
             let end = token == Token::Eof;
             self.process(token);
-            if end || self.restart.is_some() {
+            if end || self.restart.is_some() || self.paused.is_some() {
                 break;
             }
         }

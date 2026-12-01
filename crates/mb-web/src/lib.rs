@@ -4,9 +4,9 @@
 //! und Darstellen einer Seite: Dokument, Stylesheets, Bilder, Layout und
 //! Szene an einer Scrollposition ([`Page`]), dazu das Lesen der lokalen
 //! Dateien, die eine Seite laden darf ([`read_file`]). Mit
-//! [`Page::load_with_scripts`] führt eine Seite ihre eingebetteten Skripte
-//! aus und hat eine Ereignisschleife mit Zeitgebern (`script.rs`); die
-//! Bindings dafür stehen in `bindings.rs`.
+//! [`Page::load_with_scripts`] führt eine Seite ihre klassischen Skripte aus,
+//! wenn der Parser sie erreicht, und hat eine Ereignisschleife mit
+//! Zeitgebern (`script.rs`); die Bindings dafür stehen in `bindings.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -27,5 +27,6 @@ mod image_tests;
 pub use files::{MAX_FILE_BYTES, read_file, read_file_within};
 pub use page::{Fetch, MAX_IMPORTS, PAGE_BYTES, Page, RENDER_STEPS, Viewport, file_url};
 pub use script::{
-    Clock, HEAP_BYTES, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport, Scripting, TASK_STEPS,
+    Clock, DocumentReadiness, HEAP_BYTES, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport,
+    Scripting, TASK_STEPS,
 };
