@@ -13,6 +13,8 @@ use crate::{
 };
 use mb_base::{Budget, DomString, Exhausted};
 
+pub mod tree;
+
 pub const DEFAULT_STEPS: u64 = 2_000_000;
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {

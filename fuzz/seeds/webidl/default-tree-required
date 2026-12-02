@@ -1,0 +1,1 @@
+dictionary D { required long need; }; dictionary V { D value={}; };

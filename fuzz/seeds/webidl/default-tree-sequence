@@ -1,0 +1,1 @@
+dictionary D { sequence<double> empty=[]; }; dictionary V { D value={}; };
