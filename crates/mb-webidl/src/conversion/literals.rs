@@ -4,6 +4,7 @@ use super::numeric::{Integer, IntegerType};
 use mb_base::{Budget, Exhausted};
 mod text;
 pub use text::{DEFAULT_STRING_STEPS, string, string_within};
+pub mod bigint;
 pub mod floating;
 
 pub const DEFAULT_BYTES: usize = 4096;
