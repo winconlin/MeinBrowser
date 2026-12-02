@@ -15,7 +15,7 @@ use mb_js::script::ScriptError;
 use mb_js::value::Value;
 
 use super::host::{Task, WindowHost, describe, error_name, release_timer};
-use super::{Clock, ReportKind, ScriptReport, Scripting};
+use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting};
 
 /// So viele Millisekunden kostet eine Task, die ihre Quote verbraucht, auf
 /// der virtuellen Uhr. So endet [`Scripts::run_until_idle`] auch bei
@@ -31,6 +31,15 @@ pub(crate) struct Scripts {
     task_steps: u64,
     /// Ob der Heap voll war; dann laufen keine Skripte mehr.
     stopped: bool,
+    /// Wie weit das Dokument geladen ist.
+    readiness: DocumentReadiness,
+    /// Wie viele `async`-Skripte noch nicht gelaufen sind (*set of scripts
+    /// that will execute as soon as possible*).
+    pending_async: usize,
+    /// Ob die Task für `DOMContentLoaded` gelaufen ist.
+    content_loaded: bool,
+    /// Ob die Task für `load` schon in der Warteschlange steht.
+    load_queued: bool,
 }
 
 impl std::fmt::Debug for Scripts {
@@ -66,7 +75,72 @@ impl Scripts {
             host,
             task_steps: scripting.task_steps,
             stopped: false,
+            readiness: DocumentReadiness::Loading,
+            pending_async: 0,
+            content_loaded: false,
+            load_queued: false,
         })
+    }
+
+    /// Wie weit das Dokument geladen ist.
+    pub(crate) fn readiness(&self) -> DocumentReadiness {
+        self.readiness
+    }
+
+    /// Meldet einen Fehler, der nicht aus einem Skript kommt, etwa ein
+    /// Skript, das sich nicht laden ließ.
+    pub(crate) fn report(&self, kind: ReportKind, message: String) {
+        self.host.report(kind, message);
+    }
+
+    /// *execute the script element* für ein klassisches Skript: Hat es
+    /// keinen Quelltext, weil es sich nicht laden ließ, steht das im
+    /// Bericht (statt des Ereignisses `error`), sonst läuft es mit
+    /// [`Scripts::run_classic_script`]. `url` nennt ein externes Skript im
+    /// Bericht.
+    pub(crate) fn execute_script(&mut self, source: Option<&[u16]>, url: &str) {
+        match source {
+            Some(source) => self.run_classic_script(source),
+            None => self.host.report(
+                ReportKind::LoadFailed,
+                format!("Skript nicht geladen: {url}"),
+            ),
+        }
+    }
+
+    /// Ein `async`-Skript: Es läuft in einer eigenen Task, sobald die
+    /// Ereignisschleife dazu kommt, und hält das Ereignis `load` auf, bis
+    /// es gelaufen ist.
+    pub(crate) fn queue_async_script(&mut self, source: Option<Vec<u16>>, url: String) {
+        self.pending_async = self.pending_async.saturating_add(1);
+        self.host
+            .state
+            .borrow_mut()
+            .queue(Task::Script { source, url });
+    }
+
+    /// *the end*, soweit es nach dem Dateiende sofort geschieht: Das
+    /// Dokument wird `interactive`, die `defer`-Skripte laufen in ihrer
+    /// Reihenfolge, und eine Task für `DOMContentLoaded` kommt in die
+    /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
+    /// ausgeführt.
+    pub(crate) fn finish_parsing(&mut self, deferred: Vec<(Option<Vec<u16>>, String)>) {
+        self.readiness = DocumentReadiness::Interactive;
+        for (source, url) in deferred {
+            self.execute_script(source.as_deref(), &url);
+        }
+        if !self.stopped {
+            self.host.state.borrow_mut().queue(Task::ContentLoaded);
+        }
+    }
+
+    /// *the end*: Ist `DOMContentLoaded` vorbei und kein `async`-Skript
+    /// mehr offen, kommt die Task für `load`.
+    fn queue_load_when_ready(&mut self) {
+        if self.content_loaded && self.pending_async == 0 && !self.load_queued && !self.stopped {
+            self.load_queued = true;
+            self.host.state.borrow_mut().queue(Task::Load);
+        }
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
@@ -279,6 +353,16 @@ impl Scripts {
                 self.fire_timer(id, &budget);
             }
             Task::Rejections(promises) => self.notify_rejections(promises),
+            Task::Script { source, url } => {
+                self.execute_script(source.as_deref(), &url);
+                self.pending_async = self.pending_async.saturating_sub(1);
+                self.queue_load_when_ready();
+            }
+            Task::ContentLoaded => {
+                self.content_loaded = true;
+                self.queue_load_when_ready();
+            }
+            Task::Load => self.readiness = DocumentReadiness::Complete,
         }
         self.checkpoint(&budget);
         self.host.nesting.set(None);
@@ -416,6 +500,24 @@ impl Scripts {
                 Err(error) => format!("{error:?}"),
             }
         })
+    }
+
+    /// Gibt dem globalen Objekt `SharedArrayBuffer` zurück, den Seiten
+    /// sonst nicht haben, für Tests der Zeitgeber von `Atomics.waitAsync`.
+    #[cfg(test)]
+    pub(crate) fn restore_shared_array_buffer(&mut self) {
+        use mb_js::operations::create_non_enumerable_data_property_or_throw;
+        use mb_js::realm::Intrinsic;
+
+        let realm = self.realm;
+        self.agent.scope(|agent, scope| {
+            let constructor = agent.intrinsic(scope, realm, Intrinsic::SharedArrayBuffer);
+            let global = agent.global_object(scope, realm);
+            let units: Vec<u16> = "SharedArrayBuffer".encode_utf16().collect();
+            let key = agent.key_from_units(scope, &units).expect("Schlüssel");
+            create_non_enumerable_data_property_or_throw(agent, scope, global, key, constructor)
+                .expect("SharedArrayBuffer");
+        });
     }
 
     /// Führt eine volle Sammlung des Heaps aus, für Tests.

@@ -11,8 +11,11 @@
 //!   Budget [`mb_web::RENDER_STEPS`]. Zum Scrollen wird nur neu gezeichnet,
 //!   nicht neu gesetzt. Ist das Budget verbraucht, bleibt das letzte Bild
 //!   stehen, und der Fehler erscheint auf der Standardfehlerausgabe. Die
-//!   Seite darf Stylesheets und Bilder aus normalen lokalen Dateien laden
-//!   ([`mb_web::read_file`]); das Fenster öffnet sich, während sie lädt.
+//!   Seite darf Stylesheets, Bilder und Skripte aus normalen lokalen Dateien
+//!   laden ([`mb_web::read_file`]); das Fenster öffnet sich, während sie
+//!   lädt. Skripte laufen mit den Grenzen aus [`Scripting::default`], ihre
+//!   Tasks und Zeitgeber zwischen den Aufträgen zum Zeichnen; Fehler darin
+//!   erscheinen auf der Standardfehlerausgabe.
 //! - `meinbrowser` öffnet ein Fenster mit einem selbst gezeichneten Testbild
 //!   (M0). Mausklicks setzen Punkte ins Bild, Tasten und Texteingaben
 //!   erscheinen auf der Standardausgabe.
@@ -26,7 +29,7 @@ use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use mb_base::{Budget, Cancel, Exhausted};
@@ -35,7 +38,7 @@ use mb_platform::{Capture, Event, Key, KeyEvent, NamedKey, ScrollDelta, Window, 
 use mb_raster::{Canvas, Color, PROBES, probe_position, test_image};
 use mb_scene::{Rect, Scene};
 use mb_text::FontLibrary;
-use mb_web::{Fetch, Page, Viewport};
+use mb_web::{Fetch, PAGE_BYTES, Page, Scripting, Viewport};
 
 #[cfg(test)]
 mod tests;
@@ -305,10 +308,11 @@ fn stopped() -> String {
     "der Faden der Seite ist beendet".to_owned()
 }
 
-/// Der Faden eines [`Renderer`]: lädt die Seite mit `fetch`, meldet über
-/// `loaded`, ob das ging, und zeichnet sie dann für jeden Auftrag aus
-/// `requests`. Von mehreren wartenden Aufträgen zählt nur der neueste; die
-/// anderen enden als abgebrochen.
+/// Der Faden eines [`Renderer`]: lädt die Seite mit `fetch` und ihren
+/// Skripten, meldet über `loaded`, ob das ging, und zeichnet sie dann für
+/// jeden Auftrag aus `requests`. Von mehreren wartenden Aufträgen zählt nur
+/// der neueste; die anderen enden als abgebrochen. Solange kein Auftrag
+/// wartet, laufen die Tasks der Seite, sobald sie anstehen.
 fn render_page(
     url: mb_url::Url,
     fetch: Fetch,
@@ -321,15 +325,31 @@ fn render_page(
         library.add_file(file);
     }
     let fonts = Fonts::new(&library);
-    let page = Page::load(url, fetch);
+    let page = Page::load_with_scripts(url, fetch, PAGE_BYTES, Scripting::default());
     if loaded.send(page.is_some()).is_err() {
         return;
     }
-    let Some(page) = page else {
+    let Some(mut page) = page else {
         return;
     };
     let mut laid_out: Option<LaidOut> = None;
-    while let Ok(mut job) = requests.recv() {
+    let mut reported = 0;
+    let mut next = page.run_tasks();
+    loop {
+        reported = print_reports(&page, reported);
+        // Auf einen Auftrag warten, höchstens bis zur nächsten Task.
+        let received = match next {
+            None => requests.recv().map_err(RecvTimeoutError::from),
+            Some(due) => requests.recv_timeout(until(due - page.clock_time())),
+        };
+        let mut job = match received {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) => {
+                next = page.run_tasks();
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         while let Ok(newer) = requests.try_recv() {
             let skipped = std::mem::replace(&mut job, newer);
             let cancelled = Err(Exhausted::Cancelled.to_string());
@@ -344,7 +364,28 @@ fn render_page(
         if results.send((job.id, frame)).is_err() {
             return;
         }
+        next = page.run_tasks();
     }
+}
+
+/// Wie lange `milliseconds` dauern; nie weniger als nichts, und was sich
+/// nicht darstellen lässt, dauert ewig.
+fn until(milliseconds: f64) -> Duration {
+    Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0).unwrap_or(Duration::MAX)
+}
+
+/// Gibt die Berichte der Skripte ab dem `printed`-ten aus und gibt zurück,
+/// wie viele es jetzt sind. Sind es [`mb_web::MAX_REPORTS`], sagt sie das
+/// einmal.
+fn print_reports(page: &Page, printed: usize) -> usize {
+    let (reports, _) = page.script_reports();
+    for report in reports.get(printed..).unwrap_or_default() {
+        eprintln!("Skript: {:?}: {}", report.kind, report.message);
+    }
+    if reports.len() == mb_web::MAX_REPORTS && printed < mb_web::MAX_REPORTS {
+        eprintln!("Skript: weitere Berichte werden nur gezählt");
+    }
+    reports.len()
 }
 
 /// Das Layout für eine Größe und Skalierung. Ein zu teures bleibt als

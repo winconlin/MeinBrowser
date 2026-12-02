@@ -23,6 +23,26 @@ fn renderer_draws_a_local_file() {
 }
 
 #[test]
+fn pages_run_their_scripts_and_still_draw() {
+    // Mit Skripten ist `noscript` verborgen. Ein Intervall läuft ohne Ende,
+    // die Aufträge zum Zeichnen kommen trotzdem dran.
+    let path =
+        std::env::temp_dir().join(format!("meinbrowser-{}-skripte.html", std::process::id()));
+    let html = "<!DOCTYPE html><body style='margin: 0; background: #00ff00'>\
+                <script>var n = 0; setInterval(() => n++, 0)</script>\
+                <noscript><div style='height: 10px; background: #0000ff'></div></noscript>";
+    std::fs::write(&path, html).unwrap();
+    let renderer = Renderer::start(&path);
+    std::fs::remove_file(&path).unwrap();
+    let renderer = renderer.unwrap();
+    for _ in 0..3 {
+        let canvas = renderer.render(40, 30).unwrap();
+        assert_eq!(canvas.pixel(5, 5), Some(0xff00_ff00));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn missing_files_are_reported() {
     let path = std::env::temp_dir().join(format!("meinbrowser-{}-fehlt.html", std::process::id()));
     let error = Renderer::start(&path).err().unwrap();

@@ -1,11 +1,14 @@
-# M2: Realm mit `Window` und Ereignisschleife (Schritt 17b)
+# M2: Realm mit `Window`, Ereignisschleife und Skripte im Dokument (Schritte 17b und 17c)
 
 Eine Seite in `mb-web` kann ihre Skripte ausführen. Sie hat dann einen
 eigenen Agent von `mb-js` mit einem Realm, dessen globales Objekt `Window`
 ist, und eine Ereignisschleife nach HTML (Abschnitt 8.1.7) mit Tasks,
-Microtask-Checkpoints und Zeitgebern. Der Code steht in
+Microtask-Checkpoints und Zeitgebern. Der HTML-Parser hält an jedem
+`script` an, und die Seite führt es aus, wie *prepare the script element*
+es sagt (Abschnitt 4.12.1.1). Der Code steht in
 `crates/mb-web/src/script.rs` und `script/`, das Binding von `Window` in
-`crates/mb-web/src/bindings/window.rs`.
+`crates/mb-web/src/bindings/window.rs`, der fortsetzbare Parser in
+`crates/mb-html/src/tree_builder.rs` (`DocumentParser`).
 
 ## Benutzung
 
@@ -16,22 +19,63 @@ let next: Option<f64> = page.run_tasks();
 // Oder bis nichts mehr ansteht oder das Nächste nach 5 s käme.
 page.run_until_idle(5_000.0);
 let (reports, dropped) = page.script_reports();
+// Wie weit das Dokument ist: Loading, Interactive oder Complete.
+let readiness = page.ready_state();
 ```
 
-- `Page::load` und `Page::load_within` bleiben ohne Skripte. Das Programm
-  schaltet Skripte erst mit Schritt 17c ein.
+- `Page::load` und `Page::load_within` bleiben ohne Skripte, also auch der
+  Läufer der Referenztests. Das Programm `meinbrowser` lädt Seiten seit
+  17c mit `Scripting::default()`, also mit der Uhr des Systems. Es führt
+  die Tasks der Seite aus, solange kein Auftrag zum Zeichnen wartet, und
+  wartet sonst höchstens bis zur nächsten Task. Die Berichte erscheinen
+  auf der Standardfehlerausgabe.
 - Mit Skripten liest der HTML-Parser mit *scripting flag*
   (`ScriptingMode::Normal`), also ist `noscript` Rohtext, und
   `@media (scripting)` trifft zu (`Device::scripting` in `mb-style`), was
-  `noscript` im Stylesheet des Browsers verbirgt. Danach laufen die
-  eingebetteten klassischen Skripte in Baumreihenfolge, jedes mit einem
-  Microtask-Checkpoint danach. Bis der Parser an jedem `script` anhält
-  (17c), sehen sie das ganze Dokument; das DOM kommt mit 17d.
-- Ausgeführt wird ein HTML-`script` ohne `src` und ohne `nomodule`, dessen
-  `type` und `language` es klassisch machen (*prepare the script element*,
-  Schritte 7 bis 12). Module, Importmaps und externe Skripte fehlen noch.
-- Hat eine Seite kein solches Skript, entsteht kein Agent. Das merkt kein
-  Skript, denn keins läuft.
+  `noscript` im Stylesheet des Browsers verbirgt.
+- Hat eine Seite kein Skript, das läuft, entsteht kein Agent. Das merkt
+  kein Skript, denn keins läuft.
+
+## Skripte im Dokument
+
+Der Parser (`mb_html::DocumentParser`) gibt nach jedem End-Tag eines
+HTML-`script` die Kontrolle ab (`Pause::Script`), mit dem Dokument im
+Zustand bis dahin. Die Seite macht dann einen Microtask-Checkpoint, wie der
+Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
+(`script/element.rs`).
+
+- Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
+  `type` und `language` es klassisch machen, ohne `nomodule`, und mit
+  einem alten `for` und `event` nur für `window` und `onload`. Ein
+  `script` in einem `template` hängt nicht im Dokument und läuft nicht;
+  ein `script` ohne End-Tag am Ende der Datei meldet der Parser nicht.
+- Wann ein klassisches Skript läuft:
+
+  | Skript | Wann |
+  | --- | --- |
+  | eingebettet, auch mit `defer` oder `async`, die dort nichts bedeuten | sofort, der Parser wartet |
+  | extern ohne `defer` und `async` | sobald es geladen ist, der Parser wartet |
+  | extern mit `defer` | nach dem Parsen, in Dokumentreihenfolge |
+  | extern mit `async`, auch zusammen mit `defer` | in einer eigenen Task |
+
+- Externe Skripte holt die Seite mit derselben Funktion und demselben
+  Budget wie Stylesheets und Bilder, also bisher nur aus lokalen Dateien
+  und sofort. Dekodiert wird mit der Kodierung aus `charset`, sonst mit der
+  des Dokuments; eine BOM geht beiden vor. Ein `async`-Skript ist damit
+  gleich geladen, aber seine Task läuft erst nach dem Parsen.
+- Nach dem Parsen (*the end*) ist das Dokument `interactive`, dann laufen
+  die `defer`-Skripte. Danach kommt eine Task für `DOMContentLoaded`;
+  sobald sie gelaufen ist und kein `async`-Skript mehr wartet, eine Task
+  für `load`, die das Dokument `complete` macht. `Page::ready_state` gibt
+  den Stand; ohne Skripte ist eine Seite gleich `complete`. Die
+  Ereignisse selbst kommen mit `EventTarget` in 17d.
+- Findet der Parser erst nach den ersten 1024 Bytes ein `meta` mit einer
+  anderen Kodierung (*change the encoding*), beginnt er von vorn, mit
+  einem neuen Dokument und einem neuen Agent. Skripte davor laufen dann
+  ein zweites Mal, wie wenn ein Browser die Seite dafür neu lädt.
+- Das globale Objekt hat keinen `SharedArrayBuffer`, wie in den Browsern
+  auf einer Seite, die nicht *cross-origin isolated* ist (COOP und COEP
+  kommen mit dem Netz in M3). `Atomics` bleibt.
 
 ## Reihenfolge
 
@@ -98,8 +142,12 @@ Berichte der Seite (`ScriptReport`):
   (`Host::promise_rejection_tracker`). Nach dem Checkpoint kommt eine Task,
   die sie meldet, wenn sie bis dahin keinen Handler bekamen (*notify about
   rejected promises*).
-- `Exhausted`, `OutOfMemory` und `Unsupported` für die Grenzen oben und für
-  Code, den mb-js noch nicht übersetzen kann.
+- `LoadFailed`: ein `src`, das leer oder keine URL ist, eine Importmap mit
+  `src` und ein Skript, das sich nicht laden lässt. Der Standard feuert
+  dann `error` am Element (17d).
+- `Exhausted`, `OutOfMemory` und `Unsupported` für die Grenzen oben, für
+  Code, den mb-js noch nicht übersetzen kann, und bis zum zweiten Teil von
+  17c für Module und Importmaps.
 
 ## `Window`
 
@@ -114,16 +162,17 @@ kommen mit 17d.
 
 ## Was noch fehlt
 
-- Der fortsetzbare Parser und `script`-Elemente, die beim Einfügen laufen,
-  externe Skripte, `defer`, `async` und Module (17c)
-- Das DOM, `EventTarget` und die Ereignisse `error`, `unhandledrejection`
-  und `rejectionhandled` (17d)
+- Module und Importmaps (zweiter Teil von 17c)
+- Das DOM, `EventTarget` und die Ereignisse `error`, `load`,
+  `DOMContentLoaded`, `unhandledrejection` und `rejectionhandled`,
+  `document.currentScript`, `document.readyState` und Skripte, die ein
+  Skript einfügt (17d)
+- `document.write` (17f)
+- Skripte in XML-Dokumenten und das `script` von SVG
+- Laden über das Netz, und damit auch Stylesheets, auf die ein Skript
+  warten muss (*has a style sheet that is blocking scripts*)
 - `requestAnimationFrame`, `performance.now` und das Darstellen zwischen
   den Tasks
-- Das Programm mit Skripten (17c). Vorher muss `SharedArrayBuffer` aus dem
-  globalen Objekt verschwinden, solange die Seite nicht *cross-origin
-  isolated* ist, wie in den Browsern; bisher sieht der Realm ihn, und
-  `Atomics.waitAsync` folgt der Uhr der Seite.
 
 ## Prüfung
 
@@ -136,7 +185,16 @@ kommen mit 17d.
   ohne späteren Handler, verbrauchte Quoten, den vollen Heap, die
   Eigenschaften von `window` und `self`, Zeitgeber über Sammlungen des
   Garbage Collectors, `MAX_TIMERS`, `Atomics.waitAsync` mit der virtuellen
-  Uhr, Mikroaufgaben nach einer verbrauchten Quote, endlose Mikroaufgaben,
-  den vollen Heap beim Melden und `@media (scripting)`.
+  Uhr (dafür bekommt der Test `SharedArrayBuffer` zurück), Mikroaufgaben
+  nach einer verbrauchten Quote, endlose Mikroaufgaben, den vollen Heap beim Melden und
+  `@media (scripting)`. Seit 17c dazu: externe Skripte an ihrer Stelle,
+  `defer` und `async` in ihrer Reihenfolge, die Phasen des Dokuments und
+  `load` nach den `async`-Skripten, Skripte, die sich nicht laden lassen,
+  `charset` und BOM, das alte `for`/`event`, `template` und ein `script`
+  ohne End-Tag, den Neubeginn bei einer neuen Kodierung und das globale
+  Objekt ohne `SharedArrayBuffer`.
+- `cargo test -p mb-html` prüft, wo der Parser anhält.
+- `cargo test -p meinbrowser` prüft, dass das Programm mit einem endlosen
+  Intervall weiter zeichnet und `noscript` verbirgt.
 - `cargo test -p mb-js host` prüft die Host-Jobs in der Warteschlange der
   Promise-Jobs.

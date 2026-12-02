@@ -25,12 +25,17 @@
 //!   `error` und `unhandledrejection` am globalen Objekt kommen mit
 //!   `EventTarget` (Schritt 17d).
 //!
-//! Bis der Parser an jedem `script` anhält (Schritt 17c), laufen die
-//! eingebetteten klassischen Skripte nach dem Parsen in Baumreihenfolge.
-//! Externe Skripte und Module fehlen noch.
+//! Der Parser hält am Ende jedes `script` an; was dann läuft, entscheidet
+//! *prepare the script element* (`element.rs`). Eingebettete und externe
+//! klassische Skripte laufen, auch mit `defer` und `async`; Module und
+//! Importmaps fehlen noch. Nach dem Parsen kommt *the end*: die
+//! `defer`-Skripte, dann Tasks für `DOMContentLoaded` und `load`, die den
+//! Zustand des Dokuments weiterschalten ([`DocumentReadiness`]); die
+//! Ereignisse selbst kommen mit `EventTarget` (Schritt 17d).
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod element;
 mod event_loop;
 pub(crate) mod host;
 
@@ -38,8 +43,6 @@ pub(crate) mod host;
 mod tests;
 
 pub(crate) use event_loop::Scripts;
-
-use mb_dom::{Document, NodeId, NodeKind};
 
 /// Die Uhr einer Seite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +108,11 @@ pub enum ReportKind {
     Exhausted,
     /// Der Heap ist voll; die Seite führt keine Skripte mehr aus.
     OutOfMemory,
-    /// Etwas, das mb-js noch nicht übersetzen kann.
+    /// Etwas, das mb-js noch nicht übersetzen kann, oder ein Modulskript.
     Unsupported,
+    /// Ein externes Skript ließ sich nicht laden, oder sein `src` taugt
+    /// nicht; der Standard feuert dann `error` am Element.
+    LoadFailed,
 }
 
 /// Ein Bericht über einen Fehler in einem Skript.
@@ -116,99 +122,15 @@ pub struct ScriptReport {
     pub message: String,
 }
 
-/// Die JavaScript-MIME-Typen (MIME Sniffing, *JavaScript MIME type*).
-const JAVASCRIPT_TYPES: [&str; 16] = [
-    "application/ecmascript",
-    "application/javascript",
-    "application/x-ecmascript",
-    "application/x-javascript",
-    "text/ecmascript",
-    "text/javascript",
-    "text/javascript1.0",
-    "text/javascript1.1",
-    "text/javascript1.2",
-    "text/javascript1.3",
-    "text/javascript1.4",
-    "text/javascript1.5",
-    "text/jscript",
-    "text/livescript",
-    "text/x-ecmascript",
-    "text/x-javascript",
-];
-
-/// Die Art eines `script`-Elements (HTML, *prepare the script element*,
-/// Schritte 7 bis 12).
+/// Wie weit das Dokument geladen ist (HTML, *current document readiness*,
+/// in Skripten später `document.readyState`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScriptType {
-    Classic,
-    Module,
-    ImportMap,
-}
-
-/// Die Art eines `script`-Elements nach seinen Attributen `type` und
-/// `language`; `None` für einen Block mit Daten, den der Browser nicht
-/// ausführt.
-pub(crate) fn script_type(element: &mb_dom::Element) -> Option<ScriptType> {
-    let type_string = match element.attribute("type") {
-        Some(value) if value.is_empty() => return Some(ScriptType::Classic),
-        Some(value) => value.to_string_lossy(),
-        None => match element.attribute("language") {
-            Some(value) if !value.is_empty() => format!("text/{}", value.to_string_lossy()),
-            _ => return Some(ScriptType::Classic),
-        },
-    };
-    let type_string = type_string
-        .trim_matches(|c: char| matches!(c, '\u{9}' | '\u{A}' | '\u{C}' | '\u{D}' | ' '));
-    if JAVASCRIPT_TYPES
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(type_string))
-    {
-        Some(ScriptType::Classic)
-    } else if type_string.eq_ignore_ascii_case("module") {
-        Some(ScriptType::Module)
-    } else if type_string.eq_ignore_ascii_case("importmap") {
-        Some(ScriptType::ImportMap)
-    } else {
-        None
-    }
-}
-
-/// Der Quelltext der eingebetteten klassischen Skripte in Baumreihenfolge:
-/// HTML-`script`-Elemente ohne `src` und ohne `nomodule`, deren Art
-/// klassisch ist, mit dem Text ihrer Kinder (*child text content*).
-pub(crate) fn inline_classic_scripts(document: &Document) -> Vec<Vec<u16>> {
-    let mut scripts = Vec::new();
-    let mut stack = vec![document.root()];
-    while let Some(node) = stack.pop() {
-        let children: Vec<NodeId> = document.children(node).collect();
-        stack.extend(children.into_iter().rev());
-        let Some(element) = document.element(node) else {
-            continue;
-        };
-        if !element.is_html("script")
-            || element.attribute("src").is_some()
-            || element.attribute("nomodule").is_some()
-            || script_type(element) != Some(ScriptType::Classic)
-        {
-            continue;
-        }
-        scripts.push(child_text_units(document, node));
-    }
-    scripts
-}
-
-/// *child text content* als UTF-16, ohne Verlust bei einzelnen Surrogaten;
-/// CDATA-Abschnitte sind Textknoten.
-fn child_text_units(document: &Document, node: NodeId) -> Vec<u16> {
-    document
-        .children(node)
-        .filter(|&child| {
-            matches!(
-                document.kind(child),
-                Some(NodeKind::Text | NodeKind::CdataSection)
-            )
-        })
-        .filter_map(|child| document.data(child))
-        .flat_map(|data| data.code_units())
-        .collect()
+pub enum DocumentReadiness {
+    /// Der Parser läuft noch.
+    Loading,
+    /// Der Parser ist fertig; `defer`-Skripte, `async`-Skripte oder das
+    /// Ereignis `load` stehen noch aus.
+    Interactive,
+    /// Nach dem Ereignis `load`.
+    Complete,
 }

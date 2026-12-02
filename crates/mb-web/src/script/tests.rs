@@ -1,12 +1,16 @@
 //! Tests für Skripte im Dokument: Reihenfolge von Skripten, Tasks,
 //! Mikroaufgaben und Zeitgebern, mit der virtuellen Uhr.
 
+use std::collections::BTreeMap;
+
 use mb_layout::Fonts;
 use mb_scene::{Color, Item, Rect};
 use mb_text::FontLibrary;
 use mb_url::Url;
 
-use crate::{Clock, MAX_TIMERS, PAGE_BYTES, Page, ReportKind, ScriptReport, Scripting};
+use crate::{
+    Clock, DocumentReadiness, MAX_TIMERS, PAGE_BYTES, Page, ReportKind, ScriptReport, Scripting,
+};
 
 /// Mit der virtuellen Uhr und sonst den Grenzen des Programms.
 const VIRTUAL: Scripting = Scripting {
@@ -15,19 +19,26 @@ const VIRTUAL: Scripting = Scripting {
     heap_bytes: crate::HEAP_BYTES,
 };
 
-/// Eine Seite mit `html` unter `file:///t/a.html`, die Skripte ausführt.
-fn load_with(html: &str, scripting: Scripting) -> Page {
-    let bytes = html.as_bytes().to_vec();
+/// Eine Seite aus `a.html` unter `file:///t/`, die Skripte ausführt; die
+/// anderen Dateien kann sie laden.
+fn load_files(files: &[(&str, &[u8])], scripting: Scripting) -> Page {
+    let files: BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .map(|(name, bytes)| (format!("file:///t/{name}"), bytes.to_vec()))
+        .collect();
     let url = Url::parse("file:///t/a.html", None).expect("URL");
     Page::load_with_scripts(
         url,
-        Box::new(move |url: &Url, _| {
-            (url.serialize(true) == "file:///t/a.html").then(|| bytes.clone())
-        }),
+        Box::new(move |url: &Url, _| files.get(&url.serialize(true)).cloned()),
         PAGE_BYTES,
         scripting,
     )
     .expect("Seite")
+}
+
+/// Eine Seite mit `html` unter `file:///t/a.html`, die Skripte ausführt.
+fn load_with(html: &str, scripting: Scripting) -> Page {
+    load_files(&[("a.html", html.as_bytes())], scripting)
 }
 
 /// Wie [`load_with`], mit der virtuellen Uhr.
@@ -69,14 +80,175 @@ fn scripts_run_in_tree_order_with_shared_globals() {
          <script type=importmap>{}</script>\
          <script nomodule>log.push('nomodule')</script>\
          <script src=x.js>log.push('src')</script>\
+         <template><script>log.push('template')</script></template>\
+         <script for=document event=onload>log.push('for')</script>\
          <script language=vbscript>log.push('vbscript')</script>\
          <script language=JavaScript>log.push('drei')</script>\
          <script type=''>log.push('vier')</script>\
+         <script for=' WINDOW ' event='onload()'>log.push('fünf')</script>\
          <noscript><script>log.push('noscript')</script></noscript>\
-         <svg><script>log.push('svg')</script></svg>",
+         <svg><script>log.push('svg')</script></svg>\
+         <script>log.push('ohne Ende')",
     );
-    assert_eq!(log(&mut page), "eins,zwei,drei,vier");
+    assert_eq!(log(&mut page), "eins,zwei,drei,vier,fünf");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Unsupported, "Modulskripte gibt es noch nicht"),
+            report(ReportKind::Unsupported, "Importmaps gibt es noch nicht"),
+            report(
+                ReportKind::LoadFailed,
+                "Skript nicht geladen: file:///t/x.js"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn scripts_run_when_the_parser_reaches_them() {
+    // Ein externes Skript ohne `defer` und `async` läuft an seiner Stelle,
+    // `defer` nach dem Parsen, `async` in einer eigenen Task. `defer` an
+    // einem eingebetteten Skript gilt nicht.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = ['eins']</script><script src=b.js></script>\
+                  <script src=d.js defer></script><script src=s.js async></script>\
+                  <script defer>log.push('vier')</script><p><script src='sub/c.js'></script>",
+            ),
+            ("b.js", b"log.push('zwei')"),
+            ("d.js", b"log.push('defer')"),
+            ("s.js", b"log.push('async')"),
+            ("sub/c.js", "log.push('fünf')".as_bytes()),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "eins,zwei,vier,fünf,defer");
+    assert_eq!(page.ready_state(), DocumentReadiness::Interactive);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "eins,zwei,vier,fünf,defer,async");
+    assert_eq!(page.ready_state(), DocumentReadiness::Complete);
     assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn src_follows_the_first_base_parsed_so_far() {
+    // Ein Skript vor dem `base` lädt relativ zum Dokument, danach gilt das
+    // erste `base` im Baum.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script><script src=b.js></script>\
+                  <base href=sub/><script src=b.js></script>\
+                  <base href=other/><script src=c.js></script>",
+            ),
+            ("b.js", b"log.push('dokument')"),
+            ("sub/b.js", b"log.push('base')"),
+            ("sub/c.js", b"log.push('erstes base')"),
+            ("other/c.js", b"log.push('zweites base')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "dokument,base,erstes base");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn load_waits_for_async_scripts() {
+    // `DOMContentLoaded` kommt nach dem `async`-Skript, das schon vorher in
+    // der Warteschlange stand; `load` erst, wenn alle `async`-Skripte
+    // gelaufen sind.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script><script src=s.js async></script>",
+            ),
+            ("s.js", b"log.push('async')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.ready_state(), DocumentReadiness::Interactive);
+    assert_eq!(page.run_tasks(), Some(0.0));
+    assert_eq!(log(&mut page), "async");
+    assert_eq!(page.ready_state(), DocumentReadiness::Interactive);
+    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.ready_state(), DocumentReadiness::Complete);
+}
+
+#[test]
+fn scripts_that_cannot_load_are_reported() {
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<script>var log = []</script><script src=''></script>\
+              <script src=fehlt.js></script><script src=fehlt.js defer></script>\
+              <script src=fehlt.js async></script><script type=importmap src=m.json></script>\
+              <script src='http://[x'></script><script>log.push('weiter')</script>",
+        )],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "weiter");
+    let missing = report(
+        ReportKind::LoadFailed,
+        "Skript nicht geladen: file:///t/fehlt.js",
+    );
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::LoadFailed, "src ist leer"),
+            missing.clone(),
+            report(ReportKind::LoadFailed, "Importmap mit src"),
+            report(ReportKind::LoadFailed, "src ist keine URL: http://[x"),
+            missing.clone(),
+            missing,
+        ]
+    );
+}
+
+#[test]
+fn external_scripts_are_decoded_like_the_standard_says() {
+    // `charset` geht vor der Kodierung des Dokuments, eine BOM vor beidem.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<meta charset=utf-8><script>var log = []</script>\
+                  <script src=latin.js charset=windows-1252></script>\
+                  <script src=latin.js></script><script src=bom.js charset=windows-1252></script>",
+            ),
+            ("latin.js", b"log.push('\xE9')"),
+            ("bom.js", b"\xEF\xBB\xBFlog.push('\xC3\xA9')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "é,\u{FFFD},é");
+}
+
+#[test]
+fn a_new_encoding_starts_the_scripts_again() {
+    // Das `meta` steht hinter den ersten 1024 Bytes, also findet es erst
+    // der Parser; dann beginnt alles neu, in einem neuen Realm.
+    let html = format!(
+        "<!--{}--><script>var log = typeof log == 'undefined' ? ['eins'] : log.concat('zwei');\
+         var umlaut = 'ä'.length</script><meta charset=windows-1252>",
+        "x".repeat(1100)
+    );
+    let mut page = load(&html);
+    assert_eq!(log(&mut page), "eins");
+    // Die zwei Bytes von „ä“ in UTF-8 sind in windows-1252 zwei Zeichen.
+    assert_eq!(eval(&mut page, "umlaut"), "2");
+}
+
+#[test]
+fn the_window_has_no_shared_array_buffer() {
+    let mut page = load("<script>var log = []</script>");
+    assert_eq!(eval(&mut page, "typeof SharedArrayBuffer"), "undefined");
+    assert_eq!(eval(&mut page, "'SharedArrayBuffer' in window"), "false");
+    assert_eq!(eval(&mut page, "typeof Atomics"), "object");
 }
 
 #[test]
@@ -188,13 +360,22 @@ fn run_tasks_leaves_new_tasks_for_the_next_call() {
 
 #[test]
 fn wait_async_follows_the_page_clock() {
-    let mut page = load(
-        "<script>var log = []; var start = Date.now();\
+    // Seiten haben keinen `SharedArrayBuffer`; für diesen Test kommt er
+    // zurück, und das Skript läuft erst danach.
+    let mut page = load("<script>var log = []</script>");
+    page.scripts_mut()
+        .expect("Skripte")
+        .restore_shared_array_buffer();
+    eval(
+        &mut page,
+        "var start = Date.now();\
          var array = new Int32Array(new SharedArrayBuffer(4));\
          var result = Atomics.waitAsync(array, 0, 0, 10);\
          result.value.then((value) => log.push(value, Date.now() - start));\
-         setTimeout(() => log.push('zeitgeber'), 5);</script>",
+         setTimeout(() => log.push('zeitgeber'), 5);",
     );
+    // Erst die Tasks für `DOMContentLoaded` und `load`.
+    assert_eq!(page.run_tasks(), Some(0.0));
     assert_eq!(page.run_tasks(), Some(5.0));
     assert_eq!(page.run_until_idle(f64::INFINITY), None);
     assert_eq!(log(&mut page), "zeitgeber,timed-out,10");
@@ -404,7 +585,7 @@ fn unhandled_rejections_are_reported_in_a_task() {
     // Die Meldung ist eine eigene Task; bis dahin bekam `spaeter` einen
     // Handler.
     assert_eq!(reports(&page), []);
-    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
     assert_eq!(log(&mut page), "behandelt");
     assert_eq!(
         reports(&page),
@@ -435,7 +616,7 @@ fn reports_beyond_the_limit_are_only_counted() {
          for (let i = 0; i < 10; i++) Promise.reject(i);</script>\
          <script>throw 1</script>",
     );
-    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
     let (reports, dropped) = page.script_reports();
     assert_eq!(reports.len(), crate::MAX_REPORTS);
     assert_eq!(reports.last(), Some(&report(ReportKind::Exception, "1023")));
@@ -474,7 +655,7 @@ fn microtasks_left_after_an_exhausted_task_get_their_own_task() {
         small,
     );
     assert_eq!(log(&mut page), "");
-    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
     assert_eq!(log(&mut page), "danach");
     let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
     assert_eq!(reports(&page), std::slice::from_ref(&exhausted));
@@ -494,7 +675,7 @@ fn microtasks_left_after_an_exhausted_task_get_their_own_task() {
 #[test]
 fn long_messages_are_cut() {
     let mut page = load("<script>reportError('y'.repeat(5000))</script>");
-    assert_eq!(page.run_tasks(), None);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
     let message = format!("{}…", "y".repeat(4096));
     assert_eq!(reports(&page), [report(ReportKind::Exception, &message)]);
 }

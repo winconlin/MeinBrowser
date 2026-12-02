@@ -208,7 +208,7 @@ fn doctype_mode(doctype: &Doctype) -> QuirksMode {
     }
 }
 
-impl TreeBuilder<'_> {
+impl TreeBuilder {
     /// Der Modus „initial“.
     pub(super) fn initial(&mut self, token: Token) -> Flow {
         match token {
@@ -374,7 +374,8 @@ impl TreeBuilder<'_> {
                 }
                 "script" => {
                     // *parser document*, *force async* und *already started*
-                    // kommen mit der Skriptanbindung.
+                    // führt der Aufrufer von `DocumentParser`; nur er hält
+                    // an `</script>` an.
                     let element = self.create_element_for_token(&tag, Namespace::Html, false);
                     self.insert_element_at(element, None);
                     self.open.push(element);
@@ -1051,11 +1052,19 @@ impl TreeBuilder<'_> {
                 self.mode = self.original_mode;
                 return Flow::Reprocess(Token::Eof);
             }
-            // Ohne Skriptanbindung sind `</script>` und jedes andere
-            // End-Tag gleich.
-            Token::EndTag(_) => {
+            // „An end tag whose tag name is "script"“: Der Aufrufer von
+            // `DocumentParser` bereitet das Element vor (*prepare the script
+            // element*). Ohne ihn sind `</script>` und jedes andere End-Tag
+            // gleich.
+            Token::EndTag(tag) => {
+                let script = self
+                    .current_node()
+                    .filter(|&node| tag.name == "script" && self.is_html(node, "script"));
                 self.pop();
                 self.mode = self.original_mode;
+                if self.pause_at_scripts {
+                    self.paused = script;
+                }
             }
             // Im RCDATA-, RAWTEXT- und Skriptzustand liefert der Tokenizer
             // nur Zeichen, End-Tags und das Dateiende.
