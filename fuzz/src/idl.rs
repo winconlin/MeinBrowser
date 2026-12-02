@@ -11,6 +11,7 @@ mod context;
 mod default_tree;
 mod defaults;
 mod exposure;
+mod float_literals;
 mod forwards;
 mod global;
 mod integer_literals;
@@ -61,6 +62,7 @@ pub fn webidl(data: &[u8]) {
     integer_literals::model(data);
     string_literals::model(data);
     defaults::model(data);
+    float_literals::model(data);
     default_tree::model(data);
 }
 
