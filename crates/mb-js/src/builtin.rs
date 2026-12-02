@@ -88,7 +88,7 @@ impl BuiltinCall<'_, '_> {
 
     /// Was die Funktion einfängt ([`create_builtin_closure`]), sonst
     /// *undefined*.
-    pub(crate) fn captures<'s>(&self, agent: &Agent, scope: &'s Scope) -> Local<'s> {
+    pub fn captures<'s>(&self, agent: &Agent, scope: &'s Scope) -> Local<'s> {
         let heap = agent.heap();
         let value = match heap.get(self.function).kind() {
             Kind::Object(object) => heap
@@ -161,8 +161,9 @@ pub fn create_builtin_function<'s>(
 /// `captures` einfängt, sonst wie [`create_builtin_function`]. Meist ist
 /// `captures` eine interne Zelle, die mehrere solche Funktionen teilen
 /// können, wie den Record aus CreateResolvingFunctions (Abschnitt
-/// 27.5.1.3).
-pub(crate) fn create_builtin_closure<'s>(
+/// 27.5.1.3). Ein Host fängt so etwa das Modul für `import.meta.resolve`
+/// ein (HTML, HostGetImportMetaProperties).
+pub fn create_builtin_closure<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     realm: RealmId,

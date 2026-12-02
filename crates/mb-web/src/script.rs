@@ -27,9 +27,10 @@
 //!
 //! Der Parser hält am Ende jedes `script` an; was dann läuft, entscheidet
 //! *prepare the script element* (`element.rs`). Eingebettete und externe
-//! klassische Skripte laufen, auch mit `defer` und `async`; Module und
-//! Importmaps fehlen noch. Nach dem Parsen kommt *the end*: die
-//! `defer`-Skripte, dann Tasks für `DOMContentLoaded` und `load`, die den
+//! klassische Skripte laufen, auch mit `defer` und `async`, dazu
+//! Modulskripte mit Importmaps (`modules.rs`, `import_map.rs`). Nach dem
+//! Parsen kommt *the end*: die `defer`-Skripte und Module ohne `async`,
+//! dann Tasks für `DOMContentLoaded` und `load`, die den
 //! Zustand des Dokuments weiterschalten ([`DocumentReadiness`]); die
 //! Ereignisse selbst kommen mit `EventTarget` (Schritt 17d).
 
@@ -38,11 +39,15 @@
 pub(crate) mod element;
 mod event_loop;
 pub(crate) mod host;
+pub(crate) mod import_map;
+pub(crate) mod json;
+mod modules;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use event_loop::Scripts;
+pub(crate) use event_loop::{Deferred, Scripts};
+pub(crate) use modules::LoadFile;
 
 /// Die Uhr einer Seite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

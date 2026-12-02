@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use mb_base::Budget;
+use mb_js::PromiseState;
 use mb_js::agent::{Abrupt, Agent};
 use mb_js::heap::{Local, Options, Persistent};
 use mb_js::operations::{call, is_callable};
@@ -14,8 +15,20 @@ use mb_js::realm::RealmId;
 use mb_js::script::ScriptError;
 use mb_js::value::Value;
 
+use mb_url::Url;
+
 use super::host::{Task, WindowHost, describe, error_name, release_timer};
+use super::modules::{self, LoadFile, ModuleScript, Modules};
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting};
+
+/// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
+/// that will execute when the document has finished parsing*): ein
+/// klassisches mit `defer`, geladen oder nicht, mit seiner URL für den
+/// Bericht, oder ein Modulskript.
+pub(crate) enum Deferred {
+    Classic(Option<Vec<u16>>, String),
+    Module(ModuleScript),
+}
 
 /// So viele Millisekunden kostet eine Task, die ihre Quote verbraucht, auf
 /// der virtuellen Uhr. So endet [`Scripts::run_until_idle`] auch bei
@@ -40,6 +53,9 @@ pub(crate) struct Scripts {
     content_loaded: bool,
     /// Ob die Task für `load` schon in der Warteschlange steht.
     load_queued: bool,
+    /// Die Promises aus Evaluate von Modulskripten, die noch offen sind
+    /// (Top-Level-`await`); eine Ablehnung kommt in den Bericht.
+    evaluations: Vec<Persistent>,
 }
 
 impl std::fmt::Debug for Scripts {
@@ -53,20 +69,22 @@ impl std::fmt::Debug for Scripts {
 
 impl Drop for Scripts {
     fn drop(&mut self) {
-        self.host.release_all(&mut self.agent);
+        self.release_all();
     }
 }
 
 impl Scripts {
     /// Ein Agent mit einem Realm, dessen globales Objekt `Window` ist;
-    /// `None`, wenn der Heap dafür nicht reicht.
-    pub(crate) fn new(scripting: Scripting) -> Option<Scripts> {
+    /// `None`, wenn der Heap dafür nicht reicht. Module lädt er mit `load`,
+    /// relativ zu `base`, bis [`Scripts::set_document_base`] etwas anderes
+    /// sagt.
+    pub(crate) fn new(scripting: Scripting, load: LoadFile, base: Url) -> Option<Scripts> {
         let mut agent = Agent::with_options(Options {
             limit: scripting.heap_bytes,
             ..Options::default()
         })
         .ok()?;
-        let host = Rc::new(WindowHost::new(scripting.clock));
+        let host = Rc::new(WindowHost::new(scripting.clock, Modules::new(load, base)));
         agent.set_host(Rc::<WindowHost>::clone(&host));
         let realm = agent.create_realm().ok()?;
         Some(Scripts {
@@ -79,7 +97,144 @@ impl Scripts {
             pending_async: 0,
             content_loaded: false,
             load_queued: false,
+            evaluations: Vec::new(),
         })
+    }
+
+    /// Gibt alle Handles frei, die der Host und die Skripte halten.
+    fn release_all(&mut self) {
+        self.host.release_all(&mut self.agent);
+        for promise in std::mem::take(&mut self.evaluations) {
+            self.agent.heap_mut().release(promise);
+        }
+    }
+
+    /// Die Basis-URL des Dokuments, wenn sie sich beim Parsen ändert.
+    pub(crate) fn set_document_base(&self, base: Url) {
+        self.host.modules.borrow_mut().set_document_base(base);
+    }
+
+    /// *register an import map* für eine eingebettete Importmap mit der
+    /// Basis-URL `base`. Lässt sie sich nicht lesen, kommt das in den
+    /// Bericht.
+    pub(crate) fn register_import_map(&mut self, source: &[u16], base: &Url) {
+        if self.stopped {
+            return;
+        }
+        let source = String::from_utf16_lossy(source);
+        let result = self
+            .host
+            .modules
+            .borrow_mut()
+            .register_import_map(&source, base);
+        if let Err(message) = result {
+            self.host.report(ReportKind::Exception, message);
+        }
+    }
+
+    /// Lädt den Graphen eines Modulskripts, eingebettet mit seinem
+    /// Quelltext oder extern mit seiner URL. Lässt sich ein Modul nicht
+    /// laden, kommt das in den Bericht (statt `error` am Element), und es
+    /// gibt `None`.
+    pub(crate) fn prepare_module(&mut self, source: Result<&[u16], &Url>) -> Option<ModuleScript> {
+        if self.stopped {
+            return None;
+        }
+        let realm = self.realm;
+        let modules = &self.host.modules;
+        let result = match source {
+            Ok(source) => modules::fetch_inline_graph(modules, &mut self.agent, realm, source),
+            Err(url) => modules::fetch_external_graph(modules, &mut self.agent, realm, url),
+        };
+        match result {
+            Ok(Some(script)) => Some(script),
+            Ok(None) => {
+                let name = match source {
+                    Ok(_) => "eingebettetes Modul".to_owned(),
+                    Err(url) => url.serialize(false),
+                };
+                self.host.report(
+                    ReportKind::LoadFailed,
+                    format!("Modulgraph nicht geladen: {name}"),
+                );
+                None
+            }
+            Err(abrupt) => {
+                self.abrupt(abrupt);
+                None
+            }
+        }
+    }
+
+    /// *run a module script*: meldet den *error to rethrow* oder führt das
+    /// Modul aus, mit einer eigenen Quote und einem Microtask-Checkpoint
+    /// danach. Lehnt Evaluate ab, jetzt oder nach einem Top-Level-`await`,
+    /// kommt der Grund in den Bericht.
+    pub(crate) fn run_module_script(&mut self, script: ModuleScript) {
+        if self.stopped {
+            return;
+        }
+        let budget = self.budget();
+        match script.0 {
+            Err(failure) => self.host.report(failure.kind, failure.message),
+            Ok(module) => {
+                let result = self
+                    .agent
+                    .with_execution_budget(Rc::clone(&budget), |agent| {
+                        agent.scope(|agent, scope| {
+                            let promise = agent.evaluate_module(scope, module)?;
+                            agent.mark_promise_handled(scope, promise);
+                            Ok(agent.heap_mut().persist(promise))
+                        })
+                    });
+                match result {
+                    Ok(promise) => self.evaluations.push(promise),
+                    Err(abrupt) => self.abrupt(abrupt),
+                }
+            }
+        }
+        self.checkpoint(&budget);
+    }
+
+    /// Ein `async`-Modulskript oder ein eingebettetes Modul mit `async`:
+    /// Es läuft in einer eigenen Task und hält `load` auf, bis es gelaufen
+    /// ist.
+    pub(crate) fn queue_async_module(&mut self, script: ModuleScript) {
+        self.pending_async = self.pending_async.saturating_add(1);
+        self.host.state.borrow_mut().queue(Task::Module(script));
+    }
+
+    /// Meldet die Modulskripte, deren Evaluate inzwischen abgelehnt ist.
+    fn report_evaluations(&mut self) {
+        let mut index = 0;
+        while index < self.evaluations.len() && !self.stopped {
+            let result = self.agent.scope(|agent, scope| {
+                let Some(handle) = self.evaluations.get(index) else {
+                    return Ok(None);
+                };
+                let promise = agent.heap().get_persistent(handle);
+                let promise = agent.heap().local(scope, promise);
+                match agent.promise_state(promise) {
+                    Some(PromiseState::Pending) => Ok(None),
+                    Some(PromiseState::Rejected) => {
+                        let reason = agent.promise_result(scope, promise);
+                        if let Some(reason) = reason {
+                            self.host.report_value(agent, scope, reason)?;
+                        }
+                        Ok(Some(()))
+                    }
+                    _ => Ok(Some(())),
+                }
+            });
+            match result {
+                Ok(None) => index += 1,
+                Ok(Some(())) => {
+                    let handle = self.evaluations.swap_remove(index);
+                    self.agent.heap_mut().release(handle);
+                }
+                Err(abrupt) => self.abrupt(abrupt),
+            }
+        }
     }
 
     /// Wie weit das Dokument geladen ist.
@@ -124,10 +279,13 @@ impl Scripts {
     /// Reihenfolge, und eine Task für `DOMContentLoaded` kommt in die
     /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
     /// ausgeführt.
-    pub(crate) fn finish_parsing(&mut self, deferred: Vec<(Option<Vec<u16>>, String)>) {
+    pub(crate) fn finish_parsing(&mut self, deferred: Vec<Deferred>) {
         self.readiness = DocumentReadiness::Interactive;
-        for (source, url) in deferred {
-            self.execute_script(source.as_deref(), &url);
+        for script in deferred {
+            match script {
+                Deferred::Classic(source, url) => self.execute_script(source.as_deref(), &url),
+                Deferred::Module(script) => self.run_module_script(script),
+            }
         }
         if !self.stopped {
             self.host.state.borrow_mut().queue(Task::ContentLoaded);
@@ -222,7 +380,7 @@ impl Scripts {
                     "Speicher der Seite erschöpft".to_owned(),
                 );
                 self.stopped = true;
-                self.host.release_all(&mut self.agent);
+                self.release_all();
             }
         }
     }
@@ -249,6 +407,10 @@ impl Scripts {
                 }
             }
         }
+        if self.stopped {
+            return;
+        }
+        self.report_evaluations();
         if self.stopped {
             return;
         }
@@ -355,6 +517,11 @@ impl Scripts {
             Task::Rejections(promises) => self.notify_rejections(promises),
             Task::Script { source, url } => {
                 self.execute_script(source.as_deref(), &url);
+                self.pending_async = self.pending_async.saturating_sub(1);
+                self.queue_load_when_ready();
+            }
+            Task::Module(script) => {
+                self.run_module_script(script);
                 self.pending_async = self.pending_async.saturating_sub(1);
                 self.queue_load_when_ready();
             }

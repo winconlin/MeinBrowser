@@ -329,6 +329,25 @@ impl crate::agent::Agent {
         is_promise(heap, value).then(|| is_handled(heap, value))
     }
 
+    /// Setzt [[PromiseIsHandled]], wie es PerformPromiseThen tut
+    /// (Abschnitt 27.2.5.4.1, Schritte 11 und 12): War das Promise schon
+    /// ohne Handler abgelehnt, erfährt das der Host
+    /// (HostPromiseRejectionTracker mit „handle“). HTML tut das für das
+    /// Promise aus Evaluate eines Modulskripts, dessen Ablehnung es selbst
+    /// meldet (*run a module script*). Für andere Werte tut es nichts.
+    pub fn mark_promise_handled(&mut self, scope: &Scope, promise: Local<'_>) {
+        let heap = self.heap();
+        let value = heap.get(promise);
+        if !is_promise(heap, value) || is_handled(heap, value) {
+            return;
+        }
+        if matches!(state(heap, value), Some(State::Rejected)) {
+            track_rejection(self, scope, promise, RejectionOperation::Handle);
+        }
+        let heap = self.heap();
+        set_field(heap, heap.get(promise), HANDLED, Value::TRUE);
+    }
+
     /// [[PromiseResult]] eines erfüllten oder abgelehnten Promise.
     pub fn promise_result<'s>(&self, scope: &'s Scope, promise: Local<'_>) -> Option<Local<'s>> {
         let heap = self.heap();

@@ -195,6 +195,39 @@ fn the_rejection_tracker_hears_unhandled_rejections_and_late_handlers() {
     );
 }
 
+#[test]
+fn a_host_can_mark_a_promise_as_handled() {
+    let mut agent = agent();
+    let tracker = Rc::new(Tracker::default());
+    agent.set_host(Rc::clone(&tracker) as Rc<dyn Host>);
+    let realm = agent.create_realm().expect("Realm");
+    assert_eq!(
+        run(
+            &mut agent,
+            realm,
+            "var p = Promise.reject(1); var q = new Promise(() => {}); 'ok'"
+        ),
+        "ok"
+    );
+    use RejectionOperation::{Handle, Reject};
+    agent.scope(|agent, scope| {
+        for (name, handled) in [("p", false), ("q", false), ("p", true)] {
+            let promise = agent
+                .evaluate_script(scope, realm, &name.encode_utf16().collect::<Vec<u16>>())
+                .expect("Promise");
+            assert_eq!(agent.promise_is_handled(promise), Some(handled));
+            agent.mark_promise_handled(scope, promise);
+            assert_eq!(agent.promise_is_handled(promise), Some(true));
+        }
+        // Kein Promise: nichts passiert.
+        let number = agent.heap().local(scope, Value::int32(1));
+        agent.mark_promise_handled(scope, number);
+        assert_eq!(agent.promise_is_handled(number), None);
+    });
+    // Nur das abgelehnte `p` meldet „handle“, und nur beim ersten Mal.
+    assert_eq!(*tracker.operations.borrow(), [Reject, Handle]);
+}
+
 static DRAIN: Builtin = Builtin {
     name: "drain",
     length: 0,

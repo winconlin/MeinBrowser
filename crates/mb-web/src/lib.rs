@@ -4,8 +4,8 @@
 //! und Darstellen einer Seite: Dokument, Stylesheets, Bilder, Layout und
 //! Szene an einer Scrollposition ([`Page`]), dazu das Lesen der lokalen
 //! Dateien, die eine Seite laden darf ([`read_file`]). Mit
-//! [`Page::load_with_scripts`] führt eine Seite ihre klassischen Skripte aus,
-//! wenn der Parser sie erreicht, und hat eine Ereignisschleife mit
+//! [`Page::load_with_scripts`] führt eine Seite ihre Skripte und Module aus,
+//! wie es HTML für den Parser vorsieht, und hat eine Ereignisschleife mit
 //! Zeitgebern (`script.rs`); die Bindings dafür stehen in `bindings.rs`.
 
 #![forbid(unsafe_code)]
