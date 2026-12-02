@@ -1,0 +1,1 @@
+dictionary D {}; typedef D Alias; dictionary V { Alias value={}; };

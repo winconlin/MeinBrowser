@@ -1,0 +1,1 @@
+dictionary D { required long z; double a=1.5; }; dictionary V { D value={}; };

@@ -1,0 +1,1 @@
+dictionary B { long z=7; }; dictionary D : B { long a=8; }; dictionary V { D value={}; };

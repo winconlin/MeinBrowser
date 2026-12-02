@@ -1,0 +1,1 @@
+dictionary D { double absent; boolean b=true; }; dictionary V { D value={}; };

@@ -1,0 +1,1 @@
+interface H {}; dictionary V { H? value=null; };
