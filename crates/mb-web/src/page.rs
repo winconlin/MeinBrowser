@@ -57,8 +57,10 @@ use mb_style::{
 };
 use mb_url::Url;
 
-use crate::script::element::{self, Prepared, ScriptType, Timing};
-use crate::script::{DocumentReadiness, ReportKind, ScriptReport, Scripting, Scripts};
+use crate::script::element::{self, ModuleSource, Prepared, Timing};
+use crate::script::{
+    Deferred, DocumentReadiness, LoadFile, ReportKind, ScriptReport, Scripting, Scripts,
+};
 
 /// Ein Viewport: seine Größe in CSS-Pixeln und wie viele Gerätepixel auf
 /// einen CSS-Pixel kommen (`devicePixelRatio`).
@@ -74,6 +76,10 @@ pub struct Viewport {
 /// ist. Der Abruf muss schon das Einlesen begrenzen, nicht erst den fertigen
 /// Puffer. Die Seite prüft die Länge zusätzlich vor der Verwendung.
 pub type Fetch = Box<dyn Fn(&Url, u64) -> Option<Vec<u8>> + Send + Sync>;
+
+/// Eine [`Fetch`], die die Seite mit dem Host ihrer Skripte teilt, damit
+/// Module auch nach dem Laden nachladen können.
+type SharedFetch = Arc<dyn Fn(&Url, u64) -> Option<Vec<u8>> + Send + Sync>;
 
 /// So viele Pixel darf ein Bild haben; größere werden nicht dekodiert.
 const MAX_IMAGE_PIXELS: u64 = 1 << 26;
@@ -131,11 +137,11 @@ pub struct Page {
     sheets: Vec<StyleSheet>,
     /// Die Regeln für den zuletzt verwendeten Viewport.
     stylist: Mutex<Option<Arc<Stylist>>>,
-    fetch: Fetch,
+    fetch: SharedFetch,
     /// Die Bilder nach URL ohne Fragment, `None`, wo das Laden scheiterte.
     images: Mutex<BTreeMap<String, Option<Arc<Image>>>>,
     /// Was von [`PAGE_BYTES`] übrig ist.
-    bytes: Bytes,
+    bytes: Arc<Bytes>,
     /// Ob die Seite Skripte ausführt; dann trifft `@media (scripting)` zu.
     scripting: bool,
     /// Die Skripte, wenn die Seite sie ausführt und eins hatte.
@@ -162,7 +168,7 @@ impl Bytes {
     /// Dokument und Stylesheets laden nacheinander vor Veröffentlichung
     /// der Seite; Bildabrufe sind unter `Page::images` serialisiert. Damit
     /// kann während eines Abrufs kein anderer Abruf dieses Budget ausgeben.
-    fn fetch(&self, fetch: &Fetch, url: &Url) -> Option<Vec<u8>> {
+    fn fetch(&self, fetch: &SharedFetch, url: &Url) -> Option<Vec<u8>> {
         let left = self.left();
         if left == 0 {
             return None;
@@ -236,7 +242,9 @@ impl Page {
     /// (*scripting flag*) und hält an jedem `script` an. Ein eingebettetes
     /// oder externes klassisches Skript läuft dann gleich, eins mit `defer`
     /// nach dem Parsen, eins mit `async` in einer eigenen Task
-    /// (`script/element.rs`). Was sie an Tasks und Zeitgebern anstoßen,
+    /// (`script/element.rs`). Modulskripte laden ihren Graphen gleich und
+    /// laufen nach dem Parsen oder mit `async` in einer eigenen Task;
+    /// Importmaps gelten sofort. Was sie an Tasks und Zeitgebern anstoßen,
     /// führt [`Page::run_tasks`] aus, auch die Tasks für
     /// `DOMContentLoaded` und `load` ([`Page::ready_state`]).
     pub fn load_with_scripts(
@@ -254,7 +262,8 @@ impl Page {
         bytes: u64,
         scripting: Option<Scripting>,
     ) -> Option<Page> {
-        let budget = Bytes(AtomicU64::new(bytes));
+        let fetch: SharedFetch = Arc::from(fetch);
+        let budget = Arc::new(Bytes(AtomicU64::new(bytes)));
         let bytes = budget.fetch(&fetch, &url)?;
         let pathname = url.pathname().to_ascii_lowercase();
         let xml = [".xht", ".xhtml", ".xml"]
@@ -543,7 +552,7 @@ impl Page {
 
 /// Lädt die Stylesheets hinter `@import`, aus dem Budget der Seite.
 struct Imports<'a> {
-    fetch: &'a Fetch,
+    fetch: &'a SharedFetch,
     budget: &'a Bytes,
     quirks: bool,
     /// Wie viele Stylesheets noch geladen werden dürfen, siehe
@@ -603,8 +612,8 @@ impl Imports<'_> {
 fn parse_with_scripts(
     bytes: &[u8],
     url: &Url,
-    fetch: &Fetch,
-    budget: &Bytes,
+    fetch: &SharedFetch,
+    budget: &Arc<Bytes>,
     scripting: Scripting,
 ) -> (Document, Encoding, Option<Scripts>) {
     let options = Options {
@@ -615,7 +624,7 @@ fn parse_with_scripts(
     loop {
         let encoding = parser.encoding();
         let mut document = Document::new();
-        let mut scripts = ScriptsOnDemand::new(scripting);
+        let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget);
         let mut deferred = Vec::new();
         let mut base = BaseTracker::new(url);
         loop {
@@ -625,47 +634,46 @@ fn parse_with_scripts(
                     // Mikroaufgaben, dann das Skript.
                     document.perform_microtask_checkpoint();
                     let base = base.base(&mut document);
-                    match element::prepare(&document, node, base) {
+                    let prepared = element::prepare(&document, node, base);
+                    if prepared == Prepared::Skip {
+                        continue;
+                    }
+                    let Some(scripts) = scripts.get(base) else {
+                        continue;
+                    };
+                    match prepared {
                         Prepared::Skip => {}
-                        Prepared::Inline(source) => {
-                            if let Some(scripts) = scripts.get() {
-                                scripts.run_classic_script(&source);
-                            }
-                        }
+                        Prepared::Inline(source) => scripts.run_classic_script(&source),
                         Prepared::External {
                             url,
                             encoding: charset,
                             timing,
                         } => {
-                            let Some(scripts) = scripts.get() else {
-                                continue;
-                            };
                             let source =
                                 load_script(fetch, budget, &url, charset.unwrap_or(encoding));
                             let url = url.serialize(false);
                             match timing {
                                 Timing::Blocking => scripts.execute_script(source.as_deref(), &url),
-                                Timing::Defer => deferred.push((source, url)),
+                                Timing::Defer => deferred.push(Deferred::Classic(source, url)),
                                 Timing::Async => scripts.queue_async_script(source, url),
                             }
                         }
-                        Prepared::Error(message) => {
-                            if let Some(scripts) = scripts.get() {
-                                scripts.report(ReportKind::LoadFailed, message);
+                        Prepared::Module { source, timing } => {
+                            let source = match &source {
+                                ModuleSource::Inline(text) => Ok(text.as_slice()),
+                                ModuleSource::External(url) => Err(url),
+                            };
+                            if let Some(script) = scripts.prepare_module(source) {
+                                match timing {
+                                    Timing::Async => scripts.queue_async_module(script),
+                                    Timing::Blocking | Timing::Defer => {
+                                        deferred.push(Deferred::Module(script));
+                                    }
+                                }
                             }
                         }
-                        Prepared::Unsupported(kind) => {
-                            if let Some(scripts) = scripts.get() {
-                                let what = match kind {
-                                    ScriptType::ImportMap => "Importmaps",
-                                    _ => "Modulskripte",
-                                };
-                                scripts.report(
-                                    ReportKind::Unsupported,
-                                    format!("{what} gibt es noch nicht"),
-                                );
-                            }
-                        }
+                        Prepared::ImportMap(source) => scripts.register_import_map(&source, base),
+                        Prepared::Error(message) => scripts.report(ReportKind::LoadFailed, message),
                     }
                 }
                 Pause::ChangeEncoding(new) => {
@@ -675,8 +683,10 @@ fn parse_with_scripts(
                 }
                 Pause::Finished => {
                     document.perform_microtask_checkpoint();
+                    let final_base = base.base(&mut document).clone();
                     let mut scripts = scripts.into_inner();
                     if let Some(scripts) = scripts.as_mut() {
+                        scripts.set_document_base(final_base);
                         scripts.finish_parsing(deferred);
                     }
                     return (document, encoding, scripts);
@@ -738,24 +748,39 @@ impl BaseTracker {
 
 /// Der Agent einer Seite, der erst entsteht, wenn ein Skript ihn braucht;
 /// reicht der Heap dafür nicht, wird es nicht noch einmal versucht.
+/// Module lädt der Agent mit derselben Funktion und aus demselben Budget
+/// wie die Seite.
 struct ScriptsOnDemand {
     scripting: Scripting,
+    fetch: SharedFetch,
+    budget: Arc<Bytes>,
     scripts: Option<Option<Scripts>>,
 }
 
 impl ScriptsOnDemand {
-    fn new(scripting: Scripting) -> ScriptsOnDemand {
+    fn new(scripting: Scripting, fetch: &SharedFetch, budget: &Arc<Bytes>) -> ScriptsOnDemand {
         ScriptsOnDemand {
             scripting,
+            fetch: Arc::clone(fetch),
+            budget: Arc::clone(budget),
             scripts: None,
         }
     }
 
-    fn get(&mut self) -> Option<&mut Scripts> {
+    /// Der Agent, mit `base` als Basis-URL des Dokuments.
+    fn get(&mut self, base: &Url) -> Option<&mut Scripts> {
         let scripting = self.scripting;
-        self.scripts
-            .get_or_insert_with(|| Scripts::new(scripting))
-            .as_mut()
+        let fetch = Arc::clone(&self.fetch);
+        let budget = Arc::clone(&self.budget);
+        let scripts = self
+            .scripts
+            .get_or_insert_with(|| {
+                let load: LoadFile = Box::new(move |url: &Url| budget.fetch(&fetch, url));
+                Scripts::new(scripting, load, base.clone())
+            })
+            .as_mut()?;
+        scripts.set_document_base(base.clone());
+        Some(scripts)
     }
 
     fn into_inner(self) -> Option<Scripts> {
@@ -765,7 +790,12 @@ impl ScriptsOnDemand {
 
 /// Lädt ein klassisches Skript aus dem Budget der Seite und dekodiert es:
 /// Eine Byte-Order-Mark geht vor `encoding` (*fetch a classic script*).
-fn load_script(fetch: &Fetch, budget: &Bytes, url: &Url, encoding: Encoding) -> Option<Vec<u16>> {
+fn load_script(
+    fetch: &SharedFetch,
+    budget: &Bytes,
+    url: &Url,
+    encoding: Encoding,
+) -> Option<Vec<u16>> {
     let bytes = budget.fetch(fetch, url)?;
     let (text, _) = mb_encoding::decode(&bytes, encoding);
     Some(text.encode_utf16().collect())

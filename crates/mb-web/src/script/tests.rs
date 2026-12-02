@@ -90,17 +90,14 @@ fn scripts_run_in_tree_order_with_shared_globals() {
          <svg><script>log.push('svg')</script></svg>\
          <script>log.push('ohne Ende')",
     );
-    assert_eq!(log(&mut page), "eins,zwei,drei,vier,fünf");
+    // Das Modul läuft nach dem Parsen.
+    assert_eq!(log(&mut page), "eins,zwei,drei,vier,fünf,modul");
     assert_eq!(
         reports(&page),
-        [
-            report(ReportKind::Unsupported, "Modulskripte gibt es noch nicht"),
-            report(ReportKind::Unsupported, "Importmaps gibt es noch nicht"),
-            report(
-                ReportKind::LoadFailed,
-                "Skript nicht geladen: file:///t/x.js"
-            ),
-        ]
+        [report(
+            ReportKind::LoadFailed,
+            "Skript nicht geladen: file:///t/x.js"
+        )]
     );
 }
 
@@ -152,6 +149,182 @@ fn src_follows_the_first_base_parsed_so_far() {
         VIRTUAL,
     );
     assert_eq!(log(&mut page), "dokument,base,erstes base");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn module_scripts_run_after_parsing_with_deferred_scripts() {
+    // Module und `defer` teilen sich die Liste nach dem Parsen; ein Modul
+    // lädt, was es importiert, und jedes Modul läuft nur einmal.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script><script type=module>log.push('modul 1')</script>\
+                  <script src=d.js defer></script><script type=module src=m.js></script>\
+                  <script type=module src=m.js></script><script type=module async>log.push('async')</script>\
+                  <script>log.push('klassisch')</script>",
+            ),
+            ("d.js", b"log.push('defer')"),
+            ("m.js", b"import {x} from './lib/x.js'; log.push('modul 2 ' + x)"),
+            ("lib/x.js", b"export const x = 'x'; log.push('x')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "klassisch,modul 1,defer,x,modul 2 x");
+    assert_eq!(page.ready_state(), DocumentReadiness::Interactive);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "klassisch,modul 1,defer,x,modul 2 x,async");
+    assert_eq!(page.ready_state(), DocumentReadiness::Complete);
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn import_maps_map_bare_specifiers() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script>\
+                  <script type=importmap>{\"imports\": {\"lib\": \"./lib/x.js\", \"pfad/\": \"./lib/\"}}</script>\
+                  <script type=module>import {x} from 'lib'; import {y} from 'pfad/y.js';\
+                  log.push(x + y, import.meta.url, import.meta.resolve('pfad/z.js'))</script>\
+                  <script type=importmap>{\"imports\": {\"lib\": \"./anders.js\", \"neu\": \"./lib/y.js\"}}</script>\
+                  <script type=module>import {x} from 'lib'; import {y} from 'neu'; log.push(x + y)</script>",
+            ),
+            ("lib/x.js", b"export const x = 'x';"),
+            ("lib/y.js", b"export const y = 'y';"),
+        ],
+        VIRTUAL,
+    );
+    // Die zweite Importmap lenkt `lib` nicht um, weil es schon aufgelöst
+    // ist, bringt aber `neu` dazu.
+    assert_eq!(log(&mut page), "xy,file:///t/a.html,file:///t/lib/z.js,xy");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn broken_import_maps_are_reported() {
+    let mut page = load(
+        "<script>var log = []</script><script type=importmap>{imports: 1}</script>\
+         <script type=importmap>{\"imports\": []}</script><script type=importmap src=m.json></script>",
+    );
+    assert_eq!(
+        reports(&page),
+        [
+            report(
+                ReportKind::Exception,
+                "SyntaxError: kein gültiges JSON bei Byte 1"
+            ),
+            report(
+                ReportKind::Exception,
+                "TypeError: imports muss ein Objekt sein"
+            ),
+            report(ReportKind::LoadFailed, "Importmap mit src"),
+        ]
+    );
+    assert_eq!(log(&mut page), "");
+}
+
+#[test]
+fn module_errors_are_reported_when_the_script_runs() {
+    // Ein Bezeichner ohne Importmap, ein Parse-Fehler und ein fehlender
+    // Export sind Fehler des Skripts; eine fehlende Datei ist ein Fehler
+    // beim Laden.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script>\
+                  <script type=module>import 'lodash'; log.push('bare')</script>\
+                  <script type=module>import './kaputt.js'; log.push('kaputt')</script>\
+                  <script type=module>import {fehlt} from './ok.js'; log.push('export')</script>\
+                  <script type=module>import './weg.js'; log.push('weg')</script>\
+                  <script type=module src=weg.js></script>\
+                  <script type=module>throw new Error('modul')</script>\
+                  <script type=module>await null; throw new Error('spaeter')</script>\
+                  <script type=module>log.push('weiter')</script>",
+            ),
+            ("kaputt.js", b"export const = 1;"),
+            ("ok.js", b"export const da = 1;"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "weiter");
+    assert_eq!(
+        reports(&page),
+        [
+            report(
+                ReportKind::LoadFailed,
+                "Modulgraph nicht geladen: eingebettetes Modul"
+            ),
+            report(
+                ReportKind::LoadFailed,
+                "Modulgraph nicht geladen: file:///t/weg.js"
+            ),
+            report(
+                ReportKind::Exception,
+                "TypeError: lodash ist kein gültiger Modulbezeichner"
+            ),
+            report(
+                ReportKind::Exception,
+                "SyntaxError bei Codeeinheit 13 in file:///t/kaputt.js"
+            ),
+            report(ReportKind::Exception, "SyntaxError"),
+            report(ReportKind::Exception, "Error: modul"),
+            report(ReportKind::Exception, "Error: spaeter"),
+        ]
+    );
+}
+
+#[test]
+fn json_modules_need_their_type() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<script>var log = []</script>\
+                  <script type=module>import d from './d.json' with {type: 'json'}; log.push(d.wert)</script>\
+                  <script type=module>import './d.json'; log.push('ohne type')</script>\
+                  <script type=module>import './m.js' with {type: 'json'}; log.push('js als json')</script>\
+                  <script type=module>import './m.js' with {type: 'css'}; log.push('css')</script>",
+            ),
+            ("d.json", b"{\"wert\": 42}"),
+            ("m.js", b"log.push('m')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(log(&mut page), "42");
+    let failed = report(
+        ReportKind::LoadFailed,
+        "Modulgraph nicht geladen: eingebettetes Modul",
+    );
+    assert_eq!(reports(&page), [failed.clone(), failed.clone(), failed]);
+}
+
+#[test]
+fn classic_scripts_can_import_modules() {
+    // `import()` aus einem klassischen Skript löst relativ zum Dokument
+    // auf; eine URL mit anderem Fragment ist ein anderes Modul.
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<base href=lib/><script>var log = [];\
+                  import('./x.js').then(ns => log.push(ns.x));\
+                  import('./x.js#2').then(ns => log.push(ns.x));\
+                  import('fehlt').catch(e => log.push(e.name))</script>",
+            ),
+            ("lib/x.js", b"export const x = 'x'; log.push('laedt')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Die Datei liegt gleich vor; ein Bezeichner, der sich nicht auflösen
+    // lässt, lehnt aber noch eher ab, weil sein Promise ohne Evaluate
+    // auskommt.
+    assert_eq!(log(&mut page), "laedt,laedt,TypeError,x,x");
     assert_eq!(reports(&page), []);
 }
 

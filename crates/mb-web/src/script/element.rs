@@ -1,6 +1,6 @@
 //! `script`-Elemente, die der Parser einfügt (HTML, Abschnitt 4.12.1.1):
-//! *prepare the script element*, soweit es ohne Netzwerk, ohne DOM-Bindings
-//! und ohne Module geht.
+//! *prepare the script element*, soweit es ohne Netzwerk und ohne
+//! DOM-Bindings geht.
 //!
 //! Der Parser hält am Ende jedes HTML-`script` an
 //! ([`mb_html::DocumentParser`]); die Seite ruft dann [`prepare`] und führt
@@ -44,14 +44,15 @@ pub(crate) enum ScriptType {
     ImportMap,
 }
 
-/// Wann ein externes klassisches Skript läuft.
+/// Wann ein externes klassisches Skript oder ein Modulskript läuft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Timing {
     /// Es hält den Parser an (*pending parsing-blocking script*) und läuft,
     /// sobald es geladen ist, also hier gleich.
     Blocking,
-    /// Nach dem Parsen in Dokumentreihenfolge (`defer`, *list of scripts
-    /// that will execute when the document has finished parsing*).
+    /// Nach dem Parsen in Dokumentreihenfolge (`defer` und jedes
+    /// Modulskript ohne `async`, *list of scripts that will execute when
+    /// the document has finished parsing*).
     Defer,
     /// Sobald es geladen ist, in einer eigenen Task (`async`, *set of
     /// scripts that will execute as soon as possible*).
@@ -73,11 +74,24 @@ pub(crate) enum Prepared {
         encoding: Option<Encoding>,
         timing: Timing,
     },
+    /// Ein Modulskript; `timing` ist [`Timing::Defer`] oder
+    /// [`Timing::Async`].
+    Module {
+        source: ModuleSource,
+        timing: Timing,
+    },
+    /// Eine eingebettete Importmap mit ihrem Text; sie gilt sofort.
+    ImportMap(Vec<u16>),
     /// `src` ist leer oder keine URL, oder eine Importmap hat `src`: Der
     /// Standard feuert dann `error` am Element.
     Error(String),
-    /// Ein Modul oder eine Importmap; beides kommt mit dem nächsten Teil.
-    Unsupported(ScriptType),
+}
+
+/// Woher ein Modulskript kommt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ModuleSource {
+    Inline(Vec<u16>),
+    External(Url),
 }
 
 /// *prepare the script element* für ein HTML-`script`,
@@ -123,11 +137,15 @@ pub(crate) fn prepare(document: &Document, node: NodeId, base: &Url) -> Prepared
         let Ok(url) = Url::parse(&src, Some(base)) else {
             return Prepared::Error(format!("src ist keine URL: {src}"));
         };
-        if kind == ScriptType::Module {
-            return Prepared::Unsupported(kind);
-        }
         // Ein Element aus dem Parser hat nie *force async*.
-        let timing = if element.attribute("async").is_some() {
+        let asynchronous = element.attribute("async").is_some();
+        if kind == ScriptType::Module {
+            return Prepared::Module {
+                source: ModuleSource::External(url),
+                timing: module_timing(asynchronous),
+            };
+        }
+        let timing = if asynchronous {
             Timing::Async
         } else if element.attribute("defer").is_some() {
             Timing::Defer
@@ -140,10 +158,24 @@ pub(crate) fn prepare(document: &Document, node: NodeId, base: &Url) -> Prepared
             timing,
         };
     }
-    // Ohne `src`.
+    // Ohne `src`. `defer` und `async` gelten hier nur für Module.
     match kind {
         ScriptType::Classic => Prepared::Inline(source),
-        kind => Prepared::Unsupported(kind),
+        ScriptType::Module => Prepared::Module {
+            source: ModuleSource::Inline(source),
+            timing: module_timing(element.attribute("async").is_some()),
+        },
+        ScriptType::ImportMap => Prepared::ImportMap(source),
+    }
+}
+
+/// Ein Modulskript läuft mit `async` in einer eigenen Task, sonst nach dem
+/// Parsen; `defer` ändert daran nichts.
+fn module_timing(asynchronous: bool) -> Timing {
+    if asynchronous {
+        Timing::Async
+    } else {
+        Timing::Defer
     }
 }
 

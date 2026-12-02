@@ -65,6 +65,7 @@ pub const SOURCES: [Source; 11] = [
             "/common/gc.js",
             "/wasm/jsapi/",
             "/js/builtins/weakrefs/",
+            "/import-maps/data-driven/resources/",
         ],
     },
     Source {

@@ -46,7 +46,8 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
 
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit
-  einem alten `for` und `event` nur für `window` und `onload`. Ein
+  einem alten `for` und `event` nur für `window` und `onload`, dazu jedes
+  `type=module` und jede eingebettete `type=importmap`. Ein
   `script` in einem `template` hängt nicht im Dokument und läuft nicht;
   ein `script` ohne End-Tag am Ende der Datei meldet der Parser nicht.
 - Wann ein klassisches Skript läuft:
@@ -57,6 +58,9 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
   | extern ohne `defer` und `async` | sobald es geladen ist, der Parser wartet |
   | extern mit `defer` | nach dem Parsen, in Dokumentreihenfolge |
   | extern mit `async`, auch zusammen mit `defer` | in einer eigenen Task |
+  | Modul ohne `async`, eingebettet oder extern | nach dem Parsen, in Dokumentreihenfolge mit den `defer`-Skripten |
+  | Modul mit `async` | in einer eigenen Task |
+  | Importmap | sofort |
 
 - Externe Skripte holt die Seite mit derselben Funktion und demselben
   Budget wie Stylesheets und Bilder, also bisher nur aus lokalen Dateien
@@ -76,6 +80,46 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
 - Das globale Objekt hat keinen `SharedArrayBuffer`, wie in den Browsern
   auf einer Seite, die nicht *cross-origin isolated* ist (COOP und COEP
   kommen mit dem Netz in M3). `Atomics` bleibt.
+
+## Module und Importmaps
+
+Der Code steht in `script/modules.rs` (Modulkarte, HostLoadImportedModule,
+Laden eines Graphen), `script/import_map.rs` (HTML, Abschnitt 8.1.5) und
+`script/json.rs`, einem kleinen JSON-Parser ohne den Heap von `mb-js`.
+
+- Ein Modulskript lädt seinen Graphen schon beim Vorbereiten, also mit
+  der Importmap, die bis dahin gilt, und läuft später. Jedes Modul steht
+  einmal in der Modulkarte, nach seiner URL mit Fragment und seiner Art,
+  und läuft höchstens einmal.
+- Ein Bezeichner wird über die Importmap aufgelöst (*resolve a module
+  specifier*), relativ zur URL des importierenden Moduls; ein
+  eingebettetes Modul und `import()` aus einem klassischen Skript nehmen
+  die Basis-URL des Dokuments. Was aufgelöst ist, merkt sich das Fenster
+  (*resolved module set*). Mehrere Importmaps werden zusammengeführt
+  (*merge existing and new import maps*): Was es schon gibt, bleibt, und
+  eine neue Regel für einen schon aufgelösten Bezeichner fällt weg. Danach
+  werden die Karten wieder sortiert, damit der genauere Bereich zuerst
+  kommt, wie die WPT es erwarten.
+- `import … with { type: 'json' }` lädt ein JSON-Modul. Andere Arten (CSS,
+  Text, WebAssembly) lädt nichts. Weil lokale Dateien keinen MIME-Typ
+  haben, entscheidet die Endung: `.json` ist JSON, alles andere
+  JavaScript, und eine Datei, die nicht zur Art passt, lädt nicht. Module
+  sind immer UTF-8.
+- `import.meta.url` ist die URL des Moduls, bei einem eingebetteten die
+  Basis-URL des Dokuments; `import.meta.resolve` löst wie `import` auf.
+- Fehler: Lässt sich ein Modul nicht laden oder passt seine Art nicht,
+  lädt der Graph nicht, und das kommt als `LoadFailed` in den Bericht
+  (statt `error` am Element). Ein Bezeichner, der sich nicht auflösen
+  lässt, ein Parse-Fehler und ein Fehler beim Linken werden zum *error to
+  rethrow*: Das Skript läuft dann nicht, sondern meldet ihn als
+  `Exception`, wenn es an der Reihe ist. Lehnt Evaluate ab, gleich oder
+  nach einem Top-Level-`await`, kommt der Grund als `Exception` in den
+  Bericht, nicht als `UnhandledRejection` (*run a module script*); dafür
+  setzt `Agent::mark_promise_handled` das Promise als behandelt. Eine
+  Importmap, die sich nicht lesen lässt, meldet einen SyntaxError oder
+  TypeError und gilt nicht.
+- Module lädt die Seite mit derselben Funktion und demselben Budget wie
+  alles andere, auch noch nach dem Laden für `import()`.
 
 ## Reihenfolge
 
@@ -143,11 +187,10 @@ Berichte der Seite (`ScriptReport`):
   die sie meldet, wenn sie bis dahin keinen Handler bekamen (*notify about
   rejected promises*).
 - `LoadFailed`: ein `src`, das leer oder keine URL ist, eine Importmap mit
-  `src` und ein Skript, das sich nicht laden lässt. Der Standard feuert
-  dann `error` am Element (17d).
-- `Exhausted`, `OutOfMemory` und `Unsupported` für die Grenzen oben, für
-  Code, den mb-js noch nicht übersetzen kann, und bis zum zweiten Teil von
-  17c für Module und Importmaps.
+  `src`, ein Skript, das sich nicht laden lässt, und ein Modulgraph, der
+  nicht lädt. Der Standard feuert dann `error` am Element (17d).
+- `Exhausted`, `OutOfMemory` und `Unsupported` für die Grenzen oben und
+  für Code, den mb-js noch nicht übersetzen kann, auch in einem Modul.
 
 ## `Window`
 
@@ -162,7 +205,12 @@ kommen mit 17d.
 
 ## Was noch fehlt
 
-- Module und Importmaps (zweiter Teil von 17c)
+- CSS-, Text- und WebAssembly-Module, `integrity` aus der Importmap
+  (geprüft wird sie erst mit Fetch über das Netz), `modulepreload` und
+  Warnungen für die Konsole beim Lesen von Importmaps
+- `import()` aus einem externen klassischen Skript löst relativ zum
+  Dokument auf statt zur URL des Skripts, weil `mb-js` für Scripts noch
+  keinen Script Record hat
 - Das DOM, `EventTarget` und die Ereignisse `error`, `load`,
   `DOMContentLoaded`, `unhandledrejection` und `rejectionhandled`,
   `document.currentScript`, `document.readyState` und Skripte, die ein
@@ -192,9 +240,16 @@ kommen mit 17d.
   `load` nach den `async`-Skripten, Skripte, die sich nicht laden lassen,
   `charset` und BOM, das alte `for`/`event`, `template` und ein `script`
   ohne End-Tag, den Neubeginn bei einer neuen Kodierung und das globale
-  Objekt ohne `SharedArrayBuffer`.
+  Objekt ohne `SharedArrayBuffer`. Für Module: ihre Reihenfolge mit
+  `defer` und `async`, Importe, die Modulkarte, Importmaps auch über zwei
+  Karten, `import.meta`, JSON-Module, Fehler beim Laden, Auflösen, Parsen,
+  Linken und Ausführen, auch nach Top-Level-`await`, und `import()` aus
+  klassischen Skripten.
+- `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen
+  264 Erwartungen aus `import-maps/data-driven/resources/` der WPT (der
+  Pfad steht dafür in `tools/testdata`), dazu das Zusammenführen.
 - `cargo test -p mb-html` prüft, wo der Parser anhält.
 - `cargo test -p meinbrowser` prüft, dass das Programm mit einem endlosen
   Intervall weiter zeichnet und `noscript` verbirgt.
 - `cargo test -p mb-js host` prüft die Host-Jobs in der Warteschlange der
-  Promise-Jobs.
+  Promise-Jobs und `Agent::mark_promise_handled`.

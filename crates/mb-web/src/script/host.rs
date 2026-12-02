@@ -17,14 +17,18 @@ use std::time::{Duration, Instant};
 
 use mb_base::Budget;
 use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind, Exception};
+use mb_js::builtin::create_builtin_closure;
 use mb_js::conversion::to_string;
 use mb_js::heap::{Local, Persistent, Scope};
 use mb_js::host::{Host, RejectionOperation, system_time};
+use mb_js::key::PropertyKey;
+use mb_js::module::{LoadPayload, ModuleId, ModuleRequest, Referrer};
 use mb_js::operations::{call, delete_property_or_throw, is_callable};
 use mb_js::platform::{self, DOM_EXCEPTION};
 use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
 
+use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
 use super::{Clock, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::window::WINDOW;
 
@@ -71,6 +75,9 @@ pub(super) enum Task {
         source: Option<Vec<u16>>,
         url: String,
     },
+    /// Ein Modulskript mit `async`, dessen Graph geladen ist (*networking
+    /// task source*).
+    Module(ModuleScript),
     /// *the end*: das Ereignis `DOMContentLoaded` (*DOM manipulation task
     /// source*).
     ContentLoaded,
@@ -139,10 +146,12 @@ pub(crate) struct WindowHost {
     /// einem Zeitgeber kommt.
     pub(super) nesting: Cell<Option<u32>>,
     pub(super) state: RefCell<State>,
+    /// Modulkarte, Importmap und was sonst zu Modulen gehört.
+    pub(super) modules: RefCell<Modules>,
 }
 
 impl WindowHost {
-    pub(super) fn new(clock: Clock) -> WindowHost {
+    pub(super) fn new(clock: Clock, modules: Modules) -> WindowHost {
         WindowHost {
             clock,
             start: Instant::now(),
@@ -158,6 +167,7 @@ impl WindowHost {
                 reports: Vec::new(),
                 dropped: 0,
             }),
+            modules: RefCell::new(modules),
         }
     }
 
@@ -516,6 +526,48 @@ impl Host for WindowHost {
             let handle = agent.heap_mut().persist(promise);
             self.state.borrow_mut().rejected.push(handle);
         }
+    }
+
+    /// HostLoadImportedModule nach HTML ([`modules::load_imported_module`]).
+    fn load_imported_module(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        referrer: Referrer,
+        request: &ModuleRequest,
+        payload: LoadPayload,
+    ) -> Completion<()> {
+        let result = modules::load_imported_module(&self.modules, agent, scope, referrer, request);
+        agent.finish_loading_imported_module(scope, referrer, request, payload, result)
+    }
+
+    /// HTML kennt nur das Attribut `type` (HostGetSupportedImportAttributes).
+    fn supports_import_attribute(&self, key: &[u16]) -> bool {
+        key.iter().copied().eq("type".encode_utf16())
+    }
+
+    /// `import.meta.url` und `import.meta.resolve` (HostGetImportMetaProperties).
+    fn import_meta_properties<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        module: ModuleId,
+    ) -> Completion<Vec<(PropertyKey<'s>, Local<'s>)>> {
+        let base = self
+            .modules
+            .borrow()
+            .base(module)
+            .map(|url| url.serialize(false));
+        let (Some(base), Some(realm)) = (base, agent.module_realm(module)) else {
+            return Ok(Vec::new());
+        };
+        let units: Vec<u16> = base.encode_utf16().collect();
+        let url = agent.heap_mut().alloc_string(scope, &units)?;
+        let resolve = create_builtin_closure(agent, scope, realm, &IMPORT_META_RESOLVE, url)?;
+        let url_key = agent.key_from_units(scope, &"url".encode_utf16().collect::<Vec<u16>>())?;
+        let resolve_key =
+            agent.key_from_units(scope, &"resolve".encode_utf16().collect::<Vec<u16>>())?;
+        Ok(vec![(url_key, url), (resolve_key, resolve)])
     }
 
     fn current_time(&self) -> f64 {
