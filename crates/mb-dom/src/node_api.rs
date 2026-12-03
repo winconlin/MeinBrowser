@@ -7,7 +7,10 @@
 //! Elemente, die der HTML Standard am Dokument nennt (`head`, `body`,
 //! `title`), und was in den lebenden Sammlungen steht (§4.2.10, `children`
 //! und die Suchen `getElementsBy…`). Ob eine Sammlung noch stimmt, sagt
-//! [`Document::tree_version`].
+//! [`Document::tree_version`]. Dazu Teile der Daten, `splitText`,
+//! `wholeText` und `normalize` (§4.10, §4.11, §4.4), Vergleiche von
+//! Knoten (`isEqualNode`, `compareDocumentPosition`), *validate and
+//! extract* für `createElementNS` (§1.6) und *adopt* (§4.5).
 //!
 //! Skripte bezahlen die Arbeit an großen Bäumen: Die Zählungen
 //! ([`Document::measure_ancestors`], [`Document::measure_children`],
@@ -37,6 +40,10 @@ pub enum DomError {
     InvalidCharacter,
     /// „NotSupportedError“: Das geht hier (noch) nicht.
     NotSupported,
+    /// „IndexSizeError“: Die Stelle liegt hinter dem Ende der Daten.
+    IndexSize,
+    /// „NamespaceError“: Präfix und Namensraum passen nicht zusammen.
+    Namespace,
 }
 
 impl DomError {
@@ -47,6 +54,8 @@ impl DomError {
             DomError::NotFound => "NotFoundError",
             DomError::InvalidCharacter => "InvalidCharacterError",
             DomError::NotSupported => "NotSupportedError",
+            DomError::IndexSize => "IndexSizeError",
+            DomError::Namespace => "NamespaceError",
         }
     }
 }
@@ -1238,6 +1247,465 @@ impl Document {
     }
 }
 
+/// Wofür [`validate_and_extract`] einen Namen prüft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameContext {
+    Element,
+    Attribute,
+}
+
+/// Was *validate and extract* ergibt: Namensraum (nie leer), Präfix und
+/// lokaler Name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedName {
+    pub namespace: Option<DomString>,
+    pub prefix: Option<DomString>,
+    pub local_name: DomString,
+}
+
+/// Ob `unit` ASCII-Leerraum ist (Infra).
+fn is_ascii_whitespace_unit(unit: u16) -> bool {
+    matches!(unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20)
+}
+
+/// *valid namespace prefix* (DOM §1.6): nicht leer, ohne ASCII-Leerraum,
+/// U+0000, „/“ und „>“.
+pub fn is_valid_namespace_prefix(name: &[u16]) -> bool {
+    !name.is_empty()
+        && !name
+            .iter()
+            .any(|&unit| is_ascii_whitespace_unit(unit) || matches!(unit, 0x00 | 0x2F | 0x3E))
+}
+
+/// *valid attribute local name* (DOM §1.6): nicht leer, ohne
+/// ASCII-Leerraum, U+0000, „/“, „=“ und „>“.
+pub fn is_valid_attribute_local_name(name: &[u16]) -> bool {
+    !name.is_empty()
+        && !name.iter().any(|&unit| {
+            is_ascii_whitespace_unit(unit) || matches!(unit, 0x00 | 0x2F | 0x3D | 0x3E)
+        })
+}
+
+/// *validate and extract* (DOM §1.6): teilt `qualified_name` am ersten
+/// „:“ in Präfix und lokalen Namen, prüft beide für `context` und dann, ob
+/// Präfix und Namensraum zusammenpassen. Ein leerer Namensraum ist keiner.
+pub fn validate_and_extract(
+    namespace: Option<&DomString>,
+    qualified_name: &DomString,
+    context: NameContext,
+) -> Result<ExtractedName, DomError> {
+    let namespace = namespace.filter(|namespace| !namespace.is_empty()).cloned();
+    let units: Vec<u16> = qualified_name.code_units().collect();
+    let (prefix, local_name) = match units.iter().position(|&unit| unit == 0x3A) {
+        Some(colon) => {
+            let (prefix, rest) = units.split_at(colon);
+            if !is_valid_namespace_prefix(prefix) {
+                return Err(DomError::InvalidCharacter);
+            }
+            (Some(prefix), rest.get(1..).unwrap_or_default())
+        }
+        None => (None, &units[..]),
+    };
+    let valid = match context {
+        NameContext::Attribute => is_valid_attribute_local_name(local_name),
+        NameContext::Element => is_valid_element_local_name(local_name),
+    };
+    if !valid {
+        return Err(DomError::InvalidCharacter);
+    }
+    let is = |name: Option<&[u16]>, text: &str| {
+        name.is_some_and(|name| name.iter().copied().eq(text.encode_utf16()))
+    };
+    let in_namespace = |known: Namespace| {
+        namespace
+            .as_ref()
+            .is_some_and(|namespace| Some(namespace) == known.url().map(DomString::from).as_ref())
+    };
+    if prefix.is_some() && namespace.is_none() {
+        return Err(DomError::Namespace);
+    }
+    if is(prefix, "xml") && !in_namespace(Namespace::Xml) {
+        return Err(DomError::Namespace);
+    }
+    let xmlns = is(Some(&units), "xmlns") || is(prefix, "xmlns");
+    if xmlns != in_namespace(Namespace::Xmlns) {
+        return Err(DomError::Namespace);
+    }
+    Ok(ExtractedName {
+        namespace,
+        prefix: prefix.map(DomString::from_code_units),
+        local_name: DomString::from_code_units(local_name),
+    })
+}
+
+/// Wie viele Codeeinheiten ein Vergleich so viel kostet wie ein besuchter
+/// Knoten, wie bei den Sammlungen.
+const COMPARED_UNITS_PER_NODE: usize = 16;
+
+/// Ein Teil von `units` ab `offset`, höchstens `count` lang; *substring
+/// data* nach der Prüfung.
+fn substring(units: &[u16], offset: usize, count: usize) -> &[u16] {
+    let rest = units.get(offset..).unwrap_or_default();
+    rest.get(..count).unwrap_or(rest)
+}
+
+impl Document {
+    // Daten und Texte
+
+    /// *substring data* (DOM §4.10): höchstens `count` Codeeinheiten ab
+    /// `offset`; `IndexSizeError` hinter dem Ende. `None`, wenn der Knoten
+    /// keine Daten hat.
+    pub fn substring_data(
+        &self,
+        node: NodeId,
+        offset: usize,
+        count: usize,
+    ) -> Option<Result<DomString, DomError>> {
+        let data = self.data(node)?;
+        if offset > data.len() {
+            return Some(Err(DomError::IndexSize));
+        }
+        let units: Vec<u16> = data.code_units().collect();
+        Some(Ok(DomString::from_code_units(substring(
+            &units, offset, count,
+        ))))
+    }
+
+    /// *replace data* (DOM §4.10): ersetzt höchstens `count` Codeeinheiten
+    /// ab `offset` durch `data`; `IndexSizeError` hinter dem Ende. Gibt die
+    /// neue Länge zurück. Live Ranges, Mutation Records und die Attribute
+    /// einer Verarbeitungsanweisung gibt es noch nicht.
+    pub fn replace_data(
+        &mut self,
+        node: NodeId,
+        offset: usize,
+        count: usize,
+        data: &DomString,
+    ) -> Result<usize, DomError> {
+        let Some(old) = self.data(node) else {
+            return Ok(0);
+        };
+        let length = old.len();
+        if offset > length {
+            return Err(DomError::IndexSize);
+        }
+        let count = count.min(length.saturating_sub(offset));
+        let old: Vec<u16> = old.code_units().collect();
+        let mut units = Vec::with_capacity(length.saturating_sub(count).saturating_add(data.len()));
+        units.extend_from_slice(old.get(..offset).unwrap_or_default());
+        units.extend(data.code_units());
+        units.extend_from_slice(old.get(offset.saturating_add(count)..).unwrap_or_default());
+        let length = units.len();
+        self.set_data(node, DomString::from_code_units(&units));
+        Ok(length)
+    }
+
+    /// *split a Text node* (DOM §4.11): Die Daten ab `offset` kommen in
+    /// einen neuen Textknoten, der gleich hinter `node` steht, wenn es
+    /// einen Elternknoten gibt. `None` für Knoten, die kein `Text` sind.
+    pub fn split_text(&mut self, node: NodeId, offset: usize) -> Option<Result<NodeId, DomError>> {
+        if !self.kind(node).is_some_and(is_text) {
+            return None;
+        }
+        let length = self.data(node)?.len();
+        if offset > length {
+            return Some(Err(DomError::IndexSize));
+        }
+        let count = length.saturating_sub(offset);
+        let new_data = match self.substring_data(node, offset, count)? {
+            Ok(data) => data,
+            Err(error) => return Some(Err(error)),
+        };
+        let new_node = self.create_text(new_data);
+        if let Some(parent) = self.parent(node) {
+            let next = self.next_sibling(node);
+            self.insert(new_node, parent, next);
+        }
+        if let Err(error) = self.replace_data(node, offset, count, &DomString::default()) {
+            return Some(Err(error));
+        }
+        Some(Ok(new_node))
+    }
+
+    /// `wholeText` (DOM §4.11): die Daten der *contiguous Text nodes* von
+    /// `node` in Baumreihenfolge. Meldet die besuchten Knoten an `work`.
+    pub fn whole_text(
+        &self,
+        node: NodeId,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<DomString> {
+        let mut tally = Tally::new(work);
+        let is_text_node = |node: NodeId| self.kind(node).is_some_and(is_text);
+        let mut first = node;
+        while let Some(previous) = self
+            .previous_sibling(first)
+            .filter(|&node| is_text_node(node))
+        {
+            tally.visit()?;
+            first = previous;
+        }
+        let mut units = Vec::new();
+        let mut current = Some(first);
+        while let Some(text) = current.filter(|&node| is_text_node(node)) {
+            tally.visit()?;
+            let data = self.data(text)?;
+            tally.add(data.len() / COMPARED_UNITS_PER_NODE)?;
+            units.extend(data.code_units());
+            current = self.next_sibling(text);
+        }
+        tally.flush()?;
+        Some(DomString::from_code_units(&units))
+    }
+
+    /// `normalize()` (DOM §4.4): Leere `Text`-Knoten unter `node` gehen,
+    /// direkt aufeinanderfolgende werden einer. CDATA-Abschnitte bleiben,
+    /// wie sie sind. Gibt zurück, um wie viele Codeeinheiten die Daten
+    /// verbliebener Knoten gewachsen sind; die Arbeit ist so groß wie der
+    /// Teilbaum mit seinen Daten.
+    pub fn normalize(&mut self, node: NodeId) -> usize {
+        let exclusive =
+            |document: &Document, node: NodeId| document.kind(node) == Some(NodeKind::Text);
+        let mut grown = 0usize;
+        let mut current = self.first_child(node);
+        while let Some(text) = current {
+            if !exclusive(self, text) {
+                current = self.following(text, node);
+                continue;
+            }
+            let length = self.data(text).map_or(0, DomString::len);
+            if length == 0 {
+                current = self.following(text, node);
+                self.remove(text);
+                continue;
+            }
+            let mut merged = Vec::new();
+            let mut next = self.next_sibling(text);
+            while let Some(sibling) = next.filter(|&sibling| exclusive(self, sibling)) {
+                merged.push(sibling);
+                next = self.next_sibling(sibling);
+            }
+            if !merged.is_empty() {
+                let mut units: Vec<u16> = Vec::new();
+                for &sibling in &merged {
+                    if let Some(data) = self.data(sibling) {
+                        units.extend(data.code_units());
+                    }
+                }
+                grown = grown.saturating_add(units.len());
+                let data = DomString::from_code_units(&units);
+                // Die Stelle ist das Ende, also gibt es keinen Fehler.
+                let _ = self.replace_data(text, length, 0, &data);
+                for sibling in merged {
+                    self.remove(sibling);
+                }
+            }
+            current = self.following(text, node);
+        }
+        grown
+    }
+
+    // Vergleiche
+
+    /// Ob zwei Knoten ohne ihre Kinder gleich sind (*equals*, DOM §4.4,
+    /// die ersten drei Bedingungen), und was der Vergleich an Arbeit
+    /// gekostet hat, in Codeeinheiten.
+    fn shallow_equals(&self, a: NodeId, b: NodeId) -> (bool, usize) {
+        let (Some(first), Some(second)) = (self.payload(a), self.payload(b)) else {
+            return (false, 0);
+        };
+        let same = |x: &DomString, y: &DomString| x == y;
+        match (first, second) {
+            (Payload::Doctype(x), Payload::Doctype(y)) => (
+                same(&x.name, &y.name)
+                    && same(&x.public_id, &y.public_id)
+                    && same(&x.system_id, &y.system_id),
+                x.name
+                    .len()
+                    .saturating_add(x.public_id.len())
+                    .saturating_add(x.system_id.len()),
+            ),
+            (Payload::Element(x), Payload::Element(y)) => {
+                if x.namespace != y.namespace
+                    || x.prefix != y.prefix
+                    || x.local_name != y.local_name
+                    || x.attributes.len() != y.attributes.len()
+                {
+                    return (false, x.local_name.len());
+                }
+                // Die Attribute des zweiten nach Namensraum und Namen, damit
+                // der Vergleich nicht mit dem Quadrat ihrer Zahl wächst.
+                let others: std::collections::BTreeMap<
+                    (Option<Namespace>, &DomString),
+                    &DomString,
+                > = y
+                    .attributes
+                    .iter()
+                    .map(|attribute| {
+                        (
+                            (attribute.namespace, &attribute.local_name),
+                            &attribute.value,
+                        )
+                    })
+                    .collect();
+                let mut units = x.local_name.len();
+                let equal = x.attributes.iter().all(|attribute| {
+                    units = units
+                        .saturating_add(attribute.local_name.len())
+                        .saturating_add(attribute.value.len());
+                    others.get(&(attribute.namespace, &attribute.local_name))
+                        == Some(&&attribute.value)
+                });
+                (equal, units)
+            }
+            (
+                Payload::ProcessingInstruction { target, data },
+                Payload::ProcessingInstruction {
+                    target: other_target,
+                    data: other_data,
+                },
+            ) => (
+                same(target, other_target) && same(data, other_data),
+                target.len().saturating_add(data.len()),
+            ),
+            (Payload::Text(x), Payload::Text(y))
+            | (Payload::CdataSection(x), Payload::CdataSection(y))
+            | (Payload::Comment(x), Payload::Comment(y)) => (same(x, y), x.len()),
+            (Payload::Document, Payload::Document)
+            | (Payload::Fragment { .. }, Payload::Fragment { .. }) => (true, 0),
+            _ => (false, 0),
+        }
+    }
+
+    /// *equals* (DOM §4.4): ob die Bäume unter `a` und `b` gleich sind.
+    /// Beide werden gleichzeitig in Baumreihenfolge durchlaufen; mit
+    /// gleicher Zahl von Kindern an jeder Stelle haben sie dann dieselbe
+    /// Form. Meldet die Arbeit an `work`.
+    pub fn is_equal_node(
+        &self,
+        a: NodeId,
+        b: NodeId,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<bool> {
+        let mut tally = Tally::new(work);
+        let mut pair = Some((a, b));
+        while let Some((x, y)) = pair {
+            tally.visit()?;
+            let (equal, units) = self.shallow_equals(x, y);
+            tally.add(units / COMPARED_UNITS_PER_NODE)?;
+            if !equal {
+                tally.flush()?;
+                return Some(false);
+            }
+            let mut first = self.children(x);
+            let mut second = self.children(y);
+            loop {
+                tally.visit()?;
+                match (first.next(), second.next()) {
+                    (Some(_), Some(_)) => {}
+                    (None, None) => break,
+                    _ => {
+                        tally.flush()?;
+                        return Some(false);
+                    }
+                }
+            }
+            pair = match (self.following(x, a), self.following(y, b)) {
+                (Some(x), Some(y)) => Some((x, y)),
+                _ => None,
+            };
+        }
+        tally.flush()?;
+        Some(true)
+    }
+
+    /// `compareDocumentPosition(other)` (DOM §4.4) an `node`, ohne
+    /// Attribute, die keine Knoten sind. In verschiedenen Bäumen entscheidet
+    /// die Nummer der Knoten, wer vorn steht; das bleibt sich gleich.
+    /// Meldet die Vorfahren und die verglichenen Geschwister an `work`.
+    pub fn compare_document_position(
+        &self,
+        node: NodeId,
+        other: NodeId,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<u16> {
+        const DISCONNECTED: u16 = 0x01;
+        const PRECEDING: u16 = 0x02;
+        const FOLLOWING: u16 = 0x04;
+        const CONTAINS: u16 = 0x08;
+        const CONTAINED_BY: u16 = 0x10;
+        const IMPLEMENTATION_SPECIFIC: u16 = 0x20;
+        if node == other {
+            return Some(0);
+        }
+        let mut tally = Tally::new(work);
+        // Die Vorfahren beider, von der Wurzel an.
+        let mut chains = [Vec::new(), Vec::new()];
+        for (chain, start) in chains.iter_mut().zip([other, node]) {
+            let mut current = Some(start);
+            while let Some(ancestor) = current {
+                tally.visit()?;
+                chain.push(ancestor);
+                current = self.parent(ancestor);
+            }
+            chain.reverse();
+        }
+        let [other_chain, node_chain] = chains;
+        if other_chain.first() != node_chain.first() {
+            tally.flush()?;
+            let order = if other.index < node.index {
+                PRECEDING
+            } else {
+                FOLLOWING
+            };
+            return Some(DISCONNECTED | IMPLEMENTATION_SPECIFIC | order);
+        }
+        // Die Länge des gemeinsamen Anfangs.
+        let common = other_chain
+            .iter()
+            .zip(&node_chain)
+            .take_while(|(x, y)| x == y)
+            .count();
+        if common == other_chain.len() {
+            tally.flush()?;
+            return Some(CONTAINS | PRECEDING);
+        }
+        if common == node_chain.len() {
+            tally.flush()?;
+            return Some(CONTAINED_BY | FOLLOWING);
+        }
+        // Die Kinder des letzten gemeinsamen Vorfahren, unter denen die
+        // beiden stehen: Steht das von `other` vorn, geht `other` voraus.
+        let (Some(&from), Some(&to)) = (other_chain.get(common), node_chain.get(common)) else {
+            return None;
+        };
+        let mut current = self.next_sibling(from);
+        while let Some(sibling) = current {
+            tally.visit()?;
+            if sibling == to {
+                tally.flush()?;
+                return Some(PRECEDING);
+            }
+            current = self.next_sibling(sibling);
+        }
+        tally.flush()?;
+        Some(FOLLOWING)
+    }
+
+    // Übernehmen
+
+    /// *adopt* (DOM §4.5) für `adoptNode`: Ein Dokument lässt sich nicht
+    /// übernehmen (`NotSupportedError`); jeder andere Knoten verlässt
+    /// seinen Elternknoten. Es gibt nur ein Dokument je Speicher, also
+    /// ändert sich sonst nichts.
+    pub fn adopt(&mut self, node: NodeId) -> Result<(), DomError> {
+        if self.kind(node) == Some(NodeKind::Document) {
+            return Err(DomError::NotSupported);
+        }
+        self.remove(node);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1823,5 +2291,287 @@ mod tests {
         assert_eq!(document.element_by_id(root, &id(""), &mut work), Some(None));
         let mut refuse = |_: usize| false;
         assert_eq!(document.element_by_id(root, &id("k"), &mut refuse), None);
+    }
+    #[test]
+    fn data_and_texts() {
+        let mut document = Document::new();
+        let html = element(&mut document, "p");
+        let text =
+            |document: &mut Document, data: &str| document.create_text(DomString::from(data));
+        let data = |document: &Document, node: NodeId| {
+            document.data(node).expect("Daten").to_string_lossy()
+        };
+        let a = text(&mut document, "Hallo Welt");
+        document.append(html, a).expect("einfügbar");
+        // Teile der Daten, auch über das Ende hinaus.
+        let part = |document: &Document, offset, count| {
+            document
+                .substring_data(a, offset, count)
+                .expect("Zeichenknoten")
+                .map(|data| data.to_string_lossy())
+        };
+        assert_eq!(part(&document, 6, 4), Ok("Welt".to_owned()));
+        assert_eq!(part(&document, 6, 100), Ok("Welt".to_owned()));
+        assert_eq!(part(&document, 10, 1), Ok(String::new()));
+        assert_eq!(part(&document, 11, 0), Err(DomError::IndexSize));
+        assert_eq!(document.substring_data(html, 0, 1), None);
+        assert_eq!(
+            document.replace_data(a, 5, 1, &DomString::from(", liebe ")),
+            Ok(17)
+        );
+        assert_eq!(data(&document, a), "Hallo, liebe Welt");
+        assert_eq!(
+            document.replace_data(a, 12, usize::MAX, &DomString::default()),
+            Ok(12)
+        );
+        assert_eq!(
+            document.replace_data(a, 13, 0, &DomString::from("x")),
+            Err(DomError::IndexSize)
+        );
+        // splitText: der Rest hinter dem Knoten, auch ohne Elternknoten.
+        let b = document
+            .split_text(a, 7)
+            .expect("Text")
+            .expect("in den Daten");
+        assert_eq!(
+            (data(&document, a), data(&document, b)),
+            ("Hallo, ".to_owned(), "liebe".to_owned())
+        );
+        assert_eq!(document.next_sibling(a), Some(b));
+        assert_eq!(document.split_text(a, 8), Some(Err(DomError::IndexSize)));
+        assert_eq!(document.split_text(html, 0), None);
+        let alone = text(&mut document, "ab");
+        let rest = document
+            .split_text(alone, 0)
+            .expect("Text")
+            .expect("Stelle");
+        assert_eq!(
+            (data(&document, alone), document.parent(rest)),
+            (String::new(), None)
+        );
+        // wholeText über CDATA-Abschnitte hinweg, bis zum ersten Element.
+        let cdata = document.create_cdata_section(DomString::from("!"));
+        document.append(html, cdata).expect("einfügbar");
+        let em = element(&mut document, "em");
+        document.append(html, em).expect("einfügbar");
+        let after = text(&mut document, "danach");
+        document.append(html, after).expect("einfügbar");
+        let mut work = |_: usize| true;
+        let whole = |document: &Document, node, work: &mut dyn FnMut(usize) -> bool| {
+            document
+                .whole_text(node, work)
+                .map(|text| text.to_string_lossy())
+        };
+        assert_eq!(
+            whole(&document, b, &mut work),
+            Some("Hallo, liebe!".to_owned())
+        );
+        assert_eq!(
+            whole(&document, after, &mut work),
+            Some("danach".to_owned())
+        );
+        assert_eq!(whole(&document, b, &mut |_| false), None);
+        // normalize: leere weg, benachbarte zusammen, CDATA bleibt.
+        let empty = text(&mut document, "");
+        document
+            .insert_before(html, empty, Some(a))
+            .expect("einfügbar");
+        let more = text(&mut document, " und mehr");
+        document.append(em, more).expect("einfügbar");
+        let tail = text(&mut document, "!");
+        document.append(html, tail).expect("einfügbar");
+        assert_eq!(document.normalize(html), 6);
+        let children: Vec<String> = document
+            .children(html)
+            .map(|child| match document.data(child) {
+                Some(data) => data.to_string_lossy(),
+                None => "<em>".to_owned(),
+            })
+            .collect();
+        assert_eq!(children, ["Hallo, liebe", "!", "<em>", "danach!"]);
+        assert_eq!(document.parent(empty), None);
+        assert_eq!(document.parent(b), None);
+    }
+
+    #[test]
+    fn equal_nodes_and_positions() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html");
+        document.append(root, html).expect("einfügbar");
+        let tree = |document: &mut Document, class: &str, words: &[&str]| {
+            let div = document.create_element(
+                Some(Namespace::Html),
+                DomString::from("div"),
+                vec![
+                    Attribute::new(DomString::from("id"), DomString::from("x")),
+                    Attribute::new(DomString::from("class"), DomString::from(class)),
+                ],
+            );
+            for word in words {
+                let child = element(document, "b");
+                document.append(div, child).expect("einfügbar");
+                let text = document.create_text(DomString::from(*word));
+                document.append(child, text).expect("einfügbar");
+            }
+            div
+        };
+        let a = tree(&mut document, "k", &["eins", "zwei"]);
+        let b = tree(&mut document, "k", &["eins", "zwei"]);
+        let c = tree(&mut document, "k", &["eins", "drei"]);
+        let d = tree(&mut document, "l", &["eins", "zwei"]);
+        let e = tree(&mut document, "k", &["eins"]);
+        let mut work = |_: usize| true;
+        assert_eq!(document.is_equal_node(a, b, &mut work), Some(true));
+        assert_eq!(document.is_equal_node(a, a, &mut work), Some(true));
+        for other in [c, d, e] {
+            assert_eq!(document.is_equal_node(a, other, &mut work), Some(false));
+        }
+        // Die Reihenfolge der Attribute zählt nicht.
+        let reversed = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("div"),
+            vec![
+                Attribute::new(DomString::from("class"), DomString::from("k")),
+                Attribute::new(DomString::from("id"), DomString::from("x")),
+            ],
+        );
+        let plain = tree(&mut document, "k", &[]);
+        assert_eq!(
+            document.is_equal_node(plain, reversed, &mut work),
+            Some(true)
+        );
+        assert_eq!(document.is_equal_node(a, b, &mut |_| false), None);
+        // compareDocumentPosition: a vor b, darin ihre Kinder.
+        document.append(html, a).expect("einfügbar");
+        document.append(html, b).expect("einfügbar");
+        let position = |document: &Document, node, other| {
+            document.compare_document_position(node, other, &mut |_| true)
+        };
+        let a_text = document
+            .first_child(document.first_child(a).expect("b"))
+            .expect("Text");
+        assert_eq!(position(&document, a, a), Some(0));
+        assert_eq!(position(&document, a, b), Some(0x04));
+        assert_eq!(position(&document, b, a), Some(0x02));
+        assert_eq!(position(&document, a, a_text), Some(0x10 | 0x04));
+        assert_eq!(position(&document, a_text, a), Some(0x08 | 0x02));
+        assert_eq!(position(&document, a_text, b), Some(0x04));
+        assert_eq!(position(&document, root, a_text), Some(0x10 | 0x04));
+        // Getrennte Bäume: getrennt, nach Art des Hauses, und gegenläufig.
+        let one = position(&document, a, c).expect("Position");
+        let two = position(&document, c, a).expect("Position");
+        assert_eq!(one & 0x21, 0x21);
+        assert_eq!((one & 0x06) ^ (two & 0x06), 0x06);
+        assert_eq!(
+            document.compare_document_position(a, b, &mut |_| false),
+            None
+        );
+        // adopt löst den Knoten, ein Dokument geht nicht.
+        assert_eq!(document.adopt(b), Ok(()));
+        assert_eq!(document.parent(b), None);
+        assert_eq!(document.adopt(root), Err(DomError::NotSupported));
+    }
+
+    #[test]
+    fn names_for_create_element_ns() {
+        let html = "http://www.w3.org/1999/xhtml";
+        let xml = "http://www.w3.org/XML/1998/namespace";
+        let xmlns = "http://www.w3.org/2000/xmlns/";
+        let extract = |namespace: Option<&str>, name: &str, context| {
+            validate_and_extract(
+                namespace.map(DomString::from).as_ref(),
+                &DomString::from(name),
+                context,
+            )
+            .map(|name| {
+                (
+                    name.namespace.map(|namespace| namespace.to_string_lossy()),
+                    name.prefix.map(|prefix| prefix.to_string_lossy()),
+                    name.local_name.to_string_lossy(),
+                )
+            })
+        };
+        let element = NameContext::Element;
+        let ok = |namespace: Option<&str>, prefix: Option<&str>, local: &str| {
+            Ok((
+                namespace.map(str::to_owned),
+                prefix.map(str::to_owned),
+                local.to_owned(),
+            ))
+        };
+        assert_eq!(
+            extract(Some(html), "svg:Rect", element),
+            ok(Some(html), Some("svg"), "Rect")
+        );
+        assert_eq!(extract(Some(""), "a", element), ok(None, None, "a"));
+        // Nur der erste Doppelpunkt trennt.
+        assert_eq!(
+            extract(Some(html), "a:b:c", element),
+            ok(Some(html), Some("a"), "b:c")
+        );
+        assert_eq!(
+            extract(Some(html), ":a", element),
+            Err(DomError::InvalidCharacter)
+        );
+        assert_eq!(
+            extract(Some(html), "a:", element),
+            Err(DomError::InvalidCharacter)
+        );
+        assert_eq!(
+            extract(Some(html), "a b:c", element),
+            Err(DomError::InvalidCharacter)
+        );
+        assert_eq!(
+            extract(Some(html), "1a", element),
+            Err(DomError::InvalidCharacter)
+        );
+        assert_eq!(
+            extract(Some(html), "a:1", element),
+            Err(DomError::InvalidCharacter)
+        );
+        assert_eq!(
+            extract(None, "1a", NameContext::Attribute),
+            ok(None, None, "1a")
+        );
+        assert_eq!(
+            extract(None, "a=b", NameContext::Attribute),
+            Err(DomError::InvalidCharacter)
+        );
+        // Die Regeln für Namensräume.
+        assert_eq!(extract(None, "a:b", element), Err(DomError::Namespace));
+        assert_eq!(extract(Some(""), "a:b", element), Err(DomError::Namespace));
+        assert_eq!(
+            extract(Some(html), "xml:a", element),
+            Err(DomError::Namespace)
+        );
+        assert_eq!(
+            extract(Some(xml), "xml:a", element),
+            ok(Some(xml), Some("xml"), "a")
+        );
+        assert_eq!(
+            extract(Some(html), "xmlns", element),
+            Err(DomError::Namespace)
+        );
+        assert_eq!(
+            extract(Some(xmlns), "xmlns", element),
+            ok(Some(xmlns), None, "xmlns")
+        );
+        assert_eq!(
+            extract(Some(xmlns), "xmlns:a", element),
+            ok(Some(xmlns), Some("xmlns"), "a")
+        );
+        assert_eq!(extract(Some(xmlns), "a", element), Err(DomError::Namespace));
+        assert_eq!(
+            extract(Some(xmlns), "a:xmlns", element),
+            Err(DomError::Namespace)
+        );
+        // Namensräume außerhalb von Infra bekommen einmal eine Nummer.
+        let mut document = Document::new();
+        let first = document.intern_namespace("urn:eins");
+        assert_eq!(document.intern_namespace("urn:zwei"), Namespace::Other(1));
+        assert_eq!(document.intern_namespace("urn:eins"), first);
+        assert_eq!(document.intern_namespace(html), Namespace::Html);
+        assert_eq!(document.interned_namespaces(), 2);
     }
 }

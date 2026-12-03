@@ -26,6 +26,20 @@ mod tests;
 use mb_dom::Document;
 use mb_encoding::Encoding;
 
+/// Ob `name` die Produktion `Name` aus XML 1.0 (Abschnitt 2.3) erfüllt,
+/// etwa für das Ziel einer Verarbeitungsanweisung, die ein Skript anlegt
+/// (DOM, `createProcessingInstruction`). Ein einzelnes Surrogat ist kein
+/// Zeichen und passt nie.
+pub fn is_name(name: &[u16]) -> bool {
+    let mut characters = char::decode_utf16(name.iter().copied());
+    match characters.next() {
+        Some(Ok(first)) if chars::is_name_start_char(first) => {
+            characters.all(|character| character.is_ok_and(chars::is_name_char))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Namensräume auflösen und ihre Bedingungen prüfen. Ohne heißen

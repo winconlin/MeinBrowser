@@ -31,7 +31,9 @@
 //!   readonly attribute Node? nextSibling;
 //!   [CEReactions] attribute DOMString? nodeValue;
 //!   [CEReactions] attribute DOMString? textContent;
+//!   [CEReactions] undefined normalize();
 //!   [CEReactions, NewObject] Node cloneNode(optional boolean subtree = false);
+//!   boolean isEqualNode(Node? otherNode);
 //!   boolean isSameNode(Node? otherNode); // legacy alias of ===
 //!   const unsigned short DOCUMENT_POSITION_DISCONNECTED = 0x01;
 //!   const unsigned short DOCUMENT_POSITION_PRECEDING = 0x02;
@@ -39,6 +41,7 @@
 //!   const unsigned short DOCUMENT_POSITION_CONTAINS = 0x08;
 //!   const unsigned short DOCUMENT_POSITION_CONTAINED_BY = 0x10;
 //!   const unsigned short DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
+//!   unsigned short compareDocumentPosition(Node other);
 //!   boolean contains(Node? other);
 //!   [CEReactions] Node insertBefore(Node node, Node? child);
 //!   [CEReactions] Node appendChild(Node node);
@@ -50,8 +53,8 @@
 //! };
 //! ```
 //!
-//! Noch nicht da (zweiter Teil von 17d und später): `normalize`, `isEqualNode`, `compareDocumentPosition`, `lookupPrefix`,
-//! `lookupNamespaceURI` und `isDefaultNamespace`.
+//! Noch nicht da: `lookupPrefix`, `lookupNamespaceURI` und
+//! `isDefaultNamespace`, die Attribute für Namensräume brauchen.
 //!
 //! Ein Wrapper hat am Platz [`INDEX`] die Nummer seines Knotens, am Platz
 //! [`GENERATION`] dessen Generation und am Platz
@@ -85,7 +88,7 @@ use super::element::{ELEMENT, HTML_ELEMENT, html_uppercased_qualified_name};
 use super::event_target::{EVENT_TARGET, realm_of};
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
-    optional_boolean, require_arguments, spend_nodes, str_value, throw_dom_error,
+    optional_boolean, require_arguments, spend_nodes, spend_units, str_value, throw_dom_error,
     to_nullable_dom_string, tree_bytes,
 };
 use crate::script::host::{WindowHost, window_host};
@@ -131,11 +134,14 @@ static ATTRIBUTES: [Attribute; 14] = [
     Attribute::writable("textContent", &TEXT_CONTENT_GETTER, &TEXT_CONTENT_SETTER),
 ];
 
-static OPERATIONS: [Builtin; 9] = [
+static OPERATIONS: [Builtin; 12] = [
     entry("getRootNode", 0, get_root_node),
     entry("hasChildNodes", 0, has_child_nodes),
+    entry("normalize", 0, normalize),
     entry("cloneNode", 0, clone_node),
+    entry("isEqualNode", 1, is_equal_node),
     entry("isSameNode", 1, is_same_node),
+    entry("compareDocumentPosition", 1, compare_document_position),
     entry("contains", 1, contains),
     entry("insertBefore", 2, insert_before),
     entry("appendChild", 1, append_child),
@@ -297,18 +303,66 @@ pub(crate) fn charge_mutation(
     spend_nodes(agent, tree.options.saturating_mul(nodes))
 }
 
+/// Zählt den Unterschied zwischen alten und neuen Daten eines Knotens
+/// gegen [`crate::DOM_BYTES`]: Die alten Daten sind danach frei.
+pub(crate) fn charge_data_change(host: &WindowHost, old: usize, new: usize) -> Completion<()> {
+    let units = |count: usize| u64::try_from(count).unwrap_or(u64::MAX).saturating_mul(2);
+    match new.checked_sub(old) {
+        Some(more) => host.charge_dom_bytes(units(more)),
+        None => {
+            host.credit_dom_bytes(units(old.saturating_sub(new)));
+            Ok(())
+        }
+    }
+}
+
 /// Setzt die Daten eines Zeichenknotens und zählt den Unterschied gegen
 /// [`crate::DOM_BYTES`].
 pub(crate) fn replace_data(host: &WindowHost, node: NodeId, value: DomString) -> Completion<()> {
     let old = host.document.borrow().data(node).map_or(0, DomString::len);
-    let units = |count: usize| u64::try_from(count).unwrap_or(u64::MAX).saturating_mul(2);
-    // Nur der Unterschied zählt: Die alten Daten sind danach frei.
-    match value.len().checked_sub(old) {
-        Some(more) => host.charge_dom_bytes(units(more))?,
-        None => host.credit_dom_bytes(units(old.saturating_sub(value.len()))),
-    }
+    charge_data_change(host, old, value.len())?;
     host.document.borrow_mut().set_data(node, value);
     Ok(())
+}
+
+/// *replace data* (DOM §4.10) an einem Zeichenknoten: höchstens `count`
+/// Codeeinheiten ab `offset` durch `data`. Hinter dem Ende wirft es
+/// `IndexSizeError`. Die neuen Daten entstehen als Kopie, also kostet es
+/// Quote nach ihrer Länge, und der Unterschied zählt gegen
+/// [`crate::DOM_BYTES`].
+pub(crate) fn replace_data_at(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    node: NodeId,
+    (offset, count): (u32, u32),
+    data: &DomString,
+) -> Completion<()> {
+    let old = host.document.borrow().data(node).map_or(0, DomString::len);
+    let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+    if offset > old {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            mb_dom::DomError::IndexSize,
+        ));
+    }
+    let count = usize::try_from(count)
+        .unwrap_or(usize::MAX)
+        .min(old.saturating_sub(offset));
+    let new = old.saturating_sub(count).saturating_add(data.len());
+    spend_units(agent, old.saturating_add(new))?;
+    charge_data_change(host, old, new)?;
+    let result = host
+        .document
+        .borrow_mut()
+        .replace_data(node, offset, count, data);
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
+    }
 }
 
 /// Wie [`wrap`], *null* für `None`.
@@ -639,6 +693,25 @@ fn set_text_content<'s>(
 
 // Operationen
 
+/// `normalize()`: Den Teilbaum zu durchlaufen und Daten zusammenzulegen
+/// kostet nach seinen Knoten und Codeeinheiten; was die verbliebenen
+/// Textknoten dazubekommen, zählt gegen [`crate::DOM_BYTES`].
+fn normalize<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let size = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.measure_tree(node, work))?
+    };
+    spend_units(agent, size.units)?;
+    let grown = host.document.borrow_mut().normalize(node);
+    charge_data_change(&host, 0, grown)?;
+    Ok(idl::undefined(agent, scope))
+}
+
 /// `cloneNode(subtree)`. Ein Dokument lässt sich noch nicht klonen, weil
 /// es nur ein Dokument je Seite gibt; das wirft *NotSupportedError*.
 fn clone_node<'s>(
@@ -648,6 +721,20 @@ fn clone_node<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &NODE)?;
     let subtree = optional_boolean(agent, call, 0);
+    clone(agent, scope, call, &host, node, subtree)
+}
+
+/// *clone a node* für `cloneNode` und `importNode`: Was die Kopie kostet,
+/// wird vorher geprüft und bezahlt; ein Dokument wirft
+/// *NotSupportedError*.
+pub(crate) fn clone<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    node: NodeId,
+    subtree: bool,
+) -> Completion<Local<'s>> {
     let size = {
         let document = host.document.borrow();
         if subtree {
@@ -665,7 +752,7 @@ fn clone_node<'s>(
     let clone = host.document.borrow_mut().clone_node(node, subtree);
     host.charge_growth()?;
     match clone {
-        Some(clone) => wrap_option(agent, scope, &host, Some(clone)),
+        Some(clone) => wrap_option(agent, scope, host, Some(clone)),
         None => Err(throw_dom_error(
             agent,
             scope,
@@ -673,6 +760,27 @@ fn clone_node<'s>(
             mb_dom::DomError::NotSupported,
         )),
     }
+}
+
+/// `isEqualNode(otherNode)`: Der Vergleich kostet wie ein Durchlauf durch
+/// beide Bäume, mit den verglichenen Namen und Daten.
+fn is_equal_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let other = call.argument(agent, scope, 0);
+    let other = nullable_node_argument(agent, scope, other)?;
+    let equal = match other {
+        Some(other) => {
+            let document = host.document.borrow();
+            measure(agent, |work| document.is_equal_node(node, other, work))?
+        }
+        None => false,
+    };
+    Ok(boolean(agent, scope, equal))
 }
 
 fn is_same_node<'s>(
@@ -685,6 +793,26 @@ fn is_same_node<'s>(
     let other = call.argument(agent, scope, 0);
     let other = nullable_node_argument(agent, scope, other)?;
     Ok(boolean(agent, scope, other == Some(node)))
+}
+
+/// `compareDocumentPosition(other)`: kostet nach den Vorfahren beider und
+/// den Geschwistern, die es vergleicht.
+fn compare_document_position<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let other = call.argument(agent, scope, 0);
+    let other = node_argument(agent, scope, other)?;
+    let position = {
+        let document = host.document.borrow();
+        measure(agent, |work| {
+            document.compare_document_position(node, other, work)
+        })?
+    };
+    Ok(number(agent, scope, f64::from(position)))
 }
 
 fn contains<'s>(

@@ -1389,3 +1389,239 @@ fn searches_cost_work() {
     let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
     assert_eq!(reports(&page), [exhausted.clone(), exhausted]);
 }
+
+#[test]
+fn character_data_in_parts() {
+    let mut page = loaded("<!DOCTYPE html><body><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var t = new Text('Hallo Welt'); t.substringData(6, 4)",
+                "Welt",
+            ),
+            ("t.substringData(6, 100) + t.substringData(10, 1)", "Welt"),
+            (
+                "try { t.substringData(11, 0); 'nein' } catch (e) { e.name }",
+                "IndexSizeError",
+            ),
+            (
+                "t.appendData('!'); t.insertData(5, ','); t.data",
+                "Hallo, Welt!",
+            ),
+            ("t.deleteData(0, 7); t.data", "Welt!"),
+            (
+                "t.replaceData(0, 4, 'Mond'); t.replaceData(4, 4294967295, '?'); t.data",
+                "Mond?",
+            ),
+            // -1 wird als unsigned long 4294967295, also hinter dem Ende.
+            (
+                "try { t.insertData(-1, 'x'); 'nein' } catch (e) { e.name + t.length }",
+                "IndexSizeError5",
+            ),
+            (
+                "[t.substringData.length, t.appendData.length, t.insertData.length,\
+                 t.deleteData.length, t.replaceData.length].join()",
+                "2,1,2,2,3",
+            ),
+            (
+                "try { t.appendData(); 'nein' } catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            (
+                "var c = document.createComment('abc'); c.appendData(1); c.substringData(1, 9)",
+                "bc1",
+            ),
+            // splitText und wholeText
+            (
+                "var p = document.createElement('p'); var a = p.appendChild(new Text('eins zwei'));\
+                 var b = a.splitText(5); [a.data, b.data, a.nextSibling === b,\
+                 b instanceof Text, p.childNodes.length].join()",
+                "eins ,zwei,true,true,2",
+            ),
+            (
+                "try { a.splitText(6); 'nein' } catch (e) { e.name }",
+                "IndexSizeError",
+            ),
+            ("new Text('frei').splitText(2).data", "ei"),
+            (
+                "p.append(document.createElement('i'), 'drei');\
+                 [a.wholeText, b.wholeText, p.lastChild.wholeText].join('|')",
+                "eins zwei|eins zwei|drei",
+            ),
+            ("'splitText' in c || 'wholeText' in c", "false"),
+            // normalize
+            (
+                "p.prepend(''); p.append('!', ''); p.normalize();\
+                 [p.childNodes.length, p.firstChild.data, p.lastChild.data,\
+                 a.parentNode === p, b.parentNode].join()",
+                "3,eins zwei,drei!,true,",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn nodes_compare_and_move_between_documents() {
+    let mut page = loaded("<!DOCTYPE html><body><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            // isEqualNode
+            (
+                "var x = document.createElement('div'); x.append('a', document.createElement('b'));\
+                 var y = x.cloneNode(true); [x.isEqualNode(y), x.isEqualNode(null),\
+                 x.isEqualNode(x.firstChild)].join()",
+                "true,false,false",
+            ),
+            ("y.lastChild.append('c'); x.isEqualNode(y)", "false"),
+            (
+                "document.doctype.isEqualNode(document.doctype.cloneNode()) &&\
+                 new Text('t').isEqualNode(new Text('t')) && !new Text('t').isEqualNode(new Comment('t'))",
+                "true",
+            ),
+            // compareDocumentPosition
+            (
+                "document.body.append(x, y); [x.compareDocumentPosition(y),\
+                 y.compareDocumentPosition(x), x.compareDocumentPosition(x.firstChild),\
+                 x.firstChild.compareDocumentPosition(x), document.compareDocumentPosition(x),\
+                 x.compareDocumentPosition(x), x.firstChild.compareDocumentPosition(y.lastChild)].join()",
+                "4,2,20,10,20,0,4",
+            ),
+            (
+                "var lone = document.createElement('q'); var r = x.compareDocumentPosition(lone);\
+                 var s = lone.compareDocumentPosition(x);\
+                 [r & 0x21, s & 0x21, (r & 6) + (s & 6), r === x.compareDocumentPosition(lone)].join()",
+                "33,33,6,true",
+            ),
+            (
+                "try { x.compareDocumentPosition(null); 'nein' } catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            // createElementNS
+            (
+                "var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg:rect');\
+                 [svg.namespaceURI, svg.prefix, svg.localName, svg.tagName,\
+                 svg instanceof HTMLElement].join()",
+                "http://www.w3.org/2000/svg,svg,rect,svg:rect,false",
+            ),
+            (
+                "var h = document.createElementNS('http://www.w3.org/1999/xhtml', 'DIV');\
+                 [h.localName, h.tagName, h instanceof HTMLElement].join()",
+                "DIV,DIV,true",
+            ),
+            (
+                "[document.createElementNS(null, 'x').namespaceURI,\
+                 document.createElementNS('', 'x').namespaceURI,\
+                 document.createElementNS('urn:x', 'a:b').prefix,\
+                 document.createElementNS('urn:x', 'b').namespaceURI,\
+                 document.createElementNS('http://www.w3.org/2000/xmlns/', 'xmlns').localName].join()",
+                ",,a,urn:x,xmlns",
+            ),
+            (
+                "[[null, 'a:b'], ['urn:x', '1a'], ['urn:x', 'xml:a'], ['urn:x', 'xmlns'],\
+                 ['http://www.w3.org/2000/xmlns/', 'a'], ['urn:x', 'a b:c']].map(([n, q]) => {\
+                 try { document.createElementNS(n, q); return 'ja' } catch (e) { return e.name } }).join()",
+                "NamespaceError,InvalidCharacterError,NamespaceError,NamespaceError,NamespaceError,InvalidCharacterError",
+            ),
+            (
+                "try { document.createElementNS('urn:x'); 'nein' } catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            // createCDATASection und createProcessingInstruction
+            (
+                "try { document.createCDATASection('a'); 'nein' } catch (e) { e.name }",
+                "NotSupportedError",
+            ),
+            (
+                "var pi = document.createProcessingInstruction('xml-stylesheet', 'href=\"a\"');\
+                 [pi.nodeType, pi.target, pi.data, pi instanceof ProcessingInstruction].join()",
+                "7,xml-stylesheet,href=\"a\",true",
+            ),
+            (
+                "[['1x', ''], ['a b', ''], ['x', 'a?>b'], ['', '']].map(([t, d]) => {\
+                 try { document.createProcessingInstruction(t, d); return 'ja' }\
+                 catch (e) { return e.name } }).join()",
+                "InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError",
+            ),
+            // importNode
+            (
+                "var src = document.createElement('div'); src.append('t', document.createElement('i'));\
+                 [document.importNode(src), document.importNode(src, true), document.importNode(src, {}),\
+                 document.importNode(src, { selfOnly: true }), document.importNode(src, null),\
+                 document.importNode(src, 1), document.importNode(src, undefined)]\
+                 .map(n => n.childNodes.length).join()",
+                "0,2,2,0,2,2,0",
+            ),
+            (
+                "document.importNode(src) !== src && document.importNode(src).parentNode === null",
+                "true",
+            ),
+            (
+                "try { document.importNode(document); 'nein' } catch (e) { e.name }",
+                "NotSupportedError",
+            ),
+            (
+                "try { document.importNode(src, { customElementRegistry: 1 }); 'nein' }\
+                 catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            (
+                "var order = []; document.importNode(src, { get selfOnly() { order.push('s') },\
+                 get customElementRegistry() { order.push('c') } }); order.join()",
+                "c,s",
+            ),
+            // adoptNode
+            (
+                "var child = src.firstChild; [document.adoptNode(child) === child,\
+                 child.parentNode, src.childNodes.length].join()",
+                "true,,1",
+            ),
+            (
+                "try { document.adoptNode(document); 'nein' } catch (e) { e.name }",
+                "NotSupportedError",
+            ),
+            (
+                "document.adoptNode(document.body).isConnected + ' ' + document.body",
+                "false null",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn comparisons_and_data_cost_work() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var d = document.createElement('div');\
+              for (let k = 0; k < 3000; k++) d.append(document.createElement('i'), 'x');\
+              var e = d.cloneNode(true); log.push('gebaut');</script>\
+              <script>for (let k = 0; k < 10000; k++) d.isEqualNode(e); log.push('nie');</script>\
+              <script>var a = d.firstChild, z = d.lastChild;\
+              for (let k = 0; k < 10000; k++) z.compareDocumentPosition(a); log.push('nie');</script>\
+              <script>var t = new Text(''); var hundred = 'x'.repeat(100);\
+              for (let k = 0; k < 3000; k++) t.appendData(hundred); log.push('nie');</script>\
+              <script>for (let k = 0; k < 10000; k++) z.compareDocumentPosition(z.previousSibling);\
+              log.push('nah');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Vergleiche über 6000 Knoten und eine wachsende Kopie sind zu viel,
+    // ein Vergleich mit dem Nachbarn nicht. `compareDocumentPosition`
+    // sucht vom Knoten `other` aus nach vorn, hier also über alle Kinder.
+    assert_eq!(log(&mut page), "gebaut,nah");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(
+        reports(&page),
+        [exhausted.clone(), exhausted.clone(), exhausted]
+    );
+}

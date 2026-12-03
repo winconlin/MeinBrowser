@@ -1,5 +1,5 @@
 //! `Document` (DOM Standard, Abschnitt 4.5, mit den Teilen aus HTML,
-//! Abschnitt 3.1.3), soweit es der erste Teil von Schritt 17d braucht:
+//! Abschnitt 3.1.3), soweit es Schritt 17d braucht:
 //!
 //! ```webidl
 //! [Exposed=Window]
@@ -18,13 +18,22 @@
 //!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
 //!   HTMLCollection getElementsByClassName(DOMString classNames);
 //!   [CEReactions, NewObject] Element createElement(DOMString localName, optional (DOMString or ElementCreationOptions) options = {});
+//!   [CEReactions, NewObject] Element createElementNS(DOMString? namespace, DOMString qualifiedName, optional (DOMString or ElementCreationOptions) options = {});
 //!   [NewObject] DocumentFragment createDocumentFragment();
 //!   [NewObject] Text createTextNode(DOMString data);
+//!   [NewObject] CDATASection createCDATASection(DOMString data);
 //!   [NewObject] Comment createComment(DOMString data);
+//!   [NewObject] ProcessingInstruction createProcessingInstruction(DOMString target, DOMString data);
+//!   [CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options = false);
+//!   [CEReactions] Node adoptNode(Node node);
 //! };
 //! dictionary ElementCreationOptions {
 //!   CustomElementRegistry? customElementRegistry;
 //!   DOMString is;
+//! };
+//! dictionary ImportNodeOptions {
+//!   CustomElementRegistry customElementRegistry;
+//!   boolean selfOnly = false;
 //! };
 //! Document includes NonElementParentNode; // getElementById
 //! Document includes ParentNode; // siehe `parent_node.rs`
@@ -41,25 +50,35 @@
 //! ```
 //!
 //! Abweichungen, bis es mehrere Dokumente je Seite gibt: Der Konstruktor
-//! wirft *NotSupportedError*, und von `ElementCreationOptions` liest
-//! `createElement` nur `is`; ohne Custom Elements bleibt der Wert
-//! ungenutzt, und `customElementRegistry` gibt es noch nicht. `head`
-//! und `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
+//! wirft *NotSupportedError*, und von `ElementCreationOptions` lesen
+//! `createElement` und `createElementNS` nur `is`; ohne Custom Elements
+//! bleibt der Wert ungenutzt, und `customElementRegistry` gibt es noch
+//! nicht. In `ImportNodeOptions` wirft ein `customElementRegistry` darum
+//! einen TypeError, wie für jeden Wert, der keine solche Registry ist.
+//! `importNode` kopiert und `adoptNode` löst den Knoten nur aus seinem
+//! Elternknoten, denn alle Knoten gehören zum einen Dokument. `head` und
+//! `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
 
 #![forbid(unsafe_code)]
 
 use mb_base::DomString;
-use mb_dom::{Document, DomError, Namespace, NodeId, NodeKind, is_valid_element_local_name};
+use mb_dom::{
+    Document, DomError, NameContext, Namespace, NodeId, NodeKind, is_valid_element_local_name,
+    validate_and_extract,
+};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::idl;
-use mb_js::platform::{Attribute, Interface, throw_dom_exception};
+use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
-use super::node::{NODE, charge_mutation, nullable_node_argument, this_node, wrap_option};
+use super::node::{
+    NODE, charge_mutation, clone, node_argument, nullable_node_argument, this_node, wrap_option,
+};
 use super::parent_node::{self, IN_DOCUMENT};
 use super::{
     entry, interface_object, measure, require_arguments, str_value, throw_dom_error, to_dom_string,
+    to_nullable_dom_string,
 };
 use crate::DocumentReadiness;
 use crate::script::host::WindowHost;
@@ -115,7 +134,7 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 13] = [
+static OPERATIONS: [Builtin; 18] = [
     entry(
         "getElementById",
         1,
@@ -154,9 +173,18 @@ static OPERATIONS: [Builtin; 13] = [
         parent_node::get_elements_by_class_name::<IN_DOCUMENT>,
     ),
     entry("createElement", 1, create_element),
+    entry("createElementNS", 2, create_element_ns),
     entry("createDocumentFragment", 0, create_document_fragment),
     entry("createTextNode", 1, create_text_node),
+    entry("createCDATASection", 1, create_cdata_section),
     entry("createComment", 1, create_comment),
+    entry(
+        "createProcessingInstruction",
+        2,
+        create_processing_instruction,
+    ),
+    entry("importNode", 1, import_node),
+    entry("adoptNode", 1, adopt_node),
 ];
 
 /// Die Schnittstelle `Document`.
@@ -455,16 +483,8 @@ fn create_element<'s>(
     require_arguments(agent, call, 1)?;
     let local_name = call.argument(agent, scope, 0);
     let local_name = to_dom_string(agent, scope, local_name)?;
-    // `(DOMString or ElementCreationOptions)`: *undefined*, *null* und
-    // Objekte sind das Dictionary, alles andere wird ein String.
     let options = call.argument(agent, scope, 1);
-    if idl::is_nullish(agent, options) || super::is_object(agent, options) {
-        if let Some(is) = idl::dictionary_member(agent, scope, options, "is")? {
-            to_dom_string(agent, scope, is)?;
-        }
-    } else {
-        to_dom_string(agent, scope, options)?;
-    }
+    element_creation_options(agent, scope, options)?;
     let units: Vec<u16> = local_name.code_units().collect();
     if !is_valid_element_local_name(&units) {
         return Err(throw_dom_exception(
@@ -488,6 +508,85 @@ fn create_element<'s>(
         .document
         .borrow_mut()
         .create_element(namespace, local_name, Vec::new());
+    // Mit dem Fragment eines `template`.
+    host.charge_growth()?;
+    wrap_option(agent, scope, &host, Some(node))
+}
+
+/// Das Argument `(DOMString or ElementCreationOptions) options`:
+/// *undefined*, *null* und Objekte sind das Dictionary, alles andere wird
+/// ein String. Ohne Custom Elements bleibt `is` ungenutzt.
+fn element_creation_options(
+    agent: &mut Agent,
+    scope: &Scope,
+    options: Local<'_>,
+) -> Completion<()> {
+    if idl::is_nullish(agent, options) || super::is_object(agent, options) {
+        if let Some(is) = idl::dictionary_member(agent, scope, options, "is")? {
+            to_dom_string(agent, scope, is)?;
+        }
+    } else {
+        to_dom_string(agent, scope, options)?;
+    }
+    Ok(())
+}
+
+/// So viele Bytes zählt ein neuer Namensraum ohne seine URL gegen
+/// [`crate::DOM_BYTES`]: zwei Einträge in den Tabellen des Dokuments,
+/// großzügig gerundet. Festgelegt von diesem Browser.
+const NAMESPACE_BYTES: u64 = 64;
+
+/// Die Nummer des Namensraums mit der URL `url`. Ein neuer zählt gegen
+/// [`crate::DOM_BYTES`], denn das Dokument vergisst ihn nicht. Die Tabelle
+/// hält URLs als UTF-8; einzelne Surrogate werden dabei U+FFFD.
+fn intern_namespace(host: &WindowHost, url: &DomString) -> Completion<Namespace> {
+    let url = url.to_string_lossy();
+    let (namespace, new) = {
+        let mut document = host.document.borrow_mut();
+        let before = document.interned_namespaces();
+        let namespace = document.intern_namespace(&url);
+        (namespace, document.interned_namespaces() > before)
+    };
+    if new {
+        let bytes = u64::try_from(url.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(2)
+            .saturating_add(NAMESPACE_BYTES);
+        host.charge_dom_bytes(bytes)?;
+    }
+    Ok(namespace)
+}
+
+/// `createElementNS(namespace, qualifiedName, options)` mit *validate and
+/// extract* aus mb-dom.
+fn create_element_ns<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 2)?;
+    let namespace = call.argument(agent, scope, 0);
+    let namespace = to_nullable_dom_string(agent, scope, namespace)?;
+    let qualified_name = call.argument(agent, scope, 1);
+    let qualified_name = to_dom_string(agent, scope, qualified_name)?;
+    let options = call.argument(agent, scope, 2);
+    element_creation_options(agent, scope, options)?;
+    let name = match validate_and_extract(namespace.as_ref(), &qualified_name, NameContext::Element)
+    {
+        Ok(name) => name,
+        Err(error) => return Err(throw_dom_error(agent, scope, call.realm, error)),
+    };
+    let namespace = match &name.namespace {
+        Some(url) => Some(intern_namespace(&host, url)?),
+        None => None,
+    };
+    let node = host.document.borrow_mut().create_element_ns(
+        namespace,
+        name.prefix,
+        name.local_name,
+        Vec::new(),
+    );
     // Mit dem Fragment eines `template`.
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
@@ -534,4 +633,141 @@ fn create_comment<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     create_character_data(agent, scope, call, Document::create_comment)
+}
+
+/// Ob `data` die Folge `needle` enthält.
+fn contains_units(data: &DomString, needle: &str) -> bool {
+    let data: Vec<u16> = data.code_units().collect();
+    let needle: Vec<u16> = needle.encode_utf16().collect();
+    data.windows(needle.len())
+        .any(|window| window == needle.as_slice())
+}
+
+/// `createCDATASection(data)`: In einem HTML-Dokument gibt es keine
+/// CDATA-Abschnitte (`NotSupportedError`), und „]]>“ würde einen beenden
+/// (`InvalidCharacterError`).
+fn create_cdata_section<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let data = call.argument(agent, scope, 0);
+    let data = to_dom_string(agent, scope, data)?;
+    let error = if host.document.borrow().is_html_document() {
+        Some(DomError::NotSupported)
+    } else if contains_units(&data, "]]>") {
+        Some(DomError::InvalidCharacter)
+    } else {
+        None
+    };
+    if let Some(error) = error {
+        return Err(throw_dom_error(agent, scope, call.realm, error));
+    }
+    let node = host.document.borrow_mut().create_cdata_section(data);
+    host.charge_growth()?;
+    wrap_option(agent, scope, &host, Some(node))
+}
+
+/// `createProcessingInstruction(target, data)`: Das Ziel muss ein `Name`
+/// aus XML sein, und „?>“ würde die Anweisung beenden; sonst
+/// `InvalidCharacterError`.
+fn create_processing_instruction<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 2)?;
+    let target = call.argument(agent, scope, 0);
+    let target = to_dom_string(agent, scope, target)?;
+    let data = call.argument(agent, scope, 1);
+    let data = to_dom_string(agent, scope, data)?;
+    let units: Vec<u16> = target.code_units().collect();
+    if !mb_xml::is_name(&units) || contains_units(&data, "?>") {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::InvalidCharacter,
+        ));
+    }
+    let node = host
+        .document
+        .borrow_mut()
+        .create_processing_instruction(target, data);
+    host.charge_growth()?;
+    wrap_option(agent, scope, &host, Some(node))
+}
+
+/// Das Argument `optional (boolean or ImportNodeOptions) options = false`
+/// als *subtree*: Fehlt es oder ist es *undefined*, gilt *false*; *null*
+/// und Objekte sind das Dictionary (dann *subtree*, wenn nicht
+/// `selfOnly`), alles andere wird ein boolean.
+fn import_subtree(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<bool> {
+    let Some(&options) = call.arguments.get(1) else {
+        return Ok(false);
+    };
+    if agent.heap().get(options).is_undefined() {
+        return Ok(false);
+    }
+    if !idl::is_nullish(agent, options) && !super::is_object(agent, options) {
+        return Ok(idl::to_boolean(agent, options));
+    }
+    // Die Mitglieder in lexikographischer Reihenfolge. Eine Registry für
+    // Custom Elements gibt es noch nicht, also passt kein Wert.
+    if idl::dictionary_member(agent, scope, options, "customElementRegistry")?.is_some() {
+        return Err(throw_type_error(agent));
+    }
+    let self_only = match idl::dictionary_member(agent, scope, options, "selfOnly")? {
+        Some(value) => idl::to_boolean(agent, value),
+        None => false,
+    };
+    Ok(!self_only)
+}
+
+/// `importNode(node, options)`: eine Kopie wie `cloneNode`. Ein Dokument
+/// wirft `NotSupportedError`.
+fn import_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let node = call.argument(agent, scope, 0);
+    let node = node_argument(agent, scope, node)?;
+    let subtree = import_subtree(agent, scope, call)?;
+    clone(agent, scope, call, &host, node, subtree)
+}
+
+/// `adoptNode(node)`: Ein Dokument wirft `NotSupportedError`; jeder andere
+/// Knoten verlässt seinen Elternknoten und kostet dabei wie
+/// `removeChild`.
+fn adopt_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let node_value = call.argument(agent, scope, 0);
+    let node = node_argument(agent, scope, node_value)?;
+    {
+        let document = host.document.borrow();
+        if document.parent(node).is_some() {
+            charge_mutation(agent, &document, node, None)?;
+        }
+    }
+    let result = host.document.borrow_mut().adopt(node);
+    host.charge_growth()?;
+    match result {
+        Ok(()) => wrap_option(agent, scope, &host, Some(node)),
+        Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
+    }
 }

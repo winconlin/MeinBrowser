@@ -372,3 +372,25 @@ fn utf16_byte_order_and_declaration() {
         }
     }
 }
+
+#[test]
+fn names_for_processing_instructions() {
+    let name = |text: &str| is_name(&text.encode_utf16().collect::<Vec<u16>>());
+    for good in [
+        "xml-stylesheet",
+        "a",
+        ":b",
+        "_c.d-e",
+        "é",
+        "a\u{B7}",
+        "\u{10000}x",
+    ] {
+        assert!(name(good), "{good}");
+    }
+    for bad in ["", "1a", "-a", "a b", "a?", "\u{B7}a", "a>"] {
+        assert!(!name(bad), "{bad}");
+    }
+    // Einzelne Surrogate sind keine Zeichen.
+    assert!(!is_name(&[0x61, 0xD800]));
+    assert!(!is_name(&[0xDC00]));
+}

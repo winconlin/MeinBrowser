@@ -17,7 +17,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use mb_base::DomString;
 
@@ -25,8 +25,9 @@ mod html;
 mod node_api;
 
 pub use node_api::{
-    DomError, ElementFilter, NodeOrText, TreeSize, is_valid_element_local_name, ordered_set,
-    strip_and_collapse_ascii_whitespace,
+    DomError, ElementFilter, ExtractedName, NameContext, NodeOrText, TreeSize,
+    is_valid_attribute_local_name, is_valid_element_local_name, is_valid_namespace_prefix,
+    ordered_set, strip_and_collapse_ascii_whitespace, validate_and_extract,
 };
 
 /// Ein Knoten: Nummer und Generation. Eine veraltete Nummer (falsche
@@ -224,6 +225,9 @@ pub struct Document {
     html: bool,
     /// Die URLs der Namensräume [`Namespace::Other`], nach Nummer.
     namespaces: Vec<String>,
+    /// Die Nummern zu den URLs in `namespaces`, damit das Nachschlagen
+    /// nicht mit ihrer Zahl wächst; Skripte können viele anlegen.
+    namespace_numbers: BTreeMap<String, u32>,
     journal: Vec<Change>,
     /// Zählt jede Änderung am Baum und an Attributen
     /// ([`Document::tree_version`]).
@@ -254,6 +258,7 @@ impl Document {
             mode: QuirksMode::NoQuirks,
             html: true,
             namespaces: Vec::new(),
+            namespace_numbers: BTreeMap::new(),
             journal: Vec::new(),
             tree_version: 0,
             microtasks: VecDeque::new(),
@@ -298,15 +303,20 @@ impl Document {
         {
             return known;
         }
-        let index = match self.namespaces.iter().position(|entry| entry == url) {
-            Some(index) => index,
-            None => {
-                self.namespaces.push(url.to_owned());
-                self.namespaces.len().saturating_sub(1)
-            }
-        };
+        if let Some(&number) = self.namespace_numbers.get(url) {
+            return Namespace::Other(number);
+        }
         // So viele verschiedene Namensräume passen nicht in den Speicher.
-        Namespace::Other(u32::try_from(index).expect("Tabelle der Namensräume voll"))
+        let number = u32::try_from(self.namespaces.len()).expect("Tabelle der Namensräume voll");
+        self.namespaces.push(url.to_owned());
+        self.namespace_numbers.insert(url.to_owned(), number);
+        Namespace::Other(number)
+    }
+
+    /// Wie viele Namensräume außerhalb von Infra das Dokument kennt
+    /// ([`Document::intern_namespace`]).
+    pub fn interned_namespaces(&self) -> usize {
+        self.namespaces.len()
     }
 
     /// Die URL eines Namensraums; `None` für eine Nummer, die dieses

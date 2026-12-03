@@ -310,7 +310,35 @@ pub fn to_byte_string<'s>(
     Ok(string)
 }
 
-/// Die Codeeinheiten einer Zeichenkette, leer für andere Werte.
+/// So viele Codeeinheiten kostet ein Arbeitsschritt des Hosts, wenn er eine
+/// Zeichenkette aus dem Heap kopiert oder prüft
+/// ([`string_units_charged`]). Festgelegt von diesem Browser.
+pub const UNITS_PER_HOST_STEP: usize = 256;
+
+/// Die Codeeinheiten einer Zeichenkette als Kopie für Rust, bezahlt aus der
+/// Quote, bevor kopiert wird: ein Arbeitsschritt des Hosts
+/// ([`Agent::spend_host_steps`]) je angefangene [`UNITS_PER_HOST_STEP`]
+/// Codeeinheiten. Reicht die Quote nicht, wird nichts kopiert, und es kommt
+/// [`crate::agent::Abrupt::Exhausted`]. Leer für andere Werte. So kostet
+/// der Übergang vom Heap in den Speicher von Rust Arbeit nach seiner Größe,
+/// wie jede andere Arbeit eines Bindings; was danach in Rust wächst, muss
+/// der Host selbst begrenzen.
+pub fn string_units_charged(agent: &Agent, value: Local<'_>) -> Completion<Vec<u16>> {
+    let length = {
+        let heap = agent.heap();
+        match heap.get(value).kind() {
+            Kind::String(string) => heap.string_len(string),
+            _ => 0,
+        }
+    };
+    let steps = length.div_ceil(UNITS_PER_HOST_STEP);
+    agent.spend_host_steps(u64::try_from(steps).unwrap_or(u64::MAX))?;
+    Ok(string_units(agent, value))
+}
+
+/// Die Codeeinheiten einer Zeichenkette, leer für andere Werte. Kopiert
+/// ohne zu bezahlen; für Kopien, deren Größe ein Skript bestimmt, gibt es
+/// [`string_units_charged`].
 pub fn string_units(agent: &Agent, value: Local<'_>) -> Vec<u16> {
     let heap = agent.heap();
     match heap.get(value).kind() {
@@ -395,7 +423,7 @@ pub fn to_sequence<'s, T>(
     agent: &mut Agent,
     scope: &'s Scope,
     value: Local<'_>,
-    mut convert: impl FnMut(&mut Agent, &'s Scope, Local<'s>) -> Completion<T>,
+    convert: impl FnMut(&mut Agent, &'s Scope, Local<'s>) -> Completion<T>,
 ) -> Completion<Vec<T>> {
     if !matches!(agent.heap().get(value).kind(), Kind::Object(_)) {
         return Err(agent.throw_error(ErrorKind::TypeError));
@@ -404,6 +432,24 @@ pub fn to_sequence<'s, T>(
     let Some(method) = get_method(agent, scope, value, key)? else {
         return Err(agent.throw_error(ErrorKind::TypeError));
     };
+    to_sequence_from_method(agent, scope, value, method, convert)
+}
+
+/// `sequence<T>` mit einer Methode für @@iterator, die der Aufrufer schon
+/// geholt hat (*create a sequence from an iterable* mit *method*,
+/// Abschnitt 3.2.27). So arbeiten Overloads und Unions (Abschnitte 3.7.7
+/// und 3.2.24): Die Auswahl holt @@iterator genau einmal, um zu
+/// entscheiden, und wandelt dann mit eben dieser Methode um; ein zweites
+/// GetMethod würde den Getter noch einmal ausführen. `value` muss ein
+/// Objekt sein, `method` aufrufbar; sonst wirft der Aufruf der Methode den
+/// TypeError. Fehler, Reihenfolge und Quote wie bei [`to_sequence`].
+pub fn to_sequence_from_method<'s, T>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    value: Local<'_>,
+    method: Local<'_>,
+    mut convert: impl FnMut(&mut Agent, &'s Scope, Local<'s>) -> Completion<T>,
+) -> Completion<Vec<T>> {
     let (iterator, next) = get_iterator_from_method(agent, scope, value, method)?;
     let mut items = Vec::new();
     while let Some(item) = iterator_step_value(agent, scope, iterator, next)? {

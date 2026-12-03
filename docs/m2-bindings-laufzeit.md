@@ -166,12 +166,23 @@ fn tu<'s>(agent: &mut Agent, scope: &'s Scope, call: &BuiltinCall<'_, '_>) -> Co
 | `object` | `to_object_value` | TypeError, wenn kein Objekt |
 | Callback-Funktion | `to_callback_function` | mit [LegacyTreatNonObjectAsNull] |
 | `sequence<T>` | `to_sequence(agent, scope, wert, umwandlung)` | über `@@iterator`; die Umwandlung je Element gibt der Aufrufer |
+| `sequence<T>` nach einer Auswahl | `to_sequence_from_method(agent, scope, wert, methode, umwandlung)` | mit der Methode für `@@iterator`, die Overloads oder eine Union schon geholt haben, damit der Getter nur einmal läuft (seit 17d) |
 | Dictionary | `dictionary`, `dictionary_member` | erst prüfen, dann die Mitglieder in lexikographischer Reihenfolge lesen, wie 3.2.17 es vorschreibt; die Reihenfolge erzeugt der Generator |
 | `undefined` | `undefined` | |
 
+Zeichenketten aus dem Heap kopiert ein Binding mit
+`string_units_charged(agent, wert)`: Es bezahlt zuerst einen
+Arbeitsschritt des Hosts je angefangene `UNITS_PER_HOST_STEP` (256)
+Codeeinheiten und kopiert erst dann (seit 17d). `string_units` kopiert
+ohne zu bezahlen und bleibt für Texte, deren Größe kein Skript bestimmt.
+Was in Rust aus der Kopie wächst, begrenzt der Host selbst, in mb-web etwa
+`DOM_BYTES`.
+
 Nullable Typen (`T?`) prüft das Binding mit `is_nullish` vor der
-Umwandlung. Unions, `Promise<T>`, `record<K, V>`, Puffertypen und
-Enumerationen fehlen noch; sie kommen, wenn das erste Binding sie braucht.
+Umwandlung. Unions wandelt bisher jedes Binding selbst nach Abschnitt
+3.2.24 um (etwa `(boolean or ImportNodeOptions)` in `importNode`).
+`Promise<T>`, `record<K, V>`, Puffertypen und Enumerationen fehlen noch;
+sie kommen, wenn das erste Binding sie braucht.
 
 ## Indizes, Namen und Iteration (seit 17d)
 

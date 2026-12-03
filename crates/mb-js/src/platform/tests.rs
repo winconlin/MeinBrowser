@@ -51,7 +51,11 @@ static BASE_ATTRIBUTES: [Attribute; 3] = [
     },
 ];
 static BASE_OPERATIONS: [Builtin; 2] = [entry("twice", 1, twice), entry("fail", 0, fail)];
-static BASE_STATIC: [Builtin; 1] = [entry("make", 0, make)];
+static BASE_STATIC: [Builtin; 3] = [
+    entry("make", 0, make),
+    entry("sum", 1, sum),
+    entry("pick", 1, pick),
+];
 static COUNT_GETTER: Builtin = entry("get count", 0, count);
 static BASE_STATIC_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("count", &COUNT_GETTER)];
 static BASE_CONSTANTS: [Constant; 2] = [
@@ -184,6 +188,48 @@ fn fail<'s>(
         "InvalidStateError",
         "nicht jetzt",
     ))
+}
+
+/// Die Summe einer Folge von `long`, als Zahl.
+fn total<'s>(agent: &Agent, scope: &'s Scope, values: &[i32]) -> Local<'s> {
+    let total: f64 = values.iter().map(|&value| f64::from(value)).sum();
+    agent.heap().local(scope, Value::number(total))
+}
+
+/// `static long sum(sequence<long> values)`
+fn sum<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let value = call.argument(agent, scope, 0);
+    let values = idl::to_sequence(agent, scope, value, |agent, scope, item| {
+        to_long(agent, scope, item, Integer::Wrap)
+    })?;
+    Ok(total(agent, scope, &values))
+}
+
+/// `static long pick((sequence<long> or object) value)`: wie die Auswahl
+/// einer Union (WebIDL 3.2.24) holt sie @@iterator genau einmal und wandelt
+/// mit dieser Methode um; ohne Methode gibt es -1.
+fn pick<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let value = call.argument(agent, scope, 0);
+    let value = idl::to_object_value(agent, scope, value)?;
+    let key = crate::key::PropertyKey::Symbol(
+        agent.well_known_symbol(scope, crate::key::WellKnownSymbol::Iterator),
+    );
+    let Some(method) = crate::operations::get_method(agent, scope, value, key)? else {
+        return Ok(agent.heap().local(scope, Value::int32(-1)));
+    };
+    let values =
+        idl::to_sequence_from_method(agent, scope, value, method, |agent, scope, item| {
+            to_long(agent, scope, item, Integer::Wrap)
+        })?;
+    Ok(total(agent, scope, &values))
 }
 
 /// `static Base make()`: ein Objekt, das der Host anlegt.
@@ -918,4 +964,60 @@ fn indexed_properties_survive_a_proxy_and_collections() {
              new Proxy({}, { has() { return true; } })); l.alpha === 'A'",
         ],
     );
+}
+
+#[test]
+fn sequences_use_the_iterator_method_once() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Base.sum([1, 2, '3']) === 6",
+            "Base.sum(new Set([4, 5])) === 9",
+            "var gets = 0; var counted = { get [Symbol.iterator]() { gets++; \
+             return function* () { yield 7; yield 8; }; } };\
+             Base.pick(counted) === 15 && gets === 1",
+            "Base.pick({}) === -1",
+            "gets = 0; Base.sum(counted) === 15 && gets === 1",
+            "try { Base.sum(5); false } catch (e) { e instanceof TypeError }",
+            "try { Base.pick({ [Symbol.iterator]: 1 }); false } \
+             catch (e) { e instanceof TypeError }",
+            "try { Base.sum([1, { valueOf() { throw new RangeError() } }]); false } \
+             catch (e) { e instanceof RangeError }",
+        ],
+    );
+}
+
+#[test]
+fn charged_strings_pay_before_copying() {
+    let mut agent = Agent::new().expect("Speicher");
+    let long = vec![0x61; 1000];
+    let copied = agent.scope(|agent, scope| {
+        let string = agent
+            .heap_mut()
+            .alloc_string(scope, &long)
+            .expect("Speicher");
+        let number = agent.heap().local(scope, Value::int32(1));
+        // Ohne Quote kostet es nichts; andere Werte sind leer.
+        let free = idl::string_units_charged(agent, string).expect("ohne Quote");
+        let none = idl::string_units_charged(agent, number).expect("kein String");
+        // 1000 Codeeinheiten kosten vier Schritte: Drei reichen nicht.
+        let small = Rc::new(mb_base::Budget::new(3));
+        let refused = agent.with_execution_budget(small.clone(), |agent| {
+            idl::string_units_charged(agent, string).is_err()
+        });
+        let enough = Rc::new(mb_base::Budget::new(4));
+        let paid = agent.with_execution_budget(enough.clone(), |agent| {
+            idl::string_units_charged(agent, string).map(|units| units.len())
+        });
+        (
+            free.len(),
+            none.len(),
+            refused,
+            paid.ok(),
+            enough.remaining(),
+        )
+    });
+    assert_eq!(copied, (1000, 0, true, Some(1000), 0));
 }
