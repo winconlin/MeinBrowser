@@ -377,13 +377,10 @@ impl Scripts {
     }
 
     /// Ein Skript mit eigener Task ist gelaufen; war es das letzte, kann
-    /// `load` kommen.
+    /// `load` nach dem Checkpoint seiner Task kommen.
     fn script_task_done(&mut self) {
-        {
-            let mut state = self.host.state.borrow_mut();
-            state.pending_async = state.pending_async.saturating_sub(1);
-        }
-        self.queue_load_when_ready();
+        let mut state = self.host.state.borrow_mut();
+        state.pending_async = state.pending_async.saturating_sub(1);
     }
 
     /// Bereitet die `script` vor, die das Dokument gemeldet hat, außerhalb
@@ -685,7 +682,6 @@ impl Scripts {
                     fire_at_document(agent, scope, host, "DOMContentLoaded", true)
                 });
                 self.content_loaded = true;
-                self.queue_load_when_ready();
             }
             Task::Load => self.run_host_steps(|agent, scope, host| {
                 update_readiness(agent, scope, host, DocumentReadiness::Complete)?;
@@ -694,6 +690,10 @@ impl Scripts {
         }
         self.checkpoint();
         self.host.nesting.set(None);
+        // *the end* wartet, bis nichts mehr `load` aufhält, und prüft das
+        // erst nach der ganzen Task: Auch ihre Mikroaufgaben können noch
+        // Skripte einfügen, die es aufhalten.
+        self.queue_load_when_ready();
     }
 
     /// Die Task eines Zeitgebers (HTML, *timer initialization steps*,

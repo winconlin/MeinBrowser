@@ -8,6 +8,9 @@
 //!   readonly attribute DOMString? prefix;
 //!   readonly attribute DOMString localName;
 //!   readonly attribute DOMString tagName;
+//!   [CEReactions] attribute DOMString id;        // siehe `attributes.rs`
+//!   [CEReactions] attribute DOMString className;
+//!   // hasAttributes() bis hasAttributeNS(), siehe `attributes.rs`
 //!   HTMLCollection getElementsByTagName(DOMString qualifiedName);
 //!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
 //!   HTMLCollection getElementsByClassName(DOMString classNames);
@@ -35,8 +38,8 @@
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
 //! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente (`getAttribute` und die übrigen) kommen
-//! später.
+//! hat. Die Attribute der Elemente bindet `attributes.rs`; `Attr`,
+//! `NamedNodeMap`, `classList` und `slot` fehlen noch.
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +50,7 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
+use super::attributes;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
 use super::{
@@ -61,11 +65,17 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 10] = [
+static ATTRIBUTES: [Attribute; 12] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
     Attribute::readonly("tagName", &TAG_NAME_GETTER),
+    Attribute::writable("id", &attributes::ID_GETTER, &attributes::ID_SETTER),
+    Attribute::writable(
+        "className",
+        &attributes::CLASS_NAME_GETTER,
+        &attributes::CLASS_NAME_SETTER,
+    ),
     Attribute::readonly("children", &parent_node::ELEMENT_CHILDREN),
     Attribute::readonly(
         "firstElementChild",
@@ -86,7 +96,18 @@ static ATTRIBUTES: [Attribute; 10] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 15] = [
+static OPERATIONS: [Builtin; 26] = [
+    entry("hasAttributes", 0, attributes::has_attributes),
+    entry("getAttributeNames", 0, attributes::get_attribute_names),
+    entry("getAttribute", 1, attributes::get_attribute),
+    entry("getAttributeNS", 2, attributes::get_attribute_ns),
+    entry("setAttribute", 2, attributes::set_attribute),
+    entry("setAttributeNS", 3, attributes::set_attribute_ns),
+    entry("removeAttribute", 1, attributes::remove_attribute),
+    entry("removeAttributeNS", 2, attributes::remove_attribute_ns),
+    entry("toggleAttribute", 1, attributes::toggle_attribute),
+    entry("hasAttribute", 1, attributes::has_attribute),
+    entry("hasAttributeNS", 2, attributes::has_attribute_ns),
     entry(
         "getElementsByTagName",
         1,

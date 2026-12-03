@@ -540,7 +540,7 @@ const NAMESPACE_BYTES: u64 = 64;
 /// Die Nummer des Namensraums mit der URL `url`. Ein neuer zählt gegen
 /// [`crate::DOM_BYTES`], denn das Dokument vergisst ihn nicht. Die Tabelle
 /// hält URLs als UTF-8; einzelne Surrogate werden dabei U+FFFD.
-fn intern_namespace(host: &WindowHost, url: &DomString) -> Completion<Namespace> {
+pub(crate) fn intern_namespace(host: &WindowHost, url: &DomString) -> Completion<Namespace> {
     let url = url.to_string_lossy();
     let (namespace, new) = {
         let mut document = host.document.borrow_mut();

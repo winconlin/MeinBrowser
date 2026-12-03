@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod attributes;
 pub(crate) mod character_data;
 pub(crate) mod collections;
 pub(crate) mod document;
