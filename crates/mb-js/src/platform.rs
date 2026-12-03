@@ -181,6 +181,9 @@ pub struct Interface {
     /// indizierten Eigenschaften): `entries`, `keys`, `values`, `forEach`
     /// und @@iterator sind die Funktionen von %Array.prototype%.
     pub value_iterable: bool,
+    /// Die Namen der Mitglieder mit [Unscopable], auch aus Mixins; sie
+    /// stehen im Objekt @@unscopables des Prototyps (Abschnitt 3.7.3).
+    pub unscopables: &'static [&'static str],
 }
 
 impl Interface {
@@ -201,6 +204,7 @@ impl Interface {
             indexed: None,
             named: None,
             value_iterable: false,
+            unscopables: &[],
         }
     }
 
@@ -465,6 +469,18 @@ fn create_objects(
     };
     // Schritt 12, *create an interface prototype object*.
     let prototype = ordinary_object_create(agent, scope, Some(prototype_parent))?;
+    if !interface.unscopables.is_empty() {
+        let unscopables = ordinary_object_create(agent, scope, None)?;
+        let truth = agent.heap().local(scope, Value::boolean(true));
+        for name in interface.unscopables {
+            let key = agent.key_from_units(scope, &units(name))?;
+            let descriptor = PropertyDescriptor::data(truth, true, true, true);
+            define_property_or_throw(agent, scope, unscopables, key, &descriptor)?;
+        }
+        let key = PropertyKey::Symbol(agent.well_known_symbol(scope, WellKnownSymbol::Unscopables));
+        let descriptor = PropertyDescriptor::data(unscopables, false, false, true);
+        define_property_or_throw(agent, scope, prototype, key, &descriptor)?;
+    }
     if !interface.global {
         for attribute in interface.attributes.iter().filter(|a| !a.unforgeable) {
             define_attribute(agent, scope, realm, prototype, attribute)?;

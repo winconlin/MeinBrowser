@@ -33,6 +33,7 @@ pub(crate) mod event;
 pub(crate) mod event_target;
 pub(crate) mod node;
 pub(crate) mod parent_node;
+pub(crate) mod selectors;
 pub(crate) mod window;
 
 use mb_base::DomString;
@@ -46,7 +47,7 @@ use mb_js::value::{Kind, Value};
 
 /// So viele Knoten kostet ein Arbeitsschritt, wenn ein Binding durch den
 /// Baum geht. Festgelegt von diesem Browser.
-const NODES_PER_STEP: usize = 16;
+pub(crate) const NODES_PER_STEP: usize = 16;
 
 /// So viele Codeeinheiten kostet ein Arbeitsschritt, wenn ein Binding Text
 /// kopiert oder prüft. Festgelegt von diesem Browser.
@@ -308,6 +309,28 @@ pub(crate) fn cell_int(agent: &Agent, cell: Local<'_>, index: usize) -> i32 {
             .unwrap_or(0),
         _ => 0,
     }
+}
+
+/// Schreibt eine Zahl in ein Feld.
+pub(crate) fn cell_set_number(agent: &Agent, cell: Local<'_>, index: usize, value: f64) {
+    let heap = agent.heap();
+    if let Kind::Internal(reference) = heap.get(cell).kind() {
+        heap.set_slot(reference, index, Value::number(value));
+    }
+}
+
+/// Liest eine Zahl aus einem Feld, `None`, wenn dort keine steht.
+pub(crate) fn cell_number(agent: &Agent, cell: Local<'_>, index: usize) -> Option<f64> {
+    let heap = agent.heap();
+    match heap.get(cell).kind() {
+        Kind::Internal(reference) => heap.slot(reference, index).and_then(Value::as_number),
+        _ => None,
+    }
+}
+
+/// Ob der Wert eine interne Zelle ist.
+pub(crate) fn is_cell(agent: &Agent, value: Local<'_>) -> bool {
+    matches!(agent.heap().get(value).kind(), Kind::Internal(_))
 }
 
 /// Die Zahl der Felder einer internen Zelle, 0 für andere Werte.

@@ -26,7 +26,8 @@
 //!   CustomElementRegistry? customElementRegistry;
 //!   DOMString is;
 //! };
-//! Document includes ParentNode; // children und die drei übrigen Attribute
+//! Document includes NonElementParentNode; // getElementById
+//! Document includes ParentNode; // siehe `parent_node.rs`
 //!
 //! enum DocumentReadyState { "loading", "interactive", "complete" };
 //! partial interface Document {
@@ -114,7 +115,29 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 7] = [
+static OPERATIONS: [Builtin; 13] = [
+    entry(
+        "getElementById",
+        1,
+        parent_node::get_element_by_id::<IN_DOCUMENT>,
+    ),
+    entry("prepend", 0, parent_node::prepend::<IN_DOCUMENT>),
+    entry("append", 0, parent_node::append::<IN_DOCUMENT>),
+    entry(
+        "replaceChildren",
+        0,
+        parent_node::replace_children::<IN_DOCUMENT>,
+    ),
+    entry(
+        "querySelector",
+        1,
+        parent_node::query_selector::<IN_DOCUMENT>,
+    ),
+    entry(
+        "querySelectorAll",
+        1,
+        parent_node::query_selector_all::<IN_DOCUMENT>,
+    ),
     entry(
         "getElementsByTagName",
         1,
@@ -141,6 +164,7 @@ pub(crate) static DOCUMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
     operations: &OPERATIONS,
+    unscopables: &parent_node::PARENT_NODE_UNSCOPABLES,
     ..Interface::new("Document", &OBJECT)
 };
 

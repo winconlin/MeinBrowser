@@ -29,8 +29,36 @@
 //! partial interface Element { /* dieselben drei */ };
 //! ```
 //!
-//! Die Methoden von `ParentNode` (`append`, `querySelector` und die
-//! übrigen) kommen später in Schritt 17d.
+//! Dazu die Methoden (seit 17d, Teil 2b):
+//!
+//! ```webidl
+//! interface mixin NonElementParentNode {
+//!   Element? getElementById(DOMString elementId);
+//! };
+//! Document includes NonElementParentNode;
+//! DocumentFragment includes NonElementParentNode;
+//!
+//! partial interface mixin ParentNode {
+//!   [CEReactions, Unscopable] undefined prepend((Node or DOMString)... nodes);
+//!   [CEReactions, Unscopable] undefined append((Node or DOMString)... nodes);
+//!   [CEReactions, Unscopable] undefined replaceChildren((Node or DOMString)... nodes);
+//!   Element? querySelector(DOMString selectors);
+//!   [NewObject] NodeList querySelectorAll(DOMString selectors);
+//! };
+//!
+//! interface mixin ChildNode {
+//!   [CEReactions, Unscopable] undefined before((Node or DOMString)... nodes);
+//!   [CEReactions, Unscopable] undefined after((Node or DOMString)... nodes);
+//!   [CEReactions, Unscopable] undefined replaceWith((Node or DOMString)... nodes);
+//!   [CEReactions, Unscopable] undefined remove();
+//! };
+//! DocumentType includes ChildNode;
+//! Element includes ChildNode;
+//! CharacterData includes ChildNode;
+//! ```
+//!
+//! `moveBefore` fehlt noch. Die Algorithmen stehen in `mb-dom`
+//! (`node_api.rs`), die Selektoren in [`super::selectors`].
 //!
 //! Ein Mitglied eines Mixins ist auf jedem Prototyp eine eigene Funktion,
 //! die `this` gegen ihre eigene Schnittstelle prüft. Darum sind die
@@ -40,19 +68,24 @@
 
 #![forbid(unsafe_code)]
 
-use mb_dom::{Document, ElementFilter, NodeId, NodeKind};
+use mb_dom::{Document, DomError, ElementFilter, NodeId, NodeKind, NodeOrText};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
-use mb_js::platform::Interface;
+use mb_js::platform::{Interface, idl};
 
 use super::character_data::CHARACTER_DATA;
-use super::collections::{Members, collection};
+use super::collections::{Members, collection, static_list};
 use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
+use super::document_type::DOCUMENT_TYPE;
 use super::element::ELEMENT;
-use super::node::{this_node, wrap_option};
-use super::{entry, measure, number, require_arguments, to_dom_string, to_nullable_dom_string};
+use super::node::{charge_mutation, node_of, this_node, wrap_option};
+use super::{
+    entry, measure, number, require_arguments, selectors, throw_dom_error, to_dom_string,
+    to_nullable_dom_string,
+};
+use crate::script::host::WindowHost;
 
 /// Die Nummer von `Document` für die generischen Funktionen.
 pub(crate) const IN_DOCUMENT: usize = 0;
@@ -62,6 +95,13 @@ pub(crate) const IN_FRAGMENT: usize = 1;
 pub(crate) const IN_ELEMENT: usize = 2;
 /// Die Nummer von `CharacterData`.
 pub(crate) const IN_CHARACTER_DATA: usize = 3;
+/// Die Nummer von `DocumentType`.
+pub(crate) const IN_DOCUMENT_TYPE: usize = 4;
+
+/// Die Mitglieder mit [Unscopable] aus `ParentNode`.
+pub(crate) const PARENT_NODE_UNSCOPABLES: [&str; 3] = ["prepend", "append", "replaceChildren"];
+/// Die Mitglieder mit [Unscopable] aus `ChildNode`.
+pub(crate) const CHILD_NODE_UNSCOPABLES: [&str; 4] = ["before", "after", "replaceWith", "remove"];
 
 /// So viele Knoten meldet ein Durchlauf auf einmal an die Quote, wie die
 /// Zählungen in mb-dom.
@@ -72,7 +112,8 @@ fn interface(index: usize) -> &'static Interface {
         IN_DOCUMENT => &DOCUMENT,
         IN_FRAGMENT => &DOCUMENT_FRAGMENT,
         IN_ELEMENT => &ELEMENT,
-        _ => &CHARACTER_DATA,
+        IN_CHARACTER_DATA => &CHARACTER_DATA,
+        _ => &DOCUMENT_TYPE,
     }
 }
 
@@ -309,4 +350,240 @@ pub(crate) fn get_elements_by_class_name<'s, const I: usize>(
     let classes = to_dom_string(agent, scope, call.arguments[0])?;
     let members = Members::Elements(ElementFilter::ClassNames(classes));
     collection(agent, scope, &host, node, members)
+}
+
+// NonElementParentNode
+
+/// `getElementById(elementId)`
+pub(crate) fn get_element_by_id<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, interface(I))?;
+    require_arguments(agent, call, 1)?;
+    let id = to_dom_string(agent, scope, call.arguments[0])?;
+    let found = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.element_by_id(node, &id, work))?
+    };
+    wrap_option(agent, scope, &host, found)
+}
+
+// Selektoren
+
+/// `querySelector(selectors)`
+pub(crate) fn query_selector<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, interface(I))?;
+    require_arguments(agent, call, 1)?;
+    let text = to_dom_string(agent, scope, call.arguments[0])?;
+    let list = selectors::parse(agent, scope, call.realm, &text)?;
+    let found = selectors::scope_match(agent, &host, &list, node, true)?;
+    wrap_option(agent, scope, &host, found.first().copied())
+}
+
+/// `querySelectorAll(selectors)`: ein festes `NodeList`.
+pub(crate) fn query_selector_all<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, interface(I))?;
+    require_arguments(agent, call, 1)?;
+    let text = to_dom_string(agent, scope, call.arguments[0])?;
+    let list = selectors::parse(agent, scope, call.realm, &text)?;
+    let found = selectors::scope_match(agent, &host, &list, node, false)?;
+    static_list(agent, scope, &host, &found)
+}
+
+// Knoten einfügen
+
+/// Die Argumente `(Node or DOMString)... nodes` der Reihe nach: Knoten
+/// bleiben Knoten, alles andere wird Text; das kann JavaScript ausführen.
+fn nodes_arguments(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Vec<NodeOrText>> {
+    let mut nodes = Vec::with_capacity(call.arguments.len());
+    for &argument in call.arguments {
+        nodes.push(match node_of(agent, scope, argument) {
+            Some(node) => NodeOrText::Node(node),
+            None => NodeOrText::Text(to_dom_string(agent, scope, argument)?),
+        });
+    }
+    Ok(nodes)
+}
+
+/// Bezahlt das Einfügen der Knoten aus `nodes` in `parent`, wie
+/// `appendChild` je Knoten.
+fn charge_nodes(
+    agent: &Agent,
+    host: &WindowHost,
+    nodes: &[NodeOrText],
+    parent: NodeId,
+) -> Completion<()> {
+    let document = host.document.borrow();
+    measure(agent, |work| document.measure_ancestors(parent, work))?;
+    for item in nodes {
+        if let NodeOrText::Node(node) = item {
+            charge_mutation(agent, &document, *node, Some(parent))?;
+        }
+    }
+    Ok(())
+}
+
+/// Führt eine Methode aus `ParentNode` oder `ChildNode` aus: `this`
+/// prüfen, die Argumente umwandeln, bezahlen, `apply` am Dokument, neue
+/// Knoten abrechnen und einen Fehler als `DOMException` werfen.
+/// `parent_of` sagt, in welchen Knoten eingefügt wird; ohne ihn geschieht
+/// nichts, was kostet.
+fn insert_nodes<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+    parent_of: fn(&Document, NodeId) -> Option<NodeId>,
+    apply: fn(&mut Document, NodeId, Vec<NodeOrText>) -> Result<(), DomError>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_node(agent, scope, call, interface)?;
+    let nodes = nodes_arguments(agent, scope, call)?;
+    let parent = parent_of(&host.document.borrow(), this);
+    if let Some(parent) = parent {
+        charge_nodes(agent, &host, &nodes, parent)?;
+    }
+    let result = apply(&mut host.document.borrow_mut(), this, nodes);
+    host.charge_growth()?;
+    match result {
+        Ok(()) => Ok(idl::undefined(agent, scope)),
+        Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
+    }
+}
+
+/// Der Knoten selbst als Ziel (`ParentNode`).
+fn itself(_: &Document, node: NodeId) -> Option<NodeId> {
+    Some(node)
+}
+
+pub(crate) fn prepend<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        itself,
+        Document::prepend_nodes,
+    )
+}
+
+pub(crate) fn append<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        itself,
+        Document::append_nodes,
+    )
+}
+
+/// `replaceChildren(nodes)`: Die alten Kinder zu entfernen kostet wie ihr
+/// Teilbaum.
+pub(crate) fn replace_children<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_node(agent, scope, call, interface(I))?;
+    {
+        let document = host.document.borrow();
+        let tree = measure(agent, |work| document.measure_tree(this, work))?;
+        if tree.options > 0 {
+            charge_mutation(agent, &document, this, None)?;
+        }
+    }
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        itself,
+        Document::replace_children,
+    )
+}
+
+pub(crate) fn before<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        Document::parent,
+        Document::before_nodes,
+    )
+}
+
+pub(crate) fn after<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        Document::parent,
+        Document::after_nodes,
+    )
+}
+
+/// `replaceWith(nodes)`: Den Knoten zu entfernen kostet wie sein Teilbaum.
+pub(crate) fn replace_with<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_node(agent, scope, call, interface(I))?;
+    charge_mutation(agent, &host.document.borrow(), this, None)?;
+    insert_nodes(
+        agent,
+        scope,
+        call,
+        interface(I),
+        Document::parent,
+        Document::replace_with_nodes,
+    )
+}
+
+/// `remove()`
+pub(crate) fn remove<'s, const I: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_node(agent, scope, call, interface(I))?;
+    let parent = host.document.borrow().parent(this);
+    if parent.is_some() {
+        charge_mutation(agent, &host.document.borrow(), this, parent)?;
+        host.document.borrow_mut().remove(this);
+        host.charge_growth()?;
+    }
+    Ok(idl::undefined(agent, scope))
 }

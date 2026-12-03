@@ -1193,3 +1193,199 @@ fn collections_cost_work_and_memory() {
         )]
     );
 }
+
+#[test]
+fn selectors_find_and_match_elements() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><div class=x><p class=y>1</p><p id=b>2</p>\
+         <span><p class='y z'>3</p></span></div><p id=c class=y>4</p>\
+         <script>var log = []; var d = document.body.firstChild;\
+         var b = document.getElementById('b');</script>",
+    );
+    check(
+        &mut page,
+        &[
+            (
+                "b.textContent + document.getElementById('c').textContent",
+                "24",
+            ),
+            (
+                "[document.getElementById('nein'), document.getElementById('')].join()",
+                ",",
+            ),
+            ("'getElementById' in d", "false"),
+            ("document.querySelector('p.y').textContent", "1"),
+            ("document.querySelectorAll('p.y').length", "3"),
+            ("document.querySelector('#c').textContent", "4"),
+            ("d.querySelectorAll('p').length", "3"),
+            ("d.querySelectorAll(':scope > p').length", "2"),
+            ("d.querySelector(':scope p p, span > .z').textContent", "3"),
+            ("document.querySelectorAll('div p').length", "3"),
+            ("document.querySelector('p::before')", "null"),
+            (
+                "[...document.querySelectorAll('p.y')].map(e => e.textContent).join()",
+                "1,3,4",
+            ),
+            // querySelectorAll gibt jedes Mal ein neues, festes NodeList.
+            (
+                "var all = document.querySelectorAll('p'); var n = all.length;\
+                 document.body.appendChild(document.createElement('p'));\
+                 [n, all.length, all instanceof NodeList,\
+                 all !== document.querySelectorAll('p')].join()",
+                "4,4,true,true",
+            ),
+            (
+                "all[0] === d.firstChild && all.item(3) === all[3] && all[4] === undefined",
+                "true",
+            ),
+            ("Object.keys(all).join()", "0,1,2,3"),
+            // Ungültige Selektoren und Präfixe für Namensräume.
+            (
+                "try { document.querySelector('##'); 'nein' }\
+                 catch (e) { e.name + (e instanceof DOMException) }",
+                "SyntaxErrortrue",
+            ),
+            (
+                "try { d.querySelectorAll('svg|a'); 'nein' } catch (e) { e.name }",
+                "SyntaxError",
+            ),
+            (
+                "b.matches('div > p') && b.webkitMatchesSelector('#b')",
+                "true",
+            ),
+            ("b.matches('span p')", "false"),
+            (
+                "try { b.matches(''); 'nein' } catch (e) { e.name }",
+                "SyntaxError",
+            ),
+            (
+                "b.closest('div') === d && b.closest(':scope') === b",
+                "true",
+            ),
+            ("b.closest('span')", "null"),
+            // Ein Fragment hat getElementById, querySelector und die übrigen.
+            (
+                "var f = new DocumentFragment(); f.append(b);\
+                 [f.getElementById('b') === b, f.querySelector('p') === b,\
+                 document.getElementById('b')].join()",
+                "true,true,",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn nodes_and_text_go_in_with_append_and_relatives() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><script>var log = [];\
+         var div = document.createElement('div');</script>",
+    );
+    check(
+        &mut page,
+        &[
+            (
+                "div.append('a', document.createElement('b'), 'c');\
+                 [div.childNodes.length, div.textContent].join()",
+                "3,ac",
+            ),
+            ("div.prepend('x'); div.firstChild.data", "x"),
+            (
+                "var b = div.children[0]; b.before('1', '2');\
+                 b.after(document.createElement('i'), '3'); div.textContent",
+                "xa123c",
+            ),
+            ("div.childNodes.length", "8"),
+            (
+                "b.replaceWith('B', { toString() { return 'o' } });\
+                 [div.contains(b), b.parentNode, div.textContent].join()",
+                "false,,xa12Bo3c",
+            ),
+            (
+                "div.replaceChildren('neu'); [div.childNodes.length, div.textContent].join()",
+                "1,neu",
+            ),
+            ("div.replaceChildren(); div.childNodes.length", "0"),
+            (
+                "var t = div.appendChild(new Text('t')); t.remove();\
+                 t.remove(); [t.parentNode, div.childNodes.length].join()",
+                ",0",
+            ),
+            // Ohne Elternknoten tun before, after und replaceWith nichts.
+            (
+                "var q = document.createElement('q'); q.before('x'); q.after('y');\
+                 q.replaceWith('z'); q.parentNode",
+                "null",
+            ),
+            // Knoten ziehen um, auch der Bezug selbst.
+            (
+                "var p = div.appendChild(document.createElement('p'));\
+                 var s = div.appendChild(document.createElement('s'));\
+                 s.before(p, 'v'); [div.firstChild === p, div.lastChild === s,\
+                 div.childNodes.length].join()",
+                "true,true,3",
+            ),
+            (
+                "try { div.append(document); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { document.doctype.after(document.createElement('x')); 'nein' }\
+                 catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { div.replaceChildren(div); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            ("div.childNodes.length", "3"),
+            // [Unscopable]
+            (
+                "Object.keys(Element.prototype[Symbol.unscopables]).join()",
+                "prepend,append,replaceChildren,before,after,replaceWith,remove",
+            ),
+            (
+                "Object.keys(Document.prototype[Symbol.unscopables]).join() + ' ' +\
+                 Object.keys(CharacterData.prototype[Symbol.unscopables]).join()",
+                "prepend,append,replaceChildren before,after,replaceWith,remove",
+            ),
+            (
+                "var u = Object.getOwnPropertyDescriptor(DocumentType.prototype,\
+                 Symbol.unscopables); [u.writable, u.enumerable, u.configurable,\
+                 Object.getPrototypeOf(u.value)].join()",
+                "false,false,true,",
+            ),
+            ("with (div) { typeof append }", "undefined"),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn searches_cost_work() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              for (let k = 0; k < 3000; k++) document.body.append(document.createElement('i'), 'x');\
+              log.push('gebaut');</script>\
+              <script>for (let k = 0; k < 10000; k++) document.getElementById('nein');\
+              log.push('nie');</script>\
+              <script>for (let k = 0; k < 10000; k++) document.querySelector('b');\
+              log.push('nie');</script>\
+              <script>for (let k = 0; k < 10000; k++) document.body.firstChild.closest('b');\
+              log.push('nah');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Die Suchen gehen jedes Mal durch 6000 Knoten; zehntausend sind zu
+    // viel. `closest` geht nur zwei Vorfahren hinauf.
+    assert_eq!(log(&mut page), "gebaut,nah");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(reports(&page), [exhausted.clone(), exhausted]);
+}

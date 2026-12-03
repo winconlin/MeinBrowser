@@ -17,7 +17,7 @@ Quellstand wie beim [Parser](m2-webidl-parser.md).
 
 | Baustein | Wo | Zweck |
 |---|---|---|
-| `Interface` | `platform.rs` | Feste Tabelle einer Schnittstelle: Name, Eltern, Schnittstellenobjekt, Konstanten, Attribute, Operationen, statische Mitglieder, `global`, `exception` |
+| `Interface` | `platform.rs` | Feste Tabelle einer Schnittstelle: Name, Eltern, Schnittstellenobjekt, Konstanten, Attribute, Operationen, statische Mitglieder, `unscopables`, `global`, `exception` |
 | `Attribute`, `Constant` | `platform.rs` | Einträge der Tabelle |
 | `Indexed`, `Named` | `platform.rs` | Getter für Indizes und Namen; ihre Objekte haben eigene interne Methoden (`object/legacy_platform.rs`, seit 17d) |
 | `ObjectClass::Platform` | `heap/cells.rs` | Objektart mit vier internen Feldern: Nummer der Schnittstelle, dann `SLOTS` = 3 Plätze für den Host |
@@ -95,6 +95,11 @@ Regeln für die Tabelle:
   Plattform nicht.
 - `global: true` bei [Global], `exception: true` nur bei DOMException und
   Schnittstellen, die von ihr erben, ohne eigene Elternschnittstelle.
+- `unscopables` sind die Namen der Mitglieder mit [Unscopable] in der
+  Reihenfolge der IDL-Datei, auch die aus Mixins wie `ParentNode` (seit
+  17d). Ist die Liste nicht leer, bekommt der Prototyp @@unscopables: ein
+  Objekt ohne Prototyp mit jedem Namen auf *true*, selbst nicht
+  schreibbar, nicht aufzählbar und konfigurierbar (Abschnitt 3.7.3).
 
 ## Die Funktionen eines Bindings
 
@@ -137,6 +142,12 @@ fn tu<'s>(agent: &mut Agent, scope: &'s Scope, call: &BuiltinCall<'_, '_>) -> Co
 - **Objekte des Hosts:** `create_platform_object(agent, scope, realm,
   &SCHNITTSTELLE, &[plätze])` legt ein Objekt mit dem Prototyp der
   Schnittstelle in `realm` an, etwa den Wrapper eines Knotens.
+- **Arbeit in Rust:** `agent.spend_host_steps(n)?` bezahlt Arbeit des
+  Hosts aus der Quote der Task, etwa einen Durchlauf durch einen großen
+  Baum. `agent.host_steps_remaining()` sagt, wie viel noch geht; so kann
+  ein Binding einem Algorithmus mit eigenem Budget (etwa dem Abgleich von
+  Selektoren) genau den Rest geben und danach bezahlen, was er verbraucht
+  hat.
 - **Folgen:** Eine `sequence<T>` als Ergebnis wird mit
   `mb_js::operations::create_array_from_list` zum Array im aktuellen
   Realm (Abschnitt 3.2.27).
@@ -200,6 +211,10 @@ pub static SAMMLUNG: Interface = Interface {
   die Funktionen von %Array.prototype%. Eine Schnittstelle mit Indizes und
   einem Attribut `length` bekommt auch ohne `iterable` @@iterator als
   %Array.prototype.values% (Abschnitt 3.7.10.1), etwa `HTMLCollection`.
+- Woher die Werte kommen, entscheidet der Host über die Plätze. mb-web
+  legt für ein lebendes `NodeList` Wurzel und Filter ab, für ein festes
+  (`querySelectorAll`) eine interne Zelle des Heaps mit den Nummern der
+  Knoten; die verfolgt der Garbage Collector wie jeden Platz.
 
 ## Das globale Objekt
 

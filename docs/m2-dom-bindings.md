@@ -19,14 +19,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `cloneNode`, `isSameNode`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment`, dazu aus `ParentNode` `children`, `firstElementChild`, `lastElementChild`, `childElementCount` |
-| `DocumentType` | `name`, `publicId`, `systemId` |
-| `DocumentFragment` | Konstruktor, die Attribute aus `ParentNode` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, die Attribute aus `ParentNode`, `previousElementSibling`, `nextElementSibling` |
-| `CharacterData` | `data`, `length`, `previousElementSibling`, `nextElementSibling` |
+| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment`, dazu aus `ParentNode` alles außer `moveBefore` |
+| `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
+| `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `CharacterData` | `data`, `length`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `Text`, `Comment` | Konstruktor |
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
-| `NodeList` | `length`, `item`, Indizes, `iterable<Node>` |
+| `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable] |
 
@@ -85,6 +85,29 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   Ein `template` bekommt seinen Inhalt gleich mit.
 - `title` und `body` lassen sich setzen, wie HTML es sagt, auch der
   `title` eines SVG-Dokuments.
+- `prepend`, `append`, `replaceChildren`, `before`, `after` und
+  `replaceWith` nehmen Knoten und Zeichenketten; mehrere werden zu einem
+  Fragment (*convert nodes into a node*, §4.2.6), dann gilt dieselbe
+  Prüfung wie bei `insertBefore`. Ohne Elternknoten tun `before`, `after`,
+  `replaceWith` und `remove` nichts. Die sechs Methoden und `remove`
+  stehen in @@unscopables ihrer Prototypen ([Unscopable]), also findet
+  `with (element) { append }` sie nicht.
+- `getElementById` sucht in Baumreihenfolge unter `Document` und
+  `DocumentFragment` das erste Element mit der ID, ohne Vorhalten.
+
+## Selektoren
+
+- `querySelector`, `querySelectorAll`, `matches` (auch als
+  `webkitMatchesSelector`) und `closest` parsen mit dem Selektorparser aus
+  `mb-style` und gleichen mit demselben Code ab wie die Stile der Seite
+  (`bindings/selectors.rs`). Was sich nicht parsen lässt, auch ein Präfix
+  für einen Namensraum, wirft `SyntaxError`.
+- `:scope` ist der Knoten, an dem die Suche beginnt (*scoping root*), bei
+  `matches` und `closest` das Element selbst.
+- `querySelectorAll` gibt ein festes `NodeList`: Es zeigt den Baum, wie er
+  beim Aufruf war, und jeder Aufruf gibt ein neues. Seine Knoten stehen
+  in einer Zelle des Heaps von mb-js, also räumt der Garbage Collector es
+  mit dem Wrapper ab.
 
 ## Sammlungen
 
@@ -134,6 +157,16 @@ festhalten oder den Speicher füllen.
   Jede neue Sammlung zählt mit 128 Bytes und 2 Bytes je Codeeinheit ihres
   Filters gegen `Scripting::dom_bytes`, denn sie bleibt so lange wie die
   Seite.
+- Eine Suche mit Selektoren bezahlt den Weg durch den Baum wie jeder
+  Durchlauf, dazu die Arbeit des Abgleichs aus einem eigenen
+  `mb_base::Budget`, das so groß ist wie der Rest der Quote
+  (`Agent::host_steps_remaining`). Was er verbraucht, zahlt danach die
+  Quote; reicht es nicht, ist auch die Quote erschöpft. Der Selektor
+  selbst kostet nach seiner Länge.
+- Die Methoden aus `ParentNode` und `ChildNode` bezahlen wie
+  `appendChild` je eingefügten Knoten; `replaceChildren` zählt dazu den
+  Teilbaum des Knotens, `replaceWith` und `remove` den des Knotens, der
+  geht.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
   128 Bytes je Knoten und 2 Bytes je Codeeinheit. Das Dokument gibt keinen
   Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
@@ -149,20 +182,18 @@ festhalten oder den Speicher füllen.
 
 Mit dem Rest von 17d:
 
-- `getElementById`, `querySelector`, `querySelectorAll`, `matches` und
-  `closest`
 - die Operationen auf Teilen der Daten, `splitText`, `wholeText`,
   `normalize`, `isEqualNode` und `compareDocumentPosition`
 - `createElementNS`, `createCDATASection`,
   `createProcessingInstruction`, `importNode` und `adoptNode`
-- die Methoden aus `ParentNode` und `ChildNode` (`append`, `remove` und
-  die übrigen)
 - Skripte, die ein Skript einfügt
 
 Später oder auf anderen Spuren:
 
 - Attribute (`getAttribute`, `setAttribute`, `id`, `className`); wer die
   Algorithmen dafür schreibt, entscheidet Matthias noch
+- `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
+  entfernen und wieder einzufügen
 - Ranges, Traversal, Mutation Observer, `AbortSignal` (Codex). Bis es
   `AbortSignal` gibt, wirft die Option `signal` einen TypeError.
 - `rejectionhandled`, das eine schwache Menge der gemeldeten Promises
@@ -192,12 +223,16 @@ Später oder auf anderen Spuren:
   Schreiben und Löschen, Iteration, dass sie leben, die Nachbarn unter den
   Elementen, die Suchen nach Namen, Namensraum und Klassen (auch im
   Quirks-Modus), dass das Vorhalten Quote spart und dass neue Sammlungen
-  Quote und Speicher kosten.
+  Quote und Speicher kosten. Dazu `getElementById`, Selektoren mit
+  `:scope`, festes `NodeList`, `SyntaxError`, `matches` und `closest`,
+  die Methoden aus `ParentNode` und `ChildNode` mit Text, Umzug und
+  `HierarchyRequestError`, @@unscopables, und dass Suchen Quote kosten.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
   von Leerraum, die Nummern der Knoten, das Zählen in Portionen, das
-  Zählen neuer Knoten, die Filter der Sammlungen, ihre Namen und den
-  Zähler für Änderungen.
+  Zählen neuer Knoten, die Filter der Sammlungen, ihre Namen, den
+  Zähler für Änderungen, `getElementById` und die Methoden aus
+  `ParentNode` und `ChildNode`.
 - `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit
   mit einer Testschnittstelle ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).

@@ -6,11 +6,10 @@
 //! interface DocumentFragment : Node {
 //!   constructor();
 //! };
-//! DocumentFragment includes ParentNode; // Attribute, siehe `parent_node.rs`
+//! DocumentFragment includes NonElementParentNode; // getElementById
+//! DocumentFragment includes ParentNode; // siehe `parent_node.rs`
 //! ```
 //!
-//! `getElementById` und die Suche mit Selektoren kommen mit dem zweiten
-//! Teil.
 
 #![forbid(unsafe_code)]
 
@@ -19,9 +18,9 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, require_new_target};
 
-use super::interface_object;
 use super::node::{NODE, wrap_new};
-use super::parent_node;
+use super::parent_node::{self, IN_FRAGMENT};
+use super::{entry, interface_object};
 use crate::script::host::window_host;
 
 static OBJECT: Builtin = interface_object("DocumentFragment", 0, construct);
@@ -42,10 +41,37 @@ static ATTRIBUTES: [Attribute; 4] = [
     ),
 ];
 
+static OPERATIONS: [Builtin; 6] = [
+    entry(
+        "getElementById",
+        1,
+        parent_node::get_element_by_id::<IN_FRAGMENT>,
+    ),
+    entry("prepend", 0, parent_node::prepend::<IN_FRAGMENT>),
+    entry("append", 0, parent_node::append::<IN_FRAGMENT>),
+    entry(
+        "replaceChildren",
+        0,
+        parent_node::replace_children::<IN_FRAGMENT>,
+    ),
+    entry(
+        "querySelector",
+        1,
+        parent_node::query_selector::<IN_FRAGMENT>,
+    ),
+    entry(
+        "querySelectorAll",
+        1,
+        parent_node::query_selector_all::<IN_FRAGMENT>,
+    ),
+];
+
 /// Die Schnittstelle `DocumentFragment`.
 pub(crate) static DOCUMENT_FRAGMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
+    unscopables: &parent_node::PARENT_NODE_UNSCOPABLES,
     ..Interface::new("DocumentFragment", &OBJECT)
 };
 

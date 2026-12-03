@@ -25,7 +25,7 @@ mod html;
 mod node_api;
 
 pub use node_api::{
-    DomError, ElementFilter, TreeSize, is_valid_element_local_name, ordered_set,
+    DomError, ElementFilter, NodeOrText, TreeSize, is_valid_element_local_name, ordered_set,
     strip_and_collapse_ascii_whitespace,
 };
 

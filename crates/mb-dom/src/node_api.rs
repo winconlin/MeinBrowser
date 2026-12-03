@@ -1070,6 +1070,174 @@ impl Document {
     }
 }
 
+/// Ein Argument von `append`, `before` und den übrigen Methoden aus
+/// `ParentNode` und `ChildNode` (DOM §4.2.6 und §4.2.8): ein Knoten oder
+/// Text für einen neuen Textknoten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeOrText {
+    Node(NodeId),
+    Text(DomString),
+}
+
+impl Document {
+    // ParentNode, NonElementParentNode und ChildNode
+
+    /// `getElementById(id)` (DOM §4.2.4): das erste Element unter `root`
+    /// in Baumreihenfolge mit der ID `id`, ohne `root`; nie für die leere
+    /// ID. Meldet die Arbeit wie [`Document::filter_elements`].
+    pub fn element_by_id(
+        &self,
+        root: NodeId,
+        id: &DomString,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Option<NodeId>> {
+        let mut tally = Tally::new(work);
+        let mut found = None;
+        if !id.is_empty() {
+            let mut current = self.first_child(root);
+            while let Some(node) = current {
+                tally.visit()?;
+                if let Some(own) = self.element_id(node)
+                    && own.len() == id.len()
+                {
+                    tally.add(id.len() / UNITS_PER_NODE)?;
+                    if own == id {
+                        found = Some(node);
+                        break;
+                    }
+                }
+                current = self.following(node, root);
+            }
+        }
+        tally.flush()?;
+        Some(found)
+    }
+
+    /// *convert nodes into a node* (DOM §4.2.6): Texte werden Textknoten;
+    /// ein einzelner Knoten bleibt, mehrere kommen in ein neues Fragment.
+    /// Ein Knoten, der nicht in ein Fragment darf, ergibt
+    /// `HierarchyRequestError`.
+    pub fn convert_nodes_into_node(&mut self, nodes: Vec<NodeOrText>) -> Result<NodeId, DomError> {
+        let mut converted = Vec::with_capacity(nodes.len());
+        for item in nodes {
+            converted.push(match item {
+                NodeOrText::Node(node) => node,
+                NodeOrText::Text(text) => self.create_text(text),
+            });
+        }
+        if let [node] = converted[..] {
+            return Ok(node);
+        }
+        let fragment = self.create_fragment();
+        for node in converted {
+            self.pre_insert(node, fragment, None)?;
+        }
+        Ok(fragment)
+    }
+
+    /// `prepend(nodes)` an `parent`.
+    pub fn prepend_nodes(
+        &mut self,
+        parent: NodeId,
+        nodes: Vec<NodeOrText>,
+    ) -> Result<(), DomError> {
+        let node = self.convert_nodes_into_node(nodes)?;
+        let first = self.first_child(parent);
+        self.pre_insert(node, parent, first).map(drop)
+    }
+
+    /// `append(nodes)` an `parent`.
+    pub fn append_nodes(&mut self, parent: NodeId, nodes: Vec<NodeOrText>) -> Result<(), DomError> {
+        let node = self.convert_nodes_into_node(nodes)?;
+        self.pre_insert(node, parent, None).map(drop)
+    }
+
+    /// `replaceChildren(nodes)` an `parent`: erst prüfen, dann alle Kinder
+    /// ersetzen.
+    pub fn replace_children(
+        &mut self,
+        parent: NodeId,
+        nodes: Vec<NodeOrText>,
+    ) -> Result<(), DomError> {
+        let node = self.convert_nodes_into_node(nodes)?;
+        self.ensure_pre_insert_validity(node, parent, None)?;
+        self.replace_all_unchecked(Some(node), parent);
+        Ok(())
+    }
+
+    /// Der erste Geschwisterknoten in Richtung `step`, der nicht unter den
+    /// Knoten aus `nodes` ist (*viable previous sibling* und *viable next
+    /// sibling*). Er überspringt höchstens so viele, wie es Argumente gibt.
+    fn viable_sibling(
+        &self,
+        start: Option<NodeId>,
+        nodes: &[NodeOrText],
+        step: fn(&Document, NodeId) -> Option<NodeId>,
+    ) -> Option<NodeId> {
+        let excluded: BTreeSet<NodeId> = nodes
+            .iter()
+            .filter_map(|item| match item {
+                NodeOrText::Node(node) => Some(*node),
+                NodeOrText::Text(_) => None,
+            })
+            .collect();
+        let mut current = start;
+        while let Some(sibling) = current
+            && excluded.contains(&sibling)
+        {
+            current = step(self, sibling);
+        }
+        current
+    }
+
+    /// `before(nodes)` an `child`; ohne Elternknoten geschieht nichts.
+    pub fn before_nodes(&mut self, child: NodeId, nodes: Vec<NodeOrText>) -> Result<(), DomError> {
+        let Some(parent) = self.parent(child) else {
+            return Ok(());
+        };
+        let start = self.previous_sibling(child);
+        let viable = self.viable_sibling(start, &nodes, Document::previous_sibling);
+        let node = self.convert_nodes_into_node(nodes)?;
+        let reference = match viable {
+            Some(sibling) => self.next_sibling(sibling),
+            None => self.first_child(parent),
+        };
+        self.pre_insert(node, parent, reference).map(drop)
+    }
+
+    /// `after(nodes)` an `child`.
+    pub fn after_nodes(&mut self, child: NodeId, nodes: Vec<NodeOrText>) -> Result<(), DomError> {
+        let Some(parent) = self.parent(child) else {
+            return Ok(());
+        };
+        let start = self.next_sibling(child);
+        let viable = self.viable_sibling(start, &nodes, Document::next_sibling);
+        let node = self.convert_nodes_into_node(nodes)?;
+        self.pre_insert(node, parent, viable).map(drop)
+    }
+
+    /// `replaceWith(nodes)` an `child`: Steht `child` nach dem Umwandeln
+    /// noch in seinem Elternknoten, ersetzt der neue Knoten ihn, sonst
+    /// kommt er dorthin, wo `child` stand.
+    pub fn replace_with_nodes(
+        &mut self,
+        child: NodeId,
+        nodes: Vec<NodeOrText>,
+    ) -> Result<(), DomError> {
+        let Some(parent) = self.parent(child) else {
+            return Ok(());
+        };
+        let start = self.next_sibling(child);
+        let viable = self.viable_sibling(start, &nodes, Document::next_sibling);
+        let node = self.convert_nodes_into_node(nodes)?;
+        if self.parent(child) == Some(parent) {
+            self.replace_child(child, node, parent).map(drop)
+        } else {
+            self.pre_insert(node, parent, viable).map(drop)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1565,5 +1733,95 @@ mod tests {
         assert_ne!(attributed, version);
         document.remove(text);
         assert_ne!(document.tree_version(), attributed);
+    }
+
+    #[test]
+    fn parent_and_child_node_methods() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html");
+        document.append(root, html).expect("einfügbar");
+        let [a, b, c] = ["a", "b", "c"].map(|name| element(&mut document, name));
+        document.append(html, a).expect("einfügbar");
+        document.append(html, b).expect("einfügbar");
+        let text = |value: &str| NodeOrText::Text(DomString::from(value));
+        // Was die Kinder sind: Namen der Elemente, Daten der Texte.
+        let children = |document: &Document| -> Vec<String> {
+            document
+                .children(html)
+                .map(|child| match document.element(child) {
+                    Some(element) => element.local_name.to_string_lossy(),
+                    None => format!("#{}", document.data(child).expect("Text").to_string_lossy()),
+                })
+                .collect()
+        };
+        document
+            .append_nodes(html, vec![text("x"), NodeOrText::Node(c)])
+            .expect("angehängt");
+        assert_eq!(children(&document), ["a", "b", "#x", "c"]);
+        document
+            .prepend_nodes(html, vec![NodeOrText::Node(c)])
+            .expect("vorn");
+        assert_eq!(children(&document), ["c", "a", "b", "#x"]);
+        // Der Bezug überspringt Knoten, die selbst umziehen.
+        document
+            .before_nodes(b, vec![NodeOrText::Node(a), text("y")])
+            .expect("davor");
+        assert_eq!(children(&document), ["c", "a", "#y", "b", "#x"]);
+        document
+            .after_nodes(c, vec![NodeOrText::Node(b)])
+            .expect("danach");
+        assert_eq!(children(&document), ["c", "b", "a", "#y", "#x"]);
+        document
+            .replace_with_nodes(a, vec![text("z"), NodeOrText::Node(a)])
+            .expect("ersetzt");
+        assert_eq!(children(&document), ["c", "b", "#z", "a", "#y", "#x"]);
+        // Ohne Elternknoten geschieht nichts.
+        let alone = element(&mut document, "d");
+        assert_eq!(document.before_nodes(alone, vec![text("w")]), Ok(()));
+        document
+            .replace_children(html, vec![NodeOrText::Node(b)])
+            .expect("ersetzt");
+        assert_eq!(children(&document), ["b"]);
+        // Das Dokument passt in kein Element und in kein Fragment.
+        assert_eq!(
+            document.append_nodes(html, vec![NodeOrText::Node(root)]),
+            Err(DomError::HierarchyRequest)
+        );
+        assert_eq!(
+            document.append_nodes(html, vec![NodeOrText::Node(root), text("v")]),
+            Err(DomError::HierarchyRequest)
+        );
+        assert_eq!(
+            document.replace_children(html, vec![NodeOrText::Node(html)]),
+            Err(DomError::HierarchyRequest)
+        );
+        assert_eq!(children(&document), ["b"]);
+        // getElementById: das erste in Baumreihenfolge, nie die leere ID.
+        let first = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("p"),
+            vec![Attribute::new(DomString::from("id"), DomString::from("k"))],
+        );
+        let second = document.create_element(
+            Some(Namespace::Svg),
+            DomString::from("g"),
+            vec![Attribute::new(DomString::from("id"), DomString::from("k"))],
+        );
+        document.append(b, second).expect("einfügbar");
+        document.append(html, first).expect("einfügbar");
+        let mut work = |_: usize| true;
+        let id = |text: &str| DomString::from(text);
+        assert_eq!(
+            document.element_by_id(root, &id("k"), &mut work),
+            Some(Some(second))
+        );
+        assert_eq!(
+            document.element_by_id(html, &id("x"), &mut work),
+            Some(None)
+        );
+        assert_eq!(document.element_by_id(root, &id(""), &mut work), Some(None));
+        let mut refuse = |_: usize| false;
+        assert_eq!(document.element_by_id(root, &id("k"), &mut refuse), None);
     }
 }
