@@ -305,7 +305,21 @@ pub struct Types {
     // Bereits geprüfte lokale Assoziationen; keine Änderung geteilter Aliasse.
     annotations: Vec<u8>,
 }
+/// Validierte lokale Typassoziationen, auch von Member-/Argumentlisten.
+/// Ein Typedef-Verweis führt seine eigenen Marker; Aliasse werden nicht verändert.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConversionAttributes {
+    pub clamp: bool,
+    pub enforce_range: bool,
+    pub null_to_empty: bool,
+    pub allow_shared: bool,
+    pub allow_resizable: bool,
+}
 impl Types {
+    pub fn conversion_attributes(&self, id: TypeId) -> Option<ConversionAttributes> {
+        self.get(id)?;
+        Some(attributes::local_attributes(self, id))
+    }
     pub fn len(&self) -> usize {
         self.nodes.len()
     }

@@ -14,6 +14,17 @@ const EMPTY: u8 = 4;
 const SHARED: u8 = 8;
 const RESIZABLE: u8 = 16;
 
+pub(super) fn local_attributes(types: &Types, id: TypeId) -> ConversionAttributes {
+    let mask = types.annotations.get(id.index()).copied().unwrap_or(0);
+    ConversionAttributes {
+        clamp: mask & CLAMP != 0,
+        enforce_range: mask & ENFORCE != 0,
+        null_to_empty: mask & EMPTY != 0,
+        allow_shared: mask & SHARED != 0,
+        allow_resizable: mask & RESIZABLE != 0,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct State {
     id: TypeId,

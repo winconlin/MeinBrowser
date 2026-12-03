@@ -1,0 +1,1 @@
+enum E { "x", "y" }; dictionary V { E value; };
