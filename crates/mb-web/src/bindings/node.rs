@@ -24,6 +24,7 @@
 //!   readonly attribute Node? parentNode;
 //!   readonly attribute Element? parentElement;
 //!   boolean hasChildNodes();
+//!   [SameObject] readonly attribute NodeList childNodes;
 //!   readonly attribute Node? firstChild;
 //!   readonly attribute Node? lastChild;
 //!   readonly attribute Node? previousSibling;
@@ -49,8 +50,7 @@
 //! };
 //! ```
 //!
-//! Noch nicht da (zweiter Teil von 17d und später): `childNodes`,
-//! `normalize`, `isEqualNode`, `compareDocumentPosition`, `lookupPrefix`,
+//! Noch nicht da (zweiter Teil von 17d und später): `normalize`, `isEqualNode`, `compareDocumentPosition`, `lookupPrefix`,
 //! `lookupNamespaceURI` und `isDefaultNamespace`.
 //!
 //! Ein Wrapper hat am Platz [`INDEX`] die Nummer seines Knotens, am Platz
@@ -77,6 +77,7 @@ use mb_js::realm::RealmId;
 use mb_js::value::Value;
 
 use super::character_data::{CDATA_SECTION, COMMENT, PROCESSING_INSTRUCTION, TEXT};
+use super::collections::{Members, collection};
 use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
@@ -111,8 +112,9 @@ static NODE_VALUE_GETTER: Builtin = entry("get nodeValue", 0, get_node_value);
 static NODE_VALUE_SETTER: Builtin = entry("set nodeValue", 1, set_node_value);
 static TEXT_CONTENT_GETTER: Builtin = entry("get textContent", 0, get_text_content);
 static TEXT_CONTENT_SETTER: Builtin = entry("set textContent", 1, set_text_content);
+static CHILD_NODES_GETTER: Builtin = entry("get childNodes", 0, get_child_nodes);
 
-static ATTRIBUTES: [Attribute; 13] = [
+static ATTRIBUTES: [Attribute; 14] = [
     Attribute::readonly("nodeType", &NODE_TYPE_GETTER),
     Attribute::readonly("nodeName", &NODE_NAME_GETTER),
     Attribute::readonly("baseURI", &BASE_URI_GETTER),
@@ -120,6 +122,7 @@ static ATTRIBUTES: [Attribute; 13] = [
     Attribute::readonly("ownerDocument", &OWNER_DOCUMENT_GETTER),
     Attribute::readonly("parentNode", &PARENT_NODE_GETTER),
     Attribute::readonly("parentElement", &PARENT_ELEMENT_GETTER),
+    Attribute::readonly("childNodes", &CHILD_NODES_GETTER),
     Attribute::readonly("firstChild", &FIRST_CHILD_GETTER),
     Attribute::readonly("lastChild", &LAST_CHILD_GETTER),
     Attribute::readonly("previousSibling", &PREVIOUS_SIBLING_GETTER),
@@ -511,6 +514,16 @@ fn get_parent_element<'s>(
             .parent(node)
             .filter(|&parent| document.kind(parent) == Some(NodeKind::Element))
     })
+}
+
+/// `childNodes`: immer dieselbe lebende Liste der Kinder.
+fn get_child_nodes<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    collection(agent, scope, &host, node, Members::ChildNodes)
 }
 
 fn has_child_nodes<'s>(

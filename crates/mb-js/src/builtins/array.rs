@@ -358,6 +358,17 @@ pub(super) fn create(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Comple
     define_property_or_throw(agent, scope, prototype, key, &descriptor)?;
     define_symbol_property(agent, scope, prototype, WellKnownSymbol::Iterator, values)?;
     agent.set_intrinsic(realm, Intrinsic::ArrayPrototypeValues, values);
+    // Für Plattformobjekte mit *value iterator* (WebIDL): die Funktionen,
+    // wie sie gerade entstanden, bevor ein Skript sie ändern kann.
+    for (name, intrinsic) in [
+        ("entries", Intrinsic::ArrayPrototypeEntries),
+        ("keys", Intrinsic::ArrayPrototypeKeys),
+        ("forEach", Intrinsic::ArrayPrototypeForEach),
+    ] {
+        let key = agent.key_from_units(scope, &units(name))?;
+        let function = get(agent, scope, prototype, key)?;
+        agent.set_intrinsic(realm, intrinsic, function);
+    }
     // Array.prototype [ %Symbol.unscopables% ] (Abschnitt 23.1.3.41): ein
     // Objekt ohne Prototyp, nur konfigurierbar.
     let unscopables = ordinary_object_create(agent, scope, None)?;

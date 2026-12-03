@@ -8,8 +8,8 @@
 //! internen Zellen ([`mb_js::heap::Heap::alloc_slots`]) an den Plätzen des
 //! Plattformobjekts. Der Garbage Collector sieht so Zyklen aus Listener,
 //! Closure und Ziel, und Rust hält dafür keine Wurzeln. Nur die Wrapper der
-//! Knoten hält der Host fest (`script/host.rs`), damit derselbe Knoten
-//! dasselbe Objekt bleibt.
+//! Knoten und der Sammlungen hält der Host fest (`script/host.rs`,
+//! [`collections`]), damit derselbe Knoten dasselbe Objekt bleibt.
 //!
 //! Was ein Binding außerhalb von JavaScript tut, bezahlt es: Durchläufe
 //! durch den Baum und Kopien von Text aus der Arbeitsquote der Task
@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod character_data;
+pub(crate) mod collections;
 pub(crate) mod document;
 pub(crate) mod document_fragment;
 pub(crate) mod document_type;
@@ -31,6 +32,7 @@ pub(crate) mod element;
 pub(crate) mod event;
 pub(crate) mod event_target;
 pub(crate) mod node;
+pub(crate) mod parent_node;
 pub(crate) mod window;
 
 use mb_base::DomString;

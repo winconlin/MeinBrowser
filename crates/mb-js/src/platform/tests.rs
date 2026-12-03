@@ -1,6 +1,7 @@
 //! Tests der Laufzeit für Plattformobjekte mit einer kleinen
 //! Testplattform: `Base` ohne Konstruktor, `Derived` mit Konstruktor, ein
-//! globales `TestGlobal` über `TestTarget` und DOMException.
+//! globales `TestGlobal` über `TestTarget`, `TestList` mit indizierten und
+//! benannten Eigenschaften und DOMException.
 
 use std::rc::Rc;
 
@@ -261,6 +262,121 @@ fn hello<'s>(
     Ok(agent.heap_mut().alloc_string(scope, &units("hallo"))?)
 }
 
+static LIST_OBJECT: Builtin = Builtin {
+    name: "TestList",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static LIST_LENGTH_GETTER: Builtin = entry("get length", 0, list_length_attribute);
+static LIST_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("length", &LIST_LENGTH_GETTER)];
+static LIST_OPERATIONS: [Builtin; 1] = [entry("item", 1, list_item)];
+static LIST_STATIC: [Builtin; 1] = [entry("make", 1, make_list)];
+static LIST_INDEXED: Indexed = Indexed {
+    length: list_length,
+    getter: list_value,
+};
+static LIST_NAMED: Named = Named {
+    names: list_names,
+    getter: list_named_value,
+    unenumerable: true,
+    override_builtins: false,
+};
+
+/// `TestList`: so viele Indizes wie der Platz 0 sagt, Wert zehnmal der
+/// Index; die Namen `alpha`, `beta`, `item` (verdeckt vom Prototyp) und
+/// `7` (ein Index, also nie benannt).
+static LIST: Interface = Interface {
+    attributes: &LIST_ATTRIBUTES,
+    operations: &LIST_OPERATIONS,
+    static_operations: &LIST_STATIC,
+    indexed: Some(&LIST_INDEXED),
+    named: Some(&LIST_NAMED),
+    value_iterable: true,
+    ..Interface::new("TestList", &LIST_OBJECT)
+};
+
+fn list_length(agent: &mut Agent, scope: &Scope, object: Local<'_>) -> Completion<u32> {
+    let length = slot(agent, scope, object, 0);
+    Ok(agent
+        .heap()
+        .get(length)
+        .as_int32()
+        .and_then(|length| u32::try_from(length).ok())
+        .unwrap_or(0))
+}
+
+fn list_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    _: Local<'_>,
+    index: u32,
+) -> Completion<Local<'s>> {
+    Ok(agent
+        .heap()
+        .local(scope, Value::number(f64::from(index) * 10.0)))
+}
+
+fn list_names(agent: &mut Agent, _: &Scope, _: Local<'_>) -> Completion<Vec<Vec<u16>>> {
+    let _ = agent;
+    Ok(["alpha", "beta", "item", "7"]
+        .iter()
+        .map(|name| units(name))
+        .collect())
+}
+
+fn list_named_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    _: Local<'_>,
+    name: &[u16],
+) -> Completion<Option<Local<'s>>> {
+    let value = match String::from_utf16_lossy(name).as_str() {
+        "alpha" => "A",
+        "beta" => "B",
+        "item" => "I",
+        "7" => "S",
+        _ => return Ok(None),
+    };
+    Ok(Some(agent.heap_mut().alloc_string(scope, &units(value))?))
+}
+
+fn list_length_attribute<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &LIST)?;
+    let length = list_length(agent, scope, this)?;
+    Ok(agent.heap().local(scope, Value::number(f64::from(length))))
+}
+
+fn list_item<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &LIST)?;
+    let index = call.argument(agent, scope, 0);
+    let index = idl::to_unsigned_long(agent, scope, index, Integer::Wrap)?;
+    if index < list_length(agent, scope, this)? {
+        return list_value(agent, scope, this, index);
+    }
+    Ok(agent.heap().local(scope, Value::NULL))
+}
+
+/// `static TestList make(long length)`.
+fn make_list<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let length = call.argument(agent, scope, 0);
+    let length = to_long(agent, scope, length, Integer::Wrap)?;
+    let length = agent.heap().local(scope, Value::int32(length));
+    create_platform_object(agent, scope, call.realm, &LIST, &[length])
+}
+
 /// Der Host der Testplattform: ein globales `TestGlobal` und alle
 /// Schnittstellen als globale Eigenschaften.
 struct Platform;
@@ -282,7 +398,7 @@ impl Host for Platform {
         scope: &Scope,
         realm: RealmId,
     ) -> Completion<()> {
-        for interface in [&BASE, &DERIVED, &TARGET, &GLOBAL, &DOM_EXCEPTION] {
+        for interface in [&BASE, &DERIVED, &TARGET, &GLOBAL, &LIST, &DOM_EXCEPTION] {
             define_interface(agent, scope, realm, interface)?;
         }
         Ok(())
@@ -708,5 +824,98 @@ fn lone_surrogates_become_replacement_characters() {
     assert_eq!(
         scalar_values(&[0x61, 0xD800, 0x62, 0xDC00, 0xD83D, 0xDE00, 0xD83D]),
         [0x61, 0xFFFD, 0x62, 0xFFFD, 0xD83D, 0xDE00, 0xFFFD]
+    );
+}
+
+#[test]
+fn indexed_and_named_properties_follow_webidl() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            // [[GetOwnProperty]] und [[Get]]
+            "var l = TestList.make(3); l[0] === 0 && l[2] === 20 && l[3] === undefined",
+            "var d = Object.getOwnPropertyDescriptor(TestList.make(3), 1); \
+             d.value === 10 && !d.writable && d.enumerable && d.configurable",
+            "var l = TestList.make(2); l.alpha === 'A' && l['beta'] === 'B' && l.gamma === undefined",
+            "var d = Object.getOwnPropertyDescriptor(TestList.make(0), 'alpha'); \
+             d.value === 'A' && !d.writable && !d.enumerable && d.configurable",
+            // Der Prototyp verdeckt `item`; ein Index ist nie ein Name.
+            "var l = TestList.make(2); typeof l.item === 'function' \
+             && Object.getOwnPropertyDescriptor(l, 'item') === undefined",
+            "var l = TestList.make(2); l[7] === undefined && !(7 in l) \
+             && TestList.make(9)[7] === 70",
+            // [[HasProperty]], auch über die Prototypkette
+            "var l = TestList.make(2); 0 in l && 1 in l && !(2 in l) && 'alpha' in l \
+             && 'length' in l",
+            "var o = Object.create(TestList.make(2)); o[1] === 10 && 1 in o && o.beta === 'B'",
+            // [[OwnPropertyKeys]]: Indizes, sichtbare Namen, eigene
+            "var l = TestList.make(3); l.own = 1; l[Symbol.for('s')] = 2; \
+             Reflect.ownKeys(l).map(String).join() === '0,1,2,alpha,beta,7,own,Symbol(s)'",
+            // Ein Name wie ein Index zählt nur einmal, und hinter den
+            // Indizes als Name, auch wenn [[GetOwnProperty]] ihn dort nicht
+            // findet (Abschnitt 3.9.6).
+            "Reflect.ownKeys(TestList.make(9)).join() === '0,1,2,3,4,5,6,7,8,alpha,beta' \
+             && Object.getOwnPropertyDescriptor(TestList.make(3), 7) === undefined",
+            "Object.keys(TestList.make(2)).join() === '0,1'",
+            "var k = []; for (var key in TestList.make(2)) k.push(key); \
+             k.slice(0, 2).join() === '0,1' && k.indexOf('alpha') < 0 && k.indexOf('length') > 0",
+            // [[DefineOwnProperty]] und [[Set]] ohne Setter
+            "var l = TestList.make(2); l[0] = 5; l[5] = 5; l[0] === 0 && l[5] === undefined",
+            "(function () { 'use strict'; try { TestList.make(2)[0] = 1; return false; } \
+             catch (e) { return e instanceof TypeError; } })()",
+            "(function () { 'use strict'; try { TestList.make(2)[9] = 1; return false; } \
+             catch (e) { return e instanceof TypeError; } })()",
+            "!Reflect.defineProperty(TestList.make(2), 0, { value: 1 }) \
+             && !Reflect.defineProperty(TestList.make(2), 9, { value: 1 }) \
+             && !Reflect.defineProperty(TestList.make(2), 'alpha', { value: 1 })",
+            "var l = TestList.make(2); l.alpha = 1; l.alpha === 'A'",
+            "var l = TestList.make(2); Reflect.defineProperty(l, 'gamma', { value: 3 }) && l.gamma === 3",
+            // Auch ein unterstützter Name, den der Prototyp verdeckt, lässt
+            // sich ohne Setter nicht anlegen (Abschnitt 3.9.3, Schritt 2.b).
+            "var l = TestList.make(2); !Reflect.defineProperty(l, 'item', { value: 4 }) \
+             && typeof l.item === 'function'",
+            // [[Delete]]
+            "var l = TestList.make(2); !delete l[0] && delete l[5] && !delete l.alpha \
+             && delete l.gamma",
+            "(function () { 'use strict'; try { delete TestList.make(2)[0]; return false; } \
+             catch (e) { return e instanceof TypeError; } })()",
+            "var l = TestList.make(2); l.own = 1; delete l.own && !('own' in l)",
+            // [[PreventExtensions]]
+            "!Reflect.preventExtensions(TestList.make(1)) && Object.isExtensible(TestList.make(1))",
+            "try { Object.freeze(TestList.make(1)); false } catch (e) { e instanceof TypeError }",
+            // Wert-Iterator: die Funktionen von Array.prototype
+            "TestList.prototype[Symbol.iterator] === Array.prototype.values \
+             && TestList.prototype.entries === Array.prototype.entries \
+             && TestList.prototype.keys === Array.prototype.keys \
+             && TestList.prototype.values === Array.prototype.values \
+             && TestList.prototype.forEach === Array.prototype.forEach",
+            "var d = Object.getOwnPropertyDescriptor(TestList.prototype, Symbol.iterator); \
+             d.writable && !d.enumerable && d.configurable",
+            "var d = Object.getOwnPropertyDescriptor(TestList.prototype, 'forEach'); \
+             d.writable && d.enumerable && d.configurable",
+            "[...TestList.make(3)].join() === '0,10,20'",
+            "var s = 0; TestList.make(4).forEach(function (v, i) { s += v + i; }); s === 66",
+            "JSON.stringify([...TestList.make(2).entries()]) === '[[0,0],[1,10]]'",
+            // Ein anderes Objekt ist nicht betroffen.
+            "var o = {}; o[0] = 1; Reflect.preventExtensions(o) && o[0] === 1",
+        ],
+    );
+}
+
+#[test]
+fn indexed_properties_survive_a_proxy_and_collections() {
+    let (mut agent, realm) = agent_with(Rc::new(Platform), true);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var l = TestList.make(3); var p = new Proxy(l, {}); p[1] === 10 && 2 in p \
+             && Reflect.ownKeys(p).length === 6",
+            "var o = Object.create(new Proxy(TestList.make(2), {})); o[1] === 10",
+            "var l = TestList.make(2); Object.setPrototypeOf(TestList.prototype, \
+             new Proxy({}, { has() { return true; } })); l.alpha === 'A'",
+        ],
     );
 }

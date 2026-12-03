@@ -1,7 +1,8 @@
-//! Tests für das Dokument in Skripten (Schritt 17d, erster Teil):
-//! `EventTarget` und `Event`, die Grundlagen von `Node`, `Document` und
-//! `Element`, die Ereignisse beim Laden und an Skripten, `error` und
-//! `unhandledrejection` am Fenster und die Grenzen für Arbeit und Speicher.
+//! Tests für das Dokument in Skripten (Schritt 17d): `EventTarget` und
+//! `Event`, die Grundlagen von `Node`, `Document` und `Element`, die
+//! Ereignisse beim Laden und an Skripten, `error` und `unhandledrejection`
+//! am Fenster, die Sammlungen `NodeList` und `HTMLCollection` mit der
+//! Suche nach Elementen und die Grenzen für Arbeit und Speicher.
 
 use std::collections::BTreeMap;
 
@@ -896,4 +897,299 @@ fn replaced_data_counts_only_the_difference() {
     assert_eq!(page.run_until_idle(f64::INFINITY), None);
     assert_eq!(log(&mut page), "gleich,kurz,frei");
     assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn collections_are_live_lists() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><p id=eins>a</p>text<!--c--><p name=zwei class=x>b</p>\
+         <p id=length></p><script>var log = []; var c = document.body.children;\
+         var l = document.body.childNodes;</script>",
+    );
+    check(
+        &mut page,
+        &[
+            (
+                "l === document.body.childNodes && l instanceof NodeList",
+                "true",
+            ),
+            (
+                "c === document.body.children && c instanceof HTMLCollection",
+                "true",
+            ),
+            ("[l.length, c.length].join()", "6,4"),
+            ("c[0] === document.body.firstChild && c[1] === l[3]", "true"),
+            ("[c[4], c.item(4), l.item(6)].join()", ",,"),
+            ("c.item(4) === null && c.item(-4294967296) === c[0]", "true"),
+            // Benannte Eigenschaften: ID und `name`, verdeckt vom Prototyp.
+            ("c.eins === c[0] && c.namedItem('zwei') === c[1]", "true"),
+            ("typeof c.length + typeof c.item", "numberfunction"),
+            (
+                "c.namedItem('length') === c[2] && c.namedItem('') === null",
+                "true",
+            ),
+            ("'eins' in l", "false"),
+            ("Object.keys(c).join()", "0,1,2,3"),
+            // `length` bleibt unsichtbar, der Prototyp hat es.
+            ("Object.getOwnPropertyNames(c).join()", "0,1,2,3,eins,zwei"),
+            ("Object.keys(l).join()", "0,1,2,3,4,5"),
+            (
+                "var d = Object.getOwnPropertyDescriptor(c, 0);\
+                 [d.writable, d.enumerable, d.configurable].join()",
+                "false,true,true",
+            ),
+            (
+                "var d = Object.getOwnPropertyDescriptor(c, 'eins');\
+                 [d.writable, d.enumerable, d.configurable].join()",
+                "false,false,true",
+            ),
+            // Indizes und unterstützte Namen lassen sich nicht ändern.
+            (
+                "c[0] = 1; c.eins = 2; c[0] === c.eins && c[0] !== 1",
+                "true",
+            ),
+            (
+                "(function () { 'use strict'; try { c[0] = 1; return 'nein'; }\
+                 catch (e) { return e instanceof TypeError; } })()",
+                "true",
+            ),
+            (
+                "[delete c[0], delete c[10], delete c.eins].join()",
+                "false,true,false",
+            ),
+            ("c.neu = 3; c.neu", "3"),
+            ("Reflect.preventExtensions(c)", "false"),
+            (
+                "Reflect.defineProperty(c, 'zwei', { value: 1 }) ||\
+                 Reflect.defineProperty(l, 0, { value: 1 })",
+                "false",
+            ),
+            // Iteration wie bei Arrays.
+            (
+                "NodeList.prototype[Symbol.iterator] === Array.prototype.values &&\
+                 NodeList.prototype.forEach === Array.prototype.forEach &&\
+                 NodeList.prototype.entries === Array.prototype.entries &&\
+                 NodeList.prototype.keys === Array.prototype.keys &&\
+                 NodeList.prototype.values === Array.prototype.values",
+                "true",
+            ),
+            (
+                "HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values &&\
+                 !('forEach' in HTMLCollection.prototype)",
+                "true",
+            ),
+            ("[[...l].length, Array.from(c).length].join()", "6,4"),
+            (
+                "var n = 0; for (const x of c) n++; l.forEach(() => n++); n",
+                "10",
+            ),
+            // Die Listen leben.
+            (
+                "var b = document.body.appendChild(document.createElement('b'));\
+                 [l.length, c.length, l[6] === b, c[4] === b].join()",
+                "7,5,true,true",
+            ),
+            (
+                "document.body.removeChild(c[0]); [l.length, c.length, c.eins].join()",
+                "6,4,",
+            ),
+            // Marken und Konstruktoren.
+            (
+                "try { new NodeList(); 'nein' } catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            (
+                "try { NodeList.prototype.item.call(c, 0); 'nein' }\
+                 catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            (
+                "Object.prototype.toString.call(c)",
+                "[object HTMLCollection]",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn element_neighbours_skip_other_nodes() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><script>var log = [];\
+         var div = document.createElement('div');\
+         div.appendChild(document.createTextNode('a'));\
+         var b = div.appendChild(document.createElement('b'));\
+         var t = div.appendChild(document.createTextNode('t'));\
+         div.appendChild(document.createComment('c'));\
+         var i = div.appendChild(document.createElement('i'));\
+         div.appendChild(document.createTextNode('z'));</script>",
+    );
+    check(
+        &mut page,
+        &[
+            (
+                "div.firstElementChild === b && div.lastElementChild === i",
+                "true",
+            ),
+            ("[div.childElementCount, div.children.length].join()", "2,2"),
+            (
+                "t.previousElementSibling === b && t.nextElementSibling === i",
+                "true",
+            ),
+            (
+                "[b.previousElementSibling, i.nextElementSibling].join()",
+                ",",
+            ),
+            (
+                "b.nextElementSibling === i && i.previousElementSibling === b",
+                "true",
+            ),
+            (
+                "document.firstElementChild === document.documentElement &&\
+                 document.lastElementChild === document.documentElement &&\
+                 document.childElementCount === 1",
+                "true",
+            ),
+            (
+                "var f = new DocumentFragment(); f.appendChild(new Text('x'));\
+                 var e = f.appendChild(document.createElement('e'));\
+                 [f.firstElementChild === e, f.childElementCount, f.children[0] === e].join()",
+                "true,1,true",
+            ),
+            // Jeder Prototyp hat eigene Funktionen, die ihre Schnittstelle
+            // prüfen.
+            (
+                "try { Object.getOwnPropertyDescriptor(Document.prototype, 'children')\
+                 .get.call(div); 'nein' } catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+            (
+                "Object.getOwnPropertyDescriptor(Element.prototype, 'children')\
+                 .get.call(div) === div.children",
+                "true",
+            ),
+            (
+                "'children' in t || 'nextElementSibling' in document",
+                "false",
+            ),
+            ("'nextElementSibling' in document.doctype", "false"),
+            (
+                "'previousElementSibling' in CharacterData.prototype",
+                "true",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn elements_are_found_by_name_and_class() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><div class='a b'><p class=a>1</p><P class='b A'>2</P>\
+         <svg><circle class=a /></svg></div><p class='a  b'>3</p>\
+         <script>var log = []; var d = document.body.firstChild;</script>",
+    );
+    check(
+        &mut page,
+        &[
+            // Im HTML-Dokument werden Namen für HTML-Elemente klein.
+            ("document.getElementsByTagName('p').length", "3"),
+            ("document.getElementsByTagName('P').length", "3"),
+            ("document.getElementsByTagName('circle').length", "1"),
+            ("document.getElementsByTagName('CIRCLE').length", "0"),
+            ("document.getElementsByTagName('*').length", "10"),
+            ("d.getElementsByTagName('*').length", "4"),
+            (
+                "document.getElementsByTagNameNS('http://www.w3.org/2000/svg', '*').length",
+                "2",
+            ),
+            ("document.getElementsByTagNameNS('*', 'p').length", "3"),
+            ("document.getElementsByTagNameNS(null, 'p').length", "0"),
+            (
+                "document.getElementsByTagNameNS('', 'p') === \
+                 document.getElementsByTagNameNS(null, 'p')",
+                "true",
+            ),
+            ("document.getElementsByClassName('a').length", "4"),
+            ("document.getElementsByClassName(' b\\ta ').length", "2"),
+            ("document.getElementsByClassName(' ').length", "0"),
+            ("d.getElementsByClassName('a').length", "2"),
+            // Dieselbe Suche gibt dieselbe Sammlung, und sie lebt.
+            (
+                "document.getElementsByTagName('p') === document.getElementsByTagName('p')",
+                "true",
+            ),
+            (
+                "d.getElementsByTagName('p') !== document.getElementsByTagName('p')",
+                "true",
+            ),
+            (
+                "var ps = document.getElementsByTagName('p');\
+                 document.body.appendChild(document.createElement('p')); ps.length",
+                "4",
+            ),
+            (
+                "try { document.getElementsByTagName(); 'nein' }\
+                 catch (e) { e instanceof TypeError }",
+                "true",
+            ),
+        ],
+    );
+    // Im Quirks-Modus zählen Klassen ohne Groß- und Kleinschreibung.
+    let mut quirks = loaded("<p class=A>x</p><script>var log = [];</script>");
+    check(
+        &mut quirks,
+        &[("document.getElementsByClassName('a').length", "1")],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn collections_cost_work_and_memory() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              for (let k = 0; k < 3000; k++) document.body.appendChild(document.createElement('i'));\
+              log.push('gebaut');</script>\
+              <script>var c = document.getElementsByTagName('i'); var n = 0;\
+              for (let k = 0; k < c.length; k++) n += c[k].nodeType; log.push(n);</script>\
+              <script>for (let k = 0; k < 10000; k++) document.getElementsByTagName('x' + k).length;\
+              log.push('nie');</script>\
+              <script>log.push('danach')</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Die Schleife über die Sammlung geht einmal durch den Baum; jede neue
+    // Suche geht wieder hindurch, und zehntausend sind zu viel.
+    assert_eq!(log(&mut page), "gebaut,3000,danach");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(reports(&page), [exhausted]);
+
+    let tiny = Scripting {
+        dom_bytes: 64 << 10,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              for (let k = 0; k < 100000; k++) document.getElementsByClassName('k' + k);\
+              log.push('nie');</script>",
+        )],
+        tiny,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
 }

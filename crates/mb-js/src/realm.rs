@@ -193,6 +193,13 @@ pub enum Intrinsic {
     /// %Array.prototype.values% (Abschnitt 23.1.3.38), auch @@iterator von
     /// Arrays und arguments-Objekten.
     ArrayPrototypeValues,
+    /// %Array.prototype.entries% (Abschnitt 23.1.3.7), für Plattformobjekte
+    /// mit *value iterator* (WebIDL, Abschnitt 3.7.9).
+    ArrayPrototypeEntries,
+    /// %Array.prototype.keys% (Abschnitt 23.1.3.19), ebenso.
+    ArrayPrototypeKeys,
+    /// %Array.prototype.forEach% (Abschnitt 23.1.3.15), ebenso.
+    ArrayPrototypeForEach,
     /// %Error.prototype% (Abschnitt 20.5.3) mit `name`, `message` und
     /// `toString`.
     ErrorPrototype,

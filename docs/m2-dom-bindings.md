@@ -1,10 +1,11 @@
-# M2: Erste DOM-Bindings und Ereignisse (Schritt 17d, Teil 1)
+# M2: Erste DOM-Bindings und Ereignisse (Schritt 17d)
 
 Seit 17d sehen Skripte das Dokument: Knoten als Objekte, Änderungen am
-Baum und Ereignisse, die der Browser selbst feuert. Die Bindings stehen in
-`crates/mb-web/src/bindings/` (`event_target.rs`, `event.rs`, `node.rs`,
-`document.rs`, `element.rs`, `character_data.rs`,
-`document_fragment.rs`, `document_type.rs`), die Algorithmen des DOM
+Baum, lebende Sammlungen und Ereignisse, die der Browser selbst feuert.
+Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
+`event.rs`, `node.rs`, `document.rs`, `element.rs`, `character_data.rs`,
+`document_fragment.rs`, `document_type.rs`, `collections.rs`,
+`parent_node.rs`), die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`.
 Die Bindings sind von Hand geschrieben, in der Form, die
 [m2-bindings-laufzeit.md](m2-bindings-laufzeit.md) für den Generator
@@ -17,14 +18,16 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `EventTarget` | Konstruktor, `addEventListener` (mit `capture`, `once`, `passive`), `removeEventListener`, `dispatchEvent` |
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
-| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `cloneNode`, `isSameNode`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment` |
+| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `cloneNode`, `isSameNode`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
+| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment`, dazu aus `ParentNode` `children`, `firstElementChild`, `lastElementChild`, `childElementCount` |
 | `DocumentType` | `name`, `publicId`, `systemId` |
-| `DocumentFragment` | Konstruktor |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName` |
-| `CharacterData` | `data`, `length` |
+| `DocumentFragment` | Konstruktor, die Attribute aus `ParentNode` |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, die Attribute aus `ParentNode`, `previousElementSibling`, `nextElementSibling` |
+| `CharacterData` | `data`, `length`, `previousElementSibling`, `nextElementSibling` |
 | `Text`, `Comment` | Konstruktor |
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
+| `NodeList` | `length`, `item`, Indizes, `iterable<Node>` |
+| `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable] |
 
 ## Wrapper
@@ -83,6 +86,30 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 - `title` und `body` lassen sich setzen, wie HTML es sagt, auch der
   `title` eines SVG-Dokuments.
 
+## Sammlungen
+
+- `childNodes` ist ein `NodeList` mit allen Kindern, `children` und die
+  Suchen `getElementsByTagName`, `getElementsByTagNameNS` und
+  `getElementsByClassName` sind `HTMLCollection`s. Alle leben: Sie zeigen
+  immer den Baum, wie er gerade ist.
+- Eine Sammlung ist eine Wurzel und ein Filter. Das Fenster hält zu jedem
+  Paar genau einen Wrapper, so lange wie die der Knoten. Also ist
+  `a.childNodes === a.childNodes`, und dieselbe Suche am selben Knoten
+  gibt dieselbe Sammlung, wie in den großen Browsern. Bei
+  `getElementsByTagNameNS` ist der leere Namensraum *null*.
+- Die Namen einer `HTMLCollection` sind die IDs ihrer Elemente und, im
+  HTML-Namensraum, ihre Attribute `name`. Sie sind nicht aufzählbar und
+  verdeckt, wo der Prototyp dasselbe Wort hat; `length` bleibt also die
+  Zahl, auch wenn ein Element die ID `length` trägt.
+- Die Elemente rechnet die Seite aus, wenn ein Skript sie liest, und hält
+  die letzten acht Listen vor, solange sich weder Baum noch Attribute
+  ändern (`Document::tree_version` in `mb-dom`). Eine Schleife über
+  `length` und Indizes geht so nur einmal durch den Baum.
+- Was eine Sammlung enthält, rechnet `mb-dom` aus (`filter_elements`,
+  `named_items` in `node_api.rs`), auch den Vergleich der Namen im
+  HTML-Dokument und die Klassen ohne Groß- und Kleinschreibung im
+  Quirks-Modus.
+
 ## Schutz vor Seiten
 
 Arbeit am Baum kostet Quote, auch wenn sie in Rust läuft. Sonst könnte ein
@@ -99,6 +126,14 @@ festhalten oder den Speicher füllen.
   ungefähr dazu.
 - Listenerlisten kosten nach der Zahl der Listener und der Länge ihrer
   Arten, ein Versand nach der Länge des Pfads.
+- Eine Sammlung auszurechnen kostet wie jeder Durchlauf durch den Baum,
+  verglichene Namen und Attribute `class` dazu nach ihrer Länge, ebenso
+  die Namen einer `HTMLCollection`. Klassen schlägt die Suche einzeln
+  nach, also wächst die Arbeit nicht mit dem Produkt aus gesuchten und
+  vorhandenen Klassen. Was vorgehalten ist, kostet nichts.
+  Jede neue Sammlung zählt mit 128 Bytes und 2 Bytes je Codeeinheit ihres
+  Filters gegen `Scripting::dom_bytes`, denn sie bleibt so lange wie die
+  Seite.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
   128 Bytes je Knoten und 2 Bytes je Codeeinheit. Das Dokument gibt keinen
   Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
@@ -112,11 +147,10 @@ festhalten oder den Speicher füllen.
 
 ## Was noch fehlt
 
-Mit dem zweiten Teil von 17d:
+Mit dem Rest von 17d:
 
-- `childNodes`, `children` und die anderen Sammlungen
-- `getElementById`, `getElementsByTagName`, `querySelector`,
-  `querySelectorAll`, `matches` und `closest`
+- `getElementById`, `querySelector`, `querySelectorAll`, `matches` und
+  `closest`
 - die Operationen auf Teilen der Daten, `splitText`, `wholeText`,
   `normalize`, `isEqualNode` und `compareDocumentPosition`
 - `createElementNS`, `createCDATASection`,
@@ -154,9 +188,16 @@ Später oder auf anderen Spuren:
   am Fenster, Fehler beim Melden, Mikroaufgaben zwischen Listenern, die
   Quote an einem tiefen Baum und die Grenze für den Speicher des
   Dokuments, auch mit Kopien für `selectedcontent` und mit ersetzten
-  Daten.
+  Daten. Dazu die Sammlungen: Indizes, Namen und ihre Deskriptoren,
+  Schreiben und Löschen, Iteration, dass sie leben, die Nachbarn unter den
+  Elementen, die Suchen nach Namen, Namensraum und Klassen (auch im
+  Quirks-Modus), dass das Vorhalten Quote spart und dass neue Sammlungen
+  Quote und Speicher kosten.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
-  von Leerraum, die Nummern der Knoten, das Zählen in Portionen und das
-  Zählen neuer Knoten.
+  von Leerraum, die Nummern der Knoten, das Zählen in Portionen, das
+  Zählen neuer Knoten, die Filter der Sammlungen, ihre Namen und den
+  Zähler für Änderungen.
+- `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit
+  mit einer Testschnittstelle ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).
