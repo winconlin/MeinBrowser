@@ -1,5 +1,4 @@
-//! `DocumentType` (DOM Standard, Abschnitt 4.6), ohne die Methoden aus
-//! `ChildNode` (zweiter Teil von Schritt 17d):
+//! `DocumentType` (DOM Standard, Abschnitt 4.6):
 //!
 //! ```webidl
 //! [Exposed=Window]
@@ -8,6 +7,7 @@
 //!   readonly attribute DOMString publicId;
 //!   readonly attribute DOMString systemId;
 //! };
+//! DocumentType includes ChildNode; // siehe `parent_node.rs`
 //! ```
 
 #![forbid(unsafe_code)]
@@ -20,6 +20,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
 use super::node::{NODE, this_node};
+use super::parent_node::{self, IN_DOCUMENT_TYPE};
 use super::{dom_string_value, entry, interface_object};
 
 static OBJECT: Builtin = interface_object("DocumentType", 0, illegal_constructor);
@@ -34,10 +35,23 @@ static ATTRIBUTES: [Attribute; 3] = [
     Attribute::readonly("systemId", &SYSTEM_ID_GETTER),
 ];
 
+static OPERATIONS: [Builtin; 4] = [
+    entry("before", 0, parent_node::before::<IN_DOCUMENT_TYPE>),
+    entry("after", 0, parent_node::after::<IN_DOCUMENT_TYPE>),
+    entry(
+        "replaceWith",
+        0,
+        parent_node::replace_with::<IN_DOCUMENT_TYPE>,
+    ),
+    entry("remove", 0, parent_node::remove::<IN_DOCUMENT_TYPE>),
+];
+
 /// Die Schnittstelle `DocumentType`.
 pub(crate) static DOCUMENT_TYPE: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
+    unscopables: &parent_node::CHILD_NODE_UNSCOPABLES,
     ..Interface::new("DocumentType", &OBJECT)
 };
 

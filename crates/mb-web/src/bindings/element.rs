@@ -12,8 +12,14 @@
 //!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
 //!   HTMLCollection getElementsByClassName(DOMString classNames);
 //! };
-//! Element includes ParentNode; // die Attribute, siehe `parent_node.rs`
+//! partial interface Element {
+//!   boolean matches(DOMString selectors);
+//!   boolean webkitMatchesSelector(DOMString selectors); // legacy alias of .matches
+//!   Element? closest(DOMString selectors);
+//! };
+//! Element includes ParentNode; // siehe `parent_node.rs`
 //! Element includes NonDocumentTypeChildNode;
+//! Element includes ChildNode;
 //!
 //! [Exposed=Window]
 //! interface HTMLElement : Element {
@@ -23,8 +29,8 @@
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
 //! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente (`getAttribute` und die übrigen) und die
-//! Selektoren kommen später.
+//! hat. Die Attribute der Elemente (`getAttribute` und die übrigen) kommen
+//! später.
 
 #![forbid(unsafe_code)]
 
@@ -35,9 +41,12 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
-use super::node::{NODE, this_node};
+use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
-use super::{dom_string_value, entry, interface_object, null, nullable_string, str_value};
+use super::{
+    boolean, dom_string_value, entry, interface_object, null, nullable_string, require_arguments,
+    selectors, str_value, to_dom_string,
+};
 
 static OBJECT: Builtin = interface_object("Element", 0, illegal_constructor);
 
@@ -71,7 +80,7 @@ static ATTRIBUTES: [Attribute; 10] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 3] = [
+static OPERATIONS: [Builtin; 15] = [
     entry(
         "getElementsByTagName",
         1,
@@ -87,6 +96,30 @@ static OPERATIONS: [Builtin; 3] = [
         1,
         parent_node::get_elements_by_class_name::<IN_ELEMENT>,
     ),
+    entry("prepend", 0, parent_node::prepend::<IN_ELEMENT>),
+    entry("append", 0, parent_node::append::<IN_ELEMENT>),
+    entry(
+        "replaceChildren",
+        0,
+        parent_node::replace_children::<IN_ELEMENT>,
+    ),
+    entry(
+        "querySelector",
+        1,
+        parent_node::query_selector::<IN_ELEMENT>,
+    ),
+    entry(
+        "querySelectorAll",
+        1,
+        parent_node::query_selector_all::<IN_ELEMENT>,
+    ),
+    entry("before", 0, parent_node::before::<IN_ELEMENT>),
+    entry("after", 0, parent_node::after::<IN_ELEMENT>),
+    entry("replaceWith", 0, parent_node::replace_with::<IN_ELEMENT>),
+    entry("remove", 0, parent_node::remove::<IN_ELEMENT>),
+    entry("matches", 1, matches),
+    entry("webkitMatchesSelector", 1, matches),
+    entry("closest", 1, closest),
 ];
 
 /// Die Schnittstelle `Element`.
@@ -94,6 +127,15 @@ pub(crate) static ELEMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
     operations: &OPERATIONS,
+    unscopables: &[
+        "prepend",
+        "append",
+        "replaceChildren",
+        "before",
+        "after",
+        "replaceWith",
+        "remove",
+    ],
     ..Interface::new("Element", &OBJECT)
 };
 
@@ -187,4 +229,32 @@ fn get_tag_name<'s>(
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
     let name = html_uppercased_qualified_name(&host.document.borrow(), node);
     dom_string_value(agent, scope, &name)
+}
+
+/// `matches(selectors)` und `webkitMatchesSelector(selectors)`
+fn matches<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let text = to_dom_string(agent, scope, call.arguments[0])?;
+    let list = selectors::parse(agent, scope, call.realm, &text)?;
+    let matched = selectors::element_matches(agent, &host, &list, node)?;
+    Ok(boolean(agent, scope, matched))
+}
+
+/// `closest(selectors)`
+fn closest<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let text = to_dom_string(agent, scope, call.arguments[0])?;
+    let list = selectors::parse(agent, scope, call.realm, &text)?;
+    let found = selectors::closest(agent, &host, &list, node)?;
+    wrap_option(agent, scope, &host, found)
 }

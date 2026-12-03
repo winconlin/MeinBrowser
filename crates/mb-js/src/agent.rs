@@ -388,6 +388,18 @@ impl Agent {
         self.spend_execution_steps(steps)
     }
 
+    /// Wie viele Arbeitsschritte der Host noch bezahlen kann: das Kleinste,
+    /// was die aktiven Quoten erlauben, `None` ohne Arbeitsquote. Damit
+    /// kann ein Binding einer Bibliothek mit eigenem Budget (etwa dem
+    /// Abgleich von Selektoren) genau so viel geben und danach bezahlen,
+    /// was sie verbraucht hat.
+    pub fn host_steps_remaining(&self) -> Option<u64> {
+        self.execution_budgets
+            .iter()
+            .map(|budget| budget.remaining())
+            .min()
+    }
+
     /// Auch null Schritte fragen ein Abbruchsignal ab. Bei mehreren
     /// Quoten kann eine frühere Quote den Versuch bereits bezahlt haben,
     /// wenn eine spätere ihn ablehnt. Kein Befehl läuft danach weiter.

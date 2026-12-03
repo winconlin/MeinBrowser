@@ -24,6 +24,11 @@
 //! `getElementsByTagName` mit demselben Namen gibt dieselbe Sammlung.
 //! Jede neue Sammlung zählt gegen [`crate::DOM_BYTES`].
 //!
+//! `querySelectorAll` gibt dagegen ein festes `NodeList` ([`static_list`]).
+//! Seine Knoten liegen als Zahlen in einer internen Zelle im Heap von mb-js;
+//! der Garbage Collector gibt sie mit dem Wrapper frei, und der Host merkt
+//! sich nichts.
+//!
 //! Die Elemente einer Sammlung rechnet die Seite aus, wenn ein Skript sie
 //! liest, und hält die letzten [`RECENT`] Listen vor, solange sich weder
 //! Baum noch Attribute ändern ([`mb_dom::Document::tree_version`]). Eine
@@ -50,8 +55,8 @@ use mb_js::value::Value;
 use super::event_target::realm_of;
 use super::node::wrap;
 use super::{
-    entry, interface_object, measure, null, number, require_arguments, spend_nodes, spend_units,
-    to_dom_string,
+    cell_len, cell_number, cell_set_number, entry, interface_object, is_cell, measure, new_cell,
+    null, number, require_arguments, spend_nodes, spend_units, to_dom_string,
 };
 use crate::script::host::{WindowHost, window_host};
 
@@ -64,7 +69,8 @@ const RECENT: usize = 8;
 /// gerundet. Festgelegt von diesem Browser.
 const COLLECTION_BYTES: u64 = 128;
 
-/// Der Platz mit der Nummer der Sammlung.
+/// Der Platz mit der Nummer einer lebenden Sammlung oder der Zelle mit den
+/// Knoten eines festen `NodeList`.
 const ID: usize = 0;
 
 /// Was eine Sammlung enthält.
@@ -213,6 +219,42 @@ pub(crate) fn collection<'s>(
     Ok(object)
 }
 
+/// Ein festes `NodeList` mit `nodes` (`querySelectorAll`): ein neues
+/// Objekt, dessen Knoten sich nicht mehr ändern.
+pub(crate) fn static_list<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    nodes: &[NodeId],
+) -> Completion<Local<'s>> {
+    let realm = realm_of(agent, host)?;
+    let len = nodes.len().checked_mul(2).ok_or(Abrupt::OutOfMemory)?;
+    let cell = new_cell(agent, scope, len)?;
+    for (position, node) in nodes.iter().enumerate() {
+        let (index, generation) = node.to_parts();
+        let at = position.saturating_mul(2);
+        cell_set_number(agent, cell, at, f64::from(index));
+        cell_set_number(agent, cell, at.saturating_add(1), f64::from(generation));
+    }
+    create_platform_object(agent, scope, realm, &NODE_LIST, &[cell])
+}
+
+/// Was hinter einem Wrapper steht.
+enum Source<'s> {
+    /// Die Nummer einer lebenden Sammlung.
+    Live(usize),
+    /// Die Zelle eines festen `NodeList`.
+    Static(Local<'s>),
+}
+
+fn source_of<'s>(agent: &mut Agent, scope: &'s Scope, object: Local<'_>) -> Completion<Source<'s>> {
+    let value = slot(agent, scope, object, ID);
+    if is_cell(agent, value) {
+        return Ok(Source::Static(value));
+    }
+    id_of(agent, scope, object).map(Source::Live)
+}
+
 /// Die Nummer der Sammlung hinter `object`.
 fn id_of(agent: &mut Agent, scope: &Scope, object: Local<'_>) -> Completion<usize> {
     let number = agent.heap().get(slot(agent, scope, object, ID)).as_number();
@@ -294,47 +336,61 @@ fn named_items(agent: &Agent, host: &WindowHost, id: usize) -> Completion<Rc<Nam
     Ok(named)
 }
 
-/// Die Knoten hinter einem Wrapper.
-fn members_of(
-    agent: &mut Agent,
-    scope: &Scope,
-    object: Local<'_>,
-) -> Completion<(Rc<WindowHost>, Rc<[NodeId]>)> {
-    let id = id_of(agent, scope, object)?;
-    let host = window_host(agent)?;
-    let nodes = nodes(agent, &host, id)?;
-    Ok((host, nodes))
+/// Wie viele Knoten hinter einem Wrapper stehen.
+fn length_of(agent: &mut Agent, scope: &Scope, object: Local<'_>) -> Completion<usize> {
+    match source_of(agent, scope, object)? {
+        Source::Live(id) => {
+            let host = window_host(agent)?;
+            Ok(nodes(agent, &host, id)?.len())
+        }
+        Source::Static(cell) => Ok(cell_len(agent, cell) / 2),
+    }
 }
 
-/// Die Länge als `unsigned long`.
-fn length_value<'s>(agent: &Agent, scope: &'s Scope, nodes: &[NodeId]) -> Local<'s> {
-    let length = u32::try_from(nodes.len()).unwrap_or(u32::MAX);
-    number(agent, scope, f64::from(length))
-}
-
-/// Der Knoten am Index als Wrapper, `None` dahinter.
+/// Der Knoten am Index hinter einem Wrapper als Wrapper, `None` dahinter.
 fn wrap_at<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
-    host: &WindowHost,
-    nodes: &[NodeId],
+    object: Local<'_>,
     index: u32,
 ) -> Completion<Option<Local<'s>>> {
-    let node = usize::try_from(index)
-        .ok()
-        .and_then(|index| nodes.get(index).copied());
+    let host = window_host(agent)?;
+    let Ok(index) = usize::try_from(index) else {
+        return Ok(None);
+    };
+    let node = match source_of(agent, scope, object)? {
+        Source::Live(id) => nodes(agent, &host, id)?.get(index).copied(),
+        Source::Static(cell) => {
+            let at = index.saturating_mul(2);
+            let part = |at| {
+                // Die Zelle schreibt nur `static_list`, mit Werten aus `u32`.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                cell_number(agent, cell, at).map(|number| number as u32)
+            };
+            match (part(at), part(at.saturating_add(1))) {
+                (Some(index), Some(generation)) => Some(NodeId::from_parts(index, generation)),
+                _ => None,
+            }
+        }
+    };
     let Some(node) = node else {
         return Ok(None);
     };
-    let realm = realm_of(agent, host)?;
-    wrap(agent, scope, host, realm, node).map(Some)
+    let realm = realm_of(agent, &host)?;
+    wrap(agent, scope, &host, realm, node).map(Some)
+}
+
+/// Die Länge als `unsigned long`.
+fn length_value<'s>(agent: &Agent, scope: &'s Scope, length: usize) -> Local<'s> {
+    let length = u32::try_from(length).unwrap_or(u32::MAX);
+    number(agent, scope, f64::from(length))
 }
 
 // Indizierte und benannte Eigenschaften
 
 fn indexed_length(agent: &mut Agent, scope: &Scope, object: Local<'_>) -> Completion<u32> {
-    let (_, nodes) = members_of(agent, scope, object)?;
-    Ok(u32::try_from(nodes.len()).unwrap_or(u32::MAX))
+    let length = length_of(agent, scope, object)?;
+    Ok(u32::try_from(length).unwrap_or(u32::MAX))
 }
 
 fn indexed_item<'s>(
@@ -343,8 +399,7 @@ fn indexed_item<'s>(
     object: Local<'_>,
     index: u32,
 ) -> Completion<Local<'s>> {
-    let (host, nodes) = members_of(agent, scope, object)?;
-    let node = wrap_at(agent, scope, &host, &nodes, index)?;
+    let node = wrap_at(agent, scope, object, index)?;
     Ok(node.unwrap_or_else(|| idl::undefined(agent, scope)))
 }
 
@@ -384,24 +439,14 @@ fn named_getter<'s>(
 
 // Attribute und Operationen
 
-/// `this` als Sammlung von `interface` mit ihren Knoten.
-fn this_members(
-    agent: &mut Agent,
-    scope: &Scope,
-    call: &BuiltinCall<'_, '_>,
-    interface: &'static Interface,
-) -> Completion<(Rc<WindowHost>, Rc<[NodeId]>)> {
-    let this = this_object(agent, scope, call, interface)?;
-    members_of(agent, scope, this)
-}
-
 fn get_list_length<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (_, nodes) = this_members(agent, scope, call, &NODE_LIST)?;
-    Ok(length_value(agent, scope, &nodes))
+    let this = this_object(agent, scope, call, &NODE_LIST)?;
+    let length = length_of(agent, scope, this)?;
+    Ok(length_value(agent, scope, length))
 }
 
 fn get_collection_length<'s>(
@@ -409,8 +454,9 @@ fn get_collection_length<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (_, nodes) = this_members(agent, scope, call, &HTML_COLLECTION)?;
-    Ok(length_value(agent, scope, &nodes))
+    let this = this_object(agent, scope, call, &HTML_COLLECTION)?;
+    let length = length_of(agent, scope, this)?;
+    Ok(length_value(agent, scope, length))
 }
 
 /// `item(index)`: Erst kommt das Argument, das JavaScript ausführen kann,
@@ -424,8 +470,7 @@ fn item<'s>(
     let this = this_object(agent, scope, call, interface)?;
     require_arguments(agent, call, 1)?;
     let index = idl::to_unsigned_long(agent, scope, call.arguments[0], Integer::Wrap)?;
-    let (host, nodes) = members_of(agent, scope, this)?;
-    let node = wrap_at(agent, scope, &host, &nodes, index)?;
+    let node = wrap_at(agent, scope, this, index)?;
     Ok(node.unwrap_or_else(|| null(agent, scope)))
 }
 

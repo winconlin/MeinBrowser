@@ -9,6 +9,7 @@
 //!   readonly attribute unsigned long length;
 //! };
 //! CharacterData includes NonDocumentTypeChildNode; // siehe `parent_node.rs`
+//! CharacterData includes ChildNode;
 //!
 //! [Exposed=Window]
 //! interface Text : CharacterData {
@@ -43,7 +44,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor, require_new_target};
 
 use super::node::{NODE, replace_data, this_node, wrap_new};
-use super::parent_node;
+use super::parent_node::{self, IN_CHARACTER_DATA};
 use super::{
     dom_string_value, entry, interface_object, number, require_arguments, to_dom_string,
     to_dom_string_null_empty,
@@ -69,10 +70,23 @@ static ATTRIBUTES: [Attribute; 4] = [
     ),
 ];
 
+static OPERATIONS: [Builtin; 4] = [
+    entry("before", 0, parent_node::before::<IN_CHARACTER_DATA>),
+    entry("after", 0, parent_node::after::<IN_CHARACTER_DATA>),
+    entry(
+        "replaceWith",
+        0,
+        parent_node::replace_with::<IN_CHARACTER_DATA>,
+    ),
+    entry("remove", 0, parent_node::remove::<IN_CHARACTER_DATA>),
+];
+
 /// Die Schnittstelle `CharacterData`.
 pub(crate) static CHARACTER_DATA: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
+    unscopables: &parent_node::CHILD_NODE_UNSCOPABLES,
     ..Interface::new("CharacterData", &OBJECT)
 };
 
