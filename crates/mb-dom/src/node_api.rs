@@ -26,6 +26,8 @@ use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
+use crate::attributes::attribute_units;
+
 use crate::{Change, Document, Namespace, NodeId, NodeKind, Payload};
 
 /// Ein Fehler, den der DOM Standard als `DOMException` wirft. Der Name ist
@@ -216,7 +218,7 @@ enum Matcher {
 /// So viele verglichene Codeeinheiten zählen beim Suchen wie ein besuchter
 /// Knoten, wie bei den Bindings (256 Codeeinheiten oder 16 Knoten je
 /// Arbeitsschritt).
-const UNITS_PER_NODE: usize = 16;
+pub(crate) const UNITS_PER_NODE: usize = 16;
 
 impl Document {
     // Lesen
@@ -701,17 +703,17 @@ pub struct TreeSize {
 
 /// Meldet besuchte Knoten in Portionen an `work`; sagt es nein, ist die
 /// Zählung zu Ende.
-struct Tally<'w> {
+pub(crate) struct Tally<'w> {
     work: &'w mut dyn FnMut(usize) -> bool,
     pending: usize,
 }
 
 impl<'w> Tally<'w> {
-    fn new(work: &'w mut dyn FnMut(usize) -> bool) -> Tally<'w> {
+    pub(crate) fn new(work: &'w mut dyn FnMut(usize) -> bool) -> Tally<'w> {
         Tally { work, pending: 0 }
     }
 
-    fn visit(&mut self) -> Option<()> {
+    pub(crate) fn visit(&mut self) -> Option<()> {
         self.pending = self.pending.saturating_add(1);
         if self.pending >= BATCH {
             self.flush()
@@ -721,7 +723,7 @@ impl<'w> Tally<'w> {
     }
 
     /// Zählt Arbeit, die so viel kostet wie `count` Knoten.
-    fn add(&mut self, count: usize) -> Option<()> {
+    pub(crate) fn add(&mut self, count: usize) -> Option<()> {
         self.pending = self.pending.saturating_add(count);
         if self.pending >= BATCH {
             self.flush()
@@ -730,7 +732,7 @@ impl<'w> Tally<'w> {
         }
     }
 
-    fn flush(&mut self) -> Option<()> {
+    pub(crate) fn flush(&mut self) -> Option<()> {
         let pending = std::mem::take(&mut self.pending);
         (pending == 0 || (self.work)(pending)).then_some(())
     }
@@ -776,8 +778,8 @@ impl Document {
 
     /// Was ein einzelner Knoten zählt, ohne Kinder. Bei einem Element
     /// zählen Präfix und lokaler Name, bei seinen Attributen auch Präfix
-    /// und Wert: Skripte können mit `createElementNS` lange Präfixe
-    /// anlegen.
+    /// und Wert (Skripte können mit `createElementNS` lange Präfixe
+    /// anlegen) und je Attribut [`crate::ATTRIBUTE_UNITS`].
     pub fn measure_node(&self, node: NodeId) -> TreeSize {
         let mut size = TreeSize {
             nodes: 1,
@@ -788,16 +790,14 @@ impl Document {
                 if element.is_html("option") || element.is_html("selectedcontent") {
                     size.options = 1;
                 }
-                let prefix = |prefix: &Option<DomString>| prefix.as_ref().map_or(0, DomString::len);
                 let name = element
                     .local_name
                     .len()
-                    .saturating_add(prefix(&element.prefix));
+                    .saturating_add(element.prefix.as_ref().map_or(0, DomString::len));
                 element.attributes.iter().fold(name, |units, attribute| {
                     units
-                        .saturating_add(prefix(&attribute.prefix))
-                        .saturating_add(attribute.local_name.len())
-                        .saturating_add(attribute.value.len())
+                        .saturating_add(crate::ATTRIBUTE_UNITS)
+                        .saturating_add(attribute_units(attribute))
                 })
             }
             Some(Payload::Text(data) | Payload::CdataSection(data) | Payload::Comment(data)) => {

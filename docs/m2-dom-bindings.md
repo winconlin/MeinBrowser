@@ -5,8 +5,9 @@ Baum, lebende Sammlungen und Ereignisse, die der Browser selbst feuert.
 Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `event.rs`, `node.rs`, `document.rs`, `element.rs`, `character_data.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
-`parent_node.rs`), die Algorithmen des DOM
-Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`.
+`parent_node.rs`, `attributes.rs`), die Algorithmen des DOM
+Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
+und `crates/mb-dom/src/attributes.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -24,7 +25,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, dazu aus `ParentNode` alles außer `moveBefore` |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `HTMLTemplateElement` | `content` |
 | `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `Text` | Konstruktor, `splitText`, `wholeText` |
@@ -135,8 +136,9 @@ ebenso.
   `mb-dom` kann kein JavaScript ausführen. Jedes Binding, das den Baum
   oder Daten ändert, bereitet die gemerkten Skripte gleich danach vor
   (`finish_mutation` in `bindings/node.rs`), noch bevor es zurückkehrt.
-  Ein `src`, das gesetzt wird, und ein neues `async` haben ihre Schritte
-  auch schon, aber noch kein Binding, das Attribute setzt.
+  Ein `src`, das `setAttribute` an einem `script` im Dokument setzt,
+  bringt dieselben Schritte; ein neues `async` macht *force async*
+  falsch.
 - Ein eingebettetes klassisches Skript läuft sofort, mitten im Aufruf,
   der es einfügte, mit dem Element als `document.currentScript`. Fügt es
   selbst Skripte ein, laufen die in seinem Aufruf, vor den übrigen aus
@@ -163,6 +165,33 @@ ebenso.
   tut das die Seite. Die *post-connection steps* von `option` und
   `selectedcontent` laufen weiter gleich in `mb-dom`, also vor Skripten,
   die derselbe Aufruf einfügt, auch wenn sie im Baum später stehen.
+
+## Attribute
+
+Die Methoden für Attribute an `Element` (DOM §4.9) setzen sich aus den
+Algorithmen in `mb-dom/src/attributes.rs` zusammen, die Bindings stehen in
+`bindings/attributes.rs`.
+
+- *get an attribute by name* sucht in einem HTML-Dokument an einem
+  Element aus HTML nach dem Namen in ASCII-Kleinbuchstaben
+  (`Document::attribute_lookup_name`); so legen auch `setAttribute` und
+  `toggleAttribute` neue Attribute an. Beide prüfen den Namen wie einen
+  lokalen Namen und werfen sonst `InvalidCharacterError`;
+  `setAttributeNS` nimmt *validate and extract* aus `node_api.rs`.
+- *get an attribute by namespace and local name* vergleicht die URL des
+  Namensraums, ohne einen neuen anzulegen; der leere Namensraum ist
+  keiner. Erst ein neues Attribut mit Namensraum legt ihn an und zahlt
+  dafür wie `createElementNS`.
+- *change*, *append* und *remove an attribute* führen *handle attribute
+  changes* aus: einen Eintrag im Journal (aufeinanderfolgende Änderungen
+  desselben Elements ergeben einen), eine neue Version des Baums, damit
+  Sammlungen neu rechnen, und die *attribute change steps* aus HTML für
+  Attribute ohne Namensraum (`option` mit `selected` und `disabled`,
+  `script` mit `async` und `src`). Mutation Records und Custom Elements
+  gibt es noch nicht.
+- `id` und `className` spiegeln `id` und `class` (*reflect*).
+- `toggleAttribute` mit `undefined` als `force` verhält sich wie ohne
+  (WebIDL, fehlendes optionales Argument).
 
 ## Selektoren
 
@@ -251,6 +280,14 @@ festhalten oder den Speicher füllen.
   Ein neuer zählt mit 64 Bytes und 2 Bytes je Byte seiner URL gegen
   `Scripting::dom_bytes`, und nachgeschlagen wird in einer `BTreeMap`,
   damit viele Namensräume nicht jede Suche langsamer machen.
+- Eine Suche nach einem Attribut kostet wie ein Durchlauf über so viele
+  Knoten, wie das Element Attribute hat, gleich lange Namen dazu nach
+  ihrer Länge. Ein neues Attribut zählt gegen `Scripting::dom_bytes` mit
+  2 Bytes je Codeeinheit von Präfix, Namen und Wert und dazu 64 Bytes
+  (`mb_dom::ATTRIBUTE_UNITS`, 32 Codeeinheiten), damit viele kurze
+  Attribute nicht fast nichts kosten; so zählen auch Attribute in Kopien
+  und neuen Knoten. Ein geänderter Wert zählt mit dem Unterschied, ein
+  entferntes Attribut gibt frei, was es belegte.
 - Jede Zeichenkette aus einem Argument kopiert ein Binding erst, nachdem
   es die Kopie bezahlt hat (`idl::string_units_charged` in `mb-js`).
 - Ein eingefügtes Skript vorzubereiten kostet einen Schritt und seinen
@@ -276,8 +313,9 @@ festhalten oder den Speicher füllen.
 
 Später oder auf anderen Spuren:
 
-- Attribute (`getAttribute`, `setAttribute`, `id`, `className`); wer die
-  Algorithmen dafür schreibt, entscheidet Matthias noch
+- `Attr`, `NamedNodeMap` und was sie braucht (`attributes`,
+  `getAttributeNode` und Verwandte), `classList` mit `DOMTokenList`
+  (Codex) und `slot`
 - `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
   entfernen und wieder einzufügen
 - `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`, die
@@ -337,7 +375,15 @@ Später oder auf anderen Spuren:
   Module, Importmaps, Datenblöcke, `nomodule`, Kopien gestarteter
   Skripte, leeres und fehlendes `src`, `load` des Fensters nach Skripten
   aus `DOMContentLoaded`; Verschachtelung bis zum RangeError und
-  endloses Einfügen bis zur verbrauchten Quote.
+  endloses Einfügen bis zur verbrauchten Quote; `load` erst nach Skripten,
+  die Mikroaufgaben aus `DOMContentLoaded`, `readystatechange` und einem
+  Modul einfügen. Dazu die Attribute: Namen in HTML und außerhalb,
+  ungültige Namen, `toggleAttribute` mit und ohne `force`, `id` und
+  `className`, `setAttributeNS` mit allen Fehlern aus *validate and
+  extract*, Präfixe beim Ändern, leerer und unbekannter Namensraum, dass
+  Sammlungen, Selektoren und `getElementById` Änderungen sehen, dass ein
+  gesetztes `src` ein Skript startet, und dass Attribute Quote und
+  Speicher kosten und Speicher wieder freigeben.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -347,6 +393,9 @@ Später oder auf anderen Spuren:
   `ParentNode` und `ChildNode`, die Teile der Daten, `splitText`,
   `wholeText`, `normalize`, *equals*, `compareDocumentPosition`, *adopt*,
   *validate and extract* und die Tabelle der Namensräume.
+  `cargo test -p mb-dom attributes` prüft die Suche nach Namen und nach
+  Namensraum, Ändern und Entfernen mit Journal und Version und dass die
+  Suche ihre Arbeit meldet.
 - `cargo test -p mb-dom html` prüft dazu die Merkmale von `script` und
   welche Skripte das Dokument zum Vorbereiten meldet, `cargo test -p
   mb-xml`, dass der XML-Parser seine Skripte markiert.

@@ -944,6 +944,234 @@ fn split_text_and_prefixes_count_right() {
 }
 
 #[test]
+fn attributes_follow_the_standard() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><script>var log = []; var d = document.createElement('div');\
+         var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');\
+         var X = 'http://www.w3.org/1999/xlink';</script>",
+    );
+    check(
+        &mut page,
+        &[
+            // Nach Namen: In HTML gilt der Name klein, beim Lesen wie beim Setzen.
+            (
+                "d.setAttribute('Data-X', 'a');\
+                 [d.getAttribute('data-x'), d.getAttribute('DATA-X'), d.getAttributeNames().join(),\
+                  d.hasAttribute('data-X'), d.hasAttributes()].join()",
+                "a,a,data-x,true,true",
+            ),
+            (
+                "d.setAttribute('data-x', 'b'); [d.getAttribute('data-x'), d.getAttributeNames().length].join()",
+                "b,1",
+            ),
+            (
+                "d.setAttribute('n', 5); d.setAttribute('m', null);\
+                 [typeof d.getAttribute('n'), d.getAttribute('m'), d.getAttribute('fehlt')].join()",
+                "string,null,",
+            ),
+            ("d.getAttribute('fehlt') === null", "true"),
+            // Der Name wird wie ein lokaler Name geprüft; „:“ ist darin erlaubt.
+            (
+                "['a b', '', 'a>b', 'a=b', 'a/b'].map((name) => {\
+                 try { d.setAttribute(name, ''); return 'ja' } catch (e) { return e.name } }).join()",
+                "InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,\
+                 InvalidCharacterError,InvalidCharacterError",
+            ),
+            (
+                "d.setAttribute('a:b', 'c'); [d.getAttribute('a:b'), d.getAttributeNS(null, 'a:b')].join()",
+                "c,c",
+            ),
+            (
+                "d.removeAttribute('DATA-X'); d.removeAttribute('fehlt');\
+                 [d.hasAttribute('data-x'), d.getAttributeNames().join()].join()",
+                "false,n,m,a:b",
+            ),
+            // toggleAttribute mit und ohne force; undefined zählt wie kein force.
+            (
+                "[d.toggleAttribute('hidden'), d.getAttribute('hidden'), d.toggleAttribute('HIDDEN'),\
+                  d.hasAttribute('hidden'), d.toggleAttribute('x', false), d.hasAttribute('x'),\
+                  d.toggleAttribute('x', true), d.toggleAttribute('x', true),\
+                  d.toggleAttribute('x', undefined), d.hasAttribute('x')].join()",
+                "true,,false,false,false,false,true,true,false,false",
+            ),
+            (
+                "try { d.toggleAttribute('a b') } catch (e) { e.name }",
+                "InvalidCharacterError",
+            ),
+            // id und className spiegeln ihre Attribute.
+            (
+                "d.id = 'k'; d.className = 'x y';\
+                 [d.id, d.getAttribute('id'), d.getAttribute('class'), document.createElement('p').id === '',\
+                  document.createElement('p').className === ''].join()",
+                "k,k,x y,true,true",
+            ),
+            ("d.setAttribute('class', 'z'); d.className", "z"),
+            ("d.id = null; d.id", "null"),
+            // Mit Namensraum: validate and extract, ein Präfix bleibt beim Ändern.
+            (
+                "d.setAttributeNS(X, 'xlink:href', '#a');\
+                 [d.getAttributeNS(X, 'href'), d.getAttribute('xlink:href'), d.hasAttributeNS(X, 'href'),\
+                  d.hasAttributeNS(null, 'href'), d.getAttributeNames().includes('xlink:href')].join()",
+                "#a,#a,true,false,true",
+            ),
+            (
+                "d.setAttributeNS(X, 'x:href', '#b'); [d.getAttribute('xlink:href'), d.getAttribute('x:href')].join()",
+                "#b,",
+            ),
+            (
+                "[[null, 'a:b'], ['urn:x', 'xmlns'], ['urn:x', 'xml:a'], [X, 'xmlns:a'], ['urn:x', 'a b'],\
+                  ['urn:x', ':a']].map(([ns, name]) => {\
+                 try { d.setAttributeNS(ns, name, ''); return 'ja' } catch (e) { return e.name } }).join()",
+                "NamespaceError,NamespaceError,NamespaceError,NamespaceError,InvalidCharacterError,\
+                 InvalidCharacterError",
+            ),
+            (
+                "d.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns', 'u');\
+                 d.setAttributeNS('', 'q', '1');\
+                 [d.getAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns'), d.getAttribute('q'),\
+                  d.getAttributeNS('', 'q'), d.getAttributeNS('urn:unbekannt', 'q')].join()",
+                "u,1,1,",
+            ),
+            // Groß geschrieben über setAttributeNS findet getAttribute in HTML nicht.
+            (
+                "d.setAttributeNS(null, 'ABC', '1'); [d.getAttribute('ABC'), d.getAttributeNS(null, 'ABC')].join()",
+                ",1",
+            ),
+            (
+                "d.removeAttributeNS(X, 'href'); d.removeAttributeNS('urn:x', 'nichts');\
+                 [d.hasAttributeNS(X, 'href'), d.hasAttribute('xlink:href')].join()",
+                "false,false",
+            ),
+            // Außerhalb von HTML gilt der Name, wie er ist.
+            (
+                "svg.setAttribute('viewBox', '0 0 1 1');\
+                 [svg.getAttribute('viewbox'), svg.getAttribute('viewBox'), svg.getAttributeNames().join()].join()",
+                ",0 0 1 1,viewBox",
+            ),
+            // Sammlungen, Selektoren und getElementById sehen die Änderungen.
+            (
+                "var hc = document.getElementsByClassName('neu'); document.body.append(d);\
+                 var vorher = hc.length; d.className = 'neu'; var mitte = hc.length;\
+                 d.removeAttribute('class'); [vorher, mitte, hc.length].join()",
+                "0,1,0",
+            ),
+            (
+                "d.id = 'neu-id'; d.setAttribute('data-y', '1');\
+                 [document.getElementById('neu-id') === d, document.querySelector('[data-y=\"1\"]') === d,\
+                  d.matches('#neu-id')].join()",
+                "true,true,true",
+            ),
+            // Argumente und Marken
+            (
+                "try { d.setAttribute('a') } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "try { d.getAttributeNS(null) } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "try { Element.prototype.getAttribute.call(document, 'x') } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "[Element.prototype.setAttribute.length, Element.prototype.setAttributeNS.length,\
+                  Element.prototype.toggleAttribute.length, typeof Object.getOwnPropertyDescriptor(\
+                  Element.prototype, 'id').set].join()",
+                "2,3,1,function",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn attributes_start_scripts() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><body><script>var log = [];\
+                  var s = document.createElement('script'); document.body.append(s);\
+                  s.setAttribute('src', 'e.js'); s.setAttribute('src', 'f.js');\
+                  var t = document.createElement('script'); t.setAttribute('src', 'f.js');\
+                  log.push('gesetzt'); document.body.append(t);</script>",
+            ),
+            ("e.js", b"log.push('e')"),
+            ("f.js", b"log.push('f')"),
+        ],
+        VIRTUAL,
+    );
+    // Ein `src` an einem Skript im Dokument startet es, ein zweites nicht
+    // mehr; eines außerhalb startet erst beim Einfügen.
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "gesetzt,e,f");
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn attributes_cost_quota_and_memory() {
+    // Neue Attribute zählen gegen die Grenze, auch kurze.
+    let small = Scripting {
+        dom_bytes: 64 << 10,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = []; var d = document.createElement('div');\
+              for (let k = 0; k < 2000; k++) d.setAttribute('a' + k, ''); log.push('nie');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "");
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+    // Entfernte Attribute und kürzere Werte geben frei.
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = []; var d = document.createElement('div');\
+              var lang = 'y'.repeat(20000);\
+              for (let k = 0; k < 50; k++) { d.setAttribute('x', lang); d.removeAttribute('x');\
+                d.id = lang; d.id = ''; d.toggleAttribute('t' + lang); d.toggleAttribute('t' + lang) }\
+              log.push('frei');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "frei");
+    assert_eq!(reports(&page), []);
+    // Suchen kostet nach der Zahl der Attribute.
+    let few = Scripting {
+        task_steps: 200_000,
+        ..VIRTUAL
+    };
+    let many: String = (0..10_000).map(|k| format!(" a{k}")).collect();
+    let exhausted = [report(
+        ReportKind::Exhausted,
+        "Arbeitsschritte der Task verbraucht",
+    )];
+    for (attributes, expected, reported) in
+        [("", "fertig", &[][..]), (many.as_str(), "", &exhausted[..])]
+    {
+        let html = format!(
+            "<!DOCTYPE html><body><p id=p{attributes}></p><script>var log = [];\
+             var p = document.getElementById('p'); for (let k = 0; k < 2000; k++) p.getAttribute('fehlt'); log.push('fertig');</script>"
+        );
+        let mut page = load_files(&[("a.html", html.as_bytes())], few);
+        assert_eq!(page.run_until_idle(f64::INFINITY), None);
+        assert_eq!(log(&mut page), expected);
+        assert_eq!(reports(&page), reported);
+    }
+}
+
+#[test]
 fn collections_are_live_lists() {
     let mut page = loaded(
         "<!DOCTYPE html><body><p id=eins>a</p>text<!--c--><p name=zwei class=x>b</p>\

@@ -21,9 +21,11 @@ use std::collections::{BTreeMap, VecDeque};
 
 use mb_base::DomString;
 
+mod attributes;
 mod html;
 mod node_api;
 
+pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use html::ScriptFlags;
 
 pub use node_api::{
@@ -628,8 +630,10 @@ impl Document {
         }
     }
 
-    /// Hängt ein Attribut an ein Element an und führt die Schritte für
-    /// Attributänderungen aus.
+    /// Hängt ein Attribut an ein Element an (*append an attribute*, DOM
+    /// §4.9.2) und führt die Schritte für Attributänderungen aus. Gab es
+    /// schon eines mit Namensraum und Namen, bleibt der alte Wert für diese
+    /// Schritte bestehen; die Methoden von `Element` hängen so nie an.
     pub fn append_attribute(&mut self, node: NodeId, attribute: Attribute) {
         let Some(slot) = self.slot(node) else {
             return;
@@ -637,22 +641,13 @@ impl Document {
         let Some(Payload::Element(element)) = self.payload.get_mut(slot) else {
             return;
         };
-        let name = attribute
-            .namespace
-            .is_none()
-            .then(|| attribute.local_name.clone());
-        let was_present = name.as_ref().is_some_and(|name| {
-            element
-                .attributes
-                .iter()
-                .any(|existing| existing.namespace.is_none() && existing.local_name == *name)
-        });
+        let (namespace, local_name) = (attribute.namespace, attribute.local_name.clone());
+        let was_present = element
+            .attributes
+            .iter()
+            .any(|existing| existing.namespace == namespace && existing.local_name == local_name);
         element.attributes.push(attribute);
-        self.journal.push(Change::Attributes(node));
-        self.tree_version = self.tree_version.wrapping_add(1);
-        if let Some(name) = name {
-            self.attribute_changed(node, &name, was_present, true);
-        }
+        self.handle_attribute_changes(node, namespace, &local_name, was_present, true);
     }
 
     /// Die Prüfungen vor dem Einfügen (*ensure pre-insert validity*), soweit
