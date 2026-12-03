@@ -769,7 +769,10 @@ impl Document {
         Some(count)
     }
 
-    /// Was ein einzelner Knoten zählt, ohne Kinder.
+    /// Was ein einzelner Knoten zählt, ohne Kinder. Bei einem Element
+    /// zählen Präfix und lokaler Name, bei seinen Attributen auch Präfix
+    /// und Wert: Skripte können mit `createElementNS` lange Präfixe
+    /// anlegen.
     pub fn measure_node(&self, node: NodeId) -> TreeSize {
         let mut size = TreeSize {
             nodes: 1,
@@ -780,14 +783,17 @@ impl Document {
                 if element.is_html("option") || element.is_html("selectedcontent") {
                     size.options = 1;
                 }
-                element
-                    .attributes
-                    .iter()
-                    .fold(element.local_name.len(), |units, attribute| {
-                        units
-                            .saturating_add(attribute.local_name.len())
-                            .saturating_add(attribute.value.len())
-                    })
+                let prefix = |prefix: &Option<DomString>| prefix.as_ref().map_or(0, DomString::len);
+                let name = element
+                    .local_name
+                    .len()
+                    .saturating_add(prefix(&element.prefix));
+                element.attributes.iter().fold(name, |units, attribute| {
+                    units
+                        .saturating_add(prefix(&attribute.prefix))
+                        .saturating_add(attribute.local_name.len())
+                        .saturating_add(attribute.value.len())
+                })
             }
             Some(Payload::Text(data) | Payload::CdataSection(data) | Payload::Comment(data)) => {
                 data.len()

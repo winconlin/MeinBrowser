@@ -378,8 +378,10 @@ fn split_text<'s>(
     let result = host.document.borrow_mut().split_text(node, offset);
     match result {
         Some(Ok(new_node)) => {
-            host.charge_growth()?;
+            // Erst gutschreiben, was der alte Knoten verliert, dann den neuen
+            // bezahlen: Sonst zählte der abgetrennte Rest kurz doppelt.
             charge_data_change(&host, length, offset)?;
+            host.charge_growth()?;
             wrap_option(agent, scope, &host, Some(new_node))
         }
         Some(Err(error)) => Err(throw_dom_error(agent, scope, call.realm, error)),

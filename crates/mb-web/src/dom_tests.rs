@@ -900,6 +900,50 @@ fn replaced_data_counts_only_the_difference() {
 }
 
 #[test]
+fn split_text_and_prefixes_count_right() {
+    // Ein Textknoten mit 300 Codeeinheiten belegt 728 Bytes. Geteilt am
+    // Anfang kommt nur ein Knoten dazu, denn die Daten ziehen um.
+    let small = Scripting {
+        dom_bytes: 1024,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var t = new Text('x'.repeat(300)); t.splitText(0); log.push('geteilt');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "geteilt");
+    assert_eq!(reports(&page), []);
+    // Ein langes Präfix zählt wie ein langer Name.
+    let small = Scripting {
+        dom_bytes: 64 << 10,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              for (let k = 0; k < 10; k++) document.createElementNS('urn:x', 'a'.repeat(10000) + ':b');\
+              log.push('nie');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "");
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+}
+
+#[test]
 fn collections_are_live_lists() {
     let mut page = loaded(
         "<!DOCTYPE html><body><p id=eins>a</p>text<!--c--><p name=zwei class=x>b</p>\

@@ -206,14 +206,16 @@ festhalten oder den Speicher füllen.
 - Jede Zeichenkette aus einem Argument kopiert ein Binding erst, nachdem
   es die Kopie bezahlt hat (`idl::string_units_charged` in `mb-js`).
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
-  128 Bytes je Knoten und 2 Bytes je Codeeinheit. Das Dokument gibt keinen
+  128 Bytes je Knoten und 2 Bytes je Codeeinheit, bei Elementen und
+  Attributen auch der Präfixe. Das Dokument gibt keinen
   Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
   anlegen kann, und nach den Mikroaufgaben des Dokuments ab, was seitdem
   neu ist (`WindowHost::charge_growth`), auch Kopien, die nebenbei
   entstehen, etwa für `selectedcontent`. Was der Parser anlegt, zählt
   nicht; er hat seine eigene Grenze. `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
-  Unterschied zu den alten. Wird es mehr, gibt es `OutOfMemory`, und die
+  Unterschied zu den alten; `splitText` schreibt erst gut, was der alte
+  Knoten abgibt, und bezahlt dann den neuen. Wird es mehr, gibt es `OutOfMemory`, und die
   Seite hält an wie bei einem vollen Heap.
 
 ## Was noch fehlt
