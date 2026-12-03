@@ -23,6 +23,8 @@ page.run_until_idle(5_000.0);
 let (reports, dropped) = page.script_reports();
 // Wie weit das Dokument ist: Loading, Interactive oder Complete.
 let readiness = page.ready_state();
+// Ein Skript im Fenster der Seite, das Ergebnis als Text (für Läufer).
+let title: Option<String> = page.evaluate("document.title");
 ```
 
 - `Page::load` und `Page::load_within` bleiben ohne Skripte, also auch der
@@ -37,6 +39,12 @@ let readiness = page.ready_state();
   `noscript` im Stylesheet des Browsers verbirgt.
 - Hat eine Seite kein Skript, das läuft, entsteht kein Agent. Das merkt
   kein Skript, denn keins läuft.
+- `Page::evaluate` (seit 17e) wertet ein klassisches Skript mit der Quote
+  einer Task aus und gibt Zeichenketten, Zahlen und Wahrheitswerte als
+  Text zurück, andere Werte als ihre Art, eine Ausnahme als ihre Meldung.
+  Mikroaufgaben, die es anstößt, laufen erst nach der nächsten Task. Der
+  Läufer der WPT liest damit die Ergebnisse von testharness.js
+  ([m2-wpt-testharness.md](m2-wpt-testharness.md#im-dokument-schritt-17e)).
 
 ## Skripte im Dokument
 
@@ -208,7 +216,14 @@ der Seite (`ScriptReport`):
 `window` mit [LegacyUnforgeable], `self` mit [Replaceable] und aus
 `WindowOrWorkerGlobalScope` `reportError`, `setTimeout`, `clearTimeout`,
 `setInterval`, `clearInterval` und `queueMicrotask`. Ohne Navigation und
-Frames ist WindowProxy nicht vom `Window` zu unterscheiden. Dazu sieht der
+Frames ist WindowProxy nicht vom `Window` zu unterscheiden. Seit 17e ist
+die Seite ein Fenster der obersten Ebene ohne Frames und ohne Öffner:
+`frames`, `top` ([LegacyUnforgeable]) und `parent` geben das globale
+Objekt, `length` ist 0, `opener` und `frameElement` sind *null*. `frames`,
+`length` und `parent` sind [Replaceable]; `opener` lässt sich mit jedem
+Wert außer *null* durch eine eigene Dateneigenschaft ersetzen.
+testharness.js geht so die Kette der Fenster hinauf (`while (w !=
+w.parent)`). Dazu sieht der
 Realm DOMException. Seit 17d ist `EventTarget` die Elternschnittstelle,
 und `document` gibt das Dokument; dazu sieht der Realm die Schnittstellen
 aus [m2-dom-bindings.md](m2-dom-bindings.md).
@@ -239,7 +254,8 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   Zeitgeber, `queueMicrotask` mit Promise-Jobs, Fehler in Skripten,
   Mikroaufgaben und Zeitgebern, `reportError`, abgelehnte Promises mit und
   ohne späteren Handler, verbrauchte Quoten, den vollen Heap, die
-  Eigenschaften von `window` und `self`, Zeitgeber über Sammlungen des
+  Eigenschaften von `window` und `self` und seit 17e von `frames`,
+  `length`, `top`, `opener`, `parent` und `frameElement`, Zeitgeber über Sammlungen des
   Garbage Collectors, `MAX_TIMERS`, `Atomics.waitAsync` mit der virtuellen
   Uhr (dafür bekommt der Test `SharedArrayBuffer` zurück), Mikroaufgaben
   nach einer verbrauchten Quote, endlose Mikroaufgaben, den vollen Heap beim Melden und

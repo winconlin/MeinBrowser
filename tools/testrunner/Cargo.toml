@@ -14,6 +14,7 @@ mb-layout = { path = "../../crates/mb-layout" }
 mb-platform = { path = "../../crates/mb-platform" }
 mb-raster = { path = "../../crates/mb-raster" }
 mb-text = { path = "../../crates/mb-text" }
+mb-url = { path = "../../crates/mb-url" }
 mb-web = { path = "../../crates/mb-web" }
 testdata = { path = "../testdata" }
 

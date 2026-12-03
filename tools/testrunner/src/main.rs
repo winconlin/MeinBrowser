@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mb_layout::Fonts;
 use mb_text::FontLibrary;
-use testrunner::testharness::{self, HarnessStatus, Status, collection};
+use testrunner::testharness::{self, HarnessStatus, Status, collection, document};
 use testrunner::{M1_REFTESTS, RefTest, Relation, differing_pixels, parse_list, render, to_ppm};
 
 /// Der Stapel je Arbeitsfaden; Layout und Zeichnen arbeiten rekursiv.
@@ -193,6 +193,7 @@ fn testharness_main() -> ExitCode {
     let mut collection = false;
     let mut dependencies = false;
     let mut check = false;
+    let mut document = false;
     let mut patterns = Vec::new();
     let mut args = std::env::args().skip(2);
     while let Some(arg) = args.next() {
@@ -203,10 +204,13 @@ fn testharness_main() -> ExitCode {
             "--alle" => collection = true,
             "--abhaengigkeiten" => dependencies = true,
             "--pruefen" => check = true,
+            "--dokument" => document = true,
             _ => patterns.push(arg),
         }
     }
-    let selected = if collection || dependencies {
+    let selected = if document {
+        testharness::document::select_documents(&wpt)
+    } else if collection || dependencies {
         collection::select_collection(&wpt)
     } else {
         testharness::select(&wpt)
@@ -223,8 +227,19 @@ fn testharness_main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    let results = testharness::run_all(&wpt, &paths);
-    let rendered = if collection {
+    let results = if document {
+        testharness::run_all_documents(&wpt, &paths)
+    } else {
+        testharness::run_all(&wpt, &paths)
+    };
+    let rendered = if document {
+        // Mit Mustern sind es wenige Dateien; dann helfen die Meldungen.
+        if !patterns.is_empty() {
+            print_failures(&results);
+        }
+        print!("{}", document::render_document_report(&results));
+        document::render_documents(&results)
+    } else if collection {
         // Mit Mustern sind es wenige Dateien; dann helfen die Meldungen.
         if !patterns.is_empty() {
             print_failures(&results);
@@ -240,10 +255,17 @@ fn testharness_main() -> ExitCode {
         rendered
     };
     if let Some(file) = &report {
-        let text = format!(
-            "## Tests mit testharness.js in der Shell\n\n{}\n",
-            collection::render_report(&results)
-        );
+        let text = if document {
+            format!(
+                "## Tests mit testharness.js im Dokument\n\n{}\n",
+                document::render_document_report(&results)
+            )
+        } else {
+            format!(
+                "## Tests mit testharness.js in der Shell\n\n{}\n",
+                collection::render_report(&results)
+            )
+        };
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -260,8 +282,19 @@ fn testharness_main() -> ExitCode {
         eprintln!("{}: {error}", file.display());
         return ExitCode::FAILURE;
     }
+    if check && document {
+        return check_against(
+            &rendered,
+            document::DOCUMENT_EXPECTATIONS,
+            "testharness-dokument-erwartet.txt",
+        );
+    }
     if check && collection {
-        return check_collection(&rendered);
+        return check_against(
+            &rendered,
+            collection::COLLECTION_EXPECTATIONS,
+            "testharness-alle-erwartet.txt",
+        );
     }
     ExitCode::SUCCESS
 }
@@ -283,10 +316,12 @@ fn print_failures(results: &[(String, testharness::FileResult)]) {
     }
 }
 
-/// Vergleicht die ganze Sammlung mit `testharness-alle-erwartet.txt`. Bei
-/// einer Abweichung kommt die neue Fassung nach `target/testrunner/`.
-fn check_collection(rendered: &str) -> ExitCode {
-    if rendered == collection::COLLECTION_EXPECTATIONS {
+/// Vergleicht `rendered` mit den erwarteten Ergebnissen `expected` aus der
+/// Datei `name`, etwa der ganzen Sammlung mit
+/// `testharness-alle-erwartet.txt`. Bei einer Abweichung kommt die neue
+/// Fassung nach `target/testrunner/`.
+fn check_against(rendered: &str, expected: &str, name: &str) -> ExitCode {
+    if rendered == expected {
         println!("wie erwartet");
         return ExitCode::SUCCESS;
     }
@@ -294,12 +329,12 @@ fn check_collection(rendered: &str) -> ExitCode {
         .parent()
         .map(|target| target.join("testrunner"))
         .unwrap_or_default();
-    let file = out.join("testharness-alle-erwartet.txt");
+    let file = out.join(name);
     match std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, rendered)) {
         Ok(()) => eprintln!("neue Fassung in {}", file.display()),
         Err(error) => eprintln!("neue Fassung nicht geschrieben: {error}"),
     }
-    let differences = collection::compare(collection::COLLECTION_EXPECTATIONS, rendered);
+    let differences = collection::compare(expected, rendered);
     if differences.is_empty() {
         eprintln!("nur die Zahlen im Kopf weichen ab");
     }

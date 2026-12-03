@@ -1,4 +1,4 @@
-# M2: Tests mit testharness.js in der Shell (Schritte 14a und 14b)
+# M2: Tests mit testharness.js in der Shell und im Dokument (Schritte 14a, 14b und 17e)
 
 `tools/testrunner/src/testharness.rs` führt Tests der WPT mit
 testharness.js in einer JavaScript-Shell aus, ohne DOM. Das ist der erste
@@ -6,9 +6,10 @@ Teil des WPT-Läufers für M2 aus
 [Architektur, Abschnitt 10](architektur.md#10-kompatibilität-messen) und
 Schritt 14a aus [12.2](architektur.md#122-nächste-schritte). Schritt 14b
 lässt ihn nachts über alle Dateien `*.any.js` der WPT laufen (siehe
-[Nächtlicher Lauf](#nächtlicher-lauf-schritt-14b)). Der Läufer im
-Dokument folgt, wenn es die Ereignisschleife und Skripte im Dokument in
-`mb-web` gibt.
+[Nächtlicher Lauf](#nächtlicher-lauf-schritt-14b)). Seit Schritt 17e
+laufen Tests auch im Dokument, in einer Seite von `mb-web` mit Skripten
+(siehe [Im Dokument](#im-dokument-schritt-17e)); das ist der Teil, den die
+Abnahme von M2 verlangt.
 
 ## Aufruf
 
@@ -261,6 +262,123 @@ Gebraucht werden höchstens knapp 200.000 Arbeitsschritte je Datei
 Millionen sind für schwerere Dateien gedacht und kosten in Release etwa
 eine Sekunde, wenn eine Datei sie ganz braucht.
 
+## Im Dokument (Schritt 17e)
+
+`tools/testrunner/src/testharness/document.rs` lädt jede Testdatei als
+Seite von `mb-web` mit Skripten (`Page::load_with_scripts`, siehe
+[m2-ereignisschleife.md](m2-ereignisschleife.md)) und der virtuellen Uhr.
+testharness.js wählt dann seine `WindowTestEnvironment`, wie in einem
+Browser.
+
+```sh
+cargo run --locked -p testdata
+cargo test --locked -p testrunner document
+cargo run --locked --release -p testrunner -- --testharness --dokument [--pruefen] [--bericht DATEI] [--erwartet DATEI] [MUSTER …]
+```
+
+Ohne Muster gibt das Programm die Tabelle je Bereich aus, mit Mustern
+dazu jede Datei, deren Harness nicht OK ist, und jeden Untertest, der
+nicht besteht. `--pruefen` vergleicht mit
+`tools/testrunner/testharness-dokument-erwartet.txt` und schreibt bei einer
+Abweichung die neue Fassung nach `target/testrunner/`; `--bericht` hängt
+die Tabelle an eine Datei an. Die CI prüft so jeden Pull Request
+(`ci.yml`, nur unter Linux, denn ohne Schriften und mit der virtuellen
+Uhr ist das Ergebnis überall gleich), und der Job `testharness-dokument`
+in `wpt.yml` misst jede Nacht und schreibt die Tabelle in die
+Zusammenfassung. Im Debug-Build dauerte der ganze Lauf zu lange für
+`cargo test`; dort prüfen kleine Seiten den Läufer selbst, und ein Test
+stellt sicher, dass die Erwartungsdatei genau die ausgewählten Dateien
+nennt.
+
+### Auswahl
+
+Sechs Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`html/semantics/scripting-1/`, `html/webappapis/scripting/`,
+`html/webappapis/timers/` und `webidl/ecmascript-binding/`. Darin zählt
+wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
+`/resources/testharness.js` lädt, jede Datei `*.any.js` mit `window` in
+`global=` und jede Datei `*.window.js`; nicht dabei sind Dateien in
+Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
+(`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
+Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.203 Dateien. Die
+Testdaten enthalten die sechs Bereiche und die 20 Dateien außerhalb, die
+ihre Seiten laden (`tools/testdata/src/lib.rs`).
+
+### Seite und Abrufe
+
+Die Seite kommt von `http://web-platform.test:8000/`, wie bei `wpt serve`.
+Abrufe dorthin liest der Läufer aus den Dateien der WPT, mit `%XX`
+dekodiert, ohne Wege über die Wurzel hinaus und mit den Umschreibungen des
+Servers (`REWRITES`); alles andere scheitert. Dazu:
+
+- An Stelle von `/resources/testharnessreport.js` liefert der Läufer
+  `report-document.js`, wie `wptrunner` sein eigenes. Es ruft
+  `setup({output: false, explicit_timeout: true})`: keine Ausgabe in das
+  Dokument und keine eigene Zeitgrenze von testharness.js, denn die setzt
+  der Läufer. Die Ergebnisse sammelt es als Text, den `mbWptResult()`
+  zurückgibt.
+- Für `x.any.js` und `x.window.js` lädt der Läufer `x.any.html` und
+  `x.window.html` und schreibt die Seite wie `AnyHtmlHandler` und
+  `WindowHandler` in `tools/serve/serve.py`: `title=` und `timeout=long`
+  im Kopf, bei `*.any.js` `self.GLOBAL` mit `isWindow()` gleich *true*,
+  dann testharness.js, testharnessreport.js, die Zeilen `script=`, `<div
+  id=log>` und die Datei selbst.
+- Dateien `*.py` sind Programme für den Server der WPT. Er führt sie aus;
+  der Läufer kann das nicht, also scheitert ihr Abruf, statt den
+  Quelltext zu liefern.
+
+### Ablauf
+
+Nach dem Laden führt der Läufer die Tasks der Seite aus, Zeitpunkt für
+Zeitpunkt der virtuellen Uhr (`Page::run_until_idle` bis zum jeweils
+nächsten Zeitpunkt), und fragt nach jedem mit `Page::evaluate`, ob die
+Harness fertig ist. testharness.js wartet dabei wie im Browser auf `load`.
+Wird sie bis zur Zeitgrenze (10 s, mit `<meta name="timeout"
+content="long">` oder `timeout=long` 60 s) nicht fertig oder wartet nichts
+mehr, ruft der Läufer wie in der Shell `timeout()` aus testharness.js, hier
+aus einem neuen Zeitgeber, damit die Mikroaufgaben danach laufen, und gibt
+der Seite noch einmal die Zeitgrenze. Jede Task hat 50 Millionen
+Arbeitsschritte (mit `long` das Sechsfache), der Heap 64 MiB, und ein Lauf
+geht höchstens 100.000 Zeitpunkte durch.
+
+Kommt die Harness nie zu Ende, meldet der Läufer die Untertests, die bis
+dahin fertig waren. Wartet nichts mehr und gab es eine Ausnahme ohne
+Fänger oder ein Skript, das sich nicht laden ließ, ist der Status ERROR
+mit dieser Meldung, sonst TIMEOUT; mit vollem Heap ist er ERROR.
+
+### Erwartete Ergebnisse
+
+`testharness-dokument-erwartet.txt` hat das Format von
+`testharness-alle-erwartet.txt` (siehe [Ergebnisse](#ergebnisse)): je
+Bereich eine Kopfzeile, dann je Datei der Status der Harness, bestandene
+und alle Untertests. Eine Liste aller Untertests, die nicht bestehen, wäre
+hier knapp 900 KB groß. Der Vergleich meldet Rückschritte, unerwartete
+Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
+bestandener und ein gescheiterter Untertest die Rollen, sieht er das
+nicht. Zwei Läufe ergeben dieselbe Datei.
+
+### Stand am 3.12.2026
+
+| Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
+|---|---:|---:|---:|---:|
+| `dom/events` | 178 | 84 | 185 von 646 | 28,6 % |
+| `dom/nodes` | 360 | 297 | 1.320 von 5.634 | 23,4 % |
+| `html/semantics/scripting-1` | 493 | 239 | 661 von 2.788 | 23,7 % |
+| `html/webappapis/scripting` | 112 | 70 | 60 von 260 | 23,0 % |
+| `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
+| `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
+| **alle** | 1.203 | 737 | 2.391 von 9.617 | 24,8 % |
+
+Der Release-Build braucht für alle 1.203 Dateien gut zwei Minuten auf einer
+Maschine mit vier Kernen. Von den Dateien ist die Harness in 341 TIMEOUT
+und in 125 ERROR. Gut 200 der Dateien mit TIMEOUT brauchen Frames,
+Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
+meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
+weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
+Elements oder Shadow DOM. Viele Untertests scheitern aus demselben Grund:
+Sie prüfen Schnittstellen, die es noch nicht gibt.
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -279,6 +397,8 @@ eine Sekunde, wenn eine Datei sie ganz braucht.
 
 ## Grenzen
 
+In der Shell:
+
 - Kein `queueMicrotask`, kein `console`, kein `removeEventListener`, keine
   Zeichenketten als Handler für `setTimeout`, kein `setInterval`.
 - Das Ereignis `error` kennt Datei und Lage nicht.
@@ -292,8 +412,20 @@ eine Sekunde, wenn eine Datei sie ganz braucht.
 - Der Lauf holt nur Skripte aus Zeilen `script=`; anderes lädt der Läufer
   nicht.
 
+Im Dokument:
+
+- Kein `variant=` und keine `<meta name="variant">`; jede Datei läuft
+  einmal, ohne Anfrage in der URL.
+- Kein `location`, keine Frames, kein `postMessage`; Tests, die das
+  brauchen, laufen in die Zeitgrenze oder scheitern.
+- Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
+  `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
+- Keine XML-Dokumente.
+- testdriver.js ist da, aber ohne Treiber für Eingaben.
+
 ## Anschluss
 
-Der Läufer im Dokument, sobald `mb-web` Skripte ausführt. Für die Shell
-wären danach `variant=`, Dateien für Module als Modul und die Ersetzungen
-des Servers die nächsten Schritte.
+Für beide Läufer wären `variant=`, die Ersetzungen des Servers und für die
+Shell Dateien für Module als Modul die nächsten Schritte, im Dokument dazu
+`location`, Frames und Skripte in XML-Dokumenten, wenn `mb-web` sie
+kann.
