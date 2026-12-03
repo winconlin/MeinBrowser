@@ -50,8 +50,11 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit
   einem alten `for` und `event` nur für `window` und `onload`, dazu jedes
   `type=module` und jede eingebettete `type=importmap`. Ein
-  `script` in einem `template` hängt nicht im Dokument und läuft nicht;
-  ein `script` ohne End-Tag am Ende der Datei meldet der Parser nicht.
+  `script` in einem `template` hängt nicht im Dokument und läuft erst,
+  wenn ein Skript es oder eine Kopie ins Dokument bringt; ein `script`
+  ohne End-Tag am Ende der Datei meldet der Parser nicht. Seit 17d laufen
+  auch Skripte, die ein Skript einfügt
+  ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - Wann ein klassisches Skript läuft:
 
   | Skript | Wann |
@@ -218,8 +221,7 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
 - `import()` aus einem externen klassischen Skript löst relativ zum
   Dokument auf statt zur URL des Skripts, weil `mb-js` für Scripts noch
   keinen Script Record hat
-- Der Rest des DOM, `rejectionhandled` und Skripte, die ein Skript
-  einfügt (zweiter Teil von 17d, siehe
+- Der Rest des DOM und `rejectionhandled` (siehe
   [m2-dom-bindings.md](m2-dom-bindings.md))
 - `document.write` (17f)
 - Skripte in XML-Dokumenten und das `script` von SVG

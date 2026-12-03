@@ -446,6 +446,11 @@ impl Document {
         if self.journal.last() != Some(&Change::Data(node)) {
             self.journal.push(Change::Data(node));
         }
+        // *replace data*, Schritt 12: die *children changed steps* des
+        // Elternknotens.
+        if let Some(parent) = self.parent(node) {
+            self.children_changed_steps(parent);
+        }
     }
 
     // Einfügen, Ersetzen, Entfernen

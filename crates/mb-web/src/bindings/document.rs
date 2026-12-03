@@ -73,7 +73,8 @@ use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
 use super::node::{
-    NODE, charge_mutation, clone, node_argument, nullable_node_argument, this_node, wrap_option,
+    NODE, charge_mutation, clone, finish_mutation, node_argument, nullable_node_argument,
+    this_node, wrap_option,
 };
 use super::parent_node::{self, IN_DOCUMENT};
 use super::{
@@ -396,7 +397,7 @@ fn set_body<'s>(
         }
         (None, None) => Err(DomError::HierarchyRequest),
     };
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     match result {
         Ok(_) => Ok(idl::undefined(agent, scope)),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
@@ -450,7 +451,7 @@ fn set_title<'s>(
         }
     }
     host.document.borrow_mut().set_title(value);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -765,7 +766,7 @@ fn adopt_node<'s>(
         }
     }
     let result = host.document.borrow_mut().adopt(node);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     match result {
         Ok(()) => wrap_option(agent, scope, &host, Some(node)),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),

@@ -3,9 +3,14 @@
 //! (*removing steps*), bei Attributänderungen und wenn der Parser ein Element
 //! vom Stapel offener Elemente nimmt, dazu der Zustand der Elemente dafür.
 //!
-//! Bisher nur für `select`, `option` und `selectedcontent` (Abschnitt
+//! Bisher für `select`, `option` und `selectedcontent` (Abschnitt
 //! „Forms“): die Auswahl (*selectedness*) und das Spiegeln der gewählten
-//! `option` in `selectedcontent`. Dazu kommen Zustände, die Selektoren
+//! `option` in `selectedcontent`. Für `script` (Abschnitt 4.12.1.1) hält
+//! das Dokument die Merkmale *already started*, *parser-inserted* und
+//! *force async* ([`ScriptFlags`]) und merkt sich, welche Skripte nach
+//! ihren *post-connection steps* oder *children changed steps* vorzubereiten
+//! sind ([`Document::take_scripts_to_prepare`]); vorbereiten und ausführen
+//! kann nur, wer JavaScript ausführt. Dazu kommen Zustände, die Selektoren
 //! abfragen (*checkedness*, *actually disabled*, *heading level*). Noch nicht
 //! umgesetzt: die Formularzuordnung (*reset the form owner*), *process
 //! internal resource links*, die Schritte beim Verschieben (*moving steps*,
@@ -31,6 +36,33 @@ pub(crate) enum State {
     },
     /// Ein `selectedcontent` mit seinem Merkmal *disabled*.
     SelectedContent { disabled: bool },
+    /// Ein `script`.
+    Script(ScriptFlags),
+}
+
+/// Die Merkmale eines HTML-`script` (HTML, Abschnitt 4.12.1.1), die über
+/// seine Attribute hinausgehen. *parser document* ist hier nur, ob es eins
+/// gibt (*parser-inserted*), denn ein Speicher hält ein Dokument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptFlags {
+    /// *already started*: Das Skript ist vorbereitet und läuft nicht noch
+    /// einmal.
+    pub already_started: bool,
+    /// Ob ein Parser es eingefügt hat und noch nicht vorbereitet.
+    pub parser_inserted: bool,
+    /// *force async*: wahr, außer ein Parser hat es angelegt oder es
+    /// bekam das Attribut `async`.
+    pub force_async: bool,
+}
+
+impl ScriptFlags {
+    /// Was ein HTML- oder XML-Parser an einem `script` setzt, das er
+    /// anlegt: *parser document* ist sein Dokument, *force async* falsch.
+    pub const PARSER_INSERTED: ScriptFlags = ScriptFlags {
+        already_started: false,
+        parser_inserted: true,
+        force_async: false,
+    };
 }
 
 impl State {
@@ -54,6 +86,16 @@ impl State {
                 select: None,
             },
             Some("selectedcontent") => State::SelectedContent { disabled: false },
+            // *force async* ist anfangs wahr und wird falsch, wenn das
+            // Element das Attribut `async` bekommt; ein Element entsteht
+            // mit seinen Attributen.
+            Some("script") => State::Script(ScriptFlags {
+                already_started: false,
+                parser_inserted: false,
+                force_async: !attributes.iter().any(|attribute| {
+                    attribute.namespace.is_none() && attribute.local_name == "async"
+                }),
+            }),
             _ => State::None,
         }
     }
@@ -129,6 +171,50 @@ impl Document {
         match self.payload.get_mut(slot)? {
             Payload::Element(element) => Some(&mut element.state),
             _ => None,
+        }
+    }
+
+    // Der Zustand von `script`
+
+    /// Die Merkmale eines HTML-`script`; `None` für alles andere.
+    pub fn script_flags(&self, script: NodeId) -> Option<ScriptFlags> {
+        match self.state(script)? {
+            State::Script(flags) => Some(*flags),
+            _ => None,
+        }
+    }
+
+    /// Setzt die Merkmale eines HTML-`script`; für alles andere geschieht
+    /// nichts.
+    pub fn set_script_flags(&mut self, script: NodeId, flags: ScriptFlags) {
+        if let Some(State::Script(current)) = self.state_mut(script) {
+            *current = flags;
+        }
+    }
+
+    /// Die `script`, die seit dem letzten Aufruf vorzubereiten sind, in der
+    /// Reihenfolge ihrer Schritte. Wer Skripte ausführt, ruft das nach
+    /// jeder Änderung am Baum und bereitet sie dann vor (*prepare the
+    /// script element*); ob sie noch im Dokument sind, prüft das
+    /// Vorbereiten.
+    pub fn take_scripts_to_prepare(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.scripts_to_prepare)
+    }
+
+    /// Ob `script`s darauf warten, vorbereitet zu werden.
+    pub fn has_scripts_to_prepare(&self) -> bool {
+        !self.scripts_to_prepare.is_empty()
+    }
+
+    /// *The script HTML element post-connection steps*: Ein Skript, das
+    /// kein Parser gerade einfügt, ist vorzubereiten.
+    fn script_post_connection_steps(&mut self, script: NodeId) {
+        if self
+            .script_flags(script)
+            .is_some_and(|flags| !flags.parser_inserted)
+            && self.scripts_to_prepare.last() != Some(&script)
+        {
+            self.scripts_to_prepare.push(script);
         }
     }
 
@@ -292,7 +378,10 @@ impl Document {
 
     /// Ob es für den Knoten *post-connection steps* gibt.
     pub(crate) fn has_post_connection_steps(&self, node: NodeId) -> bool {
-        matches!(self.html_name(node), Some("option" | "selectedcontent"))
+        matches!(
+            self.html_name(node),
+            Some("option" | "selectedcontent" | "script")
+        )
     }
 
     /// Die *post-connection steps* des HTML Standard.
@@ -308,7 +397,17 @@ impl Document {
                     self.update_selectedcontent(select, node);
                 }
             }
+            Some("script") => self.script_post_connection_steps(node),
             _ => {}
+        }
+    }
+
+    /// Die *children changed steps* des HTML Standard, wenn sich die
+    /// Kinder von `parent` oder ihre Daten ändern. Bisher hat nur `script`
+    /// welche: Ist es im Dokument, kommen seine *post-connection steps*.
+    pub(crate) fn children_changed_steps(&mut self, parent: NodeId) {
+        if self.html_name(parent) == Some("script") && self.is_connected(parent) {
+            self.script_post_connection_steps(parent);
         }
     }
 
@@ -351,6 +450,23 @@ impl Document {
                     }
                     self.reset_selectedness(select, has_changed);
                 }
+            }
+            // Ein neues `async` macht *force async* falsch; ein `src`, das
+            // gesetzt wird, während das Skript im Dokument ist, bringt die
+            // *post-connection steps*.
+            (Some("script"), Some("async")) if !was_present && is_present => {
+                if let Some(flags) = self.script_flags(element) {
+                    self.set_script_flags(
+                        element,
+                        ScriptFlags {
+                            force_async: false,
+                            ..flags
+                        },
+                    );
+                }
+            }
+            (Some("script"), Some("src")) if is_present && self.is_connected(element) => {
+                self.script_post_connection_steps(element);
             }
             (Some("select"), Some("size")) => self.reset_selectedness(element, false),
             (Some("select"), Some("multiple")) if toggled => {
@@ -870,5 +986,94 @@ mod tests {
         document.remove(c);
         document.perform_microtask_checkpoint();
         assert_eq!(contents(&document, selectedcontent), "C");
+    }
+
+    #[test]
+    fn scripts_wait_for_preparation() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html", &[]);
+        append(&mut document, root, html);
+        // Ein neues `script` hat *force async*, außer mit `async`.
+        let script = element(&mut document, "script", &[]);
+        let flags = document.script_flags(script).expect("script");
+        assert!(flags.force_async && !flags.already_started && !flags.parser_inserted);
+        let with_async = element(&mut document, "script", &[("async", "")]);
+        assert_eq!(
+            document.script_flags(with_async).map(|f| f.force_async),
+            Some(false)
+        );
+        assert_eq!(document.script_flags(html), None);
+        // Außerhalb des Dokuments geschieht nichts, im Dokument kommt es in
+        // die Liste, auch wenn seine Kinder sich ändern.
+        let text = document.create_text(DomString::from("code"));
+        append(&mut document, script, text);
+        assert!(!document.has_scripts_to_prepare());
+        append(&mut document, html, script);
+        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        document.set_data(text, DomString::from("anders"));
+        let more = document.create_text(DomString::from("!"));
+        append(&mut document, script, more);
+        document.remove(more);
+        // Gleiche Einträge hintereinander kommen nur einmal.
+        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        // Ein Skript eines Parsers bleibt draußen, auch mit `src`.
+        let parsed = element(&mut document, "script", &[]);
+        document.set_script_flags(parsed, ScriptFlags::PARSER_INSERTED);
+        append(&mut document, html, parsed);
+        document.append_attribute(
+            parsed,
+            Attribute::new(DomString::from("src"), DomString::from("a.js")),
+        );
+        assert!(!document.has_scripts_to_prepare());
+        // `src` an einem Skript im Dokument bringt es in die Liste, `async`
+        // nimmt *force async*.
+        document.append_attribute(
+            script,
+            Attribute::new(DomString::from("src"), DomString::from("b.js")),
+        );
+        document.append_attribute(
+            script,
+            Attribute::new(DomString::from("async"), DomString::new()),
+        );
+        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        assert_eq!(
+            document.script_flags(script).map(|f| f.force_async),
+            Some(false)
+        );
+        // Ein Fragment mit Skripten: in Baumreihenfolge, Kinder vor dem
+        // Elternknoten des nächsten.
+        let fragment = document.create_fragment();
+        let div = element(&mut document, "div", &[]);
+        let first = element(&mut document, "script", &[]);
+        let second = element(&mut document, "script", &[]);
+        append(&mut document, div, first);
+        append(&mut document, fragment, div);
+        append(&mut document, fragment, second);
+        append(&mut document, html, fragment);
+        assert_eq!(document.take_scripts_to_prepare(), [first, second]);
+        // Die Kopie übernimmt nur *already started*.
+        document.set_script_flags(
+            parsed,
+            ScriptFlags {
+                already_started: true,
+                ..ScriptFlags::PARSER_INSERTED
+            },
+        );
+        let copy = document.clone_node(parsed, true).expect("Kopie");
+        assert_eq!(
+            document.script_flags(copy),
+            Some(ScriptFlags {
+                already_started: true,
+                parser_inserted: false,
+                force_async: true,
+            })
+        );
+        // Ein `script` in einem anderen Namensraum hat keine Merkmale.
+        let svg =
+            document.create_element(Some(Namespace::Svg), DomString::from("script"), Vec::new());
+        append(&mut document, html, svg);
+        assert_eq!(document.script_flags(svg), None);
+        assert!(!document.has_scripts_to_prepare());
     }
 }

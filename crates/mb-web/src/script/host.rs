@@ -41,7 +41,7 @@ use crate::bindings::collections::{Collections, HTML_COLLECTION, NODE_LIST};
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
-use crate::bindings::element::{ELEMENT, HTML_ELEMENT};
+use crate::bindings::element::{ELEMENT, HTML_ELEMENT, HTML_TEMPLATE_ELEMENT};
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
 use crate::bindings::node::{NODE, wrap_option};
@@ -126,6 +126,11 @@ pub(super) struct State {
     pub(super) reports: Vec<ScriptReport>,
     /// Wie viele Berichte über [`MAX_REPORTS`] hinaus fehlen.
     pub(super) dropped: usize,
+    /// Wie viele Skripte mit eigener Task noch nicht gelaufen sind (*set
+    /// of scripts that will execute as soon as possible* und *list of
+    /// scripts that will execute in order as soon as possible*); sie
+    /// halten das Ereignis `load` auf.
+    pub(super) pending_async: usize,
 }
 
 impl State {
@@ -231,6 +236,7 @@ impl WindowHost {
                 rejected: Vec::new(),
                 reports: Vec::new(),
                 dropped: 0,
+                pending_async: 0,
             }),
             modules: RefCell::new(modules),
             document: info.document,
@@ -494,6 +500,34 @@ impl WindowHost {
         } else {
             state.dropped = state.dropped.saturating_add(1);
         }
+    }
+
+    /// Ein Skript, das in einer eigenen Task läuft ([`Task::Script`] oder
+    /// [`Task::Module`]) und bis dahin das Ereignis `load` aufhält.
+    pub(super) fn queue_script_task(&self, task: Task) {
+        let mut state = self.state.borrow_mut();
+        state.pending_async = state.pending_async.saturating_add(1);
+        state.queue(task);
+    }
+
+    /// Ein `script`, das sich nicht vorbereiten ließ: `error` kommt in
+    /// einer eigenen Task an das Element, mit der Meldung im Bericht.
+    pub(super) fn queue_element_error(&self, element: NodeId, message: String) {
+        self.report(ReportKind::LoadFailed, message);
+        self.state.borrow_mut().queue(Task::ElementError(element));
+    }
+
+    /// Lädt ein klassisches Skript aus dem Budget der Seite und dekodiert
+    /// es: Eine Byte-Order-Mark geht vor `encoding`, ohne `encoding` gilt
+    /// die des Dokuments (*fetch a classic script*).
+    pub(super) fn load_classic_script(
+        &self,
+        url: &Url,
+        encoding: Option<Encoding>,
+    ) -> Option<Vec<u16>> {
+        let bytes = self.modules.borrow().load(url)?;
+        let (text, _) = mb_encoding::decode(&bytes, encoding.unwrap_or(self.encoding));
+        Some(text.encode_utf16().collect())
     }
 
     /// Nimmt die Liste der abgelehnten Promises ohne Handler.
@@ -805,6 +839,7 @@ impl Host for WindowHost {
             &DOCUMENT_FRAGMENT,
             &ELEMENT,
             &HTML_ELEMENT,
+            &HTML_TEMPLATE_ELEMENT,
             &CHARACTER_DATA,
             &TEXT,
             &CDATA_SECTION,
