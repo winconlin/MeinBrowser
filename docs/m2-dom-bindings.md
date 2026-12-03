@@ -7,6 +7,8 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
 `parent_node.rs`), die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`.
+Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
+aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
 [m2-bindings-laufzeit.md](m2-bindings-laufzeit.md) für den Generator
 beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
@@ -23,6 +25,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
 | `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `HTMLTemplateElement` | `content` |
 | `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `Text` | Konstruktor, `splitText`, `wholeText` |
 | `Comment` | Konstruktor |
@@ -39,9 +42,10 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   des Knotens, die Liste der Listener und die Generation (§4.5 in
   [architektur.md](architektur.md)). Bis auf Weiteres lebt ein Wrapper so
   lange wie der Realm (Entscheidung vom 1.12.2026).
-- Die Schnittstelle folgt der Art des Knotens. Ein Element im
-  HTML-Namensraum ist ein `HTMLElement`, jedes andere ein `Element`; die
-  einzelnen Schnittstellen wie `HTMLScriptElement` kommen später.
+- Die Schnittstelle folgt der Art des Knotens. Ein `template` ist ein
+  `HTMLTemplateElement`, jedes andere Element im HTML-Namensraum ein
+  `HTMLElement`, jedes übrige ein `Element`; die einzelnen Schnittstellen
+  wie `HTMLScriptElement` kommen später.
 - Die Seite und das Fenster teilen sich das Dokument. Ein Binding leiht es
   nur kurz und nie, während JavaScript läuft (RS-10).
 
@@ -115,6 +119,50 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   unabhängig von ihrer Reihenfolge. `compareDocumentPosition` gibt für
   getrennte Bäume *disconnected* und *implementation specific* mit einer
   Richtung nach der Nummer der Knoten, die sich nicht ändert.
+
+## Eingefügte Skripte
+
+Ein `script`, das ein Skript ins Dokument bringt, läuft wie in HTML
+(Abschnitt 4.12.1.1). Das Dokument hält dafür je `script` die Merkmale
+*already started*, *parser-inserted* und *force async*
+(`mb_dom::ScriptFlags`); der HTML-Parser setzt sie an jedem `script`, das
+er anlegt, beim Fragment-Parsen als schon gestartet, und der XML-Parser
+ebenso.
+
+- Die *post-connection steps* eines `script`, das kein Parser gerade
+  einfügt, und seine *children changed steps*, wenn es im Dokument ist,
+  merkt sich das Dokument nur (`Document::take_scripts_to_prepare`), denn
+  `mb-dom` kann kein JavaScript ausführen. Jedes Binding, das den Baum
+  oder Daten ändert, bereitet die gemerkten Skripte gleich danach vor
+  (`finish_mutation` in `bindings/node.rs`), noch bevor es zurückkehrt.
+  Ein `src`, das gesetzt wird, und ein neues `async` haben ihre Schritte
+  auch schon, aber noch kein Binding, das Attribute setzt.
+- Ein eingebettetes klassisches Skript läuft sofort, mitten im Aufruf,
+  der es einfügte, mit dem Element als `document.currentScript`. Fügt es
+  selbst Skripte ein, laufen die in seinem Aufruf, vor den übrigen aus
+  dem äußeren. Eine Ausnahme darin kommt als `error` an das Fenster und
+  endet nur dieses Skript; eine verbrauchte Quote und voller Speicher
+  enden auch das Skript außen. Danach kommt kein Microtask-Checkpoint,
+  denn es läuft noch JavaScript.
+- Externe Skripte und Module laufen in einer eigenen Task, die das
+  Ereignis `load` aufhält; ein externes bekommt danach `load` am Element.
+  Weil Dateien sofort geladen sind, ist die Reihenfolge der Warteschlange
+  auch die der *list of scripts that will execute in order as soon as
+  possible*. Eine Importmap gilt sofort, ein leeres oder falsches `src`
+  bringt `error` in einer eigenen Task.
+- Was gestartet ist, läuft nicht noch einmal, auch nicht nach Entfernen
+  und Einfügen; eine Kopie übernimmt *already started*. Ein `script` in
+  einem `template` hat der Parser vorbereitet, als es außerhalb des
+  Dokuments war, also läuft es, wenn es oder eine Kopie ins Dokument
+  kommt (`template.content`).
+- Das Beispiel des Standards gilt: Entfernt das erste von zwei zugleich
+  eingefügten Skripten das zweite, läuft das zweite nicht.
+- Kopien, die die Mikroaufgaben des Dokuments einfügen (`selectedcontent`),
+  bereitet die Ereignisschleife nach ihnen vor, ohne eigenen Checkpoint;
+  ihre Mikroaufgaben warten auf den nächsten. An den Pausen des Parsers
+  tut das die Seite. Die *post-connection steps* von `option` und
+  `selectedcontent` laufen weiter gleich in `mb-dom`, also vor Skripten,
+  die derselbe Aufruf einfügt, auch wenn sie im Baum später stehen.
 
 ## Selektoren
 
@@ -205,6 +253,12 @@ festhalten oder den Speicher füllen.
   damit viele Namensräume nicht jede Suche langsamer machen.
 - Jede Zeichenkette aus einem Argument kopiert ein Binding erst, nachdem
   es die Kopie bezahlt hat (`idl::string_units_charged` in `mb-js`).
+- Ein eingefügtes Skript vorzubereiten kostet einen Schritt und seinen
+  Quelltext nach Länge, ein externes dazu die geladene Datei; laufen tut
+  es mit der Quote der Task. Tief verschachtelte Skripte hält die Grenze
+  für den Stapel von `mb-js` auf (`STACK_BUDGET`): Das innerste wirft einen
+  RangeError, die äußeren laufen zu Ende. Externe Dateien zahlen aus dem
+  Budget der Seite für Dateien wie Stylesheets und Bilder.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
   128 Bytes je Knoten und 2 Bytes je Codeeinheit, bei Elementen und
   Attributen auch der Präfixe. Das Dokument gibt keinen
@@ -219,10 +273,6 @@ festhalten oder den Speicher füllen.
   Seite hält an wie bei einem vollen Heap.
 
 ## Was noch fehlt
-
-Mit dem Rest von 17d:
-
-- Skripte, die ein Skript einfügt
 
 Später oder auf anderen Spuren:
 
@@ -245,8 +295,10 @@ Später oder auf anderen Spuren:
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
 - Handler als Attribute (`onload`, `onerror` und die übrigen)
-- die einzelnen Schnittstellen der HTML-Elemente, Shadow Trees (also
-  ändert `composed` noch nichts) und Custom Elements
+- die einzelnen Schnittstellen der HTML-Elemente (von `HTMLTemplateElement`
+  gibt es nur `content`), Shadow Trees (also ändert `composed` noch
+  nichts) und Custom Elements
+- Skripte in XML-Dokumenten und das `script` von SVG
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
 - Die Seite zeichnet nach einer Änderung am Baum noch nicht neu
@@ -277,6 +329,15 @@ Später oder auf anderen Spuren:
   `createCDATASection`, `createProcessingInstruction`, `importNode` mit
   allen Formen der Optionen und der Reihenfolge ihrer Getter,
   `adoptNode`, und dass Vergleiche und wachsende Daten Quote kosten.
+  Dazu eingefügte Skripte: sofort mit `currentScript`, nur einmal, erst
+  im Dokument, über neue Kinder und geänderte Daten, das Beispiel des
+  Standards, die Reihenfolge verschachtelter Skripte, Ausnahmen und
+  frühe Fehler, kein Checkpoint dazwischen; aus `template.content` als
+  Kopie, Import und Original, externe in ihrer Reihenfolge mit `load`,
+  Module, Importmaps, Datenblöcke, `nomodule`, Kopien gestarteter
+  Skripte, leeres und fehlendes `src`, `load` des Fensters nach Skripten
+  aus `DOMContentLoaded`; Verschachtelung bis zum RangeError und
+  endloses Einfügen bis zur verbrauchten Quote.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -286,5 +347,8 @@ Später oder auf anderen Spuren:
   `ParentNode` und `ChildNode`, die Teile der Daten, `splitText`,
   `wholeText`, `normalize`, *equals*, `compareDocumentPosition`, *adopt*,
   *validate and extract* und die Tabelle der Namensräume.
+- `cargo test -p mb-dom html` prüft dazu die Merkmale von `script` und
+  welche Skripte das Dokument zum Vorbereiten meldet, `cargo test -p
+  mb-xml`, dass der XML-Parser seine Skripte markiert.
 - `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit
   mit einer Testschnittstelle ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).

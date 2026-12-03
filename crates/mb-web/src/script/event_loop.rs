@@ -8,7 +8,7 @@ use std::rc::Rc;
 use mb_base::Budget;
 use mb_dom::NodeId;
 use mb_js::PromiseState;
-use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind};
+use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::heap::{Local, Options, Persistent, Scope};
 use mb_js::operations::{call, is_callable};
 use mb_js::platform::idl::string_units;
@@ -19,11 +19,11 @@ use mb_js::value::Value;
 use mb_url::Url;
 
 use super::host::{
-    HostDocument, Task, WindowHost, error_name, fire_at_document, fire_at_element, fire_load,
-    notify_rejection, release_timer, report_error, report_exception, report_value,
-    update_readiness,
+    HostDocument, Task, WindowHost, fire_at_document, fire_at_element, fire_load, notify_rejection,
+    release_timer, report_error, report_exception, report_value, update_readiness,
 };
-use super::modules::{self, LoadFile, ModuleScript, Modules};
+use super::inserted;
+use super::modules::{LoadFile, ModuleScript, Modules};
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting};
 
 /// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
@@ -61,9 +61,6 @@ pub(crate) struct Scripts {
     budget: Rc<Budget>,
     /// Ob der Heap voll war; dann laufen keine Skripte mehr.
     stopped: bool,
-    /// Wie viele `async`-Skripte noch nicht gelaufen sind (*set of scripts
-    /// that will execute as soon as possible*).
-    pending_async: usize,
     /// Ob die Task für `DOMContentLoaded` gelaufen ist.
     content_loaded: bool,
     /// Ob die Task für `load` schon in der Warteschlange steht.
@@ -114,7 +111,6 @@ impl Scripts {
             task_steps: scripting.task_steps,
             budget: Rc::new(Budget::new(scripting.task_steps)),
             stopped: false,
-            pending_async: 0,
             content_loaded: false,
             load_queued: false,
             evaluations: Vec::new(),
@@ -142,15 +138,7 @@ impl Scripts {
             return;
         }
         self.start_budget();
-        let source = String::from_utf16_lossy(source);
-        let result = self
-            .host
-            .modules
-            .borrow_mut()
-            .register_import_map(&source, base);
-        if let Err(message) = result {
-            self.host.report(ReportKind::Exception, message);
-        }
+        inserted::register_import_map(&self.host, source, base);
     }
 
     /// Lädt den Graphen eines Modulskripts, eingebettet mit seinem
@@ -162,25 +150,8 @@ impl Scripts {
             return None;
         }
         self.start_budget();
-        let realm = self.realm;
-        let modules = &self.host.modules;
-        let result = match source {
-            Ok(source) => modules::fetch_inline_graph(modules, &mut self.agent, realm, source),
-            Err(url) => modules::fetch_external_graph(modules, &mut self.agent, realm, url),
-        };
-        match result {
-            Ok(Some(script)) => Some(script),
-            Ok(None) => {
-                let name = match source {
-                    Ok(_) => "eingebettetes Modul".to_owned(),
-                    Err(url) => url.serialize(false),
-                };
-                self.host.report(
-                    ReportKind::LoadFailed,
-                    format!("Modulgraph nicht geladen: {name}"),
-                );
-                None
-            }
+        match inserted::load_module_graph(&mut self.agent, &self.host, self.realm, source) {
+            Ok(script) => script,
             Err(abrupt) => {
                 self.abrupt(abrupt);
                 None
@@ -245,8 +216,7 @@ impl Scripts {
         external: bool,
         script: Option<ModuleScript>,
     ) {
-        self.pending_async = self.pending_async.saturating_add(1);
-        self.host.state.borrow_mut().queue(Task::Module {
+        self.host.queue_script_task(Task::Module {
             element,
             external,
             script,
@@ -256,11 +226,7 @@ impl Scripts {
     /// Ein `script`, das sich nicht vorbereiten ließ: `error` kommt in
     /// einer eigenen Task an das Element, mit der Meldung im Bericht.
     pub(crate) fn queue_element_error(&mut self, element: NodeId, message: String) {
-        self.host.report(ReportKind::LoadFailed, message);
-        self.host
-            .state
-            .borrow_mut()
-            .queue(Task::ElementError(element));
+        self.host.queue_element_error(element, message);
     }
 
     /// Meldet die Modulskripte, deren Evaluate inzwischen abgelehnt ist.
@@ -358,8 +324,7 @@ impl Scripts {
         source: Option<Vec<u16>>,
         url: String,
     ) {
-        self.pending_async = self.pending_async.saturating_add(1);
-        self.host.state.borrow_mut().queue(Task::Script {
+        self.host.queue_script_task(Task::Script {
             element,
             source,
             url,
@@ -404,10 +369,32 @@ impl Scripts {
     /// *the end*: Ist `DOMContentLoaded` vorbei und kein `async`-Skript
     /// mehr offen, kommt die Task für `load`.
     fn queue_load_when_ready(&mut self) {
-        if self.content_loaded && self.pending_async == 0 && !self.load_queued && !self.stopped {
+        let pending = self.host.state.borrow().pending_async;
+        if self.content_loaded && pending == 0 && !self.load_queued && !self.stopped {
             self.load_queued = true;
             self.host.state.borrow_mut().queue(Task::Load);
         }
+    }
+
+    /// Ein Skript mit eigener Task ist gelaufen; war es das letzte, kann
+    /// `load` kommen.
+    fn script_task_done(&mut self) {
+        {
+            let mut state = self.host.state.borrow_mut();
+            state.pending_async = state.pending_async.saturating_sub(1);
+        }
+        self.queue_load_when_ready();
+    }
+
+    /// Bereitet die `script` vor, die das Dokument gemeldet hat, außerhalb
+    /// von JavaScript: an den Pausen des Parsers, nach dessen eigenen
+    /// Mikroaufgaben. Eine eigene Quote wie ein Skript des Parsers.
+    pub(crate) fn run_inserted_scripts(&mut self) {
+        if self.stopped || !self.host.document.borrow().has_scripts_to_prepare() {
+            return;
+        }
+        self.start_budget();
+        self.run_host_steps(inserted::run_inserted_scripts);
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
@@ -471,21 +458,9 @@ impl Scripts {
         match result {
             Ok(()) => {}
             Err(ScriptError::Syntax(error)) => {
-                // *error to rethrow*: ein SyntaxError aus dem Realm des
-                // Fensters, die Meldung mit der Stelle.
-                let message = format!(
-                    "{} bei Codeeinheit {}",
-                    error_name(ErrorKind::SyntaxError),
-                    error.position
-                );
                 let realm = self.realm;
                 self.run_host_steps(|agent, scope, host| {
-                    let _ = agent.throw_error(ErrorKind::SyntaxError);
-                    let value = match agent.take_exception_value(scope, realm)? {
-                        Some(value) => value,
-                        None => agent.heap().local(scope, Value::NULL),
-                    };
-                    report_error(agent, scope, host, message, value)
+                    inserted::report_syntax_error(agent, scope, host, realm, error)
                 });
             }
             Err(ScriptError::Unsupported(position)) => self.abrupt(Abrupt::Unsupported(position)),
@@ -523,10 +498,7 @@ impl Scripts {
                 );
                 self.host.advance(self.host.now() + EXHAUSTED_MS);
             }
-            Abrupt::Unsupported(position) => self.host.report(
-                ReportKind::Unsupported,
-                format!("nicht unterstützt an Codeeinheit {position}"),
-            ),
+            Abrupt::Unsupported(position) => inserted::report_unsupported(&self.host, position),
             Abrupt::OutOfMemory => {
                 self.host.report(
                     ReportKind::OutOfMemory,
@@ -573,6 +545,12 @@ impl Scripts {
         // Änderungen sie auslösten.
         if let Err(abrupt) = self.host.charge_growth() {
             self.abrupt(abrupt);
+            return;
+        }
+        // Kopien von `script`, die sie einfügen, laufen jetzt, ohne eigenen
+        // Checkpoint; ihre Mikroaufgaben warten auf den nächsten.
+        self.run_host_steps(inserted::run_inserted_scripts);
+        if self.stopped {
             return;
         }
         self.report_evaluations();
@@ -689,8 +667,7 @@ impl Scripts {
                 url,
             } => {
                 self.execute_classic(element, source.as_deref(), Some(&url));
-                self.pending_async = self.pending_async.saturating_sub(1);
-                self.queue_load_when_ready();
+                self.script_task_done();
             }
             Task::Module {
                 element,
@@ -698,8 +675,7 @@ impl Scripts {
                 script,
             } => {
                 self.run_module(element, external, script);
-                self.pending_async = self.pending_async.saturating_sub(1);
-                self.queue_load_when_ready();
+                self.script_task_done();
             }
             Task::ElementError(element) => self.run_host_steps(|agent, scope, host| {
                 fire_at_element(agent, scope, host, element, "error")

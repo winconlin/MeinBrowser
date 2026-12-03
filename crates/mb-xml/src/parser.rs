@@ -645,6 +645,10 @@ impl Parser {
             DomString::from(element.local.as_str()),
             dom_attributes,
         );
+        // Ein HTML-`script` bekommt *parser document* und verliert *force
+        // async*, wie beim HTML-Parser; ausführen tut es hier niemand.
+        self.document
+            .set_script_flags(node, mb_dom::ScriptFlags::PARSER_INSERTED);
         self.flush_text();
         self.insert(node);
         if empty {

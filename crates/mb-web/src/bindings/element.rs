@@ -25,6 +25,12 @@
 //! interface HTMLElement : Element {
 //!   [HTMLConstructor] constructor();
 //! };
+//!
+//! [Exposed=Window]
+//! interface HTMLTemplateElement : HTMLElement {
+//!   [HTMLConstructor] constructor();
+//!   readonly attribute DocumentFragment content;
+//! };
 //! ```
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
@@ -146,6 +152,32 @@ pub(crate) static HTML_ELEMENT: Interface = Interface {
     parent: Some(&ELEMENT),
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
+
+static TEMPLATE_OBJECT: Builtin = interface_object("HTMLTemplateElement", 0, illegal_constructor);
+
+static CONTENT_GETTER: Builtin = entry("get content", 0, get_content);
+
+static TEMPLATE_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("content", &CONTENT_GETTER)];
+
+/// Die Schnittstelle `HTMLTemplateElement` (HTML, Abschnitt 4.12.3), bisher
+/// nur mit `content`; die Attribute für Shadow Roots fehlen noch.
+pub(crate) static HTML_TEMPLATE_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    attributes: &TEMPLATE_ATTRIBUTES,
+    ..Interface::new("HTMLTemplateElement", &TEMPLATE_OBJECT)
+};
+
+/// `content`: der Inhalt des `template` (*template contents*), ein
+/// `DocumentFragment` außerhalb des Dokuments.
+fn get_content<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_TEMPLATE_ELEMENT)?;
+    let contents = host.document.borrow().template_contents(node);
+    wrap_option(agent, scope, &host, contents)
+}
 
 /// Der *HTML-uppercased qualified name*: in einem HTML-Dokument für ein
 /// Element aus HTML in ASCII-Großbuchstaben, sonst der *qualified name*.

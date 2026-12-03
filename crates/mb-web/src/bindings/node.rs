@@ -84,7 +84,9 @@ use super::collections::{Members, collection};
 use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
-use super::element::{ELEMENT, HTML_ELEMENT, html_uppercased_qualified_name};
+use super::element::{
+    ELEMENT, HTML_ELEMENT, HTML_TEMPLATE_ELEMENT, html_uppercased_qualified_name,
+};
 use super::event_target::{EVENT_TARGET, realm_of};
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
@@ -92,6 +94,7 @@ use super::{
     to_nullable_dom_string, tree_bytes,
 };
 use crate::script::host::{WindowHost, window_host};
+use crate::script::inserted::run_inserted_scripts;
 
 /// Der Platz mit der Nummer des Knotens.
 pub(crate) const INDEX: usize = 0;
@@ -185,16 +188,19 @@ pub(crate) static NODE: Interface = Interface {
 
 // Wrapper
 
-/// Die Schnittstelle, die der Wrapper eines Knotens implementiert. Jedes
-/// HTML-Element ist bisher ein `HTMLElement`; die Schnittstellen der
-/// einzelnen Elemente kommen später.
+/// Die Schnittstelle, die der Wrapper eines Knotens implementiert. Ein
+/// HTML-Element ist bisher ein `HTMLElement`, nur `template` hat seine
+/// eigene; die der übrigen Elemente kommen später.
 fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface> {
     Some(match document.kind(node)? {
         NodeKind::Document => &DOCUMENT,
         NodeKind::DocumentType => &DOCUMENT_TYPE,
         NodeKind::DocumentFragment => &DOCUMENT_FRAGMENT,
         NodeKind::Element => {
-            if document.element(node)?.namespace == Some(Namespace::Html) {
+            let element = document.element(node)?;
+            if element.is_html("template") {
+                &HTML_TEMPLATE_ELEMENT
+            } else if element.namespace == Some(Namespace::Html) {
                 &HTML_ELEMENT
             } else {
                 &ELEMENT
@@ -303,6 +309,24 @@ pub(crate) fn charge_mutation(
     spend_nodes(agent, tree.options.saturating_mul(nodes))
 }
 
+/// Nach einem Algorithmus, der den Baum oder Daten ändert: bezahlt neue
+/// Knoten aus [`crate::DOM_BYTES`] und bereitet die `script` vor, die das
+/// Dokument dabei gemeldet hat; eingebettete laufen gleich
+/// ([`crate::script::inserted`]). Danach kann JavaScript gelaufen sein,
+/// also hält der Aufrufer dabei keine Anleihe am Dokument. Ist der
+/// Speicher erschöpft, fallen die gemeldeten Skripte weg.
+pub(crate) fn finish_mutation(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+) -> Completion<()> {
+    if let Err(abrupt) = host.charge_growth() {
+        drop(host.document.borrow_mut().take_scripts_to_prepare());
+        return Err(abrupt);
+    }
+    run_inserted_scripts(agent, scope, host)
+}
+
 /// Zählt den Unterschied zwischen alten und neuen Daten eines Knotens
 /// gegen [`crate::DOM_BYTES`]: Die alten Daten sind danach frei.
 pub(crate) fn charge_data_change(host: &WindowHost, old: usize, new: usize) -> Completion<()> {
@@ -317,12 +341,19 @@ pub(crate) fn charge_data_change(host: &WindowHost, old: usize, new: usize) -> C
 }
 
 /// Setzt die Daten eines Zeichenknotens und zählt den Unterschied gegen
-/// [`crate::DOM_BYTES`].
-pub(crate) fn replace_data(host: &WindowHost, node: NodeId, value: DomString) -> Completion<()> {
+/// [`crate::DOM_BYTES`]. Ist der Knoten Kind eines `script`, kann das
+/// Skript danach laufen.
+pub(crate) fn replace_data(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+    value: DomString,
+) -> Completion<()> {
     let old = host.document.borrow().data(node).map_or(0, DomString::len);
     charge_data_change(host, old, value.len())?;
     host.document.borrow_mut().set_data(node, value);
-    Ok(())
+    finish_mutation(agent, scope, host)
 }
 
 /// *replace data* (DOM §4.10) an einem Zeichenknoten: höchstens `count`
@@ -334,7 +365,7 @@ pub(crate) fn replace_data_at(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
-    host: &WindowHost,
+    host: &Rc<WindowHost>,
     node: NodeId,
     (offset, count): (u32, u32),
     data: &DomString,
@@ -360,7 +391,7 @@ pub(crate) fn replace_data_at(
         .borrow_mut()
         .replace_data(node, offset, count, data);
     match result {
-        Ok(_) => Ok(()),
+        Ok(_) => finish_mutation(agent, scope, host),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
     }
 }
@@ -645,7 +676,7 @@ fn set_node_value<'s>(
     let value = call.argument(agent, scope, 0);
     let value = to_nullable_dom_string(agent, scope, value)?.unwrap_or_default();
     if host.document.borrow().data(node).is_some() {
-        replace_data(&host, node, value)?;
+        replace_data(agent, scope, &host, node, value)?;
     }
     Ok(idl::undefined(agent, scope))
 }
@@ -678,14 +709,14 @@ fn set_text_content<'s>(
         Some(NodeKind::Element | NodeKind::DocumentFragment) => {
             charge_mutation(agent, &host.document.borrow(), node, Some(node))?;
             host.document.borrow_mut().set_text_content(node, value);
-            host.charge_growth()?;
+            finish_mutation(agent, scope, &host)?;
         }
         Some(
             NodeKind::Text
             | NodeKind::CdataSection
             | NodeKind::Comment
             | NodeKind::ProcessingInstruction,
-        ) => replace_data(&host, node, value)?,
+        ) => replace_data(agent, scope, &host, node, value)?,
         _ => {}
     }
     Ok(idl::undefined(agent, scope))
@@ -709,6 +740,7 @@ fn normalize<'s>(
     spend_units(agent, size.units)?;
     let grown = host.document.borrow_mut().normalize(node);
     charge_data_change(&host, 0, grown)?;
+    finish_mutation(agent, scope, &host)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -862,7 +894,7 @@ fn insert_before<'s>(
     let child = nullable_node_argument(agent, scope, child)?;
     charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
     let result = host.document.borrow_mut().pre_insert(node, parent, child);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -877,7 +909,7 @@ fn append_child<'s>(
     let node = node_argument(agent, scope, node)?;
     charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
     let result = host.document.borrow_mut().pre_insert(node, parent, None);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -901,7 +933,7 @@ fn replace_child<'s>(
         .document
         .borrow_mut()
         .replace_child(child, node, parent);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -916,6 +948,6 @@ fn remove_child<'s>(
     let child = node_argument(agent, scope, child)?;
     charge_mutation(agent, &host.document.borrow(), child, None)?;
     let result = host.document.borrow_mut().pre_remove(child, parent);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     node_result(agent, scope, call, &host, result)
 }

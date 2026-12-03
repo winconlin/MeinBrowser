@@ -326,7 +326,7 @@ fn nodes_are_created_and_moved() {
                 "try { Text('x'); 'nein' } catch (e) { e.name }",
                 "TypeError",
             ),
-            ("document.createElement('template').content", "undefined"),
+            ("document.createElement('template').content.nodeType", "11"),
             ("document.createElement('svg:a').nodeName", "SVG:A"),
         ],
     );
@@ -1667,5 +1667,247 @@ fn comparisons_and_data_cost_work() {
     assert_eq!(
         reports(&page),
         [exhausted.clone(), exhausted.clone(), exhausted]
+    );
+}
+
+#[test]
+fn inserted_scripts_run_at_once() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><script>var log = []; var order = [];\
+         addEventListener('error', (e) => log.push(e.error instanceof SyntaxError ? 'syntax' : e.message));\
+         </script>",
+    );
+    check(
+        &mut page,
+        &[
+            // Mitten im Aufruf, mit dem Element als `currentScript`.
+            (
+                "var s = document.createElement('script');\
+                 s.textContent = \"log.push('a:' + (document.currentScript === s))\";\
+                 log.push('vor'); document.body.appendChild(s);\
+                 log.push('nach:' + (document.currentScript === null)); log.join()",
+                "vor,a:true,nach:true",
+            ),
+            // Gestartet ist gestartet, auch nach Entfernen.
+            (
+                "document.body.appendChild(s); s.remove(); document.body.append(s); log.length",
+                "3",
+            ),
+            // Außerhalb des Dokuments läuft es erst, wenn es hineinkommt.
+            (
+                "var d = document.createElement('div'); var t = document.createElement('script');\
+                 t.textContent = \"log.push('t')\"; d.append(t); var before = log.length;\
+                 document.body.append(d); [before, log.at(-1)].join()",
+                "3,t",
+            ),
+            // Ein leeres Skript läuft, sobald es Text bekommt, auch über
+            // die Daten eines Kindes, und dann nicht wieder.
+            (
+                "var e = document.createElement('script'); document.body.append(e);\
+                 e.append(\"log.push('e')\"); e.append(\"log.push('e2')\"); log.at(-1)",
+                "e",
+            ),
+            (
+                "var f = document.createElement('script'); f.append(''); document.body.append(f);\
+                 f.firstChild.data = \"log.push('f')\"; log.at(-1)",
+                "f",
+            ),
+            (
+                "var g = document.createElement('script'); g.append(''); document.body.append(g);\
+                 g.firstChild.appendData(\"log.push('g')\"); log.at(-1)",
+                "g",
+            ),
+            (
+                "var h = document.createElement('script'); h.append('', \"log.push('h')\");\
+                 document.body.append(h); log.at(-1)",
+                "h",
+            ),
+            // Das Beispiel aus dem Standard: Das erste Skript entfernt das
+            // zweite, bevor es vorbereitet wird.
+            (
+                "var one = document.createElement('script');\
+                 one.textContent = \"log.push('eins'); two.remove()\";\
+                 var two = document.createElement('script'); two.textContent = \"log.push('zwei')\";\
+                 document.body.append(one, two); [log.at(-1), log.includes('zwei')].join()",
+                "eins,false",
+            ),
+            // Was ein eingefügtes Skript einfügt, läuft in dessen Aufruf,
+            // vor dem nächsten aus demselben Aufruf.
+            (
+                "var s1 = document.createElement('script');\
+                 s1.textContent = \"var outer = document.currentScript; order.push(1);\
+                 var s3 = document.createElement('script');\
+                 s3.textContent = 'order.push(document.currentScript === s3 ? 3 : 0)';\
+                 document.body.append(s3); order.push(document.currentScript === outer ? '1b' : 0)\";\
+                 var s2 = document.createElement('script'); s2.textContent = 'order.push(2)';\
+                 var fragment = document.createDocumentFragment(); fragment.append(s1, s2);\
+                 document.body.append(fragment); order.join()",
+                "1,3,1b,2",
+            ),
+            // Ausnahmen enden nur das eingefügte Skript.
+            (
+                "var x = document.createElement('script'); x.textContent = \"throw new Error('kaputt')\";\
+                 document.body.append(x); var y = document.createElement('script');\
+                 y.textContent = '(('; document.body.append(y); log.slice(-2).join()",
+                "Error: kaputt,syntax",
+            ),
+            // Kein Checkpoint, solange noch JavaScript läuft.
+            (
+                "var p = document.createElement('script');\
+                 p.textContent = \"Promise.resolve().then(() => log.push('job'))\";\
+                 document.body.append(p); log.push('danach'); log.at(-1)",
+                "danach",
+            ),
+        ],
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(eval(&mut page, "log.at(-1)"), "job");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "Error: kaputt"),
+            report(ReportKind::Exception, "SyntaxError bei Codeeinheit 2"),
+        ]
+    );
+}
+
+#[test]
+fn inserted_scripts_from_templates_and_files() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><body><script>var log = [];</script>\
+                  <template id=t><script>log.push('vorlage')</script></template>\
+                  <template id=e><script src=e.js></script><script src=f.js></script></template>\
+                  <template id=m><script type=module>log.push('modul')</script></template>\
+                  <template id=i><script type=importmap>{\"imports\": {\"x\": \"./x.js\"}}</script>\
+                  </template>\
+                  <template id=n><script type=module>import x from 'x'; log.push(x)</script></template>\
+                  <template id=d><script type=text/plain>log.push('daten')</script>\
+                  <script nomodule>log.push('nomodule')</script></template>\
+                  <template id=bad><script src=''></script><script src=fehlt.js></script></template>\
+                  <script>var [t, e, m, i, n, d, bad] = ['t', 'e', 'm', 'i', 'n', 'd', 'bad']\
+                    .map((id) => document.getElementById(id));\
+                  document.addEventListener('DOMContentLoaded', () => {\
+                    document.body.append(e.content.cloneNode(true)); log.push('dcl') });\
+                  addEventListener('load', () => log.push('fensterload'));</script>",
+            ),
+            ("e.js", b"log.push('e')"),
+            ("f.js", b"log.push('f')"),
+            ("x.js", b"export default 'x';"),
+        ],
+        VIRTUAL,
+    );
+    // Was ein Listener von `DOMContentLoaded` einfügt, hält `load` auf.
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "dcl,e,f,fensterload");
+    check(
+        &mut page,
+        &[
+            (
+                "[t instanceof HTMLTemplateElement, t.content === t.content,\
+                 t.content instanceof DocumentFragment, t.content.isConnected,\
+                 Object.getPrototypeOf(HTMLTemplateElement) === HTMLElement,\
+                 document.createElement('template').content.childNodes.length].join()",
+                "true,true,true,false,true,0",
+            ),
+            // Skripte in einer Vorlage hat der Parser vorbereitet, aber
+            // nicht gestartet: Kopien laufen, und das Original auch, wenn
+            // es umzieht.
+            (
+                "log = []; document.body.append(t.content.cloneNode(true));\
+                 document.body.append(document.importNode(t.content, true));\
+                 document.body.append(t.content); [log.join(), t.content.childNodes.length].join()",
+                "vorlage,vorlage,vorlage,0",
+            ),
+            // Externe Skripte laufen später, in ihrer Reihenfolge, mit
+            // `load`.
+            (
+                "log = []; var c = e.content.cloneNode(true);\
+                 for (const s of c.children) s.addEventListener('load', () => log.push('load'));\
+                 document.body.append(c); log.push('sofort'); log.join()",
+                "sofort",
+            ),
+        ],
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "sofort,e,load,f,load");
+    check(
+        &mut page,
+        &[
+            (
+                "log = []; document.body.append(m.content.cloneNode(true));\
+                 document.body.append(i.content.cloneNode(true));\
+                 document.body.append(n.content.cloneNode(true)); log.push('sync'); log.join()",
+                "sync",
+            ),
+            // Datenblöcke und `nomodule` laufen nicht, Kopien gestarteter
+            // Skripte des Parsers auch nicht (sonst wäre `log` leer).
+            (
+                "document.body.append(d.content.cloneNode(true));\
+                 document.body.append(document.querySelector('script').cloneNode(true));\
+                 log.join()",
+                "sync",
+            ),
+            (
+                "var b = bad.content.cloneNode(true);\
+                 for (const s of b.children) s.addEventListener('error', () => log.push('error'));\
+                 document.body.append(b); log.join()",
+                "sync",
+            ),
+        ],
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "sync,modul,x,error,error");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::LoadFailed, "src ist leer"),
+            report(
+                ReportKind::LoadFailed,
+                "Skript nicht geladen: file:///t/fehlt.js"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn inserted_scripts_cannot_escape_the_quota() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = []; var depth = 0;\
+              function deeper() { depth++; var s = document.createElement('script');\
+              s.textContent = 'deeper()'; document.body.append(s); }\
+              deeper(); log.push('tief');</script>\
+              <script>for (;;) { var s = document.createElement('script'); s.textContent = '0';\
+              document.body.append(s); } log.push('nie');</script>\
+              <script>function again() { for (let k = 0; k < 100000; k++) {}\
+              var s = document.createElement('script'); s.textContent = 'again()';\
+              document.body.append(s); log.push('nie'); }\
+              again(); log.push('nie');</script>\
+              <script>log.push('weiter');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Zu tief verschachtelt wirft im innersten Skript einen RangeError,
+    // die äußeren laufen zu Ende. Endlos viele Skripte verbrauchen die
+    // Quote, auch über verschachtelte Skripte hinweg.
+    assert_eq!(log(&mut page), "tief,weiter");
+    assert_eq!(eval(&mut page, "depth > 10"), "true");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "RangeError"),
+            exhausted.clone(),
+            exhausted
+        ]
     );
 }

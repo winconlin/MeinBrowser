@@ -40,6 +40,9 @@
 //! `readystatechange`). Ein `script` bekommt `load`, wenn es extern war und
 //! lief, und `error`, wenn es sich nicht laden oder vorbereiten ließ;
 //! `document.currentScript` ist das klassische Skript, das gerade läuft.
+//! Skripte, die ein Skript ins Dokument bringt, bereitet `inserted.rs` vor:
+//! eingebettete laufen sofort im Aufruf, der sie einfügt, externe und
+//! Module in einer eigenen Task.
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +50,7 @@ pub(crate) mod element;
 mod event_loop;
 pub(crate) mod host;
 pub(crate) mod import_map;
+pub(crate) mod inserted;
 pub(crate) mod json;
 mod modules;
 

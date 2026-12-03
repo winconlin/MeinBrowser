@@ -24,6 +24,8 @@ use mb_base::DomString;
 mod html;
 mod node_api;
 
+pub use html::ScriptFlags;
+
 pub use node_api::{
     DomError, ElementFilter, ExtractedName, NameContext, NodeOrText, TreeSize,
     is_valid_attribute_local_name, is_valid_element_local_name, is_valid_namespace_prefix,
@@ -236,6 +238,9 @@ pub struct Document {
     /// Ereignisschleife gibt, liegen sie hier, bis jemand
     /// [`Document::perform_microtask_checkpoint`] aufruft.
     microtasks: VecDeque<html::Microtask>,
+    /// Die `script`, die vorzubereiten sind
+    /// ([`Document::take_scripts_to_prepare`]).
+    scripts_to_prepare: Vec<NodeId>,
 }
 
 impl Default for Document {
@@ -262,6 +267,7 @@ impl Document {
             journal: Vec::new(),
             tree_version: 0,
             microtasks: VecDeque::new(),
+            scripts_to_prepare: Vec::new(),
         };
         document.push(Payload::Document);
         document
@@ -605,7 +611,11 @@ impl Document {
 
     // Ändern
 
-    /// Hängt den Codepunkt an die Daten eines Textknotens.
+    /// Hängt den Codepunkt an die Daten eines Textknotens. Das ist der Weg
+    /// der Parser, Zeichen für Zeichen; die *children changed steps* lässt
+    /// es aus, denn ein Parser schreibt nur in Elemente auf seinem Stapel,
+    /// und ein `script` dort hat er selbst eingefügt (dessen Schritte tun
+    /// dann nichts).
     pub fn append_data(&mut self, node: NodeId, code_point: mb_base::CodePoint) {
         let Some(slot) = self.slot(node) else {
             return;
@@ -719,6 +729,7 @@ impl Document {
                 current = self.following(descendant, node);
             }
         }
+        self.children_changed_steps(parent);
         // Erst alle Knoten sammeln, dann die *post-connection steps*, denn
         // die dürfen den Baum ändern. Gesammelt werden nur Knoten, die
         // solche Schritte haben.
@@ -785,6 +796,7 @@ impl Document {
             self.removing_steps(descendant);
             current = self.following(descendant, node);
         }
+        self.children_changed_steps(parent);
     }
 
     /// *replace all*: Entfernt alle Kinder von `parent` und fügt dann
@@ -885,9 +897,27 @@ impl Document {
         result
     }
 
-    /// *clone a single node*
+    /// *clone a single node*, mit den *cloning steps* eines `script`: Die
+    /// Kopie übernimmt *already started*.
     fn clone_single_node(&mut self, node: NodeId) -> Option<NodeId> {
         let payload = self.payload(node)?.clone();
+        if let Some(flags) = self.script_flags(node) {
+            let copy = self.clone_single_payload(payload)?;
+            if let Some(copied) = self.script_flags(copy) {
+                self.set_script_flags(
+                    copy,
+                    ScriptFlags {
+                        already_started: flags.already_started,
+                        ..copied
+                    },
+                );
+            }
+            return Some(copy);
+        }
+        self.clone_single_payload(payload)
+    }
+
+    fn clone_single_payload(&mut self, payload: Payload) -> Option<NodeId> {
         Some(match payload {
             Payload::Document => return None,
             Payload::Doctype(doctype) => self.create_doctype(doctype),

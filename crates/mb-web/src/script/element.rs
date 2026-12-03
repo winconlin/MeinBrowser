@@ -1,14 +1,14 @@
-//! `script`-Elemente, die der Parser einfügt (HTML, Abschnitt 4.12.1.1):
-//! *prepare the script element*, soweit es ohne Netzwerk und ohne
-//! DOM-Bindings geht.
+//! `script`-Elemente (HTML, Abschnitt 4.12.1.1): *prepare the script
+//! element*, soweit es ohne Netzwerk geht.
 //!
 //! Der Parser hält am Ende jedes HTML-`script` an
 //! ([`mb_html::DocumentParser`]); die Seite ruft dann [`prepare`] und führt
-//! aus, was es ergibt. Weil der Parser jedes Element nur einmal meldet,
-//! braucht es die Flags *already started* und *parser document* erst, wenn
-//! Skripte Elemente selbst einfügen (Schritt 17d). Lokale Dateien liegen
-//! sofort vor, also ist ein externes Skript immer gleich bereit (*ready to
-//! be parser-executed*).
+//! aus, was es ergibt. Fügen Skripte ein `script` ein oder ändern seine
+//! Kinder, meldet das Dokument es ([`Document::take_scripts_to_prepare`]),
+//! und `super::inserted` bereitet es vor. Die Merkmale *already started*,
+//! *parser-inserted* und *force async* hält das Dokument
+//! ([`mb_dom::ScriptFlags`]). Lokale Dateien liegen sofort vor, also ist ein
+//! externes Skript immer gleich bereit (*ready to be parser-executed*).
 
 #![forbid(unsafe_code)]
 
@@ -57,6 +57,12 @@ pub(crate) enum Timing {
     /// Sobald es geladen ist, in einer eigenen Task (`async`, *set of
     /// scripts that will execute as soon as possible*).
     Async,
+    /// Ein Skript, das kein Parser eingefügt hat, ohne `async` und ohne
+    /// *force async*: in der Reihenfolge des Einfügens, jedes in einer
+    /// eigenen Task (*list of scripts that will execute in order as soon
+    /// as possible*). Weil Dateien sofort geladen sind, ist das die
+    /// Reihenfolge der Warteschlange, wie bei [`Timing::Async`].
+    InOrder,
 }
 
 /// Was *prepare the script element* für ein Element ergibt.
@@ -94,16 +100,35 @@ pub(crate) enum ModuleSource {
     External(Url),
 }
 
-/// *prepare the script element* für ein HTML-`script`,
-/// das der Parser gerade eingefügt hat, mit `base` als Basis-URL des
-/// Dokuments.
-pub(crate) fn prepare(document: &Document, node: NodeId, base: &Url) -> Prepared {
+/// *prepare the script element* für ein HTML-`script` mit `base` als
+/// Basis-URL des Dokuments. Setzt die Merkmale des Elements, wie der
+/// Standard es verlangt; was ausgeführt wird, entscheidet der Aufrufer nach
+/// dem Ergebnis.
+pub(crate) fn prepare(document: &mut Document, node: NodeId, base: &Url) -> Prepared {
+    let Some(mut flags) = document.script_flags(node) else {
+        return Prepared::Skip;
+    };
+    if flags.already_started {
+        return Prepared::Skip;
+    }
+    // *parser document* fällt weg, solange das Skript nicht läuft; so kann
+    // ein anderes Skript es später ändern und starten, dann wie mit `async`.
+    let parser_inserted = flags.parser_inserted;
     let Some(element) = document.element(node) else {
         return Prepared::Skip;
     };
+    let asynchronous = element.attribute("async").is_some();
+    flags.parser_inserted = false;
+    if parser_inserted && !asynchronous {
+        flags.force_async = true;
+    }
+    document.set_script_flags(node, flags);
     // Kein Quelltext und kein `src`, oder nicht im Dokument.
     let source = child_text_units(document, node);
-    let src = element.attribute("src");
+    let Some(element) = document.element(node) else {
+        return Prepared::Skip;
+    };
+    let src = element.attribute("src").cloned();
     if src.is_none() && source.is_empty() {
         return Prepared::Skip;
     }
@@ -113,18 +138,31 @@ pub(crate) fn prepare(document: &Document, node: NodeId, base: &Url) -> Prepared
     let Some(kind) = script_type(element) else {
         return Prepared::Skip;
     };
-    // `nomodule` gilt nur für klassische Skripte.
-    if kind == ScriptType::Classic && element.attribute("nomodule").is_some() {
-        return Prepared::Skip;
-    }
-    // Das alte `for`/`event`.
-    if kind == ScriptType::Classic && !legacy_event_matches(element) {
-        return Prepared::Skip;
-    }
+    let nomodule = element.attribute("nomodule").is_some();
+    let defer = element.attribute("defer").is_some();
+    let legacy_event = legacy_event_matches(element);
     // Die Kodierung aus `charset`.
     let encoding = element
         .attribute("charset")
         .and_then(|label| Encoding::for_label(label.to_string_lossy().as_bytes()));
+    // Ab hier ist das Skript gestartet, auch wenn es nicht läuft.
+    if parser_inserted {
+        flags.parser_inserted = true;
+        flags.force_async = false;
+    }
+    flags.already_started = true;
+    document.set_script_flags(node, flags);
+    // `nomodule` und das alte `for`/`event` gelten nur für klassische
+    // Skripte.
+    if kind == ScriptType::Classic && (nomodule || !legacy_event) {
+        return Prepared::Skip;
+    }
+    let timing = timing(
+        kind,
+        asynchronous || flags.force_async,
+        parser_inserted,
+        defer,
+    );
     // Mit `src`.
     if let Some(src) = src {
         if kind == ScriptType::ImportMap {
@@ -137,45 +175,43 @@ pub(crate) fn prepare(document: &Document, node: NodeId, base: &Url) -> Prepared
         let Ok(url) = Url::parse(&src, Some(base)) else {
             return Prepared::Error(format!("src ist keine URL: {src}"));
         };
-        // Ein Element aus dem Parser hat nie *force async*.
-        let asynchronous = element.attribute("async").is_some();
         if kind == ScriptType::Module {
             return Prepared::Module {
                 source: ModuleSource::External(url),
-                timing: module_timing(asynchronous),
+                timing,
             };
         }
-        let timing = if asynchronous {
-            Timing::Async
-        } else if element.attribute("defer").is_some() {
-            Timing::Defer
-        } else {
-            Timing::Blocking
-        };
         return Prepared::External {
             url,
             encoding,
             timing,
         };
     }
-    // Ohne `src`. `defer` und `async` gelten hier nur für Module.
+    // Ohne `src` läuft ein klassisches Skript sofort; `defer` und `async`
+    // gelten hier nur für Module.
     match kind {
         ScriptType::Classic => Prepared::Inline(source),
         ScriptType::Module => Prepared::Module {
             source: ModuleSource::Inline(source),
-            timing: module_timing(element.attribute("async").is_some()),
+            timing,
         },
         ScriptType::ImportMap => Prepared::ImportMap(source),
     }
 }
 
-/// Ein Modulskript läuft mit `async` in einer eigenen Task, sonst nach dem
-/// Parsen; `defer` ändert daran nichts.
-fn module_timing(asynchronous: bool) -> Timing {
+/// Wann ein externes klassisches Skript oder ein Modulskript läuft: mit
+/// `async` oder *force async* sobald es geht, ohne Parser in der
+/// Reihenfolge des Einfügens, sonst nach dem Parsen (mit `defer` und jedes
+/// Modul) oder gleich, und dann hält es den Parser an.
+fn timing(kind: ScriptType, asynchronous: bool, parser_inserted: bool, defer: bool) -> Timing {
     if asynchronous {
         Timing::Async
-    } else {
+    } else if !parser_inserted {
+        Timing::InOrder
+    } else if defer || kind == ScriptType::Module {
         Timing::Defer
+    } else {
+        Timing::Blocking
     }
 }
 

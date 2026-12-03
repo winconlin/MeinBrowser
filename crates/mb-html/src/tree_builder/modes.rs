@@ -4,7 +4,7 @@
 //! Rust es erlaubt; Fälle mit Bedingung stehen vor den allgemeinen.
 
 use mb_base::DomString;
-use mb_dom::{self as dom, Namespace, NodeId, QuirksMode};
+use mb_dom::{self as dom, Namespace, NodeId, QuirksMode, ScriptFlags};
 
 use super::{Flow, Formatting, Location, Mode, Scope, ScriptingMode, TreeBuilder, is_whitespace};
 use crate::encoding::{self, Confidence};
@@ -373,10 +373,25 @@ impl TreeBuilder {
                     self.mode = Mode::InHeadNoscript;
                 }
                 "script" => {
-                    // *parser document*, *force async* und *already started*
-                    // führt der Aufrufer von `DocumentParser`; nur er hält
-                    // an `</script>` an.
+                    // *parser document* und *force async*, bevor das
+                    // Element eingefügt wird. Beim Fragment-Parsing ist es
+                    // schon gestartet; für `createContextualFragment()`
+                    // nimmt der Algorithmus danach beide Merkmale zurück.
                     let element = self.create_element_for_token(&tag, Namespace::Html, false);
+                    let flags = match self.scripting {
+                        ScriptingMode::Normal | ScriptingMode::Disabled => {
+                            ScriptFlags::PARSER_INSERTED
+                        }
+                        ScriptingMode::Inert => ScriptFlags {
+                            already_started: true,
+                            ..ScriptFlags::PARSER_INSERTED
+                        },
+                        ScriptingMode::Fragment => ScriptFlags {
+                            parser_inserted: false,
+                            ..ScriptFlags::PARSER_INSERTED
+                        },
+                    };
+                    self.document.set_script_flags(element, flags);
                     self.insert_element_at(element, None);
                     self.open.push(element);
                     self.tokenizer.set_state(TokenizerState::ScriptData);

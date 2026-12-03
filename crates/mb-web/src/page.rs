@@ -644,8 +644,9 @@ fn parse_with_scripts(
                     // *tree construction*, „text“, `</script>`: erst die
                     // Mikroaufgaben, dann das Skript.
                     document.borrow_mut().perform_microtask_checkpoint();
+                    prepare_reported_scripts(&mut scripts, &document);
                     let base = scripts.base();
-                    let prepared = element::prepare(&document.borrow(), node, &base);
+                    let prepared = element::prepare(&mut document.borrow_mut(), node, &base);
                     if prepared == Prepared::Skip {
                         continue;
                     }
@@ -674,7 +675,9 @@ fn parse_with_scripts(
                                     source,
                                     url,
                                 }),
-                                Timing::Async => scripts.queue_async_script(node, source, url),
+                                Timing::Async | Timing::InOrder => {
+                                    scripts.queue_async_script(node, source, url);
+                                }
                             }
                         }
                         Prepared::Module { source, timing } => {
@@ -685,7 +688,9 @@ fn parse_with_scripts(
                             };
                             let script = scripts.prepare_module(source);
                             match timing {
-                                Timing::Async => scripts.queue_async_module(node, external, script),
+                                Timing::Async | Timing::InOrder => {
+                                    scripts.queue_async_module(node, external, script);
+                                }
                                 Timing::Blocking | Timing::Defer => {
                                     deferred.push(Deferred::Module {
                                         element: node,
@@ -706,6 +711,7 @@ fn parse_with_scripts(
                 }
                 Pause::Finished => {
                     document.borrow_mut().perform_microtask_checkpoint();
+                    prepare_reported_scripts(&mut scripts, &document);
                     scripts.base();
                     let mut scripts = scripts.into_inner();
                     if let Some(scripts) = scripts.as_mut() {
@@ -715,6 +721,19 @@ fn parse_with_scripts(
                 }
             }
         }
+    }
+}
+
+/// Bereitet die `script` vor, die das Dokument während des Parsens meldet,
+/// etwa Kopien in einem `selectedcontent`. Kann die Seite keine Skripte
+/// ausführen, fallen sie weg.
+fn prepare_reported_scripts(scripts: &mut ScriptsOnDemand, document: &RefCell<Document>) {
+    if !document.borrow().has_scripts_to_prepare() {
+        return;
+    }
+    match scripts.get() {
+        Some(scripts) => scripts.run_inserted_scripts(),
+        None => drop(document.borrow_mut().take_scripts_to_prepare()),
     }
 }
 

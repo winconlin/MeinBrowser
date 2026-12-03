@@ -394,3 +394,19 @@ fn names_for_processing_instructions() {
     assert!(!is_name(&[0x61, 0xD800]));
     assert!(!is_name(&[0xDC00]));
 }
+
+#[test]
+fn scripts_are_marked_as_parsed() {
+    let parsed = parse(
+        b"<html xmlns='http://www.w3.org/1999/xhtml'><script>1</script></html>",
+        &Options::default(),
+    );
+    let mut document = parsed.document;
+    let root = document.document_element().expect("html");
+    let script = document.first_child(root).expect("script");
+    assert_eq!(
+        document.script_flags(script),
+        Some(mb_dom::ScriptFlags::PARSER_INSERTED)
+    );
+    assert!(document.take_scripts_to_prepare().is_empty());
+}

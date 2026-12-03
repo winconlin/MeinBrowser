@@ -80,7 +80,7 @@ use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
 use super::element::ELEMENT;
-use super::node::{charge_mutation, node_of, this_node, wrap_option};
+use super::node::{charge_mutation, finish_mutation, node_of, this_node, wrap_option};
 use super::{
     entry, measure, number, require_arguments, selectors, throw_dom_error, to_dom_string,
     to_nullable_dom_string,
@@ -457,7 +457,7 @@ fn insert_nodes<'s>(
         charge_nodes(agent, &host, &nodes, parent)?;
     }
     let result = apply(&mut host.document.borrow_mut(), this, nodes);
-    host.charge_growth()?;
+    finish_mutation(agent, scope, &host)?;
     match result {
         Ok(()) => Ok(idl::undefined(agent, scope)),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
@@ -583,7 +583,7 @@ pub(crate) fn remove<'s, const I: usize>(
     if parent.is_some() {
         charge_mutation(agent, &host.document.borrow(), this, parent)?;
         host.document.borrow_mut().remove(this);
-        host.charge_growth()?;
+        finish_mutation(agent, scope, &host)?;
     }
     Ok(idl::undefined(agent, scope))
 }

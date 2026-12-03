@@ -52,7 +52,8 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor, require_new_target};
 
 use super::node::{
-    NODE, charge_data_change, replace_data, replace_data_at, this_node, wrap_new, wrap_option,
+    NODE, charge_data_change, finish_mutation, replace_data, replace_data_at, this_node, wrap_new,
+    wrap_option,
 };
 use super::parent_node::{self, IN_CHARACTER_DATA};
 use super::{
@@ -177,7 +178,7 @@ fn set_data<'s>(
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = to_dom_string_null_empty(agent, scope, value)?;
-    replace_data(&host, node, value)?;
+    replace_data(agent, scope, &host, node, value)?;
     Ok(mb_js::platform::idl::undefined(agent, scope))
 }
 
@@ -381,7 +382,7 @@ fn split_text<'s>(
             // Erst gutschreiben, was der alte Knoten verliert, dann den neuen
             // bezahlen: Sonst zählte der abgetrennte Rest kurz doppelt.
             charge_data_change(&host, length, offset)?;
-            host.charge_growth()?;
+            finish_mutation(agent, scope, &host)?;
             wrap_option(agent, scope, &host, Some(new_node))
         }
         Some(Err(error)) => Err(throw_dom_error(agent, scope, call.realm, error)),

@@ -106,6 +106,11 @@ impl Modules {
         }
     }
 
+    /// Lädt die Datei hinter `url` aus dem Budget der Seite.
+    pub(crate) fn load(&self, url: &Url) -> Option<Vec<u8>> {
+        (self.load)(url)
+    }
+
     pub(crate) fn set_document_base(&mut self, base: Url) {
         self.document_base = base;
     }
