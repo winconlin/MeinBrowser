@@ -442,9 +442,12 @@ pub fn run_document_limited(
     let (Some(kind), Some(page)) = (kind(path), page_path(path)) else {
         return FileResult::failed(HarnessStatus::Error, "keine Testdatei", Vec::new());
     };
-    let Some(source) = files.read(path) else {
+    let Some(bytes) = files.read_bytes(path) else {
         return FileResult::failed(HarnessStatus::Error, "Datei fehlt", Vec::new());
     };
+    // Wie bei der Auswahl auch, wenn die Datei kein UTF-8 ist; die Seite
+    // dekodiert der Lader.
+    let source = String::from_utf8_lossy(&bytes);
     let long = match kind {
         Kind::Html => long_timeout_html(&source),
         Kind::Any | Kind::Window => parse_meta(&source).long_timeout,

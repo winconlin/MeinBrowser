@@ -35,6 +35,30 @@ fn pages(files: &[(&'static str, &'static str)]) -> Arc<dyn Files + Send + Sync>
     })
 }
 
+/// Eine Seite als Bytes vor den Testdaten der WPT, auch eine, die kein
+/// UTF-8 ist.
+struct Bytes {
+    path: &'static str,
+    bytes: Vec<u8>,
+    wpt: Directory,
+}
+
+impl Files for Bytes {
+    fn read(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return String::from_utf8(self.bytes.clone()).ok();
+        }
+        self.wpt.read(path)
+    }
+
+    fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if path == self.path {
+            return Some(self.bytes.clone());
+        }
+        self.wpt.read_bytes(path)
+    }
+}
+
 /// Der Kopf jeder Seite: testharness.js und das Melde-Skript.
 const HEAD: &str = "<!doctype html><title>Seite</title>\
                     <script src=/resources/testharness.js></script>\
@@ -67,6 +91,37 @@ fn check(body: &'static str, harness: HarnessStatus, expected: &[&str]) -> FileR
         "{body}\n{result:?}"
     );
     result
+}
+
+#[test]
+fn pages_that_are_not_utf_8_run() {
+    // Die Datei ist kein UTF-8; der Lader dekodiert sie mit dem Zeichensatz
+    // aus `meta`, und `timeout=long` gilt trotzdem.
+    let mut bytes = b"<!doctype html><meta charset=windows-1252>\
+                      <meta name=timeout content=long>"
+        .to_vec();
+    bytes.extend_from_slice(HEAD.trim_start_matches("<!doctype html>").as_bytes());
+    bytes.extend_from_slice(
+        b"<p id=p>\xe9</p><script>test(() => assert_equals(\
+          document.getElementById('p').textContent, '\\u00e9'), 'windows-1252');\
+          async_test((t) => { t.step_timeout(() => t.done(), 30000); }, 'lang');</script>",
+    );
+    let files: Arc<dyn Files + Send + Sync> = Arc::new(Bytes {
+        path: "t/test.html",
+        bytes,
+        wpt: Directory {
+            root: testdata::root().join("wpt"),
+        },
+    });
+    let result = run_document(&files, "t/test.html");
+    assert_eq!(
+        (result.harness, statuses(&result)),
+        (
+            HarnessStatus::Ok,
+            vec!["windows-1252:PASS".to_owned(), "lang:PASS".to_owned()]
+        ),
+        "{result:?}"
+    );
 }
 
 #[test]
