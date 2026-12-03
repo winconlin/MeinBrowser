@@ -1157,12 +1157,20 @@ fn attributes_cost_quota_and_memory() {
         ReportKind::Exhausted,
         "Arbeitsschritte der Task verbraucht",
     )];
-    for (attributes, expected, reported) in
-        [("", "fertig", &[][..]), (many.as_str(), "", &exhausted[..])]
-    {
+    // Entfernen von vorn kostet die Attribute, die aufrücken, auch wenn die
+    // Suche jedes Mal gleich am Anfang fündig wird.
+    let some: String = (0..2000).map(|k| format!(" a{k}")).collect();
+    let (search, remove) = ("p.getAttribute('fehlt')", "p.removeAttribute('a' + k)");
+    for (attributes, call, expected, reported) in [
+        ("", search, "fertig", &[][..]),
+        (many.as_str(), search, "", &exhausted[..]),
+        (some.as_str(), remove, "fertig", &[][..]),
+        (many.as_str(), remove, "", &exhausted[..]),
+    ] {
         let html = format!(
             "<!DOCTYPE html><body><p id=p{attributes}></p><script>var log = [];\
-             var p = document.getElementById('p'); for (let k = 0; k < 2000; k++) p.getAttribute('fehlt'); log.push('fertig');</script>"
+             var p = document.getElementById('p');\
+             for (let k = 0; k < 2000; k++) {call}; log.push('fertig');</script>"
         );
         let mut page = load_files(&[("a.html", html.as_bytes())], few);
         assert_eq!(page.run_until_idle(f64::INFINITY), None);

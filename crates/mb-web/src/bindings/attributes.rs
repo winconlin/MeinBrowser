@@ -136,7 +136,10 @@ fn append(
     finish_mutation(agent, scope, host)
 }
 
-/// *remove an attribute*: entfernt und gibt frei, was es belegte.
+/// *remove an attribute*: entfernt und gibt frei, was es belegte. Die
+/// Attribute dahinter rücken auf, damit die Reihenfolge bleibt; das kostet
+/// wie ein Durchlauf über sie, sonst wäre Entfernen von vorn bei vielen
+/// Attributen quadratisch und fast umsonst.
 fn remove(
     agent: &mut Agent,
     scope: &Scope,
@@ -144,6 +147,13 @@ fn remove(
     node: NodeId,
     index: usize,
 ) -> Completion<()> {
+    let behind = host
+        .document
+        .borrow()
+        .attributes(node)
+        .len()
+        .saturating_sub(index.saturating_add(1));
+    spend_nodes(agent, behind)?;
     let removed = host.document.borrow_mut().remove_attribute_at(node, index);
     if let Some(attribute) = removed {
         host.credit_dom_bytes(attribute_bytes(attribute_units(&attribute)));
