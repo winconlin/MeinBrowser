@@ -18,8 +18,8 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Interface, require_new_target};
 
+use super::interface_object;
 use super::node::{NODE, wrap_new};
-use super::{charge_new_node, interface_object};
 use crate::script::host::window_host;
 
 static OBJECT: Builtin = interface_object("DocumentFragment", 0, construct);
@@ -38,7 +38,7 @@ fn construct<'s>(
 ) -> Completion<Local<'s>> {
     require_new_target(agent, call)?;
     let host = window_host(agent)?;
-    charge_new_node(&host, 0)?;
     let node = host.document.borrow_mut().create_fragment();
+    host.charge_growth()?;
     wrap_new(agent, scope, call, &host, &DOCUMENT_FRAGMENT, node)
 }

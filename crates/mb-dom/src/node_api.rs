@@ -740,6 +740,26 @@ impl Document {
         tally.flush()?;
         Some(size)
     }
+
+    /// Zählt die Knoten, die seit `since` ([`Document::len`] zu dem
+    /// Zeitpunkt) angelegt wurden, jeden wie [`Document::measure_node`].
+    /// Weil das Dokument keinen Knoten freigibt, ist das alles, was
+    /// Algorithmen seitdem angelegt haben, auch nebenbei, etwa die Kopien
+    /// für `selectedcontent`. Die Arbeit ist so groß wie das Anlegen
+    /// selbst; wer anlegt, hat sie also schon bezahlt.
+    pub fn measure_created(&self, since: usize) -> TreeSize {
+        let mut size = TreeSize::default();
+        for index in since..self.len() {
+            let Some(node) = u32::try_from(index).ok().and_then(|index| self.id(index)) else {
+                break;
+            };
+            let node = self.measure_node(node);
+            size.nodes = size.nodes.saturating_add(node.nodes);
+            size.options = size.options.saturating_add(node.options);
+            size.units = size.units.saturating_add(node.units);
+        }
+        size
+    }
 }
 
 #[cfg(test)]
@@ -912,6 +932,16 @@ mod tests {
         };
         assert_eq!(document.measure_ancestors(deep, &mut record), None);
         assert_eq!(batches, [BATCH, BATCH]);
+        // Was seit einem Zeitpunkt neu ist, auch als Kopie.
+        let since = document.len();
+        assert_eq!(document.measure_created(since), TreeSize::default());
+        document.clone_node(select, true).expect("Kopie");
+        let size = document.measure_created(since);
+        assert_eq!((size.nodes, size.options, size.units), (2, 1, 6 + 6));
+        assert_eq!(
+            document.measure_created(document.len() + 5),
+            TreeSize::default()
+        );
     }
 
     #[test]

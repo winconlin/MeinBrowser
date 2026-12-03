@@ -43,8 +43,8 @@ use mb_js::platform::{Attribute, Interface, illegal_constructor, require_new_tar
 
 use super::node::{NODE, replace_data, this_node, wrap_new};
 use super::{
-    charge_new_node, dom_string_value, entry, interface_object, number, require_arguments,
-    to_dom_string, to_dom_string_null_empty,
+    dom_string_value, entry, interface_object, number, require_arguments, to_dom_string,
+    to_dom_string_null_empty,
 };
 use crate::script::host::window_host;
 
@@ -177,8 +177,8 @@ fn construct<'s>(
         _ => DomString::default(),
     };
     let host = window_host(agent)?;
-    charge_new_node(&host, data.len())?;
     let node = create(&mut host.document.borrow_mut(), data);
+    host.charge_growth()?;
     wrap_new(agent, scope, call, &host, interface, node)
 }
 

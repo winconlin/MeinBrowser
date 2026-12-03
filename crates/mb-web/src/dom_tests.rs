@@ -841,3 +841,59 @@ fn scripts_cannot_grow_the_document_without_end() {
     // Die Seite steht danach; das Dokument blieb klein.
     assert!(page.document().len() < 20_000);
 }
+
+#[test]
+fn copies_for_selectedcontent_count_against_the_limit() {
+    let small = Scripting {
+        dom_bytes: 64 << 10,
+        ..VIRTUAL
+    };
+    // Jedes Einfügen der Option kopiert ihren Text in `selectedcontent`;
+    // das Dokument gibt die alten Kopien nie frei.
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var select = document.body.appendChild(document.createElement('select'));\
+              select.appendChild(document.createElement('selectedcontent'));\
+              var option = select.appendChild(document.createElement('option'));\
+              option.appendChild(document.createTextNode('x'.repeat(100)));\
+              for (let i = 0; i < 100000; i++) { select.removeChild(option); select.appendChild(option); }\
+              log.push('nie');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+    assert!(page.document().len() < 2_000);
+}
+
+#[test]
+fn replaced_data_counts_only_the_difference() {
+    let small = Scripting {
+        dom_bytes: 1024,
+        ..VIRTUAL
+    };
+    // Ein Textknoten mit 400 Codeeinheiten belegt 928 Bytes; dieselbe
+    // Länge noch einmal passt, und kürzere Daten geben Platz frei.
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var t = new Text('x'.repeat(400));\
+              t.data = 'y'.repeat(400); log.push('gleich');\
+              t.nodeValue = 'z'; log.push('kurz');\
+              new Text('w'.repeat(200)); log.push('frei');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "gleich,kurz,frei");
+    assert_eq!(reports(&page), []);
+}

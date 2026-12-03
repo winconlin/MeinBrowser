@@ -83,9 +83,9 @@ use super::document_type::DOCUMENT_TYPE;
 use super::element::{ELEMENT, HTML_ELEMENT, html_uppercased_qualified_name};
 use super::event_target::{EVENT_TARGET, realm_of};
 use super::{
-    boolean, charge_new_node, dom_string_value, entry, interface_object, measure, null,
-    nullable_string, number, optional_boolean, require_arguments, spend_nodes, str_value,
-    throw_dom_error, to_nullable_dom_string, tree_bytes,
+    boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
+    optional_boolean, require_arguments, spend_nodes, str_value, throw_dom_error,
+    to_nullable_dom_string, tree_bytes,
 };
 use crate::script::host::{WindowHost, window_host};
 
@@ -299,8 +299,11 @@ pub(crate) fn charge_mutation(
 pub(crate) fn replace_data(host: &WindowHost, node: NodeId, value: DomString) -> Completion<()> {
     let old = host.document.borrow().data(node).map_or(0, DomString::len);
     let units = |count: usize| u64::try_from(count).unwrap_or(u64::MAX).saturating_mul(2);
-    host.charge_dom_bytes(units(value.len()))?;
-    host.credit_dom_bytes(units(old));
+    // Nur der Unterschied zählt: Die alten Daten sind danach frei.
+    match value.len().checked_sub(old) {
+        Some(more) => host.charge_dom_bytes(units(more))?,
+        None => host.credit_dom_bytes(units(old.saturating_sub(value.len()))),
+    }
     host.document.borrow_mut().set_data(node, value);
     Ok(())
 }
@@ -607,10 +610,8 @@ fn set_text_content<'s>(
     match kind {
         Some(NodeKind::Element | NodeKind::DocumentFragment) => {
             charge_mutation(agent, &host.document.borrow(), node, Some(node))?;
-            if !value.is_empty() {
-                charge_new_node(&host, value.len())?;
-            }
             host.document.borrow_mut().set_text_content(node, value);
+            host.charge_growth()?;
         }
         Some(
             NodeKind::Text
@@ -645,8 +646,11 @@ fn clone_node<'s>(
     // Kopien von `option` in einer Kopie ihres `select` suchen beim
     // Einfügen ihr `select` und dessen Optionen.
     spend_nodes(agent, size.options.saturating_mul(size.nodes))?;
-    host.charge_dom_bytes(tree_bytes(size))?;
+    // Zu große Kopien gar nicht erst anlegen; bezahlt wird danach, was
+    // wirklich neu ist.
+    host.check_dom_bytes(tree_bytes(size))?;
     let clone = host.document.borrow_mut().clone_node(node, subtree);
+    host.charge_growth()?;
     match clone {
         Some(clone) => wrap_option(agent, scope, &host, Some(clone)),
         None => Err(throw_dom_error(
@@ -717,6 +721,7 @@ fn insert_before<'s>(
     let child = nullable_node_argument(agent, scope, child)?;
     charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
     let result = host.document.borrow_mut().pre_insert(node, parent, child);
+    host.charge_growth()?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -731,6 +736,7 @@ fn append_child<'s>(
     let node = node_argument(agent, scope, node)?;
     charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
     let result = host.document.borrow_mut().pre_insert(node, parent, None);
+    host.charge_growth()?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -754,6 +760,7 @@ fn replace_child<'s>(
         .document
         .borrow_mut()
         .replace_child(child, node, parent);
+    host.charge_growth()?;
     node_result(agent, scope, call, &host, result)
 }
 
@@ -768,5 +775,6 @@ fn remove_child<'s>(
     let child = node_argument(agent, scope, child)?;
     charge_mutation(agent, &host.document.borrow(), child, None)?;
     let result = host.document.borrow_mut().pre_remove(child, parent);
+    host.charge_growth()?;
     node_result(agent, scope, call, &host, result)
 }

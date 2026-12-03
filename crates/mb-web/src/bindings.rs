@@ -14,9 +14,12 @@
 //! Was ein Binding außerhalb von JavaScript tut, bezahlt es: Durchläufe
 //! durch den Baum und Kopien von Text aus der Arbeitsquote der Task
 //! ([`spend_nodes`], [`spend_units`], [`measure`]), neue Knoten und Texte
-//! im Dokument aus [`crate::DOM_BYTES`] ([`WindowHost::charge_dom_bytes`]).
-//! Der Speicher des Dokuments gibt Knoten nie frei; darum zählt jeder
-//! neue Knoten, solange die Seite lebt.
+//! im Dokument aus [`crate::DOM_BYTES`]. Der Speicher des Dokuments gibt
+//! Knoten nie frei; darum zählt jeder neue Knoten, solange die Seite lebt.
+//! Nach jedem Algorithmus, der Knoten anlegen kann, rechnet das Binding
+//! ab, was dazukam ([`crate::script::host::WindowHost::charge_growth`]),
+//! auch was der Algorithmus nebenbei anlegte, etwa Kopien für
+//! `selectedcontent`.
 
 #![forbid(unsafe_code)]
 
@@ -38,8 +41,6 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{idl, throw_dom_exception, throw_type_error};
 use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
-
-use crate::script::host::WindowHost;
 
 /// So viele Knoten kostet ein Arbeitsschritt, wenn ein Binding durch den
 /// Baum geht. Festgelegt von diesem Browser.
@@ -137,16 +138,6 @@ pub(crate) fn tree_bytes(size: TreeSize) -> u64 {
     nodes
         .saturating_mul(NODE_BYTES)
         .saturating_add(units.saturating_mul(2))
-}
-
-/// Bezahlt einen neuen Knoten mit `units` Codeeinheiten Text aus
-/// [`crate::DOM_BYTES`].
-pub(crate) fn charge_new_node(host: &WindowHost, units: usize) -> Completion<()> {
-    host.charge_dom_bytes(tree_bytes(TreeSize {
-        nodes: 1,
-        options: 0,
-        units,
-    }))
 }
 
 /// Ein String aus Codeeinheiten.

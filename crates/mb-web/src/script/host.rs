@@ -195,6 +195,9 @@ pub(crate) struct WindowHost {
     /// dürfen ([`super::Scripting::dom_bytes`]).
     dom_bytes: Cell<u64>,
     dom_limit: u64,
+    /// Bis zu welcher Nummer die Knoten des Dokuments bezahlt sind oder
+    /// vom Parser stammen ([`WindowHost::charge_growth`]).
+    dom_counted: Cell<usize>,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -209,6 +212,7 @@ pub(crate) struct HostDocument {
 
 impl WindowHost {
     pub(super) fn new(clock: Clock, modules: Modules, info: HostDocument) -> WindowHost {
+        let counted = info.document.borrow().len();
         WindowHost {
             clock,
             start: Instant::now(),
@@ -236,6 +240,7 @@ impl WindowHost {
             error_reporting: Cell::new(false),
             dom_bytes: Cell::new(0),
             dom_limit: info.dom_limit,
+            dom_counted: Cell::new(counted),
         }
     }
 
@@ -291,10 +296,46 @@ impl WindowHost {
         Ok(())
     }
 
+    /// Ob `bytes` neue Bytes noch in die Grenze passten, ohne sie zu
+    /// bezahlen; so muss etwa `cloneNode` einen großen Baum nicht erst
+    /// kopieren, um zu merken, dass er zu groß ist.
+    pub(crate) fn check_dom_bytes(&self, bytes: u64) -> Completion<()> {
+        if self.dom_bytes.get().saturating_add(bytes) > self.dom_limit {
+            return Err(Abrupt::OutOfMemory);
+        }
+        Ok(())
+    }
+
     /// Gibt `bytes` zurück, etwa wenn neue Daten alte ersetzen.
     pub(crate) fn credit_dom_bytes(&self, bytes: u64) {
         self.dom_bytes
             .set(self.dom_bytes.get().saturating_sub(bytes));
+    }
+
+    /// Bezahlt alle Knoten, die seit der letzten Abrechnung ins Dokument
+    /// kamen, aus der Grenze ([`crate::bindings::tree_bytes`]). Das
+    /// Dokument gibt keinen Knoten frei; was seine Algorithmen nebenbei
+    /// anlegen, etwa Kopien für `selectedcontent`, zählt also mit. Bindings
+    /// rufen das nach jedem Algorithmus, der Knoten anlegen kann, die
+    /// Ereignisschleife nach den Mikroaufgaben des Dokuments.
+    pub(crate) fn charge_growth(&self) -> Completion<()> {
+        let size = {
+            let document = self.document.borrow();
+            let since = self.dom_counted.replace(document.len());
+            if document.len() <= since {
+                return Ok(());
+            }
+            document.measure_created(since)
+        };
+        self.charge_dom_bytes(crate::bindings::tree_bytes(size))
+    }
+
+    /// Was der Parser bis jetzt angelegt hat, zählt nicht gegen die Grenze;
+    /// dafür hat er seine eigene. Die Seite ruft das, bevor nach dem Parser
+    /// wieder ein Skript läuft; was Skripte davor anlegten, ist dann schon
+    /// bezahlt ([`WindowHost::charge_growth`] im Checkpoint).
+    pub(crate) fn skip_parser_nodes(&self) {
+        self.dom_counted.set(self.document.borrow().len());
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.

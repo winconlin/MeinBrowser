@@ -100,9 +100,15 @@ festhalten oder den Speicher füllen.
 - Listenerlisten kosten nach der Zahl der Listener und der Länge ihrer
   Arten, ein Versand nach der Länge des Pfads.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
-  128 Bytes je Knoten und 2 Bytes je Codeeinheit; ersetzte Daten werden
-  gutgeschrieben. Wird es mehr, gibt es `OutOfMemory`, und die Seite hält
-  an wie bei einem vollen Heap.
+  128 Bytes je Knoten und 2 Bytes je Codeeinheit. Das Dokument gibt keinen
+  Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
+  anlegen kann, und nach den Mikroaufgaben des Dokuments ab, was seitdem
+  neu ist (`WindowHost::charge_growth`), auch Kopien, die nebenbei
+  entstehen, etwa für `selectedcontent`. Was der Parser anlegt, zählt
+  nicht; er hat seine eigene Grenze. `cloneNode` prüft vorher, ob die
+  Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
+  Unterschied zu den alten. Wird es mehr, gibt es `OutOfMemory`, und die
+  Seite hält an wie bei einem vollen Heap.
 
 ## Was noch fehlt
 
@@ -147,8 +153,10 @@ Später oder auf anderen Spuren:
   beim Laden und an `script`-Elementen, `error` und `unhandledrejection`
   am Fenster, Fehler beim Melden, Mikroaufgaben zwischen Listenern, die
   Quote an einem tiefen Baum und die Grenze für den Speicher des
-  Dokuments.
+  Dokuments, auch mit Kopien für `selectedcontent` und mit ersetzten
+  Daten.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
-  von Leerraum, die Nummern der Knoten und das Zählen in Portionen.
+  von Leerraum, die Nummern der Knoten, das Zählen in Portionen und das
+  Zählen neuer Knoten.

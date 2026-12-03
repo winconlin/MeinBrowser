@@ -53,8 +53,7 @@ use mb_js::platform::{Attribute, Interface, throw_dom_exception};
 
 use super::node::{NODE, charge_mutation, nullable_node_argument, this_node, wrap_option};
 use super::{
-    charge_new_node, entry, interface_object, measure, require_arguments, str_value,
-    throw_dom_error, to_dom_string,
+    entry, interface_object, measure, require_arguments, str_value, throw_dom_error, to_dom_string,
 };
 use crate::DocumentReadiness;
 use crate::script::host::WindowHost;
@@ -312,6 +311,7 @@ fn set_body<'s>(
         }
         (None, None) => Err(DomError::HierarchyRequest),
     };
+    host.charge_growth()?;
     match result {
         Ok(_) => Ok(idl::undefined(agent, scope)),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
@@ -364,10 +364,8 @@ fn set_title<'s>(
             charge_mutation(agent, &document, target, Some(target))?;
         }
     }
-    // Höchstens ein neues `title` und ein Textknoten.
-    charge_new_node(&host, 5)?;
-    charge_new_node(&host, value.len())?;
     host.document.borrow_mut().set_title(value);
+    host.charge_growth()?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -426,12 +424,6 @@ fn create_element<'s>(
     } else {
         local_name
     };
-    // Ein `template` bekommt gleich sein Fragment.
-    let template = html && local_name == "template";
-    charge_new_node(&host, local_name.len())?;
-    if template {
-        charge_new_node(&host, 0)?;
-    }
     // Ohne `application/xhtml+xml` (Seiten mit Skripten sind bisher HTML)
     // liegt ein Element eines XML-Dokuments in keinem Namensraum.
     let namespace = html.then_some(Namespace::Html);
@@ -439,6 +431,8 @@ fn create_element<'s>(
         .document
         .borrow_mut()
         .create_element(namespace, local_name, Vec::new());
+    // Mit dem Fragment eines `template`.
+    host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
 
@@ -448,8 +442,8 @@ fn create_document_fragment<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let host = this_document(agent, scope, call)?;
-    charge_new_node(&host, 0)?;
     let node = host.document.borrow_mut().create_fragment();
+    host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
 
@@ -464,8 +458,8 @@ fn create_character_data<'s>(
     require_arguments(agent, call, 1)?;
     let data = call.argument(agent, scope, 0);
     let data = to_dom_string(agent, scope, data)?;
-    charge_new_node(&host, data.len())?;
     let node = create(&mut host.document.borrow_mut(), data);
+    host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
 

@@ -318,6 +318,7 @@ impl Scripts {
         if self.stopped {
             return;
         }
+        self.host.skip_parser_nodes();
         self.start_budget();
         self.execute_classic(element, source, url);
     }
@@ -372,6 +373,7 @@ impl Scripts {
     /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
     /// ausgeführt.
     pub(crate) fn finish_parsing(&mut self, deferred: Vec<Deferred>) {
+        self.host.skip_parser_nodes();
         self.start_budget();
         self.run_host_steps(|agent, scope, host| {
             update_readiness(agent, scope, host, DocumentReadiness::Interactive)
@@ -567,6 +569,12 @@ impl Scripts {
             .document
             .borrow_mut()
             .perform_microtask_checkpoint();
+        // Sie können Knoten anlegen; die bezahlen die Skripte, deren
+        // Änderungen sie auslösten.
+        if let Err(abrupt) = self.host.charge_growth() {
+            self.abrupt(abrupt);
+            return;
+        }
         self.report_evaluations();
         if self.stopped {
             return;
