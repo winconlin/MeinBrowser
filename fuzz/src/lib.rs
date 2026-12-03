@@ -12,6 +12,7 @@ mod code_cache;
 mod date;
 mod execution;
 mod idl;
+mod page_scripts;
 mod pre_check;
 mod regexp;
 mod runtime;
@@ -29,6 +30,7 @@ pub use code_cache::code_cache;
 pub use date::date;
 pub use execution::js_execute;
 pub use idl::webidl;
+pub use page_scripts::page_scripts;
 pub use pre_check::js_pre_check;
 pub use regexp::regexp;
 pub use runtime::js_runtime;
@@ -531,7 +533,7 @@ mod tests {
     #[test]
     fn start_corpora_and_empty_inputs_exercise_all_harnesses() {
         type Harness = fn(&[u8]);
-        let targets: [(&str, Harness); 27] = [
+        let targets: [(&str, Harness); 28] = [
             ("html", html),
             ("css", css),
             ("url", url),
@@ -544,6 +546,7 @@ mod tests {
             ("encoding", encoding),
             ("unicode", unicode),
             ("page", page),
+            ("page-scripts", page_scripts),
             ("js", js),
             ("js-runtime", js_runtime),
             ("js-execute", js_execute),

@@ -1,0 +1,1 @@
+<!doctype html><p>x</p><script>var n = 0;(function f() { n++; setTimeout(f); for (var i = 0; i < 1000; i++); })();(function g() { queueMicrotask(g); })();</script><script>setInterval(function () { document.body.append(n); }, 4); for (;;) {}</script>
