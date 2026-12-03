@@ -22,6 +22,11 @@ use std::collections::VecDeque;
 use mb_base::DomString;
 
 mod html;
+mod node_api;
+
+pub use node_api::{
+    DomError, TreeSize, is_valid_element_local_name, strip_and_collapse_ascii_whitespace,
+};
 
 /// Ein Knoten: Nummer und Generation. Eine veraltete Nummer (falsche
 /// Generation) gilt wie eine unbekannte.

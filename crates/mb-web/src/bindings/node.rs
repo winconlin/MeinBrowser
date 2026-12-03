@@ -1,0 +1,772 @@
+//! `Node` (DOM Standard, Abschnitt 4.4) und die Wrapper der Knoten:
+//!
+//! ```webidl
+//! [Exposed=Window]
+//! interface Node : EventTarget {
+//!   const unsigned short ELEMENT_NODE = 1;
+//!   const unsigned short ATTRIBUTE_NODE = 2;
+//!   const unsigned short TEXT_NODE = 3;
+//!   const unsigned short CDATA_SECTION_NODE = 4;
+//!   const unsigned short ENTITY_REFERENCE_NODE = 5; // legacy
+//!   const unsigned short ENTITY_NODE = 6; // legacy
+//!   const unsigned short PROCESSING_INSTRUCTION_NODE = 7;
+//!   const unsigned short COMMENT_NODE = 8;
+//!   const unsigned short DOCUMENT_NODE = 9;
+//!   const unsigned short DOCUMENT_TYPE_NODE = 10;
+//!   const unsigned short DOCUMENT_FRAGMENT_NODE = 11;
+//!   const unsigned short NOTATION_NODE = 12; // legacy
+//!   readonly attribute unsigned short nodeType;
+//!   readonly attribute DOMString nodeName;
+//!   readonly attribute USVString baseURI;
+//!   readonly attribute boolean isConnected;
+//!   readonly attribute Document? ownerDocument;
+//!   Node getRootNode(optional GetRootNodeOptions options = {});
+//!   readonly attribute Node? parentNode;
+//!   readonly attribute Element? parentElement;
+//!   boolean hasChildNodes();
+//!   readonly attribute Node? firstChild;
+//!   readonly attribute Node? lastChild;
+//!   readonly attribute Node? previousSibling;
+//!   readonly attribute Node? nextSibling;
+//!   [CEReactions] attribute DOMString? nodeValue;
+//!   [CEReactions] attribute DOMString? textContent;
+//!   [CEReactions, NewObject] Node cloneNode(optional boolean subtree = false);
+//!   boolean isSameNode(Node? otherNode); // legacy alias of ===
+//!   const unsigned short DOCUMENT_POSITION_DISCONNECTED = 0x01;
+//!   const unsigned short DOCUMENT_POSITION_PRECEDING = 0x02;
+//!   const unsigned short DOCUMENT_POSITION_FOLLOWING = 0x04;
+//!   const unsigned short DOCUMENT_POSITION_CONTAINS = 0x08;
+//!   const unsigned short DOCUMENT_POSITION_CONTAINED_BY = 0x10;
+//!   const unsigned short DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
+//!   boolean contains(Node? other);
+//!   [CEReactions] Node insertBefore(Node node, Node? child);
+//!   [CEReactions] Node appendChild(Node node);
+//!   [CEReactions] Node replaceChild(Node node, Node child);
+//!   [CEReactions] Node removeChild(Node child);
+//! };
+//! dictionary GetRootNodeOptions {
+//!   boolean composed = false;
+//! };
+//! ```
+//!
+//! Noch nicht da (zweiter Teil von 17d und später): `childNodes`,
+//! `normalize`, `isEqualNode`, `compareDocumentPosition`, `lookupPrefix`,
+//! `lookupNamespaceURI` und `isDefaultNamespace`.
+//!
+//! Ein Wrapper hat am Platz [`INDEX`] die Nummer seines Knotens, am Platz
+//! [`GENERATION`] dessen Generation und am Platz
+//! [`super::event_target::LISTENERS`] seine Listener. Der Host hält zu
+//! jedem Knoten genau einen Wrapper ([`wrap`]), damit
+//! `a.firstChild === a.firstChild` gilt.
+
+#![forbid(unsafe_code)]
+
+use std::rc::Rc;
+
+use mb_base::DomString;
+use mb_dom::{Document, Namespace, NodeId, NodeKind};
+use mb_js::agent::{Agent, Completion};
+use mb_js::builtin::{Builtin, BuiltinCall};
+use mb_js::heap::{Local, Scope};
+use mb_js::platform::idl;
+use mb_js::platform::{
+    Attribute, Constant, Interface, create_platform_object, create_platform_object_for,
+    illegal_constructor, implements, slot, this_object, throw_type_error,
+};
+use mb_js::realm::RealmId;
+use mb_js::value::Value;
+
+use super::character_data::{CDATA_SECTION, COMMENT, PROCESSING_INSTRUCTION, TEXT};
+use super::document::DOCUMENT;
+use super::document_fragment::DOCUMENT_FRAGMENT;
+use super::document_type::DOCUMENT_TYPE;
+use super::element::{ELEMENT, HTML_ELEMENT, html_uppercased_qualified_name};
+use super::event_target::{EVENT_TARGET, realm_of};
+use super::{
+    boolean, charge_new_node, dom_string_value, entry, interface_object, measure, null,
+    nullable_string, number, optional_boolean, require_arguments, spend_nodes, str_value,
+    throw_dom_error, to_nullable_dom_string, tree_bytes,
+};
+use crate::script::host::{WindowHost, window_host};
+
+/// Der Platz mit der Nummer des Knotens.
+pub(crate) const INDEX: usize = 0;
+/// Der Platz mit der Generation des Knotens.
+pub(crate) const GENERATION: usize = 2;
+
+static OBJECT: Builtin = interface_object("Node", 0, illegal_constructor);
+
+static NODE_TYPE_GETTER: Builtin = entry("get nodeType", 0, get_node_type);
+static NODE_NAME_GETTER: Builtin = entry("get nodeName", 0, get_node_name);
+static BASE_URI_GETTER: Builtin = entry("get baseURI", 0, get_base_uri);
+static IS_CONNECTED_GETTER: Builtin = entry("get isConnected", 0, get_is_connected);
+static OWNER_DOCUMENT_GETTER: Builtin = entry("get ownerDocument", 0, get_owner_document);
+static PARENT_NODE_GETTER: Builtin = entry("get parentNode", 0, get_parent_node);
+static PARENT_ELEMENT_GETTER: Builtin = entry("get parentElement", 0, get_parent_element);
+static FIRST_CHILD_GETTER: Builtin = entry("get firstChild", 0, get_first_child);
+static LAST_CHILD_GETTER: Builtin = entry("get lastChild", 0, get_last_child);
+static PREVIOUS_SIBLING_GETTER: Builtin = entry("get previousSibling", 0, get_previous_sibling);
+static NEXT_SIBLING_GETTER: Builtin = entry("get nextSibling", 0, get_next_sibling);
+static NODE_VALUE_GETTER: Builtin = entry("get nodeValue", 0, get_node_value);
+static NODE_VALUE_SETTER: Builtin = entry("set nodeValue", 1, set_node_value);
+static TEXT_CONTENT_GETTER: Builtin = entry("get textContent", 0, get_text_content);
+static TEXT_CONTENT_SETTER: Builtin = entry("set textContent", 1, set_text_content);
+
+static ATTRIBUTES: [Attribute; 13] = [
+    Attribute::readonly("nodeType", &NODE_TYPE_GETTER),
+    Attribute::readonly("nodeName", &NODE_NAME_GETTER),
+    Attribute::readonly("baseURI", &BASE_URI_GETTER),
+    Attribute::readonly("isConnected", &IS_CONNECTED_GETTER),
+    Attribute::readonly("ownerDocument", &OWNER_DOCUMENT_GETTER),
+    Attribute::readonly("parentNode", &PARENT_NODE_GETTER),
+    Attribute::readonly("parentElement", &PARENT_ELEMENT_GETTER),
+    Attribute::readonly("firstChild", &FIRST_CHILD_GETTER),
+    Attribute::readonly("lastChild", &LAST_CHILD_GETTER),
+    Attribute::readonly("previousSibling", &PREVIOUS_SIBLING_GETTER),
+    Attribute::readonly("nextSibling", &NEXT_SIBLING_GETTER),
+    Attribute::writable("nodeValue", &NODE_VALUE_GETTER, &NODE_VALUE_SETTER),
+    Attribute::writable("textContent", &TEXT_CONTENT_GETTER, &TEXT_CONTENT_SETTER),
+];
+
+static OPERATIONS: [Builtin; 9] = [
+    entry("getRootNode", 0, get_root_node),
+    entry("hasChildNodes", 0, has_child_nodes),
+    entry("cloneNode", 0, clone_node),
+    entry("isSameNode", 1, is_same_node),
+    entry("contains", 1, contains),
+    entry("insertBefore", 2, insert_before),
+    entry("appendChild", 1, append_child),
+    entry("replaceChild", 2, replace_child),
+    entry("removeChild", 1, remove_child),
+];
+
+const fn constant(name: &'static str, value: f64) -> Constant {
+    Constant { name, value }
+}
+
+static CONSTANTS: [Constant; 18] = [
+    constant("ELEMENT_NODE", 1.0),
+    constant("ATTRIBUTE_NODE", 2.0),
+    constant("TEXT_NODE", 3.0),
+    constant("CDATA_SECTION_NODE", 4.0),
+    constant("ENTITY_REFERENCE_NODE", 5.0),
+    constant("ENTITY_NODE", 6.0),
+    constant("PROCESSING_INSTRUCTION_NODE", 7.0),
+    constant("COMMENT_NODE", 8.0),
+    constant("DOCUMENT_NODE", 9.0),
+    constant("DOCUMENT_TYPE_NODE", 10.0),
+    constant("DOCUMENT_FRAGMENT_NODE", 11.0),
+    constant("NOTATION_NODE", 12.0),
+    constant("DOCUMENT_POSITION_DISCONNECTED", 1.0),
+    constant("DOCUMENT_POSITION_PRECEDING", 2.0),
+    constant("DOCUMENT_POSITION_FOLLOWING", 4.0),
+    constant("DOCUMENT_POSITION_CONTAINS", 8.0),
+    constant("DOCUMENT_POSITION_CONTAINED_BY", 16.0),
+    constant("DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32.0),
+];
+
+/// Die Schnittstelle `Node`.
+pub(crate) static NODE: Interface = Interface {
+    parent: Some(&EVENT_TARGET),
+    constants: &CONSTANTS,
+    attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
+    ..Interface::new("Node", &OBJECT)
+};
+
+// Wrapper
+
+/// Die Schnittstelle, die der Wrapper eines Knotens implementiert. Jedes
+/// HTML-Element ist bisher ein `HTMLElement`; die Schnittstellen der
+/// einzelnen Elemente kommen später.
+fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface> {
+    Some(match document.kind(node)? {
+        NodeKind::Document => &DOCUMENT,
+        NodeKind::DocumentType => &DOCUMENT_TYPE,
+        NodeKind::DocumentFragment => &DOCUMENT_FRAGMENT,
+        NodeKind::Element => {
+            if document.element(node)?.namespace == Some(Namespace::Html) {
+                &HTML_ELEMENT
+            } else {
+                &ELEMENT
+            }
+        }
+        NodeKind::Text => &TEXT,
+        NodeKind::CdataSection => &CDATA_SECTION,
+        NodeKind::Comment => &COMMENT,
+        NodeKind::ProcessingInstruction => &PROCESSING_INSTRUCTION,
+    })
+}
+
+/// Der Wrapper von `node` im Realm `realm`: beim ersten Mal neu, danach
+/// immer derselbe. Einen unbekannten Knoten gibt es nicht; dann wirft es
+/// einen TypeError.
+pub(crate) fn wrap<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    realm: RealmId,
+    node: NodeId,
+) -> Completion<Local<'s>> {
+    if let Some(handle) = host.wrappers.borrow().get(&node) {
+        let heap = agent.heap();
+        return Ok(heap.local(scope, heap.get_persistent(handle)));
+    }
+    let interface = interface_for(&host.document.borrow(), node);
+    let Some(interface) = interface else {
+        return Err(throw_type_error(agent));
+    };
+    let (index, generation) = node.to_parts();
+    let heap = agent.heap();
+    let index = heap.local(scope, Value::number(f64::from(index)));
+    let listeners = heap.local(scope, Value::UNDEFINED);
+    let generation = heap.local(scope, Value::number(f64::from(generation)));
+    let object = create_platform_object(
+        agent,
+        scope,
+        realm,
+        interface,
+        &[index, listeners, generation],
+    )?;
+    let handle = agent.heap_mut().persist(object);
+    host.wrappers.borrow_mut().insert(node, handle);
+    Ok(object)
+}
+
+/// Der Wrapper eines Knotens, den ein Konstruktor eben angelegt hat, mit
+/// dem Prototyp von new.target (WebIDL, *internally create a new object
+/// implementing the interface*).
+pub(crate) fn wrap_new<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    interface: &'static Interface,
+    node: NodeId,
+) -> Completion<Local<'s>> {
+    let (index, generation) = node.to_parts();
+    let heap = agent.heap();
+    let index = heap.local(scope, Value::number(f64::from(index)));
+    let listeners = heap.local(scope, Value::UNDEFINED);
+    let generation = heap.local(scope, Value::number(f64::from(generation)));
+    let object = create_platform_object_for(
+        agent,
+        scope,
+        call,
+        interface,
+        &[index, listeners, generation],
+    )?;
+    let handle = agent.heap_mut().persist(object);
+    if let Some(old) = host.wrappers.borrow_mut().insert(node, handle) {
+        agent.heap_mut().release(old);
+    }
+    Ok(object)
+}
+
+/// Bezahlt eine Änderung am Baum, bevor sie geschieht: die Vorfahren von
+/// `parent` (Prüfungen, nächstes `select`), den Teilbaum von `node`
+/// (Schritte beim Einfügen und Entfernen) und, stehen darin `option` oder
+/// `selectedcontent`, für jedes die Bäume, in denen sein `select` liegen
+/// kann.
+pub(crate) fn charge_mutation(
+    agent: &Agent,
+    document: &Document,
+    node: NodeId,
+    parent: Option<NodeId>,
+) -> Completion<()> {
+    if let Some(parent) = parent {
+        measure(agent, |work| document.measure_ancestors(parent, work))?;
+    }
+    let tree = measure(agent, |work| document.measure_tree(node, work))?;
+    if tree.options == 0 {
+        return Ok(());
+    }
+    measure(agent, |work| document.measure_ancestors(node, work))?;
+    let mut nodes = 0usize;
+    let roots = [
+        Some(document.root_of(node)),
+        parent.map(|parent| document.root_of(parent)),
+    ];
+    for root in roots.into_iter().flatten() {
+        let size = measure(agent, |work| document.measure_tree(root, work))?;
+        nodes = nodes.saturating_add(size.nodes);
+    }
+    spend_nodes(agent, tree.options.saturating_mul(nodes))
+}
+
+/// Setzt die Daten eines Zeichenknotens und zählt den Unterschied gegen
+/// [`crate::DOM_BYTES`].
+pub(crate) fn replace_data(host: &WindowHost, node: NodeId, value: DomString) -> Completion<()> {
+    let old = host.document.borrow().data(node).map_or(0, DomString::len);
+    let units = |count: usize| u64::try_from(count).unwrap_or(u64::MAX).saturating_mul(2);
+    host.charge_dom_bytes(units(value.len()))?;
+    host.credit_dom_bytes(units(old));
+    host.document.borrow_mut().set_data(node, value);
+    Ok(())
+}
+
+/// Wie [`wrap`], *null* für `None`.
+pub(crate) fn wrap_option<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    node: Option<NodeId>,
+) -> Completion<Local<'s>> {
+    match node {
+        Some(node) => {
+            let realm = realm_of(agent, host)?;
+            wrap(agent, scope, host, realm, node)
+        }
+        None => Ok(null(agent, scope)),
+    }
+}
+
+/// Der Knoten hinter einem Wrapper, `None` für andere Werte.
+pub(crate) fn node_of(agent: &Agent, scope: &Scope, value: Local<'_>) -> Option<NodeId> {
+    if !implements(agent, value, &NODE) {
+        return None;
+    }
+    let part = |index| {
+        let number = agent
+            .heap()
+            .get(slot(agent, scope, value, index))
+            .as_number()?;
+        // Die Plätze schreibt nur `wrap`, mit Werten aus `u32`.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Some(number as u32)
+    };
+    Some(NodeId::from_parts(part(INDEX)?, part(GENERATION)?))
+}
+
+/// `this` als Knoten von `interface`, mit dem Host.
+pub(crate) fn this_node(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+) -> Completion<(Rc<WindowHost>, NodeId)> {
+    let this = this_object(agent, scope, call, interface)?;
+    let node = node_of(agent, scope, this).ok_or_else(|| throw_type_error(agent))?;
+    Ok((window_host(agent)?, node))
+}
+
+/// Ein Argument vom Typ `Node`.
+pub(crate) fn node_argument(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<NodeId> {
+    node_of(agent, scope, value).ok_or_else(|| throw_type_error(agent))
+}
+
+/// Ein Argument vom Typ `Node?`.
+pub(crate) fn nullable_node_argument(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<Option<NodeId>> {
+    if idl::is_nullish(agent, value) {
+        return Ok(None);
+    }
+    node_argument(agent, scope, value).map(Some)
+}
+
+// Attribute
+
+/// Ein Getter, der aus Dokument und Knoten einen anderen Knoten liest.
+fn related<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    find: fn(&Document, NodeId) -> Option<NodeId>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let found = find(&host.document.borrow(), node);
+    wrap_option(agent, scope, &host, found)
+}
+
+fn get_node_type<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let kind = host.document.borrow().kind(node);
+    let value = match kind {
+        Some(NodeKind::Element) => 1,
+        Some(NodeKind::Text) => 3,
+        Some(NodeKind::CdataSection) => 4,
+        Some(NodeKind::ProcessingInstruction) => 7,
+        Some(NodeKind::Comment) => 8,
+        Some(NodeKind::Document) => 9,
+        Some(NodeKind::DocumentType) => 10,
+        Some(NodeKind::DocumentFragment) => 11,
+        None => return Err(throw_type_error(agent)),
+    };
+    Ok(number(agent, scope, f64::from(value)))
+}
+
+fn get_node_name<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let name = {
+        let document = host.document.borrow();
+        match document.kind(node) {
+            Some(NodeKind::Element) => html_uppercased_qualified_name(&document, node),
+            Some(NodeKind::Text) => DomString::from("#text"),
+            Some(NodeKind::CdataSection) => DomString::from("#cdata-section"),
+            Some(NodeKind::ProcessingInstruction) => {
+                document.target(node).cloned().unwrap_or_default()
+            }
+            Some(NodeKind::Comment) => DomString::from("#comment"),
+            Some(NodeKind::Document) => DomString::from("#document"),
+            Some(NodeKind::DocumentType) => document
+                .doctype(node)
+                .map(|doctype| doctype.name.clone())
+                .unwrap_or_default(),
+            Some(NodeKind::DocumentFragment) => DomString::from("#document-fragment"),
+            None => DomString::default(),
+        }
+    };
+    dom_string_value(agent, scope, &name)
+}
+
+/// `baseURI`: die Basis-URL des Dokuments.
+fn get_base_uri<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _) = this_node(agent, scope, call, &NODE)?;
+    let base = host.document_base().serialize(false);
+    str_value(agent, scope, &base)
+}
+
+fn get_is_connected<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let document = host.document.borrow();
+    measure(agent, |work| document.measure_ancestors(node, work))?;
+    let connected = document.is_connected(node);
+    drop(document);
+    Ok(boolean(agent, scope, connected))
+}
+
+/// `ownerDocument`: das Dokument, für das Dokument selbst *null*. Es gibt
+/// ein Dokument je Seite; auch Template-Inhalte gehören noch zu ihm.
+fn get_owner_document<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, |document, node| {
+        (document.kind(node) != Some(NodeKind::Document)).then(|| document.root())
+    })
+}
+
+/// `getRootNode(options)`: ohne Shadow Trees die Wurzel, auch mit
+/// `composed`.
+fn get_root_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let options = call.argument(agent, scope, 0);
+    if let Some(composed) = idl::dictionary_member(agent, scope, options, "composed")? {
+        idl::to_boolean(agent, composed);
+    }
+    let root = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.measure_ancestors(node, work))?;
+        document.root_of(node)
+    };
+    wrap_option(agent, scope, &host, Some(root))
+}
+
+fn get_parent_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, Document::parent)
+}
+
+fn get_parent_element<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, |document, node| {
+        document
+            .parent(node)
+            .filter(|&parent| document.kind(parent) == Some(NodeKind::Element))
+    })
+}
+
+fn has_child_nodes<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let has = host.document.borrow().first_child(node).is_some();
+    Ok(boolean(agent, scope, has))
+}
+
+fn get_first_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, Document::first_child)
+}
+
+fn get_last_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, Document::last_child)
+}
+
+fn get_previous_sibling<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, Document::previous_sibling)
+}
+
+fn get_next_sibling<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    related(agent, scope, call, Document::next_sibling)
+}
+
+/// `nodeValue`: die Daten eines Zeichenknotens, sonst *null*.
+fn get_node_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let value = host.document.borrow().data(node).cloned();
+    nullable_string(agent, scope, value.as_ref())
+}
+
+/// `nodeValue = value`: ändert die Daten eines Zeichenknotens; *null* gilt
+/// als leere Zeichenkette.
+fn set_node_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let value = to_nullable_dom_string(agent, scope, value)?.unwrap_or_default();
+    if host.document.borrow().data(node).is_some() {
+        replace_data(&host, node, value)?;
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+fn get_text_content<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let value = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.measure_tree(node, work))?;
+        document.text_content(node)
+    };
+    nullable_string(agent, scope, value.as_ref())
+}
+
+fn set_text_content<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let value = to_nullable_dom_string(agent, scope, value)?.unwrap_or_default();
+    let kind = host.document.borrow().kind(node);
+    match kind {
+        Some(NodeKind::Element | NodeKind::DocumentFragment) => {
+            charge_mutation(agent, &host.document.borrow(), node, Some(node))?;
+            if !value.is_empty() {
+                charge_new_node(&host, value.len())?;
+            }
+            host.document.borrow_mut().set_text_content(node, value);
+        }
+        Some(
+            NodeKind::Text
+            | NodeKind::CdataSection
+            | NodeKind::Comment
+            | NodeKind::ProcessingInstruction,
+        ) => replace_data(&host, node, value)?,
+        _ => {}
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+// Operationen
+
+/// `cloneNode(subtree)`. Ein Dokument lässt sich noch nicht klonen, weil
+/// es nur ein Dokument je Seite gibt; das wirft *NotSupportedError*.
+fn clone_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let subtree = optional_boolean(agent, call, 0);
+    let size = {
+        let document = host.document.borrow();
+        if subtree {
+            measure(agent, |work| document.measure_tree(node, work))?
+        } else {
+            document.measure_node(node)
+        }
+    };
+    // Kopien von `option` in einer Kopie ihres `select` suchen beim
+    // Einfügen ihr `select` und dessen Optionen.
+    spend_nodes(agent, size.options.saturating_mul(size.nodes))?;
+    host.charge_dom_bytes(tree_bytes(size))?;
+    let clone = host.document.borrow_mut().clone_node(node, subtree);
+    match clone {
+        Some(clone) => wrap_option(agent, scope, &host, Some(clone)),
+        None => Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            mb_dom::DomError::NotSupported,
+        )),
+    }
+}
+
+fn is_same_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (_, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let other = call.argument(agent, scope, 0);
+    let other = nullable_node_argument(agent, scope, other)?;
+    Ok(boolean(agent, scope, other == Some(node)))
+}
+
+fn contains<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let other = call.argument(agent, scope, 0);
+    let other = nullable_node_argument(agent, scope, other)?;
+    let contains = match other {
+        Some(other) => {
+            let document = host.document.borrow();
+            measure(agent, |work| document.measure_ancestors(other, work))?;
+            document.is_inclusive_ancestor(node, other)
+        }
+        None => false,
+    };
+    Ok(boolean(agent, scope, contains))
+}
+
+/// Gibt den Wrapper von `result` zurück oder wirft den Fehler des DOM.
+fn node_result<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    result: Result<NodeId, mb_dom::DomError>,
+) -> Completion<Local<'s>> {
+    match result {
+        Ok(node) => wrap_option(agent, scope, host, Some(node)),
+        Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
+    }
+}
+
+fn insert_before<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, parent) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 2)?;
+    let node = call.argument(agent, scope, 0);
+    let node = node_argument(agent, scope, node)?;
+    let child = call.argument(agent, scope, 1);
+    let child = nullable_node_argument(agent, scope, child)?;
+    charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
+    let result = host.document.borrow_mut().pre_insert(node, parent, child);
+    node_result(agent, scope, call, &host, result)
+}
+
+fn append_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, parent) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let node = call.argument(agent, scope, 0);
+    let node = node_argument(agent, scope, node)?;
+    charge_mutation(agent, &host.document.borrow(), node, Some(parent))?;
+    let result = host.document.borrow_mut().pre_insert(node, parent, None);
+    node_result(agent, scope, call, &host, result)
+}
+
+fn replace_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, parent) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 2)?;
+    let node = call.argument(agent, scope, 0);
+    let node = node_argument(agent, scope, node)?;
+    let child = call.argument(agent, scope, 1);
+    let child = node_argument(agent, scope, child)?;
+    {
+        let document = host.document.borrow();
+        charge_mutation(agent, &document, node, Some(parent))?;
+        charge_mutation(agent, &document, child, None)?;
+    }
+    let result = host
+        .document
+        .borrow_mut()
+        .replace_child(child, node, parent);
+    node_result(agent, scope, call, &host, result)
+}
+
+fn remove_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, parent) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let child = call.argument(agent, scope, 0);
+    let child = node_argument(agent, scope, child)?;
+    charge_mutation(agent, &host.document.borrow(), child, None)?;
+    let result = host.document.borrow_mut().pre_remove(child, parent);
+    node_result(agent, scope, call, &host, result)
+}

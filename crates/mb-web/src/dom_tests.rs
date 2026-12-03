@@ -1,0 +1,843 @@
+//! Tests für das Dokument in Skripten (Schritt 17d, erster Teil):
+//! `EventTarget` und `Event`, die Grundlagen von `Node`, `Document` und
+//! `Element`, die Ereignisse beim Laden und an Skripten, `error` und
+//! `unhandledrejection` am Fenster und die Grenzen für Arbeit und Speicher.
+
+use std::collections::BTreeMap;
+
+use mb_url::Url;
+
+use crate::{Clock, DocumentReadiness, PAGE_BYTES, Page, ReportKind, ScriptReport, Scripting};
+
+/// Mit der virtuellen Uhr und sonst den Grenzen des Programms.
+const VIRTUAL: Scripting = Scripting {
+    clock: Clock::Virtual,
+    task_steps: crate::TASK_STEPS,
+    heap_bytes: crate::HEAP_BYTES,
+    dom_bytes: crate::DOM_BYTES,
+};
+
+/// Eine Seite aus `a.html` unter `file:///t/`, die Skripte ausführt; die
+/// anderen Dateien kann sie laden.
+fn load_files(files: &[(&str, &[u8])], scripting: Scripting) -> Page {
+    let files: BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .map(|(name, bytes)| (format!("file:///t/{name}"), bytes.to_vec()))
+        .collect();
+    let url = Url::parse("file:///t/a.html", None).expect("URL");
+    Page::load_with_scripts(
+        url,
+        Box::new(move |url: &Url, _| files.get(&url.serialize(true)).cloned()),
+        PAGE_BYTES,
+        scripting,
+    )
+    .expect("Seite")
+}
+
+/// Eine Seite mit `html`, die Skripte ausführt, mit der virtuellen Uhr.
+fn load(html: &str) -> Page {
+    load_files(&[("a.html", html.as_bytes())], VIRTUAL)
+}
+
+/// Wie [`load`], und alle Tasks laufen.
+fn loaded(html: &str) -> Page {
+    let mut page = load(html);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    page
+}
+
+/// Das Ergebnis von `source` als Text.
+fn eval(page: &mut Page, source: &str) -> String {
+    page.scripts_mut().expect("Skripte").evaluate(source)
+}
+
+/// Der Inhalt des globalen Arrays `log`, mit Kommas verbunden.
+fn log(page: &mut Page) -> String {
+    eval(page, "log.join()")
+}
+
+/// Die Berichte der Seite.
+fn reports(page: &Page) -> Vec<ScriptReport> {
+    let (reports, dropped) = page.script_reports();
+    assert_eq!(dropped, 0);
+    reports
+}
+
+fn report(kind: ReportKind, message: &str) -> ScriptReport {
+    ScriptReport {
+        kind,
+        message: message.to_owned(),
+    }
+}
+
+/// Wertet jeden Ausdruck aus und vergleicht mit dem erwarteten Text.
+fn check(page: &mut Page, cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        assert_eq!(eval(page, source), *expected, "{source}");
+    }
+}
+
+#[test]
+fn interfaces_and_their_prototypes() {
+    let mut page = loaded("<!DOCTYPE html><p>x</p><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "document instanceof Document && document instanceof Node",
+                "true",
+            ),
+            ("window instanceof EventTarget", "true"),
+            (
+                "Object.getPrototypeOf(Window.prototype) === EventTarget.prototype",
+                "true",
+            ),
+            (
+                "Object.getPrototypeOf(Node.prototype) === EventTarget.prototype",
+                "true",
+            ),
+            (
+                "Object.getPrototypeOf(document.body) === HTMLElement.prototype",
+                "true",
+            ),
+            (
+                "Object.getPrototypeOf(HTMLElement.prototype) === Element.prototype",
+                "true",
+            ),
+            (
+                "Object.getPrototypeOf(CDATASection.prototype) === Text.prototype",
+                "true",
+            ),
+            (
+                "Object.getPrototypeOf(Comment.prototype) === CharacterData.prototype",
+                "true",
+            ),
+            (
+                "Object.prototype.toString.call(document)",
+                "[object Document]",
+            ),
+            (
+                "Object.prototype.toString.call(document.body)",
+                "[object HTMLElement]",
+            ),
+            ("Node.ELEMENT_NODE + Node.prototype.DOCUMENT_NODE", "10"),
+            ("Node.DOCUMENT_POSITION_CONTAINED_BY", "16"),
+            (
+                "try { new Node(); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            ("try { Node(); 'nein' } catch (e) { e.name }", "TypeError"),
+            (
+                "try { new HTMLElement(); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "try { new Document(); 'nein' } catch (e) { e.name }",
+                "NotSupportedError",
+            ),
+            (
+                "try { Node.prototype.firstChild; 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "Object.getOwnPropertyDescriptor(window, 'document').configurable",
+                "false",
+            ),
+            (
+                "document.defaultView === window && window.document === document",
+                "true",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_same_node_is_the_same_object() {
+    let mut page = loaded(
+        "<!DOCTYPE html><html><head></head><body><p>x</p></body></html><script>var log = [];</script>",
+    );
+    check(
+        &mut page,
+        &[
+            ("document.body === document.body", "true"),
+            (
+                "document.documentElement.firstChild === document.head",
+                "true",
+            ),
+            (
+                "document.body.parentNode === document.documentElement",
+                "true",
+            ),
+            (
+                "document.body.firstChild.parentElement === document.body",
+                "true",
+            ),
+            ("document.documentElement.parentNode === document", "true"),
+            ("document.documentElement.parentElement", "null"),
+            ("document.head.nextSibling === document.body", "true"),
+            ("document.body.previousSibling === document.head", "true"),
+            ("document.parentNode", "null"),
+            ("document.ownerDocument", "null"),
+            ("document.body.ownerDocument === document", "true"),
+            (
+                "var p = document.body.firstChild; p.expando = 1; document.body.firstChild.expando",
+                "1",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn nodes_tell_their_kind_name_and_text() {
+    let mut page = loaded(
+        "<!DOCTYPE html><title> Ein \n Titel </title><p id=a>eins<b>zwei</b><!--drei--></p>\
+         <script>var log = [];</script>",
+    );
+    check(
+        &mut page,
+        &[
+            ("var p = document.body.firstChild; p.nodeType", "1"),
+            ("p.nodeName + ' ' + p.tagName + ' ' + p.localName", "P P p"),
+            ("p.namespaceURI", "http://www.w3.org/1999/xhtml"),
+            ("p.prefix", "null"),
+            ("p.textContent", "einszwei"),
+            ("p.nodeValue", "null"),
+            (
+                "p.firstChild.nodeType + ' ' + p.firstChild.nodeName",
+                "3 #text",
+            ),
+            (
+                "p.lastChild.nodeType + ' ' + p.lastChild.nodeName",
+                "8 #comment",
+            ),
+            ("p.lastChild.data + ' ' + p.lastChild.length", "drei 4"),
+            ("document.nodeType + ' ' + document.nodeName", "9 #document"),
+            ("document.textContent", "null"),
+            (
+                "document.doctype.nodeType + ' ' + document.doctype.nodeName",
+                "10 html",
+            ),
+            (
+                "document.doctype.name + '|' + document.doctype.publicId",
+                "html|",
+            ),
+            ("document.title", "Ein Titel"),
+            ("p.hasChildNodes() && !p.lastChild.hasChildNodes()", "true"),
+            ("p.isConnected && document.isConnected", "true"),
+            (
+                "p.contains(p.firstChild) && p.contains(p) && !p.contains(null)",
+                "true",
+            ),
+            ("p.firstChild.contains(p)", "false"),
+            ("p.getRootNode() === document", "true"),
+            (
+                "p.isSameNode(document.body.firstChild) && !p.isSameNode(null)",
+                "true",
+            ),
+            ("document.baseURI", "file:///t/a.html"),
+        ],
+    );
+}
+
+#[test]
+fn text_and_data_can_change() {
+    let mut page = loaded("<!DOCTYPE html><p>eins<b>zwei</b></p><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var p = document.body.firstChild; p.firstChild.data = 'neu'; p.textContent",
+                "neuzwei",
+            ),
+            (
+                "p.firstChild.nodeValue = null; p.firstChild.data.length",
+                "0",
+            ),
+            ("p.firstChild.data = null; p.firstChild.length", "0"),
+            (
+                "p.textContent = 'ganz <neu>'; p.firstChild.data",
+                "ganz <neu>",
+            ),
+            ("p.firstChild === p.lastChild", "true"),
+            ("p.textContent = ''; p.firstChild", "null"),
+            ("p.textContent = null; p.hasChildNodes()", "false"),
+            (
+                "document.textContent = 'nichts'; document.body.isConnected",
+                "true",
+            ),
+            (
+                "document.title = 'Neuer Titel'; document.title",
+                "Neuer Titel",
+            ),
+            ("document.head.lastChild.localName", "title"),
+        ],
+    );
+}
+
+#[test]
+fn nodes_are_created_and_moved() {
+    let mut page = loaded("<!DOCTYPE html><div id=a></div><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var div = document.body.firstChild; var b = document.createElement('B'); b.localName",
+                "b",
+            ),
+            ("b.isConnected || b.parentNode !== null", "false"),
+            (
+                "div.appendChild(b) === b && b.parentNode === div && b.isConnected",
+                "true",
+            ),
+            (
+                "var t = document.createTextNode('x'); div.insertBefore(t, b) === t && div.firstChild === t",
+                "true",
+            ),
+            (
+                "var c = document.createComment('k'); div.replaceChild(c, t) === t && t.parentNode",
+                "null",
+            ),
+            ("div.firstChild === c && c.nextSibling === b", "true"),
+            ("div.removeChild(c) === c && div.firstChild === b", "true"),
+            (
+                "var f = document.createDocumentFragment(); f.appendChild(new Text('1')); f.appendChild(new Comment('2')); f.nodeType",
+                "11",
+            ),
+            (
+                "div.appendChild(f) === f && f.firstChild === null && div.lastChild.data",
+                "2",
+            ),
+            ("div.textContent", "1"),
+            ("new DocumentFragment().ownerDocument === document", "true"),
+            (
+                "new Text().data === '' && new Text(undefined).data === ''",
+                "true",
+            ),
+            (
+                "class MyText extends Text {} ; new MyText('m') instanceof MyText",
+                "true",
+            ),
+            (
+                "var t2 = new Text('y'); div.appendChild(t2) === div.lastChild",
+                "true",
+            ),
+            (
+                "try { Text('x'); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            ("document.createElement('template').content", "undefined"),
+            ("document.createElement('svg:a').nodeName", "SVG:A"),
+        ],
+    );
+}
+
+#[test]
+fn tree_changes_throw_like_the_standard() {
+    let mut page = loaded("<!DOCTYPE html><div><p></p></div><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var div = document.body.firstChild; var p = div.firstChild; 0",
+                "0",
+            ),
+            (
+                "try { p.appendChild(div); 'nein' } catch (e) { e.name + ' ' + e.code + ' ' + (e instanceof DOMException) }",
+                "HierarchyRequestError 3 true",
+            ),
+            (
+                "try { div.insertBefore(document.createElement('a'), document.body); 'nein' } catch (e) { e.name }",
+                "NotFoundError",
+            ),
+            (
+                "try { div.removeChild(document.body); 'nein' } catch (e) { e.name }",
+                "NotFoundError",
+            ),
+            (
+                "try { div.replaceChild(document.createElement('a'), document.body); 'nein' } catch (e) { e.name }",
+                "NotFoundError",
+            ),
+            (
+                "try { document.appendChild(document.createElement('x')); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { document.appendChild(new Text('x')); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { p.appendChild(document); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { p.appendChild('x'); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "try { p.appendChild(); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+            (
+                "try { new Text('x').appendChild(p); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { document.createElement('1a'); 'nein' } catch (e) { e.name + ' ' + e.code }",
+                "InvalidCharacterError 5",
+            ),
+            (
+                "try { document.createElement(''); 'nein' } catch (e) { e.name }",
+                "InvalidCharacterError",
+            ),
+            ("document.createElement('a-ä').localName", "a-ä"),
+            (
+                "try { document.cloneNode(); 'nein' } catch (e) { e.name }",
+                "NotSupportedError",
+            ),
+            ("div.contains(p) && p.parentNode === div", "true"),
+        ],
+    );
+}
+
+#[test]
+fn clones_copy_the_subtree() {
+    let mut page =
+        loaded("<!DOCTYPE html><div><p>a<b>b</b></p></div><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var div = document.body.firstChild; var flat = div.cloneNode(); flat.hasChildNodes()",
+                "false",
+            ),
+            (
+                "flat.parentNode === null && flat !== div && flat.localName",
+                "div",
+            ),
+            ("var deep = div.cloneNode(true); deep.textContent", "ab"),
+            (
+                "deep.firstChild !== div.firstChild && deep.isConnected",
+                "false",
+            ),
+            ("document.doctype.cloneNode().name", "html"),
+            ("new Text('t').cloneNode().data", "t"),
+        ],
+    );
+}
+
+#[test]
+fn the_document_describes_itself() {
+    let mut page = loaded("<p>ohne Doctype</p><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            ("document.compatMode", "BackCompat"),
+            ("document.doctype", "null"),
+            (
+                "document.URL + ' ' + document.documentURI",
+                "file:///t/a.html file:///t/a.html",
+            ),
+            (
+                "document.characterSet + document.charset + document.inputEncoding",
+                "UTF-8UTF-8UTF-8",
+            ),
+            ("document.contentType", "text/html"),
+            ("document.readyState", "complete"),
+            ("document.currentScript", "null"),
+            (
+                "document.head.localName + document.body.localName",
+                "headbody",
+            ),
+        ],
+    );
+    let mut page =
+        loaded("<!DOCTYPE html><meta charset=windows-1252><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            ("document.compatMode", "CSS1Compat"),
+            ("document.characterSet", "windows-1252"),
+        ],
+    );
+}
+
+#[test]
+fn body_can_be_replaced() {
+    let mut page = loaded("<!DOCTYPE html><body><p>x</p><script>var log = [];</script></body>");
+    check(
+        &mut page,
+        &[
+            (
+                "var old = document.body; var neu = document.createElement('body'); document.body = neu; document.body === neu",
+                "true",
+            ),
+            ("old.parentNode", "null"),
+            ("document.body = neu; document.body === neu", "true"),
+            (
+                "try { document.body = document.createElement('p'); 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { document.body = null; 'nein' } catch (e) { e.name }",
+                "HierarchyRequestError",
+            ),
+            (
+                "try { document.body = new Text('x'); 'nein' } catch (e) { e.name }",
+                "TypeError",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn current_script_is_the_running_classic_script() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><script id=eins>var log = [document.currentScript.textContent.length > 0];\
+                  setTimeout(() => log.push(document.currentScript));</script>\
+                  <script src=b.js></script><script src=c.js defer></script>\
+                  <script type=module>log.push(document.currentScript)</script>",
+            ),
+            ("b.js", b"log.push(document.currentScript.nodeName)"),
+            ("c.js", b"log.push(document.currentScript.nodeName + 'd')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "true,SCRIPT,SCRIPTd,,");
+    assert_eq!(eval(&mut page, "document.currentScript"), "null");
+}
+
+#[test]
+fn listeners_run_in_capture_and_bubble_order() {
+    let mut page = loaded(
+        "<!DOCTYPE html><div><p><b>x</b></p></div><script>var log = [];\
+         var div = document.body.firstChild, p = div.firstChild, b = p.firstChild;\
+         function note(name) { return e => log.push(name + e.eventPhase); }\
+         for (const [target, name] of [[window, 'w'], [document, 'd'], [div, 'div'], [p, 'p'], [b, 'b']]) {\
+           target.addEventListener('x', note(name), true);\
+           target.addEventListener('x', note(name + '^'));\
+         }</script>",
+    );
+    check(
+        &mut page,
+        &[
+            ("b.dispatchEvent(new Event('x', {bubbles: true}))", "true"),
+            ("log.join()", "w1,d1,div1,p1,b2,b^2,p^3,div^3,d^3,w^3"),
+            (
+                "log = []; b.dispatchEvent(new Event('x')); log.join()",
+                "w1,d1,div1,p1,b2,b^2",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn propagation_can_stop_and_listeners_can_go() {
+    let mut page = loaded(
+        "<!DOCTYPE html><div><p></p></div><script>var log = [];\
+         var div = document.body.firstChild, p = div.firstChild;</script>",
+    );
+    check(
+        &mut page,
+        &[
+            (
+                "div.addEventListener('s', e => { log.push('div'); e.stopPropagation(); });\
+                 p.addEventListener('s', () => log.push('p'));\
+                 div.addEventListener('s', () => log.push('div2'));\
+                 p.dispatchEvent(new Event('s', {bubbles: true})); log.join()",
+                "p,div,div2",
+            ),
+            (
+                "log = []; p.addEventListener('i', e => { log.push(1); e.stopImmediatePropagation(); });\
+                 p.addEventListener('i', () => log.push(2));\
+                 p.dispatchEvent(new Event('i')); log.join()",
+                "1",
+            ),
+            (
+                "log = []; p.addEventListener('o', () => log.push('o'), {once: true});\
+                 p.dispatchEvent(new Event('o')); p.dispatchEvent(new Event('o')); log.join()",
+                "o",
+            ),
+            (
+                "log = []; var f = () => log.push('f'); p.addEventListener('d', f); p.addEventListener('d', f);\
+                 p.dispatchEvent(new Event('d')); p.removeEventListener('d', f); p.dispatchEvent(new Event('d')); log.join()",
+                "f",
+            ),
+            (
+                "log = []; p.addEventListener('c', f, true); p.removeEventListener('c', f);\
+                 p.dispatchEvent(new Event('c')); log.join()",
+                "f",
+            ),
+            (
+                "log = []; var g = () => { log.push('g'); p.removeEventListener('r', h); }; var h = () => log.push('h');\
+                 p.addEventListener('r', g); p.addEventListener('r', h); p.dispatchEvent(new Event('r')); log.join()",
+                "g",
+            ),
+            (
+                "log = []; var obj = { handleEvent(e) { log.push(this === obj, e.type) } };\
+                 p.addEventListener('h', obj); p.dispatchEvent(new Event('h')); log.join()",
+                "true,h",
+            ),
+            (
+                "p.addEventListener('n', null); p.removeEventListener('n', null); 'ok'",
+                "ok",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn events_carry_their_state() {
+    let mut page = loaded("<!DOCTYPE html><p></p><script>var log = [];</script>");
+    check(
+        &mut page,
+        &[
+            (
+                "var e = new Event('t', {bubbles: true, cancelable: true}); [e.type, e.bubbles, e.cancelable, e.isTrusted, e.eventPhase, e.target].join()",
+                "t,true,true,false,0,",
+            ),
+            ("e.defaultPrevented", "false"),
+            (
+                "var p = document.body.firstChild; p.addEventListener('t', ev => { log.push(ev.target === p, ev.currentTarget === p, ev.composedPath().length); ev.preventDefault(); });\
+              p.dispatchEvent(e)",
+                "false",
+            ),
+            ("log.join()", "true,true,5"),
+            (
+                "e.defaultPrevented && e.eventPhase === 0 && e.currentTarget === null && e.target === p",
+                "true",
+            ),
+            ("e.composedPath().length", "0"),
+            (
+                "var pe = new Event('q', {cancelable: true}); p.addEventListener('q', ev => ev.preventDefault(), {passive: true}); p.dispatchEvent(pe)",
+                "true",
+            ),
+            ("pe.defaultPrevented", "false"),
+            (
+                "p.addEventListener('z', ev => { try { p.dispatchEvent(ev) } catch (err) { log.push(err.name) } }); p.dispatchEvent(new Event('z')); log[log.length - 1]",
+                "InvalidStateError",
+            ),
+            (
+                "try { p.dispatchEvent(new Event('x', {}), 1) && p.dispatchEvent({}); 'nein' } catch (err) { err.name }",
+                "TypeError",
+            ),
+            (
+                "var target = new EventTarget(); target.addEventListener('y', () => log.push('y')); target.dispatchEvent(new Event('y')) && log[log.length - 1]",
+                "y",
+            ),
+            (
+                "var ee = new ErrorEvent('error', {message: 'm', error: 5}); [ee.message, ee.error, ee.filename, ee.lineno].join()",
+                "m,5,,0",
+            ),
+            (
+                "var pr = Promise.resolve(); new PromiseRejectionEvent('u', {promise: pr, reason: 7}).promise === pr",
+                "true",
+            ),
+            (
+                "try { new PromiseRejectionEvent('u', {}); 'nein' } catch (err) { err.name }",
+                "TypeError",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn events_mark_the_way_through_loading() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><script>var log = [document.readyState];\
+                  document.addEventListener('readystatechange', e => log.push(document.readyState, e.isTrusted));\
+                  window.addEventListener('DOMContentLoaded', e => log.push('dcl-w', e.target === document, e.bubbles));\
+                  document.addEventListener('DOMContentLoaded', () => log.push('dcl'));\
+                  window.addEventListener('load', e => log.push('load', e.target === document, e.currentTarget === window));\
+                  document.addEventListener('load', () => log.push('falsch'));\
+                  </script><script src=d.js defer></script>",
+            ),
+            ("d.js", b"log.push('defer', document.readyState)"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.ready_state(), DocumentReadiness::Interactive);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        log(&mut page),
+        "loading,interactive,true,defer,interactive,dcl,dcl-w,true,true,complete,true,load,true,true"
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn script_elements_get_load_and_error() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><script>var log = [];\
+                  document.addEventListener('load', e => log.push('load ' + e.target.textContent), true);\
+                  document.addEventListener('error', e => log.push('error ' + e.target.textContent), true);\
+                  </script>\
+                  <script src=da.js>1</script><script src=fehlt.js>2</script><script src=''>3</script>\
+                  <script>log.push('inline')</script><script type=module src=m.js>4</script>\
+                  <script type=module src=fehlt.mjs>5</script><script src=da.js async>6</script>",
+            ),
+            ("da.js", b"log.push('da')"),
+            ("m.js", b"log.push('modul')"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        log(&mut page),
+        "da,load 1,error 2,inline,modul,load 4,error 5,error 3,da,load 6"
+    );
+}
+
+#[test]
+fn uncaught_exceptions_go_to_the_window_first() {
+    let mut page = loaded(
+        "<!DOCTYPE html><script>var log = [];\
+         window.addEventListener('error', e => {\
+           log.push(e.constructor.name, e.message, e.error && e.error.message, e.isTrusted, e.cancelable);\
+           if (e.error === 'still') e.preventDefault();\
+         });</script>\
+         <script>throw new Error('laut')</script>\
+         <script>throw 'still'</script>\
+         <script>reportError(42); setTimeout(() => { throw new TypeError('später') })</script>",
+    );
+    assert_eq!(
+        log(&mut page),
+        "ErrorEvent,Error: laut,laut,true,true,ErrorEvent,still,,true,true,ErrorEvent,42,,true,true,\
+         ErrorEvent,TypeError: später,später,true,true"
+    );
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "Error: laut"),
+            report(ReportKind::Exception, "42"),
+            report(ReportKind::Exception, "TypeError: später"),
+        ]
+    );
+}
+
+#[test]
+fn errors_while_reporting_are_only_reported() {
+    let mut page = loaded(
+        "<!DOCTYPE html><script>var log = [];\
+         window.addEventListener('error', e => { log.push(e.message); throw new Error('im Listener'); });\
+         </script><script>throw new Error('zuerst')</script>\
+         <script>(</script>",
+    );
+    assert_eq!(
+        log(&mut page),
+        "Error: zuerst,SyntaxError bei Codeeinheit 1"
+    );
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exception, "Error: im Listener"),
+            report(ReportKind::Exception, "Error: zuerst"),
+            report(ReportKind::Exception, "Error: im Listener"),
+            report(ReportKind::Exception, "SyntaxError bei Codeeinheit 1"),
+        ]
+    );
+}
+
+#[test]
+fn unhandled_rejections_go_to_the_window_first() {
+    let mut page = loaded(
+        "<!DOCTYPE html><script>var log = [];\
+         window.addEventListener('unhandledrejection', e => {\
+           log.push(e.constructor.name, e.reason, e.promise instanceof Promise, e.cancelable);\
+           if (e.reason === 'still') e.preventDefault();\
+         });\
+         Promise.reject('laut'); Promise.reject('still');</script>",
+    );
+    assert_eq!(
+        log(&mut page),
+        "PromiseRejectionEvent,laut,true,true,PromiseRejectionEvent,still,true,true"
+    );
+    assert_eq!(
+        reports(&page),
+        [report(ReportKind::UnhandledRejection, "laut")]
+    );
+}
+
+#[test]
+fn microtasks_run_between_listeners_of_browser_events() {
+    let mut page = loaded(
+        "<!DOCTYPE html><script>var log = [];\
+         window.addEventListener('load', () => { Promise.resolve().then(() => log.push('mikro')); log.push('eins'); });\
+         window.addEventListener('load', () => log.push('zwei'));\
+         </script>",
+    );
+    assert_eq!(log(&mut page), "eins,mikro,zwei");
+    // Aus einem Skript heraus warten sie, bis das Skript zu Ende ist.
+    check(
+        &mut page,
+        &[(
+            "log = []; window.dispatchEvent(new Event('load')); log.join()",
+            "eins,zwei",
+        )],
+    );
+}
+
+#[test]
+fn deep_trees_cost_work() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var node = document.body;\
+              for (let i = 0; i < 2000; i++) node = node.appendChild(document.createElement('i'));\
+              log.push('gebaut');</script>\
+              <script>for (let i = 0; i < 10000; i++) document.body.getRootNode(); log.push('flach');</script>\
+              <script>for (let i = 0; i < 10000; i++) node.getRootNode(); log.push('tief');</script>\
+              <script>log.push(node.isConnected)</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Zweitausend Vorfahren kosten je Aufruf 125 Schritte, zehntausend
+    // Aufrufe also mehr, als die Task hat; drei kosten einen.
+    assert_eq!(log(&mut page), "gebaut,flach,true");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(reports(&page), [exhausted]);
+}
+
+#[test]
+fn scripts_cannot_grow_the_document_without_end() {
+    let small = Scripting {
+        dom_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = ['an'];\
+              var div = document.body.appendChild(document.createElement('div'));\
+              div.appendChild(document.createTextNode('x'.repeat(1000)));\
+              for (;;) div.appendChild(div.cloneNode(true));</script>\
+              <script>log.push('nie')</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+    // Die Seite steht danach; das Dokument blieb klein.
+    assert!(page.document().len() < 20_000);
+}

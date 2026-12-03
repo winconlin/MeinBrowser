@@ -1,0 +1,154 @@
+# M2: Erste DOM-Bindings und Ereignisse (Schritt 17d, Teil 1)
+
+Seit 17d sehen Skripte das Dokument: Knoten als Objekte, Änderungen am
+Baum und Ereignisse, die der Browser selbst feuert. Die Bindings stehen in
+`crates/mb-web/src/bindings/` (`event_target.rs`, `event.rs`, `node.rs`,
+`document.rs`, `element.rs`, `character_data.rs`,
+`document_fragment.rs`, `document_type.rs`), die Algorithmen des DOM
+Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`.
+Die Bindings sind von Hand geschrieben, in der Form, die
+[m2-bindings-laufzeit.md](m2-bindings-laufzeit.md) für den Generator
+beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
+
+## Was es gibt
+
+| Schnittstelle | Mitglieder |
+| --- | --- |
+| `EventTarget` | Konstruktor, `addEventListener` (mit `capture`, `once`, `passive`), `removeEventListener`, `dispatchEvent` |
+| `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
+| `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
+| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `cloneNode`, `isSameNode`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
+| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment` |
+| `DocumentType` | `name`, `publicId`, `systemId` |
+| `DocumentFragment` | Konstruktor |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName` |
+| `CharacterData` | `data`, `length` |
+| `Text`, `Comment` | Konstruktor |
+| `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable] |
+
+## Wrapper
+
+- Jeder Knoten hat je Seite höchstens einen Wrapper. Das Fenster merkt
+  sie sich nach der Nummer des Knotens, also ist `document.body ===
+  document.body`. Die drei Plätze des Plattformobjekts tragen die Nummer
+  des Knotens, die Liste der Listener und die Generation (§4.5 in
+  [architektur.md](architektur.md)). Bis auf Weiteres lebt ein Wrapper so
+  lange wie der Realm (Entscheidung vom 1.12.2026).
+- Die Schnittstelle folgt der Art des Knotens. Ein Element im
+  HTML-Namensraum ist ein `HTMLElement`, jedes andere ein `Element`; die
+  einzelnen Schnittstellen wie `HTMLScriptElement` kommen später.
+- Die Seite und das Fenster teilen sich das Dokument. Ein Binding leiht es
+  nur kurz und nie, während JavaScript läuft (RS-10).
+
+## Ereignisse
+
+- Der Versand folgt dem DOM Standard (Abschnitt 2.9): Pfad vom Ziel über
+  die Vorfahren zum Dokument und zum Fenster, außer bei `load`, dann
+  Erfassen, Ziel und Aufsteigen. Ein Listener ist eine Funktion oder ein
+  Objekt mit `handleEvent`. `isTrusted` ist nur für Ereignisse des
+  Browsers wahr.
+- Ereignisse, die der Browser feuert:
+
+  | Ereignis | Ziel | Wann |
+  | --- | --- | --- |
+  | `readystatechange` | Dokument | wenn das Dokument `interactive` und `complete` wird |
+  | `DOMContentLoaded` | Dokument, steigt auf | in der Task nach den `defer`-Skripten |
+  | `load` | Fenster, mit dem Dokument als Ziel | in der Task, die das Dokument `complete` macht |
+  | `load` | `script` | nach einem externen klassischen Skript oder Modul |
+  | `error` | `script` | wenn es sich nicht laden lässt, `src` leer oder keine URL ist, eine Importmap `src` hat oder der Modulgraph nicht lädt |
+  | `error` (`ErrorEvent`) | Fenster | für jede Ausnahme, die kein Skript fing, und für `reportError` |
+  | `unhandledrejection` (`PromiseRejectionEvent`) | Fenster | für ein abgelehntes Promise ohne Handler |
+
+- `error` und `unhandledrejection` am Fenster sind abbrechbar. Bricht ein
+  Listener sie ab, kommt nichts in den Bericht der Seite. Wirft ein
+  Listener von `error` selbst, kommt diese Ausnahme nur in den Bericht
+  (*error reporting mode*).
+- Nach jedem Listener eines Ereignisses des Browsers kommt ein
+  Microtask-Checkpoint (*clean up after running a callback*). Bei
+  `dispatchEvent` aus einem Skript warten die Mikroaufgaben, bis das
+  Skript fertig ist.
+- `document.currentScript` ist während eines klassischen Skripts sein
+  `script`, sonst *null*, auch während eines Moduls.
+
+## Knoten und Baum
+
+- `insertBefore`, `appendChild`, `replaceChild` und `removeChild` prüfen
+  wie der DOM Standard (§4.2.3) und werfen `HierarchyRequestError` oder
+  `NotFoundError`. `textContent` und `nodeValue` ersetzen Kinder oder
+  Daten wie dort beschrieben.
+- `createElement` prüft den Namen (`InvalidCharacterError`), schreibt ihn
+  in einem HTML-Dokument klein und legt das Element im HTML-Namensraum an.
+  Ein `template` bekommt seinen Inhalt gleich mit.
+- `title` und `body` lassen sich setzen, wie HTML es sagt, auch der
+  `title` eines SVG-Dokuments.
+
+## Schutz vor Seiten
+
+Arbeit am Baum kostet Quote, auch wenn sie in Rust läuft. Sonst könnte ein
+Skript mit wenigen Aufrufen an einem tiefen oder breiten Baum die Seite
+festhalten oder den Speicher füllen.
+
+- `mb-dom` zählt die Knoten, die ein Algorithmus besuchen wird, in
+  Portionen zu 64 und meldet sie dem Binding. Das bezahlt einen
+  Arbeitsschritt je 16 Knoten und je 256 kopierte Codeeinheiten. Ist die
+  Quote verbraucht, endet die Zählung, bevor der Algorithmus läuft.
+- Vor einer Änderung am Baum zählt das Binding die Vorfahren des
+  Elternknotens und den Teilbaum des Knotens. Enthält er `option` oder
+  `selectedcontent`, kommen die Arbeit der Algorithmen von `select`
+  ungefähr dazu.
+- Listenerlisten kosten nach der Zahl der Listener und der Länge ihrer
+  Arten, ein Versand nach der Länge des Pfads.
+- Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
+  128 Bytes je Knoten und 2 Bytes je Codeeinheit; ersetzte Daten werden
+  gutgeschrieben. Wird es mehr, gibt es `OutOfMemory`, und die Seite hält
+  an wie bei einem vollen Heap.
+
+## Was noch fehlt
+
+Mit dem zweiten Teil von 17d:
+
+- `childNodes`, `children` und die anderen Sammlungen
+- `getElementById`, `getElementsByTagName`, `querySelector`,
+  `querySelectorAll`, `matches` und `closest`
+- die Operationen auf Teilen der Daten, `splitText`, `wholeText`,
+  `normalize`, `isEqualNode` und `compareDocumentPosition`
+- `createElementNS`, `createCDATASection`,
+  `createProcessingInstruction`, `importNode` und `adoptNode`
+- die Methoden aus `ParentNode` und `ChildNode` (`append`, `remove` und
+  die übrigen)
+- Skripte, die ein Skript einfügt
+
+Später oder auf anderen Spuren:
+
+- Attribute (`getAttribute`, `setAttribute`, `id`, `className`); wer die
+  Algorithmen dafür schreibt, entscheidet Matthias noch
+- Ranges, Traversal, Mutation Observer, `AbortSignal` (Codex). Bis es
+  `AbortSignal` gibt, wirft die Option `signal` einen TypeError.
+- `rejectionhandled`, das eine schwache Menge der gemeldeten Promises
+  braucht
+- `new Document()` wirft `NotSupportedError`, bis es mehrere Dokumente je
+  Seite gibt; von `ElementCreationOptions` liest `createElement` nur `is`
+- Handler als Attribute (`onload`, `onerror` und die übrigen)
+- die einzelnen Schnittstellen der HTML-Elemente, Shadow Trees (also
+  ändert `composed` noch nichts) und Custom Elements
+- Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
+  Checkpoint nach der Task, nicht nach jedem Listener
+- Die Seite zeichnet nach einer Änderung am Baum noch nicht neu
+
+## Prüfung
+
+- `cargo test -p mb-web dom_tests` prüft mit Seiten aus Skripten: die
+  Schnittstellen und ihre Prototypen, einen Wrapper je Knoten, Art, Name
+  und Text der Knoten, Daten ändern, Knoten anlegen und verschieben, die
+  Fehler bei Änderungen am Baum, `cloneNode`, die Angaben des Dokuments,
+  `body` ersetzen, `currentScript`, Listener beim Erfassen und Aufsteigen,
+  Anhalten und Entfernen, den Zustand eines Ereignisses, die Ereignisse
+  beim Laden und an `script`-Elementen, `error` und `unhandledrejection`
+  am Fenster, Fehler beim Melden, Mikroaufgaben zwischen Listenern, die
+  Quote an einem tiefen Baum und die Grenze für den Speicher des
+  Dokuments.
+- `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
+  Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
+  Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
+  von Leerraum, die Nummern der Knoten und das Zählen in Portionen.

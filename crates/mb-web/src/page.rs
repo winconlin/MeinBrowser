@@ -37,8 +37,10 @@
 //!   diesem Browser (CSS Color 4 überlässt sie dem Benutzeragenten), bis es
 //!   Farbschemata und die Werte der Plattformen gibt.
 
+use std::cell::{Ref, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -59,7 +61,7 @@ use mb_url::Url;
 
 use crate::script::element::{self, ModuleSource, Prepared, Timing};
 use crate::script::{
-    Deferred, DocumentReadiness, LoadFile, ReportKind, ScriptReport, Scripting, Scripts,
+    Deferred, DocumentReadiness, HostDocument, LoadFile, ScriptReport, Scripting, Scripts,
 };
 
 /// Ein Viewport: seine Größe in CSS-Pixeln und wie viele Gerätepixel auf
@@ -125,9 +127,10 @@ pub fn file_url(path: &Path) -> Option<Url> {
     Url::parse(&format!("file://{text}"), None).ok()
 }
 
-/// Eine geladene Seite.
+/// Eine geladene Seite. Das Dokument teilt sie mit dem Host ihrer Skripte
+/// (`script/host.rs`); ausgeliehen wird es nur, solange kein Skript läuft.
 pub struct Page {
-    document: Document,
+    document: Rc<RefCell<Document>>,
     /// Die Basis-URL des Dokuments.
     base: Url,
     /// Was die Stylesheets der Benutzeragenten auswählt.
@@ -269,10 +272,10 @@ impl Page {
         let xml = [".xht", ".xhtml", ".xml"]
             .iter()
             .any(|extension| pathname.ends_with(extension));
-        let (document, encoding, scripts) = if xml {
+        let (shared, encoding, scripts) = if xml {
             let parsed = mb_xml::parse(&bytes, &mb_xml::Options::default());
             (
-                parsed.document,
+                Rc::new(RefCell::new(parsed.document)),
                 parsed.encoding.unwrap_or(Encoding::Utf8),
                 None,
             )
@@ -284,10 +287,14 @@ impl Page {
                 collect_errors: false,
             };
             let parsed = parse_bytes(&bytes, Encoding::Utf8, options);
-            (parsed.document, parsed.encoding, None)
+            (
+                Rc::new(RefCell::new(parsed.document)),
+                parsed.encoding,
+                None,
+            )
         };
-        let mut document = document;
-        document.perform_microtask_checkpoint();
+        shared.borrow_mut().perform_microtask_checkpoint();
+        let document = shared.borrow();
         let base = document_base(&document, &url);
         let quirks = document.quirks_mode() == QuirksMode::Quirks;
         let info = DocumentInfo {
@@ -356,8 +363,9 @@ impl Page {
                 sheets.push(sheet);
             }
         }
+        drop(document);
         Some(Page {
-            document,
+            document: shared,
             base,
             info,
             sheets,
@@ -454,8 +462,9 @@ impl Page {
         Ok(stylist)
     }
 
-    pub fn document(&self) -> &Document {
-        &self.document
+    /// Das Dokument, ausgeliehen, bis der Wert fällt.
+    pub fn document(&self) -> Ref<'_, Document> {
+        self.document.borrow()
     }
 
     /// Ein Bild, beim ersten Mal geladen.
@@ -491,8 +500,9 @@ impl Page {
             .stylist(&device, fonts, &Budget::unlimited())
             .expect("unbegrenztes Budget");
         let images = |url: &Url| self.image(url);
+        let document = self.document.borrow();
         let tree = mb_layout::layout(&LayoutInput {
-            document: &self.document,
+            document: &document,
             stylist: &stylist,
             device: &device,
             fonts,
@@ -532,8 +542,9 @@ impl Page {
         let device = device(viewport, self.scripting);
         let stylist = self.stylist(&device, fonts, budget)?;
         let images = |url: &Url| self.image(url);
+        let document = self.document.borrow();
         let input = LayoutInput {
-            document: &self.document,
+            document: &document,
             stylist: &stylist,
             device: &device,
             fonts,
@@ -615,7 +626,7 @@ fn parse_with_scripts(
     fetch: &SharedFetch,
     budget: &Arc<Bytes>,
     scripting: Scripting,
-) -> (Document, Encoding, Option<Scripts>) {
+) -> (Rc<RefCell<Document>>, Encoding, Option<Scripts>) {
     let options = Options {
         scripting: ScriptingMode::Normal,
         collect_errors: false,
@@ -623,27 +634,29 @@ fn parse_with_scripts(
     let mut parser = DocumentParser::from_bytes(bytes, Encoding::Utf8, options);
     loop {
         let encoding = parser.encoding();
-        let mut document = Document::new();
-        let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget);
+        let document = Rc::new(RefCell::new(Document::new()));
+        let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget, &document, url, encoding);
         let mut deferred = Vec::new();
-        let mut base = BaseTracker::new(url);
         loop {
-            match parser.resume(&mut document) {
+            let pause = parser.resume(&mut document.borrow_mut());
+            match pause {
                 Pause::Script(node) => {
                     // *tree construction*, „text“, `</script>`: erst die
                     // Mikroaufgaben, dann das Skript.
-                    document.perform_microtask_checkpoint();
-                    let base = base.base(&mut document);
-                    let prepared = element::prepare(&document, node, base);
+                    document.borrow_mut().perform_microtask_checkpoint();
+                    let base = scripts.base();
+                    let prepared = element::prepare(&document.borrow(), node, &base);
                     if prepared == Prepared::Skip {
                         continue;
                     }
-                    let Some(scripts) = scripts.get(base) else {
+                    let Some(scripts) = scripts.get() else {
                         continue;
                     };
                     match prepared {
                         Prepared::Skip => {}
-                        Prepared::Inline(source) => scripts.run_classic_script(&source),
+                        Prepared::Inline(source) => {
+                            scripts.execute_script(node, Some(&source), None)
+                        }
                         Prepared::External {
                             url,
                             encoding: charset,
@@ -653,27 +666,37 @@ fn parse_with_scripts(
                                 load_script(fetch, budget, &url, charset.unwrap_or(encoding));
                             let url = url.serialize(false);
                             match timing {
-                                Timing::Blocking => scripts.execute_script(source.as_deref(), &url),
-                                Timing::Defer => deferred.push(Deferred::Classic(source, url)),
-                                Timing::Async => scripts.queue_async_script(source, url),
+                                Timing::Blocking => {
+                                    scripts.execute_script(node, source.as_deref(), Some(&url));
+                                }
+                                Timing::Defer => deferred.push(Deferred::Classic {
+                                    element: node,
+                                    source,
+                                    url,
+                                }),
+                                Timing::Async => scripts.queue_async_script(node, source, url),
                             }
                         }
                         Prepared::Module { source, timing } => {
+                            let external = matches!(source, ModuleSource::External(_));
                             let source = match &source {
                                 ModuleSource::Inline(text) => Ok(text.as_slice()),
                                 ModuleSource::External(url) => Err(url),
                             };
-                            if let Some(script) = scripts.prepare_module(source) {
-                                match timing {
-                                    Timing::Async => scripts.queue_async_module(script),
-                                    Timing::Blocking | Timing::Defer => {
-                                        deferred.push(Deferred::Module(script));
-                                    }
+                            let script = scripts.prepare_module(source);
+                            match timing {
+                                Timing::Async => scripts.queue_async_module(node, external, script),
+                                Timing::Blocking | Timing::Defer => {
+                                    deferred.push(Deferred::Module {
+                                        element: node,
+                                        external,
+                                        script,
+                                    });
                                 }
                             }
                         }
-                        Prepared::ImportMap(source) => scripts.register_import_map(&source, base),
-                        Prepared::Error(message) => scripts.report(ReportKind::LoadFailed, message),
+                        Prepared::ImportMap(source) => scripts.register_import_map(&source, &base),
+                        Prepared::Error(message) => scripts.queue_element_error(node, message),
                     }
                 }
                 Pause::ChangeEncoding(new) => {
@@ -682,11 +705,10 @@ fn parse_with_scripts(
                     break;
                 }
                 Pause::Finished => {
-                    document.perform_microtask_checkpoint();
-                    let final_base = base.base(&mut document).clone();
+                    document.borrow_mut().perform_microtask_checkpoint();
+                    scripts.base();
                     let mut scripts = scripts.into_inner();
                     if let Some(scripts) = scripts.as_mut() {
-                        scripts.set_document_base(final_base);
                         scripts.finish_parsing(deferred);
                     }
                     return (document, encoding, scripts);
@@ -696,13 +718,14 @@ fn parse_with_scripts(
     }
 }
 
-/// Die Basis-URL des Dokuments, während der Parser läuft. Sie ändert sich
-/// nur, wenn ein `base` dazukommt oder, sobald es eins gibt, wenn Knoten
-/// umziehen; nur dann sucht sie [`document_base`] im ganzen Baum. So kostet
-/// ein `script` ohne `base` im Dokument nicht den ganzen Baum, wie in den
-/// Browsern, die die Basis-URL auch nur beim Einfügen eines `base` neu
-/// bestimmen.
-struct BaseTracker {
+/// Die Basis-URL des Dokuments, während der Parser oder Skripte es ändern.
+/// Sie ändert sich nur, wenn ein `base` dazukommt oder, sobald es eins
+/// gibt, wenn Knoten umziehen; nur dann sucht sie [`document_base`] im
+/// ganzen Baum. So kostet ein `script` ohne `base` im Dokument nicht den
+/// ganzen Baum, wie in den Browsern, die die Basis-URL auch nur beim
+/// Einfügen eines `base` neu bestimmen.
+#[derive(Clone, Debug)]
+pub(crate) struct BaseTracker {
     url: Url,
     base: Url,
     /// Ob es schon ein HTML-`base` gab.
@@ -721,9 +744,15 @@ impl BaseTracker {
         }
     }
 
+    /// Die Basis-URL nach dem letzten Aufruf von [`BaseTracker::base`].
+    pub(crate) fn current(&self) -> &Url {
+        &self.base
+    }
+
     /// Die Basis-URL nach den Änderungen am Dokument seit dem letzten
-    /// Aufruf, die das Journal des Dokuments nennt.
-    fn base(&mut self, document: &mut Document) -> &Url {
+    /// Aufruf, die das Journal des Dokuments nennt; nimmt die Einträge
+    /// heraus.
+    pub(crate) fn base(&mut self, document: &mut Document) -> &Url {
         for change in document.take_changes() {
             match change {
                 Change::Inserted(node)
@@ -749,38 +778,65 @@ impl BaseTracker {
 /// Der Agent einer Seite, der erst entsteht, wenn ein Skript ihn braucht;
 /// reicht der Heap dafür nicht, wird es nicht noch einmal versucht.
 /// Module lädt der Agent mit derselben Funktion und aus demselben Budget
-/// wie die Seite.
+/// wie die Seite. Bis es ihn gibt, hält diese Hülle die Basis-URL auf dem
+/// Stand, danach sein Host.
 struct ScriptsOnDemand {
     scripting: Scripting,
     fetch: SharedFetch,
     budget: Arc<Bytes>,
+    document: Rc<RefCell<Document>>,
+    url: Url,
+    encoding: Encoding,
+    base: BaseTracker,
     scripts: Option<Option<Scripts>>,
 }
 
 impl ScriptsOnDemand {
-    fn new(scripting: Scripting, fetch: &SharedFetch, budget: &Arc<Bytes>) -> ScriptsOnDemand {
+    fn new(
+        scripting: Scripting,
+        fetch: &SharedFetch,
+        budget: &Arc<Bytes>,
+        document: &Rc<RefCell<Document>>,
+        url: &Url,
+        encoding: Encoding,
+    ) -> ScriptsOnDemand {
         ScriptsOnDemand {
             scripting,
             fetch: Arc::clone(fetch),
             budget: Arc::clone(budget),
+            document: Rc::clone(document),
+            url: url.clone(),
+            encoding,
+            base: BaseTracker::new(url),
             scripts: None,
         }
     }
 
-    /// Der Agent, mit `base` als Basis-URL des Dokuments.
-    fn get(&mut self, base: &Url) -> Option<&mut Scripts> {
-        let scripting = self.scripting;
-        let fetch = Arc::clone(&self.fetch);
-        let budget = Arc::clone(&self.budget);
-        let scripts = self
-            .scripts
-            .get_or_insert_with(|| {
-                let load: LoadFile = Box::new(move |url: &Url| budget.fetch(&fetch, url));
-                Scripts::new(scripting, load, base.clone())
-            })
-            .as_mut()?;
-        scripts.set_document_base(base.clone());
-        Some(scripts)
+    /// Die Basis-URL des Dokuments jetzt.
+    fn base(&mut self) -> Url {
+        match &self.scripts {
+            Some(Some(scripts)) => scripts.document_base(),
+            _ => self.base.base(&mut self.document.borrow_mut()).clone(),
+        }
+    }
+
+    /// Der Agent, beim ersten Mal neu.
+    fn get(&mut self) -> Option<&mut Scripts> {
+        if self.scripts.is_none() {
+            self.base.base(&mut self.document.borrow_mut());
+            let fetch = Arc::clone(&self.fetch);
+            let budget = Arc::clone(&self.budget);
+            let load: LoadFile = Box::new(move |url: &Url| budget.fetch(&fetch, url));
+            let info = HostDocument {
+                document: Rc::clone(&self.document),
+                dom_limit: self.scripting.dom_bytes,
+                url: self.url.clone(),
+                encoding: self.encoding,
+                base: self.base.clone(),
+            };
+            self.scripts = Some(Scripts::new(self.scripting, load, info));
+        }
+        self.scripts.as_mut()?.as_mut()
     }
 
     fn into_inner(self) -> Option<Scripts> {

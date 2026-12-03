@@ -378,6 +378,16 @@ impl Agent {
         !self.execution_budgets.is_empty()
     }
 
+    /// Bezahlt `steps` Arbeitsschritte für Arbeit des Hosts, etwa wenn ein
+    /// Binding einen großen Dokumentbaum durchläuft. Ohne Arbeitsquote
+    /// kostet es nichts; sonst wie [`Agent::spend_execution_steps`].
+    pub fn spend_host_steps(&self, steps: u64) -> Completion<()> {
+        if self.execution_budgets.is_empty() {
+            return Ok(());
+        }
+        self.spend_execution_steps(steps)
+    }
+
     /// Auch null Schritte fragen ein Abbruchsignal ab. Bei mehreren
     /// Quoten kann eine frühere Quote den Versuch bereits bezahlt haben,
     /// wenn eine spätere ihn ablehnt. Kein Befehl läuft danach weiter.
@@ -641,6 +651,22 @@ impl Agent {
                 Some(Exception::Value(local))
             }
         }
+    }
+
+    /// Nimmt die geworfene Ausnahme als Wert heraus, wie ein Handler von
+    /// `catch` sie sähe: Ein Fehler der Engine wird ein neues Fehlerobjekt
+    /// in dem Realm, in dem er entstand, sonst in `realm`. So bekommt etwa
+    /// das Ereignis `error` des Hosts (HTML, *report an exception*) ein
+    /// Objekt für `error`. `None` ohne Ausnahme.
+    pub fn take_exception_value<'s>(
+        &mut self,
+        scope: &'s Scope,
+        realm: RealmId,
+    ) -> Result<Option<Local<'s>>, OutOfMemory> {
+        if self.exception.is_none() {
+            return Ok(None);
+        }
+        self.take_thrown_value(scope, realm).map(Some)
     }
 
     /// Gibt einem Fehler der Engine, der noch keinen Realm hat, den Realm
