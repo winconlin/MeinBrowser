@@ -1,0 +1,1 @@
+typedef float N; dictionary V { N value=1.5; };

@@ -1,0 +1,1 @@
+typedef bigint B; dictionary V { B value=-0x10000000000000001; };

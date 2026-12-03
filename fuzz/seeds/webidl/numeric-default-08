@@ -1,0 +1,1 @@
+dictionary V { (float or DOMString) value=1.5; };

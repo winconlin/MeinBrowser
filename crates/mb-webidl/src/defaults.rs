@@ -13,6 +13,7 @@ use crate::{
 };
 use mb_base::{Budget, DomString, Exhausted};
 
+pub mod numeric;
 pub mod tree;
 
 pub const DEFAULT_STEPS: u64 = 2_000_000;
@@ -43,6 +44,7 @@ pub enum Unsupported {
     BigInt,
     Float,
     Dictionary(DefinitionId),
+    FloatInteger,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -156,8 +158,8 @@ enum Literal<'s> {
     Null,
     Undefined,
     Integer(&'s str),
-    Decimal,
-    Special,
+    Decimal(&'s str),
+    Special(&'s str),
     String(&'s str),
     Sequence,
     Dictionary,
@@ -199,13 +201,13 @@ fn literal<'s>(index: &Index<'s>, input: Input, w: &mut Work<'_>) -> Result<Lite
     }
     match tokens.as_slice() {
         [(lexer::Kind::Integer, raw)] => Ok(Literal::Integer(raw)),
-        [(lexer::Kind::Decimal, _)] => Ok(Literal::Decimal),
+        [(lexer::Kind::Decimal, raw)] => Ok(Literal::Decimal(raw)),
         [(lexer::Kind::String, raw)] => Ok(Literal::String(raw)),
         [(_, "true")] => Ok(Literal::Boolean(true)),
         [(_, "false")] => Ok(Literal::Boolean(false)),
         [(_, "null")] => Ok(Literal::Null),
         [(_, "undefined")] => Ok(Literal::Undefined),
-        [(_, "Infinity" | "-Infinity" | "NaN")] => Ok(Literal::Special),
+        [(_, raw @ ("Infinity" | "-Infinity" | "NaN"))] => Ok(Literal::Special(raw)),
         [(_, "["), (_, "]")] => Ok(Literal::Sequence),
         [(_, "{"), (_, "}")] => Ok(Literal::Dictionary),
         _ => Err(w.error(ErrorKind::Schema)),
@@ -242,7 +244,7 @@ fn primitive(p: Primitive, value: Literal<'_>) -> Option<Selected> {
         _ => {
             return matches!(
                 value,
-                Literal::Integer(_) | Literal::Decimal | Literal::Special
+                Literal::Integer(_) | Literal::Decimal(_) | Literal::Special(_)
             )
             .then_some(Selected::Unsupported(Unsupported::Float));
         }
