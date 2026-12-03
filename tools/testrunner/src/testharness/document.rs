@@ -464,6 +464,7 @@ pub fn run_document_limited(
     let scripting = Scripting {
         clock: Clock::Virtual,
         task_steps: steps,
+        page_steps: mb_web::PAGE_STEPS,
         heap_bytes: HEAP_BYTES,
         dom_bytes: DOM_BYTES,
     };

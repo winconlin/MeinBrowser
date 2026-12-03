@@ -16,6 +16,7 @@ use crate::{
 const VIRTUAL: Scripting = Scripting {
     clock: Clock::Virtual,
     task_steps: crate::TASK_STEPS,
+    page_steps: crate::PAGE_STEPS,
     heap_bytes: crate::HEAP_BYTES,
     dom_bytes: crate::DOM_BYTES,
 };
@@ -844,6 +845,85 @@ fn microtasks_left_after_an_exhausted_task_get_their_own_task() {
     assert_eq!(page.run_until_idle(10.0), Some(11.0));
     assert_eq!(page.clock_time(), 11.0);
     assert_eq!(reports(&page), vec![exhausted; 11]);
+}
+
+#[test]
+fn a_page_that_used_up_its_steps_stops() {
+    // Eine Kette von Zeitgebern, jeder mit etwas Arbeit: Ohne Quote der
+    // Seite liefe sie ewig, mit endet sie, und nichts wartet mehr.
+    let page_end = report(
+        ReportKind::Exhausted,
+        "Arbeitsschritte der Seite verbraucht",
+    );
+    let mut page = load_with(
+        "<script>var n = 0; (function f() { n++; setTimeout(f);\
+         for (let i = 0; i < 100; i++); reportError(n); })()</script>",
+        Scripting {
+            page_steps: 200_000,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(page.run_tasks(), None);
+    let all = reports(&page);
+    let (last, before) = all.split_last().expect("Berichte");
+    assert_eq!(last, &page_end);
+    assert!(before.len() > 10);
+    for (index, report) in before.iter().enumerate() {
+        assert_eq!(report.kind, ReportKind::Exception);
+        assert_eq!(report.message, (index + 1).to_string());
+    }
+    // Der letzte Zeitgeber kam höchstens bis in seine Schleife. Auswerten
+    // kann der Aufrufer weiter, mit eigener Quote.
+    let n: usize = eval(&mut page, "n").parse().expect("Zahl");
+    assert!(n == before.len() || n == before.len() + 1, "{n}");
+    // Eine Kette von Tasks zur selben Zeit: Jede Meldung eines abgelehnten
+    // Promise lehnt das nächste ab, und die Uhr steht. Jede Task kostet die
+    // Seite mindestens `TASK_COST`.
+    let mut page = load_with(
+        "<script>addEventListener('unhandledrejection', (e) => {\
+         e.preventDefault(); Promise.reject(); }); Promise.reject();</script>",
+        Scripting {
+            page_steps: 20_000,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(page.clock_time(), 0.0);
+    assert_eq!(reports(&page), std::slice::from_ref(&page_end));
+    // Zeitgeber mit eingebauten Funktionen kosten kaum Schritte; der Preis
+    // je Task beendet sie trotzdem.
+    let mut page = load_with(
+        "<script>var c = 0; for (let i = 0; i < 1000; i++) setTimeout(Object);\
+         setInterval(() => c++, 1);</script>",
+        Scripting {
+            page_steps: 100_000,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(reports(&page), std::slice::from_ref(&page_end));
+    assert_eq!(eval(&mut page, "c"), "0");
+    // Eine Task darf ihre Quote verbrauchen; die Seite geht weiter, bis
+    // auch ihre verbraucht ist.
+    let mut page = load_with(
+        "<script>setTimeout(() => { for (;;) {} }); setTimeout(() => reportError('zwei'));\
+         setTimeout(() => { for (;;) {} }); setTimeout(() => reportError('vier'));</script>",
+        Scripting {
+            task_steps: 100_000,
+            page_steps: 150_000,
+            ..VIRTUAL
+        },
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [
+            report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht"),
+            report(ReportKind::Exception, "zwei"),
+            page_end,
+        ]
+    );
 }
 
 #[test]
