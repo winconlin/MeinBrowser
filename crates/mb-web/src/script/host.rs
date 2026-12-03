@@ -1,11 +1,12 @@
 //! Der Host eines Realms mit `Window`: die Uhr, die Zeitgeber, die
-//! Warteschlange der Tasks, die abgelehnten Promises ohne Handler und die
-//! Berichte über Fehler. Die eingebauten Funktionen von `Window` erreichen
-//! ihn über [`window_host`].
+//! Warteschlange der Tasks, die abgelehnten Promises ohne Handler, die
+//! Berichte über Fehler und das Dokument der Seite mit den Wrappern seiner
+//! Knoten. Die Bindings erreichen ihn über [`window_host`].
 //!
-//! Der Zustand liegt in einer `RefCell`. Ausgeliehen wird er nur, solange
-//! kein JavaScript läuft (RS-10); Werte des Heaps hält er als
-//! [`Persistent`], bis er sie wieder freigibt.
+//! Der Zustand liegt in `RefCell`s. Ausgeliehen wird er nur, solange kein
+//! JavaScript läuft (RS-10); Werte des Heaps hält er als [`Persistent`],
+//! bis er sie wieder freigibt. Das Dokument teilt er mit der Seite
+//! ([`crate::Page`]), die es zum Parsen und Darstellen ausleiht.
 
 #![forbid(unsafe_code)]
 
@@ -16,7 +17,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mb_base::Budget;
-use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind, Exception};
+use mb_dom::{Document, NodeId};
+use mb_encoding::Encoding;
+use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind};
 use mb_js::builtin::create_builtin_closure;
 use mb_js::conversion::to_string;
 use mb_js::heap::{Local, Persistent, Scope};
@@ -27,10 +30,22 @@ use mb_js::operations::{call, delete_property_or_throw, is_callable};
 use mb_js::platform::{self, DOM_EXCEPTION};
 use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
+use mb_url::Url;
 
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
-use super::{Clock, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
+use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
+use crate::bindings::character_data::{
+    CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
+};
+use crate::bindings::document::DOCUMENT;
+use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
+use crate::bindings::document_type::DOCUMENT_TYPE;
+use crate::bindings::element::{ELEMENT, HTML_ELEMENT};
+use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
+use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
+use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::window::WINDOW;
+use crate::page::BaseTracker;
 
 /// So viele Arbeitsschritte darf die Meldung für einen geworfenen Wert
 /// kosten (ToString, das ein Objekt mit eigener `toString` aufruft).
@@ -70,14 +85,23 @@ pub(super) enum Task {
     /// source*).
     Rejections(Vec<Persistent>),
     /// Ein `async`-Skript, das geladen ist oder nicht (*networking task
-    /// source*), mit seiner URL für den Bericht.
+    /// source*), mit seinem Element und seiner URL für den Bericht.
     Script {
+        element: NodeId,
         source: Option<Vec<u16>>,
         url: String,
     },
-    /// Ein Modulskript mit `async`, dessen Graph geladen ist (*networking
-    /// task source*).
-    Module(ModuleScript),
+    /// Ein Modulskript mit `async`, dessen Graph geladen ist oder nicht
+    /// (*networking task source*), mit seinem Element und ob es extern ist.
+    Module {
+        element: NodeId,
+        external: bool,
+        script: Option<ModuleScript>,
+    },
+    /// Das Ereignis `error` an einem `script`, das sich nicht vorbereiten
+    /// ließ (*prepare the script element*, etwa ein `src`, das keine URL
+    /// ist; *DOM manipulation task source*).
+    ElementError(NodeId),
     /// *the end*: das Ereignis `DOMContentLoaded` (*DOM manipulation task
     /// source*).
     ContentLoaded,
@@ -148,10 +172,47 @@ pub(crate) struct WindowHost {
     pub(super) state: RefCell<State>,
     /// Modulkarte, Importmap und was sonst zu Modulen gehört.
     pub(super) modules: RefCell<Modules>,
+    /// Das Dokument der Seite.
+    pub(crate) document: Rc<RefCell<Document>>,
+    /// Die URL des Dokuments (DOM, *URL*).
+    url: Url,
+    /// Die Kodierung des Dokuments (DOM, *encoding*).
+    encoding: Encoding,
+    /// Hält die Basis-URL mit dem Journal des Dokuments auf dem Stand.
+    base_url: RefCell<BaseTracker>,
+    /// Der Wrapper jedes Knotens, der schon einen bekam. Wrapper bleiben,
+    /// solange die Seite lebt, wie die Knoten im Speicher des Dokuments.
+    pub(crate) wrappers: RefCell<BTreeMap<NodeId, Persistent>>,
+    /// *current document readiness*
+    readiness: Cell<DocumentReadiness>,
+    /// Das `script`, das gerade läuft (`document.currentScript`).
+    pub(crate) current_script: Cell<Option<NodeId>>,
+    /// Der Realm des Fensters, sobald es ihn gibt.
+    realm: Cell<Option<RealmId>>,
+    /// *error reporting mode* des globalen Objekts.
+    error_reporting: Cell<bool>,
+    /// Wie viele Bytes Skripte im Dokument belegt haben, und wie viele sie
+    /// dürfen ([`super::Scripting::dom_bytes`]).
+    dom_bytes: Cell<u64>,
+    dom_limit: u64,
+    /// Bis zu welcher Nummer die Knoten des Dokuments bezahlt sind oder
+    /// vom Parser stammen ([`WindowHost::charge_growth`]).
+    dom_counted: Cell<usize>,
+}
+
+/// Was der Host über das Dokument weiß, wenn er entsteht.
+pub(crate) struct HostDocument {
+    pub(crate) document: Rc<RefCell<Document>>,
+    /// Die Grenze aus [`super::Scripting::dom_bytes`].
+    pub(crate) dom_limit: u64,
+    pub(crate) url: Url,
+    pub(crate) encoding: Encoding,
+    pub(crate) base: BaseTracker,
 }
 
 impl WindowHost {
-    pub(super) fn new(clock: Clock, modules: Modules) -> WindowHost {
+    pub(super) fn new(clock: Clock, modules: Modules, info: HostDocument) -> WindowHost {
+        let counted = info.document.borrow().len();
         WindowHost {
             clock,
             start: Instant::now(),
@@ -168,6 +229,18 @@ impl WindowHost {
                 dropped: 0,
             }),
             modules: RefCell::new(modules),
+            document: info.document,
+            url: info.url,
+            encoding: info.encoding,
+            base_url: RefCell::new(info.base),
+            wrappers: RefCell::new(BTreeMap::new()),
+            readiness: Cell::new(DocumentReadiness::Loading),
+            current_script: Cell::new(None),
+            realm: Cell::new(None),
+            error_reporting: Cell::new(false),
+            dom_bytes: Cell::new(0),
+            dom_limit: info.dom_limit,
+            dom_counted: Cell::new(counted),
         }
     }
 
@@ -175,8 +248,98 @@ impl WindowHost {
         self.clock
     }
 
+    /// Der Realm des Fensters; `None`, bis er angelegt ist.
+    pub(crate) fn realm(&self) -> Option<RealmId> {
+        self.realm.get()
+    }
+
+    pub(super) fn set_realm(&self, realm: RealmId) {
+        self.realm.set(Some(realm));
+    }
+
+    /// Die URL des Dokuments.
+    pub(crate) fn url(&self) -> &Url {
+        &self.url
+    }
+
+    /// Die Kodierung des Dokuments.
+    pub(crate) fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// Wie weit das Dokument geladen ist.
+    pub(crate) fn readiness(&self) -> DocumentReadiness {
+        self.readiness.get()
+    }
+
+    /// Die Basis-URL des Dokuments nach allen Änderungen bis jetzt; auch
+    /// die Module lösen danach auf. Nimmt dafür das Journal des Dokuments
+    /// heraus, das sonst mit jeder Änderung wüchse.
+    pub(crate) fn document_base(&self) -> Url {
+        let base = {
+            let mut document = self.document.borrow_mut();
+            self.base_url.borrow_mut().base(&mut document).clone()
+        };
+        self.modules.borrow_mut().set_document_base(base.clone());
+        base
+    }
+
+    /// Bezahlt `bytes` neue Bytes im Dokument aus der Grenze
+    /// ([`super::DOM_BYTES`]); reicht sie nicht, ist der Speicher der Seite
+    /// erschöpft, wie bei vollem Heap.
+    pub(crate) fn charge_dom_bytes(&self, bytes: u64) -> Completion<()> {
+        let total = self.dom_bytes.get().saturating_add(bytes);
+        if total > self.dom_limit {
+            return Err(Abrupt::OutOfMemory);
+        }
+        self.dom_bytes.set(total);
+        Ok(())
+    }
+
+    /// Ob `bytes` neue Bytes noch in die Grenze passten, ohne sie zu
+    /// bezahlen; so muss etwa `cloneNode` einen großen Baum nicht erst
+    /// kopieren, um zu merken, dass er zu groß ist.
+    pub(crate) fn check_dom_bytes(&self, bytes: u64) -> Completion<()> {
+        if self.dom_bytes.get().saturating_add(bytes) > self.dom_limit {
+            return Err(Abrupt::OutOfMemory);
+        }
+        Ok(())
+    }
+
+    /// Gibt `bytes` zurück, etwa wenn neue Daten alte ersetzen.
+    pub(crate) fn credit_dom_bytes(&self, bytes: u64) {
+        self.dom_bytes
+            .set(self.dom_bytes.get().saturating_sub(bytes));
+    }
+
+    /// Bezahlt alle Knoten, die seit der letzten Abrechnung ins Dokument
+    /// kamen, aus der Grenze ([`crate::bindings::tree_bytes`]). Das
+    /// Dokument gibt keinen Knoten frei; was seine Algorithmen nebenbei
+    /// anlegen, etwa Kopien für `selectedcontent`, zählt also mit. Bindings
+    /// rufen das nach jedem Algorithmus, der Knoten anlegen kann, die
+    /// Ereignisschleife nach den Mikroaufgaben des Dokuments.
+    pub(crate) fn charge_growth(&self) -> Completion<()> {
+        let size = {
+            let document = self.document.borrow();
+            let since = self.dom_counted.replace(document.len());
+            if document.len() <= since {
+                return Ok(());
+            }
+            document.measure_created(since)
+        };
+        self.charge_dom_bytes(crate::bindings::tree_bytes(size))
+    }
+
+    /// Was der Parser bis jetzt angelegt hat, zählt nicht gegen die Grenze;
+    /// dafür hat er seine eigene. Die Seite ruft das, bevor nach dem Parser
+    /// wieder ein Skript läuft; was Skripte davor anlegten, ist dann schon
+    /// bezahlt ([`WindowHost::charge_growth`] im Checkpoint).
+    pub(crate) fn skip_parser_nodes(&self) {
+        self.dom_counted.set(self.document.borrow().len());
+    }
+
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
-    pub(super) fn now(&self) -> f64 {
+    pub(crate) fn now(&self) -> f64 {
         match self.clock {
             Clock::System => self.start.elapsed().as_secs_f64() * 1000.0,
             Clock::Virtual => self.now.get(),
@@ -328,39 +491,6 @@ impl WindowHost {
         }
     }
 
-    /// *report an exception* (HTML, Abschnitt 8.1.4.7) für die Ausnahme,
-    /// die der Agent nach [`mb_js::agent::Abrupt::Throw`] hält. Das
-    /// Ereignis `error` am globalen Objekt kommt mit `EventTarget`; bis
-    /// dahin geht der Fehler gleich in den Bericht.
-    /// Ist der Heap dabei voll, kommt das zurück.
-    pub(super) fn report_thrown(&self, agent: &mut Agent) -> Completion<()> {
-        if self.reports_full() {
-            agent.scope(|agent, scope| agent.take_exception(scope).is_some());
-            self.drop_report();
-            return Ok(());
-        }
-        let message = describe_thrown(agent)?;
-        self.report(ReportKind::Exception, message);
-        Ok(())
-    }
-
-    /// *report an exception* für den Wert `value`, etwa aus `reportError`.
-    /// Ist der Heap dabei voll, kommt das zurück.
-    pub(crate) fn report_value(
-        &self,
-        agent: &mut Agent,
-        scope: &Scope,
-        value: Local<'_>,
-    ) -> Completion<()> {
-        if self.reports_full() {
-            self.drop_report();
-            return Ok(());
-        }
-        let message = describe(agent, scope, value)?;
-        self.report(ReportKind::Exception, message);
-        Ok(())
-    }
-
     /// Nimmt die Liste der abgelehnten Promises ohne Handler.
     pub(super) fn take_rejected(&self) -> Vec<Persistent> {
         std::mem::take(&mut self.state.borrow_mut().rejected)
@@ -389,7 +519,178 @@ impl WindowHost {
         for promise in rejected {
             agent.heap_mut().release(promise);
         }
+        let wrappers = std::mem::take(&mut *self.wrappers.borrow_mut());
+        for wrapper in wrappers.into_values() {
+            agent.heap_mut().release(wrapper);
+        }
     }
+}
+
+/// *report an exception* (HTML, Abschnitt 8.1.4.7) für die Ausnahme, die
+/// der Agent nach [`Abrupt::Throw`] hält, mit einem Objekt aus dem Realm
+/// des Fensters für eine Ausnahme der Engine.
+pub(crate) fn report_exception(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+) -> Completion<()> {
+    let realm = realm_of(agent, host)?;
+    match agent.take_exception_value(scope, realm)? {
+        Some(value) => report_value(agent, scope, host, value),
+        None => Ok(()),
+    }
+}
+
+/// *report an exception* für den Wert `value`, auch aus `reportError`,
+/// mit seiner Beschreibung als Meldung ([`report_error`]).
+pub(crate) fn report_value(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    value: Local<'_>,
+) -> Completion<()> {
+    let message = describe(agent, scope, value)?;
+    report_error(agent, scope, host, message, value)
+}
+
+/// Der Rest von *report an exception*: Außerhalb des *error reporting
+/// mode* kommt ein `ErrorEvent` namens `error` mit `message` und `error` an
+/// das Fenster; bricht kein Listener es ab, kommt die Meldung in den
+/// Bericht. Wirft ein Listener dabei selbst, kommt das nur in den Bericht.
+/// Verbraucht ein Listener die Quote, steht die Meldung trotzdem im
+/// Bericht, und die Quote meldet sich danach.
+pub(crate) fn report_error(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    message: String,
+    error: Local<'_>,
+) -> Completion<()> {
+    let mut after = Ok(());
+    if !host.error_reporting.get() {
+        host.error_reporting.set(true);
+        let fired = fire_error_event(agent, scope, host, &message, error);
+        host.error_reporting.set(false);
+        match fired {
+            Ok(false) => return Ok(()),
+            Ok(true) => {}
+            Err(Abrupt::Throw) => {
+                let _ = agent.take_exception(scope);
+            }
+            Err(abrupt @ Abrupt::Exhausted(_)) => after = Err(abrupt),
+            Err(abrupt) => return Err(abrupt),
+        }
+    }
+    host.report(ReportKind::Exception, message);
+    after
+}
+
+/// Das `ErrorEvent` aus *report an exception*: vertrauenswürdig,
+/// abbrechbar, ohne Datei und Position. Gibt zurück, ob es nicht
+/// abgebrochen wurde.
+fn fire_error_event(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    message: &str,
+    error: Local<'_>,
+) -> Completion<bool> {
+    let realm = realm_of(agent, host)?;
+    let (event, record) =
+        event::create_event(agent, scope, realm, &ERROR_EVENT, "error", false, true)?;
+    event::set_error_fields(agent, scope, record, message, "", error)?;
+    event::set_trusted(agent, record);
+    let global = agent.global_object(scope, realm);
+    dispatch(agent, scope, host, event, global, false)
+}
+
+/// Für ein abgelehntes Promise, das bis zu seiner Task keinen Handler
+/// bekam (HTML, *notify about rejected promises*, Schritt 5.4): ein
+/// `PromiseRejectionEvent` namens `unhandledrejection` an das Fenster;
+/// bricht kein Listener es ab, kommt der Grund in den Bericht.
+pub(super) fn notify_rejection(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    promise: Local<'_>,
+    reason: Local<'_>,
+) -> Completion<()> {
+    let realm = realm_of(agent, host)?;
+    let (event, record) = event::create_event(
+        agent,
+        scope,
+        realm,
+        &PROMISE_REJECTION_EVENT,
+        "unhandledrejection",
+        false,
+        true,
+    )?;
+    event::set_rejection_fields(agent, record, promise, reason);
+    event::set_trusted(agent, record);
+    let global = agent.global_object(scope, realm);
+    if !dispatch(agent, scope, host, event, global, false)? {
+        return Ok(());
+    }
+    if host.reports_full() {
+        host.drop_report();
+        return Ok(());
+    }
+    let message = describe(agent, scope, reason)?;
+    host.report(ReportKind::UnhandledRejection, message);
+    Ok(())
+}
+
+/// *update the current document readiness* (HTML, Abschnitt 3.1.3): Ändert
+/// sie sich, kommt `readystatechange` an das Dokument.
+pub(super) fn update_readiness(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    readiness: DocumentReadiness,
+) -> Completion<()> {
+    if host.readiness.replace(readiness) == readiness {
+        return Ok(());
+    }
+    fire_at_document(agent, scope, host, "readystatechange", false)
+}
+
+/// Ein einfaches Ereignis an das Dokument.
+pub(super) fn fire_at_document(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    event_type: &str,
+    bubbles: bool,
+) -> Completion<()> {
+    let root = host.document.borrow().root();
+    let document = wrap_option(agent, scope, host, Some(root))?;
+    fire_event(
+        agent, scope, host, document, event_type, bubbles, false, false,
+    )?;
+    Ok(())
+}
+
+/// Ein einfaches Ereignis an ein Element, etwa `load` oder `error` an einem
+/// `script`.
+pub(super) fn fire_at_element(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    event_type: &str,
+) -> Completion<()> {
+    let target = wrap_option(agent, scope, host, Some(element))?;
+    fire_event(agent, scope, host, target, event_type, false, false, false)?;
+    Ok(())
+}
+
+/// `load` am Fenster mit dem Dokument als Ziel (*legacy target override*,
+/// HTML, *the end*, Schritt 7.4).
+pub(super) fn fire_load(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
+    let realm = realm_of(agent, host)?;
+    let window = agent.global_object(scope, realm);
+    fire_event(agent, scope, host, window, "load", false, false, true)?;
+    Ok(())
 }
 
 /// Gibt die Handles eines Zeitgebers frei.
@@ -413,7 +714,10 @@ pub(super) fn error_name(kind: ErrorKind) -> &'static str {
 
 /// Die Meldung für die Ausnahme, die der Agent hält, und nimmt sie heraus.
 /// Ist der Heap dabei voll, kommt das zurück.
+#[cfg(test)]
 pub(super) fn describe_thrown(agent: &mut Agent) -> Completion<String> {
+    use mb_js::agent::Exception;
+
     agent.scope(|agent, scope| match agent.take_exception(scope) {
         Some(Exception::Value(value)) => describe(agent, scope, value),
         Some(Exception::Error(kind)) => Ok(error_name(kind).to_owned()),
@@ -471,7 +775,8 @@ impl Host for WindowHost {
         platform::create_global_object(agent, scope, realm, &WINDOW, &[]).map(Some)
     }
 
-    /// Die Schnittstellen des Fensters. `SharedArrayBuffer` verschwindet,
+    /// Die Schnittstellen des Fensters, Eltern vor Kindern.
+    /// `SharedArrayBuffer` verschwindet,
     /// weil keine Seite *cross-origin isolated* ist: Das verlangt
     /// COOP/COEP aus HTTP (M3), und ohne Prozesse je Herkunft wären
     /// geteilte Puffer ein genauer Zeitgeber für Spectre. So machen es auch
@@ -482,8 +787,27 @@ impl Host for WindowHost {
         scope: &Scope,
         realm: RealmId,
     ) -> Completion<()> {
-        platform::define_interface(agent, scope, realm, &WINDOW)?;
-        platform::define_interface(agent, scope, realm, &DOM_EXCEPTION)?;
+        for interface in [
+            &EVENT_TARGET,
+            &EVENT,
+            &ERROR_EVENT,
+            &PROMISE_REJECTION_EVENT,
+            &NODE,
+            &DOCUMENT,
+            &DOCUMENT_TYPE,
+            &DOCUMENT_FRAGMENT,
+            &ELEMENT,
+            &HTML_ELEMENT,
+            &CHARACTER_DATA,
+            &TEXT,
+            &CDATA_SECTION,
+            &COMMENT,
+            &PROCESSING_INSTRUCTION,
+            &WINDOW,
+            &DOM_EXCEPTION,
+        ] {
+            platform::define_interface(agent, scope, realm, interface)?;
+        }
         let global = agent.global_object(scope, realm);
         let units: Vec<u16> = "SharedArrayBuffer".encode_utf16().collect();
         let key = agent.key_from_units(scope, &units)?;
@@ -513,8 +837,9 @@ impl Host for WindowHost {
     /// einen Handler, bleibt es auf der Liste; die Task, die die Liste
     /// meldet, überspringt es, weil [[PromiseIsHandled]] dann gesetzt ist.
     /// So kostet ein später Handler keine Suche in der Liste. Das Ereignis
-    /// `rejectionhandled` für Promises, die schon gemeldet wurden, kommt mit
-    /// `EventTarget`.
+    /// `rejectionhandled` für Promises, die schon gemeldet wurden, fehlt
+    /// noch: Es braucht die *outstanding rejected promises weak set*, also
+    /// schwache Verweise des Hosts in den Heap.
     fn promise_rejection_tracker(
         &self,
         agent: &mut Agent,
@@ -537,6 +862,8 @@ impl Host for WindowHost {
         request: &ModuleRequest,
         payload: LoadPayload,
     ) -> Completion<()> {
+        // Die Basis-URL kann sich seit dem letzten Blick geändert haben.
+        self.document_base();
         let result = modules::load_imported_module(&self.modules, agent, scope, referrer, request);
         agent.finish_loading_imported_module(scope, referrer, request, payload, result)
     }

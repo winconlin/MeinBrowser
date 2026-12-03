@@ -6,7 +6,7 @@ mit Plätzen für den Host, die Markenprüfung, das globale Objekt mit
 [Global], DOMException und die Umwandlungen von JavaScript-Werten in
 WebIDL-Typen. Sie ist der erste Teil von „Skripte im Dokument“
 (Schritt 17). Die ersten Bindings schreibt Claude ab 17d von Hand in
-`crates/mb-web/src/bindings/`; später erzeugt der Generator aus
+`crates/mb-web/src/bindings/` ([m2-dom-bindings.md](m2-dom-bindings.md)); später erzeugt der Generator aus
 `mb-webidl` dieselben Tabellen und Funktionen. Dieses Dokument beschreibt,
 was ein Binding braucht, damit der Generator genau das ausgeben kann.
 
@@ -136,6 +136,9 @@ fn tu<'s>(agent: &mut Agent, scope: &'s Scope, call: &BuiltinCall<'_, '_>) -> Co
 - **Objekte des Hosts:** `create_platform_object(agent, scope, realm,
   &SCHNITTSTELLE, &[plätze])` legt ein Objekt mit dem Prototyp der
   Schnittstelle in `realm` an, etwa den Wrapper eines Knotens.
+- **Folgen:** Eine `sequence<T>` als Ergebnis wird mit
+  `mb_js::operations::create_array_from_list` zum Array im aktuellen
+  Realm (Abschnitt 3.2.27).
 
 ## Umwandlungen (`platform::idl`)
 
@@ -208,8 +211,8 @@ hat.
 - Plattformobjekte mit eigenen internen Methoden (*legacy platform
   objects*, etwa für Indizes und benannte Eigenschaften), das Objekt der
   benannten Eigenschaften des globalen Objekts und `document.all`
-- Callback-Schnittstellen (etwa `EventListener` als Objekt mit
-  `handleEvent`)
+- Callback-Schnittstellen in der Laufzeit: `EventListener` mit
+  `handleEvent` behandelt das Binding von `EventTarget` bisher selbst
 - Namespaces (etwa `console`, `CSS`)
 - Wrapper freigeben: Bis auf Weiteres lebt ein Wrapper so lange wie der
   Realm (Entscheidung vom 1.12.2026)

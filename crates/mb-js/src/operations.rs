@@ -184,8 +184,9 @@ pub(crate) fn species_constructor<'s>(
 }
 
 /// CreateArrayFromList (Abschnitt 7.3.17) mit %Array.prototype% aus
-/// `realm`, dem aktuellen Realm.
-pub(crate) fn create_array_from_list<'s>(
+/// `realm`, dem aktuellen Realm. Bindings geben so eine `sequence<T>`
+/// zurück (WebIDL, Abschnitt 3.2.27).
+pub fn create_array_from_list<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     realm: RealmId,

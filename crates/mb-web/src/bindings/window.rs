@@ -1,12 +1,14 @@
 //! `Window` (HTML, Abschnitt 7.2.2) als globales Objekt, bisher mit
-//! `window`, `self` und den Teilen von `WindowOrWorkerGlobalScope`
-//! (Abschnitt 8.1.7.1 und 8.6), die zur Ereignisschleife gehören:
+//! `window`, `self`, `document` und den Teilen von
+//! `WindowOrWorkerGlobalScope` (Abschnitt 8.1.7.1 und 8.6), die zur
+//! Ereignisschleife gehören:
 //!
 //! ```webidl
 //! [Global=Window, Exposed=Window, LegacyUnenumerableNamedProperties]
 //! interface Window : EventTarget {
 //!   [LegacyUnforgeable] readonly attribute WindowProxy window;
 //!   [Replaceable] readonly attribute WindowProxy self;
+//!   [LegacyUnforgeable] readonly attribute Document document;
 //! };
 //! Window includes WindowOrWorkerGlobalScope;
 //!
@@ -20,9 +22,10 @@
 //! };
 //! ```
 //!
-//! `EventTarget` als Elternschnittstelle kommt mit Schritt 17d, ebenso
-//! `document`. Ohne Navigation und Frames ist WindowProxy nicht vom
-//! `Window` zu unterscheiden; `window` und `self` geben das globale Objekt.
+//! Ohne Navigation und Frames ist WindowProxy nicht vom `Window` zu
+//! unterscheiden; `window` und `self` geben das globale Objekt. Die
+//! Listener des Fensters liegen wie bei jedem `EventTarget` an seinem Platz
+//! [`super::event_target::LISTENERS`].
 
 #![forbid(unsafe_code)]
 
@@ -35,29 +38,19 @@ use mb_js::platform::idl::{self, Integer};
 use mb_js::platform::{Attribute, Interface, illegal_constructor, this_object, throw_type_error};
 use mb_js::value::Value;
 
-use crate::script::host::window_host;
+use super::event_target::EVENT_TARGET;
+use super::node::wrap_option;
+use super::{entry, interface_object, require_arguments};
+use crate::script::host::{report_value, window_host};
 
-static OBJECT: Builtin = Builtin {
-    name: "Window",
-    length: 0,
-    constructor: true,
-    behaviour: illegal_constructor,
-};
-
-const fn entry(name: &'static str, length: u32, behaviour: mb_js::builtin::Behaviour) -> Builtin {
-    Builtin {
-        name,
-        length,
-        constructor: false,
-        behaviour,
-    }
-}
+static OBJECT: Builtin = interface_object("Window", 0, illegal_constructor);
 
 static WINDOW_GETTER: Builtin = entry("get window", 0, window);
 static SELF_GETTER: Builtin = entry("get self", 0, window);
 static SELF_SETTER: Builtin = entry("set self", 1, replace_self);
+static DOCUMENT_GETTER: Builtin = entry("get document", 0, document);
 
-static ATTRIBUTES: [Attribute; 2] = [
+static ATTRIBUTES: [Attribute; 3] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -65,6 +58,12 @@ static ATTRIBUTES: [Attribute; 2] = [
         unforgeable: true,
     },
     Attribute::writable("self", &SELF_GETTER, &SELF_SETTER),
+    Attribute {
+        name: "document",
+        getter: &DOCUMENT_GETTER,
+        setter: None,
+        unforgeable: true,
+    },
 ];
 
 static OPERATIONS: [Builtin; 6] = [
@@ -78,24 +77,12 @@ static OPERATIONS: [Builtin; 6] = [
 
 /// Die Schnittstelle `Window`.
 pub(crate) static WINDOW: Interface = Interface {
+    parent: Some(&EVENT_TARGET),
     attributes: &ATTRIBUTES,
     operations: &OPERATIONS,
     global: true,
     ..Interface::new("Window", &OBJECT)
 };
-
-/// Wirft einen TypeError, wenn weniger als `count` Argumente kamen
-/// (WebIDL, *overload resolution algorithm*, Schritt 5).
-fn require_arguments(
-    agent: &mut Agent,
-    call: &BuiltinCall<'_, '_>,
-    count: usize,
-) -> Completion<()> {
-    if call.arguments.len() < count {
-        return Err(throw_type_error(agent));
-    }
-    Ok(())
-}
 
 /// Die Getter von `window` und `self`: das globale Objekt selbst.
 fn window<'s>(
@@ -104,6 +91,18 @@ fn window<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     this_object(agent, scope, call, &WINDOW)
+}
+
+/// Der Getter von `document`: der Wrapper des Dokuments der Seite.
+fn document<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &WINDOW)?;
+    let host = window_host(agent)?;
+    let root = host.document.borrow().root();
+    wrap_option(agent, scope, &host, Some(root))
 }
 
 /// Der Setter von `self` mit [Replaceable] (WebIDL, Abschnitt 3.7.6,
@@ -132,7 +131,7 @@ fn report_error<'s>(
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let host = window_host(agent)?;
-    host.report_value(agent, scope, value)?;
+    report_value(agent, scope, &host, value)?;
     Ok(idl::undefined(agent, scope))
 }
 

@@ -20,19 +20,26 @@
 //!   verbraucht, bricht die Task ab, und die Seite läuft weiter. Die Seite
 //!   hat eine Grenze für den Heap ([`Scripting::heap_bytes`]); ist er voll,
 //!   führt sie keine Skripte mehr aus.
-//! - Ausnahmen, die kein Skript fängt, und abgelehnte Promises ohne Handler
-//!   meldet die Seite in ihren Berichten ([`ScriptReport`]). Die Ereignisse
-//!   `error` und `unhandledrejection` am globalen Objekt kommen mit
-//!   `EventTarget` (Schritt 17d).
+//! - Ausnahmen, die kein Skript fängt, gehen als `ErrorEvent` namens
+//!   `error` an das Fenster, abgelehnte Promises ohne Handler als
+//!   `PromiseRejectionEvent` namens `unhandledrejection`; bricht kein
+//!   Listener sie ab, meldet die Seite sie in ihren Berichten
+//!   ([`ScriptReport`]).
+//! - Skripte sehen das Dokument über die Bindings (`crate::bindings`).
+//!   Was die Bindings außerhalb von JavaScript tun, bezahlen sie aus der
+//!   Quote der Task, und was Skripte dem Dokument hinzufügen, aus
+//!   [`DOM_BYTES`].
 //!
 //! Der Parser hält am Ende jedes `script` an; was dann läuft, entscheidet
 //! *prepare the script element* (`element.rs`). Eingebettete und externe
 //! klassische Skripte laufen, auch mit `defer` und `async`, dazu
 //! Modulskripte mit Importmaps (`modules.rs`, `import_map.rs`). Nach dem
 //! Parsen kommt *the end*: die `defer`-Skripte und Module ohne `async`,
-//! dann Tasks für `DOMContentLoaded` und `load`, die den
-//! Zustand des Dokuments weiterschalten ([`DocumentReadiness`]); die
-//! Ereignisse selbst kommen mit `EventTarget` (Schritt 17d).
+//! dann Tasks für `DOMContentLoaded` und `load`, die den Zustand des
+//! Dokuments weiterschalten ([`DocumentReadiness`], mit
+//! `readystatechange`). Ein `script` bekommt `load`, wenn es extern war und
+//! lief, und `error`, wenn es sich nicht laden oder vorbereiten ließ;
+//! `document.currentScript` ist das klassische Skript, das gerade läuft.
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +54,7 @@ mod modules;
 mod tests;
 
 pub(crate) use event_loop::{Deferred, Scripts};
+pub(crate) use host::HostDocument;
 pub(crate) use modules::LoadFile;
 
 /// Die Uhr einer Seite.
@@ -71,6 +79,15 @@ pub const TASK_STEPS: u64 = 50_000_000;
 /// Browser.
 pub const HEAP_BYTES: usize = 256 << 20;
 
+/// So viele Bytes dürfen Skripte dem Dokument einer Seite vorgabemäßig
+/// hinzufügen ([`Scripting::dom_bytes`]): neue
+/// Knoten, geschätzt, und ihre Texte. Darüber ist der Speicher der Seite
+/// erschöpft wie bei vollem Heap. Festgelegt von diesem Browser, so groß
+/// wie [`HEAP_BYTES`]: Der Speicher des Dokuments gibt Knoten nie frei, und
+/// ohne Grenze könnte ein Skript mit wenigen Arbeitsschritten beliebig viel
+/// belegen, etwa mit `cloneNode(true)` in einer Schleife.
+pub const DOM_BYTES: u64 = 256 << 20;
+
 /// So viele Zeitgeber darf eine Seite zugleich haben; darüber wirft
 /// `setTimeout` einen RangeError. Festgelegt von diesem Browser: HTML
 /// nennt keine Grenze, aber jeder Zeitgeber belegt außerhalb des Heaps
@@ -88,6 +105,9 @@ pub struct Scripting {
     pub task_steps: u64,
     /// Die Grenze des Heaps, siehe [`HEAP_BYTES`].
     pub heap_bytes: usize,
+    /// Die Grenze für das, was Skripte dem Dokument hinzufügen, siehe
+    /// [`DOM_BYTES`].
+    pub dom_bytes: u64,
 }
 
 impl Default for Scripting {
@@ -96,6 +116,7 @@ impl Default for Scripting {
             clock: Clock::System,
             task_steps: TASK_STEPS,
             heap_bytes: HEAP_BYTES,
+            dom_bytes: DOM_BYTES,
         }
     }
 }

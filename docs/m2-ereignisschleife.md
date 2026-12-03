@@ -1,4 +1,4 @@
-# M2: Realm mit `Window`, Ereignisschleife und Skripte im Dokument (Schritte 17b und 17c)
+# M2: Realm mit `Window`, Ereignisschleife und Skripte im Dokument (Schritte 17b bis 17d)
 
 Eine Seite in `mb-web` kann ihre Skripte ausführen. Sie hat dann einen
 eigenen Agent von `mb-js` mit einem Realm, dessen globales Objekt `Window`
@@ -8,7 +8,9 @@ Microtask-Checkpoints und Zeitgebern. Der HTML-Parser hält an jedem
 es sagt (Abschnitt 4.12.1.1). Der Code steht in
 `crates/mb-web/src/script.rs` und `script/`, das Binding von `Window` in
 `crates/mb-web/src/bindings/window.rs`, der fortsetzbare Parser in
-`crates/mb-html/src/tree_builder.rs` (`DocumentParser`).
+`crates/mb-html/src/tree_builder.rs` (`DocumentParser`). Was Skripte
+seit 17d vom Dokument sehen, und die Ereignisse, die der Browser feuert,
+beschreibt [m2-dom-bindings.md](m2-dom-bindings.md).
 
 ## Benutzung
 
@@ -71,8 +73,10 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
   die `defer`-Skripte. Danach kommt eine Task für `DOMContentLoaded`;
   sobald sie gelaufen ist und kein `async`-Skript mehr wartet, eine Task
   für `load`, die das Dokument `complete` macht. `Page::ready_state` gibt
-  den Stand; ohne Skripte ist eine Seite gleich `complete`. Die
-  Ereignisse selbst kommen mit `EventTarget` in 17d.
+  den Stand; ohne Skripte ist eine Seite gleich `complete`. Seit 17d
+  kommen dabei `readystatechange`, `DOMContentLoaded` und `load`, und ein
+  `script` bekommt `load` oder `error`
+  ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - Findet der Parser erst nach den ersten 1024 Bytes ein `meta` mit einer
   anderen Kodierung (*change the encoding*), beginnt er von vorn, mit
   einem neuen Dokument und einem neuen Agent. Skripte davor laufen dann
@@ -108,8 +112,8 @@ Laden eines Graphen), `script/import_map.rs` (HTML, Abschnitt 8.1.5) und
 - `import.meta.url` ist die URL des Moduls, bei einem eingebetteten die
   Basis-URL des Dokuments; `import.meta.resolve` löst wie `import` auf.
 - Fehler: Lässt sich ein Modul nicht laden oder passt seine Art nicht,
-  lädt der Graph nicht, und das kommt als `LoadFailed` in den Bericht
-  (statt `error` am Element). Ein Bezeichner, der sich nicht auflösen
+  lädt der Graph nicht, das kommt als `LoadFailed` in den Bericht, und
+  das Element bekommt `error`. Ein Bezeichner, der sich nicht auflösen
   lässt, ein Parse-Fehler und ein Fehler beim Linken werden zum *error to
   rethrow*: Das Skript läuft dann nicht, sondern meldet ihn als
   `Exception`, wenn es an der Reihe ist. Lehnt Evaluate ab, gleich oder
@@ -165,6 +169,7 @@ endet `run_until_idle` erst dort.
 | `Scripting::heap_bytes` | `HEAP_BYTES` = 256 MiB | Die Seite verwirft ihre Tasks und Zeitgeber und führt keine Skripte mehr aus. |
 | `MAX_TIMERS` | 65.536 | `setTimeout` und `setInterval` werfen einen RangeError. |
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
+| `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)). |
 
 Ein Bericht über einen Wert ruft ToString mit einer eigenen kleinen Quote
 auf; wirft das oder ist sie verbraucht, steht „Ausnahme ohne Text“ im
@@ -175,9 +180,10 @@ auf.
 
 ## Berichte
 
-Was die Ereignisse `error` und `unhandledrejection` am globalen Objekt
-melden würden, kommt bis Schritt 17d, der `EventTarget` bringt, in die
-Berichte der Seite (`ScriptReport`):
+Seit 17d kommt jede Ausnahme, die kein Skript fing, zuerst als `error`
+und jedes unbehandelte abgelehnte Promise als `unhandledrejection` an das
+Fenster. Bricht kein Listener das Ereignis ab, kommt es in die Berichte
+der Seite (`ScriptReport`):
 
 - `Exception`: eine Ausnahme, die kein Skript fing, auch aus einer
   Mikroaufgabe oder einem Zeitgeber, ein früher Fehler
@@ -188,7 +194,7 @@ Berichte der Seite (`ScriptReport`):
   rejected promises*).
 - `LoadFailed`: ein `src`, das leer oder keine URL ist, eine Importmap mit
   `src`, ein Skript, das sich nicht laden lässt, und ein Modulgraph, der
-  nicht lädt. Der Standard feuert dann `error` am Element (17d).
+  nicht lädt. Das Element bekommt dazu `error`.
 - `Exhausted`, `OutOfMemory` und `Unsupported` für die Grenzen oben und
   für Code, den mb-js noch nicht übersetzen kann, auch in einem Modul.
 
@@ -200,8 +206,9 @@ Berichte der Seite (`ScriptReport`):
 `WindowOrWorkerGlobalScope` `reportError`, `setTimeout`, `clearTimeout`,
 `setInterval`, `clearInterval` und `queueMicrotask`. Ohne Navigation und
 Frames ist WindowProxy nicht vom `Window` zu unterscheiden. Dazu sieht der
-Realm DOMException. `EventTarget` als Elternschnittstelle und `document`
-kommen mit 17d.
+Realm DOMException. Seit 17d ist `EventTarget` die Elternschnittstelle,
+und `document` gibt das Dokument; dazu sieht der Realm die Schnittstellen
+aus [m2-dom-bindings.md](m2-dom-bindings.md).
 
 ## Was noch fehlt
 
@@ -211,10 +218,9 @@ kommen mit 17d.
 - `import()` aus einem externen klassischen Skript löst relativ zum
   Dokument auf statt zur URL des Skripts, weil `mb-js` für Scripts noch
   keinen Script Record hat
-- Das DOM, `EventTarget` und die Ereignisse `error`, `load`,
-  `DOMContentLoaded`, `unhandledrejection` und `rejectionhandled`,
-  `document.currentScript`, `document.readyState` und Skripte, die ein
-  Skript einfügt (17d)
+- Der Rest des DOM, `rejectionhandled` und Skripte, die ein Skript
+  einfügt (zweiter Teil von 17d, siehe
+  [m2-dom-bindings.md](m2-dom-bindings.md))
 - `document.write` (17f)
 - Skripte in XML-Dokumenten und das `script` von SVG
 - Laden über das Netz, und damit auch Stylesheets, auf die ein Skript
@@ -245,6 +251,8 @@ kommen mit 17d.
   Karten, `import.meta`, JSON-Module, Fehler beim Laden, Auflösen, Parsen,
   Linken und Ausführen, auch nach Top-Level-`await`, und `import()` aus
   klassischen Skripten.
+- `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
+  Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen
   264 Erwartungen aus `import-maps/data-driven/resources/` der WPT (der
   Pfad steht dafür in `tools/testdata`), dazu das Zusammenführen.

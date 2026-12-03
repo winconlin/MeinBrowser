@@ -1,0 +1,44 @@
+//! `DocumentFragment` (DOM Standard, Abschnitt 4.7), soweit es der erste
+//! Teil von Schritt 17d braucht:
+//!
+//! ```webidl
+//! [Exposed=Window]
+//! interface DocumentFragment : Node {
+//!   constructor();
+//! };
+//! ```
+//!
+//! `getElementById` und die Suche mit Selektoren kommen mit dem zweiten
+//! Teil.
+
+#![forbid(unsafe_code)]
+
+use mb_js::agent::{Agent, Completion};
+use mb_js::builtin::{Builtin, BuiltinCall};
+use mb_js::heap::{Local, Scope};
+use mb_js::platform::{Interface, require_new_target};
+
+use super::interface_object;
+use super::node::{NODE, wrap_new};
+use crate::script::host::window_host;
+
+static OBJECT: Builtin = interface_object("DocumentFragment", 0, construct);
+
+/// Die Schnittstelle `DocumentFragment`.
+pub(crate) static DOCUMENT_FRAGMENT: Interface = Interface {
+    parent: Some(&NODE),
+    ..Interface::new("DocumentFragment", &OBJECT)
+};
+
+/// `new DocumentFragment()`: ein leeres Fragment im Dokument des Fensters.
+fn construct<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_new_target(agent, call)?;
+    let host = window_host(agent)?;
+    let node = host.document.borrow_mut().create_fragment();
+    host.charge_growth()?;
+    wrap_new(agent, scope, call, &host, &DOCUMENT_FRAGMENT, node)
+}

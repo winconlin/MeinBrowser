@@ -17,6 +17,7 @@ const VIRTUAL: Scripting = Scripting {
     clock: Clock::Virtual,
     task_steps: crate::TASK_STEPS,
     heap_bytes: crate::HEAP_BYTES,
+    dom_bytes: crate::DOM_BYTES,
 };
 
 /// Eine Seite aus `a.html` unter `file:///t/`, die Skripte ausführt; die
