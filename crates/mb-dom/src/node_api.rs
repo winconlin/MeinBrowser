@@ -139,21 +139,29 @@ pub fn strip_and_collapse_ascii_whitespace(text: &DomString) -> DomString {
 /// Die Wörter eines Texts, getrennt durch ASCII-Leerraum, ohne doppelte
 /// (*ordered set parser*, DOM §2.3).
 pub fn ordered_set(text: &DomString) -> Vec<DomString> {
-    let mut tokens: Vec<DomString> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut tokens = Vec::new();
+    for_each_token(text, |token| {
+        if seen.insert(token.clone()) {
+            tokens.push(token);
+        }
+    });
+    tokens
+}
+
+/// Ruft `f` für jedes Wort des Texts auf, getrennt durch ASCII-Leerraum,
+/// auch für doppelte.
+fn for_each_token(text: &DomString, mut f: impl FnMut(DomString)) {
     let mut current = DomString::default();
     for unit in text.code_units().chain(std::iter::once(0x20)) {
         if matches!(unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20) {
             if !current.is_empty() {
-                let token = std::mem::take(&mut current);
-                if !tokens.contains(&token) {
-                    tokens.push(token);
-                }
+                f(std::mem::take(&mut current));
             }
             continue;
         }
         current.push_code_unit(unit);
     }
-    tokens
 }
 
 /// Welche Elemente eine Sammlung enthält (DOM §4.2.10 und §4.4).
@@ -189,16 +197,17 @@ enum Matcher {
         namespace: Option<Option<DomString>>,
         local_name: Option<DomString>,
     },
+    /// Die gesuchten Klassen, im Quirks-Modus in Kleinbuchstaben.
     ClassNames {
-        classes: Vec<DomString>,
+        classes: BTreeSet<DomString>,
         quirks: bool,
     },
 }
 
-/// Gleichheit ohne Unterschied zwischen ASCII-Groß- und -Kleinbuchstaben.
-fn eq_ascii_case_insensitive(left: &DomString, right: &DomString) -> bool {
-    left.to_ascii_lowercase() == right.to_ascii_lowercase()
-}
+/// So viele verglichene Codeeinheiten zählen beim Suchen wie ein besuchter
+/// Knoten, wie bei den Bindings (256 Codeeinheiten oder 16 Knoten je
+/// Arbeitsschritt).
+const UNITS_PER_NODE: usize = 16;
 
 impl Document {
     // Lesen
@@ -697,6 +706,16 @@ impl<'w> Tally<'w> {
         }
     }
 
+    /// Zählt Arbeit, die so viel kostet wie `count` Knoten.
+    fn add(&mut self, count: usize) -> Option<()> {
+        self.pending = self.pending.saturating_add(count);
+        if self.pending >= BATCH {
+            self.flush()
+        } else {
+            Some(())
+        }
+    }
+
     fn flush(&mut self) -> Option<()> {
         let pending = std::mem::take(&mut self.pending);
         (pending == 0 || (self.work)(pending)).then_some(())
@@ -877,48 +896,75 @@ impl Document {
                 }
             }
             ElementFilter::ClassNames(text) => {
-                let classes = ordered_set(text);
+                let quirks = self.quirks_mode() == crate::QuirksMode::Quirks;
+                let mut classes = BTreeSet::new();
+                for_each_token(text, |token| {
+                    classes.insert(if quirks {
+                        token.to_ascii_lowercase()
+                    } else {
+                        token
+                    });
+                });
                 if classes.is_empty() {
                     Matcher::None
                 } else {
-                    Matcher::ClassNames {
-                        classes,
-                        quirks: self.quirks_mode() == crate::QuirksMode::Quirks,
-                    }
+                    Matcher::ClassNames { classes, quirks }
                 }
             }
         }
     }
 
-    fn matches(&self, node: NodeId, matcher: &Matcher) -> bool {
+    /// Ob das Element passt, und wie viele Codeeinheiten der Vergleich dafür
+    /// ansehen musste.
+    fn matches(&self, node: NodeId, matcher: &Matcher) -> (bool, usize) {
         let Some(element) = self.element(node) else {
-            return false;
+            return (false, 0);
         };
         match matcher {
-            Matcher::Any => true,
-            Matcher::None => false,
+            Matcher::Any => (true, 0),
+            Matcher::None => (false, 0),
             Matcher::QualifiedName {
                 name,
                 lowered,
                 html,
             } => {
-                let qualified = self.qualified_name(node).unwrap_or_default();
-                if *html && element.namespace == Some(Namespace::Html) {
-                    qualified == *lowered
+                let wanted = if *html && element.namespace == Some(Namespace::Html) {
+                    lowered
                 } else {
-                    qualified == *name
+                    name
+                };
+                // Ohne Kopie und nur bei gleicher Länge Einheit für Einheit.
+                let length = element
+                    .prefix
+                    .as_ref()
+                    .map_or(0, |prefix| prefix.len().saturating_add(1))
+                    .saturating_add(element.local_name.len());
+                if length != wanted.len() {
+                    return (false, 0);
                 }
+                let colon = std::iter::once(u16::from(b':'));
+                let units = element
+                    .prefix
+                    .iter()
+                    .flat_map(|prefix| prefix.code_units().chain(colon.clone()))
+                    .chain(element.local_name.code_units());
+                (wanted.code_units().eq(units), length)
             }
             Matcher::NamespaceAndLocalName {
                 namespace,
                 local_name,
             } => {
-                if let Some(local_name) = local_name
-                    && element.local_name != *local_name
-                {
-                    return false;
+                let mut cost = 0;
+                if let Some(local_name) = local_name {
+                    if element.local_name.len() != local_name.len() {
+                        return (false, 0);
+                    }
+                    cost = local_name.len();
+                    if element.local_name != *local_name {
+                        return (false, cost);
+                    }
                 }
-                match namespace {
+                let matched = match namespace {
                     None => true,
                     Some(wanted) => {
                         let own = element
@@ -926,26 +972,35 @@ impl Document {
                             .and_then(|namespace| self.namespace_url(namespace));
                         match (own, wanted) {
                             (None, None) => true,
-                            (Some(own), Some(wanted)) => *wanted == own,
+                            (Some(own), Some(wanted)) => {
+                                cost = cost.saturating_add(wanted.len());
+                                *wanted == own
+                            }
                             _ => false,
                         }
                     }
-                }
+                };
+                (matched, cost)
             }
             Matcher::ClassNames { classes, quirks } => {
                 let Some(class) = element.attribute("class") else {
-                    return false;
+                    return (false, 0);
                 };
-                let own = ordered_set(class);
-                classes.iter().all(|wanted| {
-                    own.iter().any(|class| {
-                        if *quirks {
-                            eq_ascii_case_insensitive(class, wanted)
-                        } else {
-                            class == wanted
-                        }
-                    })
-                })
+                // Jedes Wort des Attributs einmal nachschlagen: Die Arbeit
+                // wächst mit seiner Länge, nicht mit dem Produkt aus
+                // gesuchten und vorhandenen Klassen.
+                let mut found = BTreeSet::new();
+                for_each_token(class, |token| {
+                    let token = if *quirks {
+                        token.to_ascii_lowercase()
+                    } else {
+                        token
+                    };
+                    if classes.contains(&token) {
+                        found.insert(token);
+                    }
+                });
+                (found.len() == classes.len(), class.len())
             }
         }
     }
@@ -965,7 +1020,7 @@ impl Document {
         if *filter == ElementFilter::Children {
             for child in self.children(root) {
                 tally.visit()?;
-                if self.matches(child, &matcher) {
+                if self.matches(child, &matcher).0 {
                     found.push(child);
                 }
             }
@@ -973,7 +1028,10 @@ impl Document {
             let mut current = self.first_child(root);
             while let Some(node) = current {
                 tally.visit()?;
-                if self.matches(node, &matcher) {
+                let (matched, units) = self.matches(node, &matcher);
+                // Lange Namen und Attribute kosten nach ihrer Länge.
+                tally.add(units / UNITS_PER_NODE)?;
+                if matched {
                     found.push(node);
                 }
                 current = self.following(node, root);
@@ -1478,6 +1536,26 @@ mod tests {
             document.filter_elements(root, &name("*"), &mut refuse),
             None
         );
+        // Ein langes Attribut `class` kostet nach seiner Länge, und viele
+        // Klassen auf beiden Seiten gehen ohne quadratische Arbeit.
+        let long: String = (0..20_000).map(|k| format!("c{k} ")).collect();
+        let many = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("p"),
+            vec![attribute("class", &long)],
+        );
+        document.append(html, many).expect("einfügbar");
+        let mut reported = 0usize;
+        let mut count = |nodes: usize| {
+            reported = reported.saturating_add(nodes);
+            true
+        };
+        let wanted = ElementFilter::ClassNames(DomString::from(format!("{long} c7 c7").as_str()));
+        assert_eq!(
+            document.filter_elements(root, &wanted, &mut count),
+            Some(vec![many])
+        );
+        assert!(reported >= long.len() / UNITS_PER_NODE);
         // Der Zähler ändert sich mit Baum und Attributen, nicht mit Daten.
         let version = document.tree_version();
         document.set_data(text, DomString::from("y"));

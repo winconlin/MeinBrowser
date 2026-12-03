@@ -852,7 +852,12 @@ fn indexed_and_named_properties_follow_webidl() {
             "var o = Object.create(TestList.make(2)); o[1] === 10 && 1 in o && o.beta === 'B'",
             // [[OwnPropertyKeys]]: Indizes, sichtbare Namen, eigene
             "var l = TestList.make(3); l.own = 1; l[Symbol.for('s')] = 2; \
-             Reflect.ownKeys(l).map(String).join() === '0,1,2,alpha,beta,own,Symbol(s)'",
+             Reflect.ownKeys(l).map(String).join() === '0,1,2,alpha,beta,7,own,Symbol(s)'",
+            // Ein Name wie ein Index zählt nur einmal, und hinter den
+            // Indizes als Name, auch wenn [[GetOwnProperty]] ihn dort nicht
+            // findet (Abschnitt 3.9.6).
+            "Reflect.ownKeys(TestList.make(9)).join() === '0,1,2,3,4,5,6,7,8,alpha,beta' \
+             && Object.getOwnPropertyDescriptor(TestList.make(3), 7) === undefined",
             "Object.keys(TestList.make(2)).join() === '0,1'",
             "var k = []; for (var key in TestList.make(2)) k.push(key); \
              k.slice(0, 2).join() === '0,1' && k.indexOf('alpha') < 0 && k.indexOf('length') > 0",
@@ -907,7 +912,7 @@ fn indexed_properties_survive_a_proxy_and_collections() {
         realm,
         &[
             "var l = TestList.make(3); var p = new Proxy(l, {}); p[1] === 10 && 2 in p \
-             && Reflect.ownKeys(p).length === 5",
+             && Reflect.ownKeys(p).length === 6",
             "var o = Object.create(new Proxy(TestList.make(2), {})); o[1] === 10",
             "var l = TestList.make(2); Object.setPrototypeOf(TestList.prototype, \
              new Proxy({}, { has() { return true; } })); l.alpha === 'A'",

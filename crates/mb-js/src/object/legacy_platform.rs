@@ -192,8 +192,9 @@ pub(super) fn own_keys<'s>(
     let Some(hooks) = hooks(agent, object) else {
         return Ok(());
     };
+    let mut length = 0;
     if let Some(indexed) = hooks.indexed {
-        let length = (indexed.length)(agent, scope, object)?;
+        length = (indexed.length)(agent, scope, object)?;
         // Die Liste ist so lang wie die Sammlung; das kostet wie sie.
         agent.spend_host_steps(u64::from(length / 64))?;
         keys.extend((0..length).map(PropertyKey::Index));
@@ -202,9 +203,13 @@ pub(super) fn own_keys<'s>(
         let names = (named.names)(agent, scope, object)?;
         for name in names {
             let key = agent.key_from_units(scope, &name)?;
-            // Mit Indizes erreicht ein Name, der ein Array-Index ist, nie
-            // den Getter; er steht schon als Index da.
-            if hooks.indexed.is_some() && matches!(key, PropertyKey::Index(_)) {
+            // Ein Name, der ein unterstützter Index ist, steht schon da;
+            // doppelt darf kein Schlüssel vorkommen. Ein Name, der ein
+            // Index dahinter ist, zählt wie jeder andere.
+            if let PropertyKey::Index(index) = key
+                && hooks.indexed.is_some()
+                && index < length
+            {
                 continue;
             }
             if named_visible(agent, scope, object, key, named)? {

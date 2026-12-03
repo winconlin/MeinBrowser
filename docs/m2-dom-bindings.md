@@ -127,7 +127,10 @@ festhalten oder den Speicher füllen.
 - Listenerlisten kosten nach der Zahl der Listener und der Länge ihrer
   Arten, ein Versand nach der Länge des Pfads.
 - Eine Sammlung auszurechnen kostet wie jeder Durchlauf durch den Baum,
-  ihre Namen dazu nach ihrer Länge. Was vorgehalten ist, kostet nichts.
+  verglichene Namen und Attribute `class` dazu nach ihrer Länge, ebenso
+  die Namen einer `HTMLCollection`. Klassen schlägt die Suche einzeln
+  nach, also wächst die Arbeit nicht mit dem Produkt aus gesuchten und
+  vorhandenen Klassen. Was vorgehalten ist, kostet nichts.
   Jede neue Sammlung zählt mit 128 Bytes und 2 Bytes je Codeeinheit ihres
   Filters gegen `Scripting::dom_bytes`, denn sie bleibt so lange wie die
   Seite.
