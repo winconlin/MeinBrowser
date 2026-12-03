@@ -803,9 +803,10 @@ impl Scripts {
     }
 
     /// Wertet `source` als Skript aus und gibt das Ergebnis als Text, für
-    /// Tests: Zeichenketten, Zahlen und Wahrheitswerte als Text, sonst die
-    /// Art des Werts, bei einer Ausnahme ihre Meldung.
-    #[cfg(test)]
+    /// Tests und Läufer: Zeichenketten, Zahlen und Wahrheitswerte als Text,
+    /// sonst die Art des Werts, bei einer Ausnahme ihre Meldung. Das
+    /// Skript bekommt die Quote einer Task; Mikroaufgaben, die es anstößt,
+    /// laufen erst mit der nächsten Task.
     pub(crate) fn evaluate(&mut self, source: &str) -> String {
         use super::host::describe_thrown;
         use mb_js::value::Kind;

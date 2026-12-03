@@ -417,6 +417,16 @@ impl Page {
             .map_or_else(|| (Vec::new(), 0), Scripts::reports)
     }
 
+    /// Wertet `source` als klassisches Skript im Fenster der Seite aus,
+    /// für Läufer wie den der WPT (`tools/testrunner`): Zeichenketten,
+    /// Zahlen und Wahrheitswerte kommen als Text zurück, andere Werte als
+    /// ihre Art (`undefined`, `null`, `object`), eine Ausnahme als ihre
+    /// Meldung. Das Skript bekommt die Quote einer Task. `None`, wenn die
+    /// Seite keine Skripte ausführt.
+    pub fn evaluate(&mut self, source: &str) -> Option<String> {
+        Some(self.scripts.as_mut()?.evaluate(source))
+    }
+
     /// Die Skripte der Seite, für Tests.
     #[cfg(test)]
     pub(crate) fn scripts_mut(&mut self) -> Option<&mut Scripts> {

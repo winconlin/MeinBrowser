@@ -1,7 +1,7 @@
 //! `Window` (HTML, Abschnitt 7.2.2) als globales Objekt, bisher mit
-//! `window`, `self`, `document` und den Teilen von
-//! `WindowOrWorkerGlobalScope` (Abschnitt 8.1.7.1 und 8.6), die zur
-//! Ereignisschleife gehören:
+//! `window`, `self`, `document`, den Verweisen auf andere Fenster und den
+//! Teilen von `WindowOrWorkerGlobalScope` (Abschnitt 8.1.7.1 und 8.6), die
+//! zur Ereignisschleife gehören:
 //!
 //! ```webidl
 //! [Global=Window, Exposed=Window, LegacyUnenumerableNamedProperties]
@@ -9,6 +9,14 @@
 //!   [LegacyUnforgeable] readonly attribute WindowProxy window;
 //!   [Replaceable] readonly attribute WindowProxy self;
 //!   [LegacyUnforgeable] readonly attribute Document document;
+//!
+//!   // other browsing contexts
+//!   [Replaceable] readonly attribute WindowProxy frames;
+//!   [Replaceable] readonly attribute unsigned long length;
+//!   [LegacyUnforgeable] readonly attribute WindowProxy? top;
+//!   attribute any opener;
+//!   [Replaceable] readonly attribute WindowProxy? parent;
+//!   readonly attribute Element? frameElement;
 //! };
 //! Window includes WindowOrWorkerGlobalScope;
 //!
@@ -23,8 +31,12 @@
 //! ```
 //!
 //! Ohne Navigation und Frames ist WindowProxy nicht vom `Window` zu
-//! unterscheiden; `window` und `self` geben das globale Objekt. Die
-//! Listener des Fensters liegen wie bei jedem `EventTarget` an seinem Platz
+//! unterscheiden; `window` und `self` geben das globale Objekt. Die Seite
+//! ist immer ein Fenster der obersten Ebene ohne Frames und ohne Öffner:
+//! `frames`, `top` und `parent` geben das globale Objekt, `length` ist 0,
+//! `opener` und `frameElement` sind *null*. testharness.js geht so die
+//! Kette der Fenster bis oben (`while (w != w.parent)`). Die Listener des
+//! Fensters liegen wie bei jedem `EventTarget` an seinem Platz
 //! [`super::event_target::LISTENERS`].
 
 #![forbid(unsafe_code)]
@@ -49,8 +61,18 @@ static WINDOW_GETTER: Builtin = entry("get window", 0, window);
 static SELF_GETTER: Builtin = entry("get self", 0, window);
 static SELF_SETTER: Builtin = entry("set self", 1, replace_self);
 static DOCUMENT_GETTER: Builtin = entry("get document", 0, document);
+static FRAMES_GETTER: Builtin = entry("get frames", 0, window);
+static FRAMES_SETTER: Builtin = entry("set frames", 1, replace_frames);
+static LENGTH_GETTER: Builtin = entry("get length", 0, length);
+static LENGTH_SETTER: Builtin = entry("set length", 1, replace_length);
+static TOP_GETTER: Builtin = entry("get top", 0, window);
+static OPENER_GETTER: Builtin = entry("get opener", 0, null);
+static OPENER_SETTER: Builtin = entry("set opener", 1, set_opener);
+static PARENT_GETTER: Builtin = entry("get parent", 0, window);
+static PARENT_SETTER: Builtin = entry("set parent", 1, replace_parent);
+static FRAME_ELEMENT_GETTER: Builtin = entry("get frameElement", 0, null);
 
-static ATTRIBUTES: [Attribute; 3] = [
+static ATTRIBUTES: [Attribute; 9] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -64,6 +86,17 @@ static ATTRIBUTES: [Attribute; 3] = [
         setter: None,
         unforgeable: true,
     },
+    Attribute::writable("frames", &FRAMES_GETTER, &FRAMES_SETTER),
+    Attribute::writable("length", &LENGTH_GETTER, &LENGTH_SETTER),
+    Attribute {
+        name: "top",
+        getter: &TOP_GETTER,
+        setter: None,
+        unforgeable: true,
+    },
+    Attribute::writable("opener", &OPENER_GETTER, &OPENER_SETTER),
+    Attribute::writable("parent", &PARENT_GETTER, &PARENT_SETTER),
+    Attribute::readonly("frameElement", &FRAME_ELEMENT_GETTER),
 ];
 
 static OPERATIONS: [Builtin; 6] = [
@@ -84,7 +117,9 @@ pub(crate) static WINDOW: Interface = Interface {
     ..Interface::new("Window", &OBJECT)
 };
 
-/// Die Getter von `window` und `self`: das globale Objekt selbst.
+/// Die Getter von `window`, `self`, `frames`, `top` und `parent`: das
+/// globale Objekt selbst. Ohne Frames ist die Seite ihr eigenes oberstes
+/// Fenster und ihr eigener Elternteil.
 fn window<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -105,20 +140,90 @@ fn document<'s>(
     wrap_option(agent, scope, &host, Some(root))
 }
 
-/// Der Setter von `self` mit [Replaceable] (WebIDL, Abschnitt 3.7.6,
-/// *attribute setter*): Eine eigene Dateneigenschaft ersetzt den Accessor.
-/// Die Markenprüfung kommt vorher, wie in den Browsern.
+/// Der Getter von `length`: die Zahl der Frames im Dokument, also 0.
+fn length<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &WINDOW)?;
+    Ok(agent.heap().local(scope, Value::int32(0)))
+}
+
+/// Die Getter von `opener` und `frameElement`: Die Seite hat keinen
+/// Öffner und steckt in keinem Frame.
+fn null<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &WINDOW)?;
+    Ok(agent.heap().local(scope, Value::NULL))
+}
+
+/// Ein Setter mit [Replaceable] (WebIDL, Abschnitt 3.7.6, *attribute
+/// setter*): Eine eigene Dateneigenschaft namens `name` ersetzt den
+/// Accessor. Die Markenprüfung kommt vorher, wie in den Browsern.
+fn replace<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    name: &str,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &WINDOW)?;
+    let value = call.argument(agent, scope, 0);
+    let key: PropertyKey<'_> =
+        agent.key_from_units(scope, &name.encode_utf16().collect::<Vec<u16>>())?;
+    create_data_property_or_throw(agent, scope, this, key, value)?;
+    Ok(idl::undefined(agent, scope))
+}
+
 fn replace_self<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let this = this_object(agent, scope, call, &WINDOW)?;
+    replace(agent, scope, call, "self")
+}
+
+fn replace_frames<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    replace(agent, scope, call, "frames")
+}
+
+fn replace_length<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    replace(agent, scope, call, "length")
+}
+
+fn replace_parent<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    replace(agent, scope, call, "parent")
+}
+
+/// Der Setter von `opener` (HTML, Abschnitt 7.2.2.1): *null* trennt vom
+/// Öffner, den es hier nie gibt; jeder andere Wert wird zu einer eigenen
+/// Dateneigenschaft, die den Accessor ersetzt.
+fn set_opener<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    this_object(agent, scope, call, &WINDOW)?;
     let value = call.argument(agent, scope, 0);
-    let key: PropertyKey<'_> =
-        agent.key_from_units(scope, &"self".encode_utf16().collect::<Vec<u16>>())?;
-    create_data_property_or_throw(agent, scope, this, key, value)?;
-    Ok(idl::undefined(agent, scope))
+    if agent.heap().get(value).is_null() {
+        return Ok(idl::undefined(agent, scope));
+    }
+    replace(agent, scope, call, "opener")
 }
 
 /// `reportError(e)`: *report an exception* für `e`.

@@ -2,7 +2,9 @@ name: WPT nachts
 
 # Schritt 14b (docs/m2-wpt-testharness.md, Abschnitt „Nächtlicher Lauf“):
 # alle Dateien *.any.js der WPT laufen in der Shell von tools/testrunner,
-# jede als eigene Variante. Die Tabelle je Bereich kommt in die
+# jede als eigene Variante. Seit Schritt 17e misst ein zweiter Job jede
+# Nacht die Tests im Dokument aus sechs Bereichen der WPT (Abschnitt „Im
+# Dokument“); dieselbe Prüfung läuft in ci.yml für jeden Pull Request. Die Tabelle je Bereich kommt in die
 # Zusammenfassung des Laufs; weicht eine Datei von
 # tools/testrunner/testharness-alle-erwartet.txt ab, scheitert der Lauf.
 # Die Testdaten für jeden Pull Request enthalten nur einen kleinen Teil der
@@ -73,3 +75,33 @@ jobs:
 
       - name: Alle Dateien *.any.js in der Shell
         run: target/release/testrunner --testharness --alle --pruefen --bericht "$GITHUB_STEP_SUMMARY"
+
+  dokument:
+    name: testharness-dokument
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Wie im Job oben.
+      - name: Quelltext holen
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Commit %H'
+
+      - name: Rust stable
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+
+      # Die Testdaten für jeden Pull Request enthalten die sechs Bereiche
+      # schon; mehr braucht dieser Lauf nicht.
+      - name: Externe Testdaten holen
+        run: cargo run --locked -p testdata
+
+      - name: Läufer bauen
+        run: cargo build --locked --release -p testrunner
+
+      - name: Tests im Dokument
+        run: target/release/testrunner --testharness --dokument --pruefen --bericht "$GITHUB_STEP_SUMMARY"

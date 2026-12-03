@@ -100,6 +100,14 @@ pub struct AreaSummary {
 
 /// Die Ergebnisse je Bereich, nach Bereich sortiert, und alle zusammen.
 pub fn summarize(results: &[(String, FileResult)]) -> (BTreeMap<String, AreaSummary>, AreaSummary) {
+    summarize_by(results, area)
+}
+
+/// Wie [`summarize`] mit den Bereichen, die `area` den Pfaden zuordnet.
+fn summarize_by(
+    results: &[(String, FileResult)],
+    area: fn(&str) -> &str,
+) -> (BTreeMap<String, AreaSummary>, AreaSummary) {
     let mut areas: BTreeMap<String, AreaSummary> = BTreeMap::new();
     let mut total = AreaSummary::default();
     for (path, result) in results {
@@ -136,8 +144,18 @@ const HEADER: &str = "\
 /// Die erwarteten Ergebnisse der ganzen Sammlung, im Format von
 /// `testharness-alle-erwartet.txt`.
 pub fn render_collection(results: &[(String, FileResult)]) -> String {
-    let (areas, total) = summarize(results);
-    let mut text = HEADER.to_owned();
+    render_summary(HEADER, results, area)
+}
+
+/// Die erwarteten Ergebnisse im Format von `testharness-alle-erwartet.txt`
+/// mit dem Kopf `header` und den Bereichen, die `area` den Pfaden zuordnet.
+pub(super) fn render_summary(
+    header: &str,
+    results: &[(String, FileResult)],
+    area: fn(&str) -> &str,
+) -> String {
+    let (areas, total) = summarize_by(results, area);
+    let mut text = header.to_owned();
     text.push_str(&format!(
         "# {} Dateien, Harness OK in {}; bestanden {} von {} Untertests\n",
         total.files, total.harness_ok, total.passed, total.subtests
@@ -162,7 +180,12 @@ pub fn render_collection(results: &[(String, FileResult)]) -> String {
 /// Der Bericht je Bereich als Tabelle in Markdown, etwa für die
 /// Zusammenfassung eines Laufs in GitHub Actions.
 pub fn render_report(results: &[(String, FileResult)]) -> String {
-    let (areas, total) = summarize(results);
+    render_report_by(results, area)
+}
+
+/// Wie [`render_report`] mit den Bereichen, die `area` den Pfaden zuordnet.
+pub(super) fn render_report_by(results: &[(String, FileResult)], area: fn(&str) -> &str) -> String {
+    let (areas, total) = summarize_by(results, area);
     let mut text = String::from(
         "| Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |\n|---|---:|---:|---:|---:|\n",
     );

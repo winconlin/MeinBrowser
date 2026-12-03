@@ -965,6 +965,66 @@ fn replacing_self_checks_the_receiver_first() {
 }
 
 #[test]
+fn the_page_is_a_top_level_window_without_frames() {
+    let mut page = load("<script>var log = [];</script>");
+    for (source, expected) in [
+        (
+            "frames === window && top === window && parent === window && window.length",
+            "0",
+        ),
+        ("opener === null && frameElement === null", "true"),
+        // So geht testharness.js die Kette der Fenster hinauf.
+        (
+            "var w = self, n = 0; while (w != w.parent) { w = w.parent; n++; } n",
+            "0",
+        ),
+        (
+            "['frames', 'length', 'top', 'opener', 'parent', 'frameElement']\
+             .map(n => typeof Object.getOwnPropertyDescriptor(window, n).get).join()",
+            "function,function,function,function,function,function",
+        ),
+        // [LegacyUnforgeable]: `top` bleibt.
+        ("top = 1; top === window", "true"),
+        (
+            "Object.getOwnPropertyDescriptor(window, 'top').configurable",
+            "false",
+        ),
+        // [Replaceable]: `frames`, `length` und `parent` werden zu
+        // Dateneigenschaften.
+        (
+            "frames = 1; length = 2; parent = 3; [frames, length, parent].join()",
+            "1,2,3",
+        ),
+        // `frameElement` hat keinen Setter.
+        ("frameElement = 1; frameElement", "null"),
+        // `opener`: *null* ändert nichts, alles andere ersetzt den Accessor.
+        (
+            "opener = null; typeof Object.getOwnPropertyDescriptor(window, 'opener').get",
+            "function",
+        ),
+        (
+            "opener = 'x'; var d = Object.getOwnPropertyDescriptor(window, 'opener');\
+             [d.value, d.writable, d.enumerable, d.configurable].join()",
+            "x,true,true,true",
+        ),
+    ] {
+        assert_eq!(eval(&mut page, source), expected, "{source}");
+    }
+    // Die Markenprüfung kommt vor dem Ersetzen.
+    let mut page = load("<script>var log = [];</script>");
+    assert_eq!(
+        eval(
+            &mut page,
+            "['frames', 'length', 'opener', 'parent'].map(n => {\
+               try { Object.getOwnPropertyDescriptor(window, n).set.call({}, 1); return 'kein Fehler'; }\
+               catch (e) { return e instanceof TypeError; } }).join()"
+        ),
+        "true,true,true,true"
+    );
+    assert_eq!(eval(&mut page, "parent === window && opener"), "null");
+}
+
+#[test]
 fn timers_keep_their_handlers_and_arguments_alive() {
     let mut page = load(
         "<script>var log = [];\

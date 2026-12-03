@@ -76,6 +76,16 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo run --locked --release -p testrunner
 
+      # Schritt 17e: die Tests mit testharness.js aus sechs Bereichen der WPT
+      # im Dokument (tools/testrunner/src/testharness/document.rs), mit der
+      # virtuellen Uhr und ohne Schriften, also auf jedem System gleich;
+      # ein System genügt. Weicht eine Datei von
+      # tools/testrunner/testharness-dokument-erwartet.txt ab, scheitert der
+      # Schritt. Die Tabelle je Bereich kommt in die Zusammenfassung.
+      - name: Tests mit testharness.js im Dokument
+        if: runner.os == 'Linux'
+        run: cargo run --locked --release -p testrunner -- --testharness --dokument --pruefen --bericht "$GITHUB_STEP_SUMMARY"
+
       # M0: Ein Fenster zeigt das selbst gezeichnete Testbild. Der Selbsttest
       # liest es aus dem Fenster zurück und prüft feste Messpunkte.
       - name: Selbsttest mit Fenster (Xvfb)

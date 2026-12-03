@@ -12,6 +12,7 @@
 //! läuft die Ereignisschleife, bis `report.js` das Ende meldet.
 
 pub mod collection;
+pub mod document;
 mod host;
 mod meta;
 #[cfg(test)]
@@ -21,8 +22,8 @@ pub use meta::{Include, Meta, parse_meta};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use mb_js::agent::{Abrupt, Agent, Budget, ErrorKind, Exception};
 use mb_js::heap::{Local, Options, Scope};
@@ -155,6 +156,12 @@ impl FileResult {
 /// Wurzel der WPT, ohne `/` am Anfang.
 pub trait Files {
     fn read(&self, path: &str) -> Option<String>;
+
+    /// Die Datei als Bytes, für Seiten im Dokument, die auch anderes als
+    /// Text laden.
+    fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.read(path).map(String::into_bytes)
+    }
 }
 
 /// Die Dateien eines Verzeichnisses, etwa `target/testdata/wpt`.
@@ -165,6 +172,10 @@ pub struct Directory {
 impl Files for Directory {
     fn read(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.root.join(path)).ok()
+    }
+
+    fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.root.join(path)).ok()
     }
 }
 
@@ -761,9 +772,28 @@ fn any_files(root: &Path, area: &str) -> Vec<String> {
 /// (`STACK_BUDGET` in mb-js); das hier ist nur reichlich Platz dafür.
 const STACK: usize = 64 << 20;
 
-/// Führt `paths` unter `root` aus, auf allen Kernen, und gibt die
-/// Ergebnisse in der Reihenfolge von `paths` zurück.
+/// Führt `paths` unter `root` in der Shell aus, auf allen Kernen, und
+/// gibt die Ergebnisse in der Reihenfolge von `paths` zurück.
 pub fn run_all(root: &Path, paths: &[String]) -> Vec<(String, FileResult)> {
+    run_parallel(root, paths, &|files, path| run_file(files, path))
+}
+
+/// Wie [`run_all`], aber jede Datei im Dokument
+/// ([`document::run_document`]).
+pub fn run_all_documents(root: &Path, paths: &[String]) -> Vec<(String, FileResult)> {
+    let files: Arc<dyn Files + Send + Sync> = Arc::new(Directory {
+        root: root.to_owned(),
+    });
+    run_parallel(root, paths, &|_, path| document::run_document(&files, path))
+}
+
+/// Führt `run` für jede Datei aus `paths` aus, auf allen Kernen, und gibt
+/// die Ergebnisse in der Reihenfolge von `paths` zurück.
+fn run_parallel(
+    root: &Path,
+    paths: &[String],
+    run: &(dyn Fn(&Directory, &str) -> FileResult + Sync),
+) -> Vec<(String, FileResult)> {
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<(usize, FileResult)>> = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism()
@@ -781,7 +811,7 @@ pub fn run_all(root: &Path, paths: &[String]) -> Vec<(String, FileResult)> {
                     let Some(path) = paths.get(index) else {
                         break;
                     };
-                    let result = run_file(&files, path);
+                    let result = run(&files, path);
                     results
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
