@@ -9,6 +9,7 @@ mod attributes;
 mod bigint_literals;
 mod collections;
 mod context;
+mod conversion_model;
 mod default_tree;
 mod defaults;
 mod exposure;
@@ -70,6 +71,7 @@ pub fn webidl(data: &[u8]) {
     float_literals::model(data);
     bigint_literals::model(data);
     default_tree::model(data);
+    conversion_model::model(data);
 }
 
 fn tokens(source: &str) {

@@ -6,5 +6,6 @@
 //! literals begrenzte lineare Arbeit; beide benötigen keinen Eingabestapel.
 
 pub mod literals;
+pub mod model;
 pub mod numeric;
 pub mod strings;
