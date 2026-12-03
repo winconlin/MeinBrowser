@@ -1,0 +1,1 @@
+dictionary B { bigint z=18446744073709551616; }; dictionary D : B { float a=1.5; }; dictionary V { D value={}; };

@@ -1,0 +1,1 @@
+dictionary D { unrestricted float x=NaN; }; dictionary V { D value={}; };
