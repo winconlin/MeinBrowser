@@ -1911,3 +1911,49 @@ fn inserted_scripts_cannot_escape_the_quota() {
         ]
     );
 }
+
+#[test]
+fn load_waits_for_scripts_from_microtasks() {
+    // Was Mikroaufgaben nach Listenern von `DOMContentLoaded` und
+    // `readystatechange` einfügen, hält `load` auf, auch über mehrere
+    // Mikroaufgaben hinweg und aus einem Modul mit `async`.
+    for (listener, expected) in [
+        (
+            "document.addEventListener('DOMContentLoaded', () => {\
+             Promise.resolve().then(() => document.body.append(e.content.cloneNode(true)));\
+             log.push('dcl') });",
+            "dcl,e,fensterload",
+        ),
+        (
+            "document.addEventListener('DOMContentLoaded', () => {\
+             queueMicrotask(() => queueMicrotask(() =>\
+             document.body.append(e.content.cloneNode(true)))); log.push('dcl') });",
+            "dcl,e,fensterload",
+        ),
+        (
+            "document.addEventListener('readystatechange', () => {\
+             if (document.readyState == 'interactive') Promise.resolve()\
+             .then(() => document.body.append(e.content.cloneNode(true))) });",
+            "e,fensterload",
+        ),
+        (
+            "</script><script type=module async>Promise.resolve()\
+             .then(() => document.body.append(e.content.cloneNode(true)));\
+             log.push('modul')",
+            "modul,e,fensterload",
+        ),
+    ] {
+        let html = format!(
+            "<!DOCTYPE html><body><script>var log = [];\
+             addEventListener('load', () => log.push('fensterload'));</script>\
+             <template id=e><script src=e.js></script></template>\
+             <script>var e = document.getElementById('e'); {listener}</script>"
+        );
+        let mut page = load_files(
+            &[("a.html", html.as_bytes()), ("e.js", b"log.push('e')")],
+            VIRTUAL,
+        );
+        assert_eq!(page.run_until_idle(f64::INFINITY), None);
+        assert_eq!(log(&mut page), expected, "{listener}");
+    }
+}
