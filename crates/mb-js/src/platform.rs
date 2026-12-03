@@ -111,6 +111,40 @@ impl Attribute {
     }
 }
 
+/// Indizierte Eigenschaften einer Schnittstelle (*supports indexed
+/// properties*, Abschnitt 3.9) mit Getter und ohne Setter. Unterstützt
+/// sind die Indizes 0 bis `length` − 1, wie bei allen Sammlungen der
+/// Plattform. Die Funktionen bekommen das Plattformobjekt; sie dürfen kein
+/// JavaScript ausführen.
+pub struct Indexed {
+    /// Wie viele Indizes es gibt.
+    pub length: fn(&mut Agent, &Scope, Local<'_>) -> Completion<u32>,
+    /// Der Wert am Index; nur für Indizes unter `length`.
+    pub getter: for<'s> fn(&mut Agent, &'s Scope, Local<'_>, u32) -> Completion<Local<'s>>,
+}
+
+/// Die unterstützten Namen eines Plattformobjekts ([`Named::names`]).
+pub type SupportedNames = fn(&mut Agent, &Scope, Local<'_>) -> Completion<Vec<Vec<u16>>>;
+
+/// Der Getter benannter Eigenschaften ([`Named::getter`]).
+pub type NamedGetter =
+    for<'s> fn(&mut Agent, &'s Scope, Local<'_>, &[u16]) -> Completion<Option<Local<'s>>>;
+
+/// Benannte Eigenschaften einer Schnittstelle (*supports named
+/// properties*) mit Getter, ohne Setter und Deleter. Die Funktionen dürfen
+/// kein JavaScript ausführen.
+pub struct Named {
+    /// Die unterstützten Namen in ihrer Reihenfolge (*supported property
+    /// names*), ohne doppelte.
+    pub names: SupportedNames,
+    /// Der Wert zu einem Namen, `None`, wenn er nicht unterstützt ist.
+    pub getter: NamedGetter,
+    /// [LegacyUnenumerableNamedProperties]
+    pub unenumerable: bool,
+    /// [LegacyOverrideBuiltIns]
+    pub override_builtins: bool,
+}
+
 /// Eine Schnittstelle (*interface*) mit dem, was ihre Objekte in
 /// JavaScript tragen.
 pub struct Interface {
@@ -138,6 +172,15 @@ pub struct Interface {
     /// [[ErrorData]] (für `Error.isError`), und ohne Elternschnittstelle
     /// ist %Error.prototype% der Prototyp des Prototyps.
     pub exception: bool,
+    /// Indizierte Eigenschaften; ihre Objekte sind dann *legacy platform
+    /// objects* (Abschnitt 3.9).
+    pub indexed: Option<&'static Indexed>,
+    /// Benannte Eigenschaften, ebenso.
+    pub named: Option<&'static Named>,
+    /// Ein *value iterator* (Abschnitt 3.7.9, `iterable<V>` mit
+    /// indizierten Eigenschaften): `entries`, `keys`, `values`, `forEach`
+    /// und @@iterator sind die Funktionen von %Array.prototype%.
+    pub value_iterable: bool,
 }
 
 impl Interface {
@@ -155,7 +198,50 @@ impl Interface {
             static_operations: &[],
             global: false,
             exception: false,
+            indexed: None,
+            named: None,
+            value_iterable: false,
         }
+    }
+
+    /// Die indizierten Eigenschaften, auch geerbte.
+    pub(crate) fn indexed(&'static self) -> Option<&'static Indexed> {
+        let mut current = Some(self);
+        while let Some(interface) = current {
+            if interface.indexed.is_some() {
+                return interface.indexed;
+            }
+            current = interface.parent;
+        }
+        None
+    }
+
+    /// Die benannten Eigenschaften, auch geerbte.
+    pub(crate) fn named(&'static self) -> Option<&'static Named> {
+        let mut current = Some(self);
+        while let Some(interface) = current {
+            if interface.named.is_some() {
+                return interface.named;
+            }
+            current = interface.parent;
+        }
+        None
+    }
+
+    /// Ob `name` ein Attribut mit [LegacyUnforgeable] der Schnittstelle oder
+    /// ihrer Vorfahren nennt (*unforgeable property name*).
+    pub(crate) fn has_unforgeable(&'static self, name: &[u16]) -> bool {
+        let mut current = Some(self);
+        while let Some(interface) = current {
+            let found = interface.attributes.iter().any(|attribute| {
+                attribute.unforgeable && attribute.name.encode_utf16().eq(name.iter().copied())
+            });
+            if found {
+                return true;
+            }
+            current = interface.parent;
+        }
+        false
     }
 
     /// Ob diese Schnittstelle `other` ist oder von ihr erbt.
@@ -208,7 +294,7 @@ fn units(text: &str) -> Vec<u16> {
 
 /// Die Schnittstelle des Plattformobjekts `object`, `None` für andere
 /// Zellen.
-fn interface_of(agent: &Agent, object: Ref<'_>) -> Option<&'static Interface> {
+pub(crate) fn interface_of(agent: &Agent, object: Ref<'_>) -> Option<&'static Interface> {
     let heap = agent.heap();
     if heap.object_class(object) != Some(ObjectClass::Platform) {
         return None;
@@ -384,6 +470,18 @@ fn create_objects(
             define_attribute(agent, scope, realm, prototype, attribute)?;
         }
         define_operations(agent, scope, realm, prototype, interface.operations)?;
+        if interface.value_iterable {
+            define_iteration_methods(agent, scope, realm, prototype)?;
+        } else if interface.indexed.is_some()
+            && interface
+                .attributes
+                .iter()
+                .any(|attribute| attribute.name == "length")
+        {
+            // Mit indiziertem Getter und `length` ist die Schnittstelle
+            // wie ein Array und bekommt nur @@iterator (Abschnitt 3.7.10.1).
+            define_array_iterator(agent, scope, realm, prototype)?;
+        }
     }
     define_constants(agent, scope, prototype, interface.constants)?;
     let key = agent.key_from_units(scope, &units("constructor"))?;
@@ -479,6 +577,45 @@ fn define_operations(
     Ok(())
 }
 
+/// @@iterator als %Array.prototype.values%, beschreibbar, nicht aufzählbar
+/// und konfigurierbar (Abschnitt 3.7.10.1).
+fn define_array_iterator(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    target: Local<'_>,
+) -> Completion<()> {
+    let values = agent.intrinsic(scope, realm, Intrinsic::ArrayPrototypeValues);
+    let key = PropertyKey::Symbol(agent.well_known_symbol(scope, WellKnownSymbol::Iterator));
+    let descriptor = PropertyDescriptor::data(values, true, false, true);
+    define_property_or_throw(agent, scope, target, key, &descriptor)
+}
+
+/// *define the iteration methods* (Abschnitt 3.7.9) für einen *value
+/// iterator*: @@iterator ist %Array.prototype.values%, nicht aufzählbar;
+/// `entries`, `keys`, `values` und `forEach` sind die Funktionen von
+/// %Array.prototype%, beschreibbar, aufzählbar und konfigurierbar.
+fn define_iteration_methods(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    target: Local<'_>,
+) -> Completion<()> {
+    define_array_iterator(agent, scope, realm, target)?;
+    for (name, intrinsic) in [
+        ("entries", Intrinsic::ArrayPrototypeEntries),
+        ("keys", Intrinsic::ArrayPrototypeKeys),
+        ("values", Intrinsic::ArrayPrototypeValues),
+        ("forEach", Intrinsic::ArrayPrototypeForEach),
+    ] {
+        let function = agent.intrinsic(scope, realm, intrinsic);
+        let key = agent.key_from_units(scope, &units(name))?;
+        let descriptor = PropertyDescriptor::data(function, true, true, true);
+        define_property_or_throw(agent, scope, target, key, &descriptor)?;
+    }
+    Ok(())
+}
+
 /// Ein neues Plattformobjekt von `interface` mit dem Prototyp `prototype`
 /// und den Plätzen `slots` (die übrigen *undefined*), dazu die Attribute
 /// mit [LegacyUnforgeable] der Schnittstelle und ihrer Vorfahren aus
@@ -508,6 +645,9 @@ fn new_platform_object<'s>(
         heap.set_platform_field(cell, INTERFACE, Value::int32(number));
         for (index, &value) in slots.iter().enumerate() {
             heap.set_platform_field(cell, index + 1, heap.get(value));
+        }
+        if interface.indexed().is_some() || interface.named().is_some() {
+            heap.mark_legacy_platform(cell);
         }
     }
     copy_unforgeables(agent, scope, realm, interface, object)?;

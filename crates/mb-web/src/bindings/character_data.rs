@@ -8,6 +8,7 @@
 //!   attribute [LegacyNullToEmptyString] DOMString data;
 //!   readonly attribute unsigned long length;
 //! };
+//! CharacterData includes NonDocumentTypeChildNode; // siehe `parent_node.rs`
 //!
 //! [Exposed=Window]
 //! interface Text : CharacterData {
@@ -42,6 +43,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor, require_new_target};
 
 use super::node::{NODE, replace_data, this_node, wrap_new};
+use super::parent_node;
 use super::{
     dom_string_value, entry, interface_object, number, require_arguments, to_dom_string,
     to_dom_string_null_empty,
@@ -54,9 +56,17 @@ static DATA_GETTER: Builtin = entry("get data", 0, get_data);
 static DATA_SETTER: Builtin = entry("set data", 1, set_data);
 static LENGTH_GETTER: Builtin = entry("get length", 0, get_length);
 
-static ATTRIBUTES: [Attribute; 2] = [
+static ATTRIBUTES: [Attribute; 4] = [
     Attribute::writable("data", &DATA_GETTER, &DATA_SETTER),
     Attribute::readonly("length", &LENGTH_GETTER),
+    Attribute::readonly(
+        "previousElementSibling",
+        &parent_node::CHARACTER_DATA_PREVIOUS_ELEMENT_SIBLING,
+    ),
+    Attribute::readonly(
+        "nextElementSibling",
+        &parent_node::CHARACTER_DATA_NEXT_ELEMENT_SIBLING,
+    ),
 ];
 
 /// Die Schnittstelle `CharacterData`.

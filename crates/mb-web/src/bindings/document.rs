@@ -14,6 +14,9 @@
 //!   readonly attribute DOMString contentType;
 //!   readonly attribute DocumentType? doctype;
 //!   readonly attribute Element? documentElement;
+//!   HTMLCollection getElementsByTagName(DOMString qualifiedName);
+//!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
+//!   HTMLCollection getElementsByClassName(DOMString classNames);
 //!   [CEReactions, NewObject] Element createElement(DOMString localName, optional (DOMString or ElementCreationOptions) options = {});
 //!   [NewObject] DocumentFragment createDocumentFragment();
 //!   [NewObject] Text createTextNode(DOMString data);
@@ -23,6 +26,7 @@
 //!   CustomElementRegistry? customElementRegistry;
 //!   DOMString is;
 //! };
+//! Document includes ParentNode; // children und die drei übrigen Attribute
 //!
 //! enum DocumentReadyState { "loading", "interactive", "complete" };
 //! partial interface Document {
@@ -52,6 +56,7 @@ use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception};
 
 use super::node::{NODE, charge_mutation, nullable_node_argument, this_node, wrap_option};
+use super::parent_node::{self, IN_DOCUMENT};
 use super::{
     entry, interface_object, measure, require_arguments, str_value, throw_dom_error, to_dom_string,
 };
@@ -78,7 +83,7 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 15] = [
+static ATTRIBUTES: [Attribute; 19] = [
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
     Attribute::readonly("compatMode", &COMPAT_MODE_GETTER),
@@ -94,9 +99,37 @@ static ATTRIBUTES: [Attribute; 15] = [
     Attribute::readonly("head", &HEAD_GETTER),
     Attribute::readonly("currentScript", &CURRENT_SCRIPT_GETTER),
     Attribute::readonly("defaultView", &DEFAULT_VIEW_GETTER),
+    Attribute::readonly("children", &parent_node::DOCUMENT_CHILDREN),
+    Attribute::readonly(
+        "firstElementChild",
+        &parent_node::DOCUMENT_FIRST_ELEMENT_CHILD,
+    ),
+    Attribute::readonly(
+        "lastElementChild",
+        &parent_node::DOCUMENT_LAST_ELEMENT_CHILD,
+    ),
+    Attribute::readonly(
+        "childElementCount",
+        &parent_node::DOCUMENT_CHILD_ELEMENT_COUNT,
+    ),
 ];
 
-static OPERATIONS: [Builtin; 4] = [
+static OPERATIONS: [Builtin; 7] = [
+    entry(
+        "getElementsByTagName",
+        1,
+        parent_node::get_elements_by_tag_name::<IN_DOCUMENT>,
+    ),
+    entry(
+        "getElementsByTagNameNS",
+        2,
+        parent_node::get_elements_by_tag_name_ns::<IN_DOCUMENT>,
+    ),
+    entry(
+        "getElementsByClassName",
+        1,
+        parent_node::get_elements_by_class_name::<IN_DOCUMENT>,
+    ),
     entry("createElement", 1, create_element),
     entry("createDocumentFragment", 0, create_document_fragment),
     entry("createTextNode", 1, create_text_node),

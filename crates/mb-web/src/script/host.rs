@@ -37,6 +37,7 @@ use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, Scrip
 use crate::bindings::character_data::{
     CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
 };
+use crate::bindings::collections::{Collections, HTML_COLLECTION, NODE_LIST};
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
@@ -183,6 +184,9 @@ pub(crate) struct WindowHost {
     /// Der Wrapper jedes Knotens, der schon einen bekam. Wrapper bleiben,
     /// solange die Seite lebt, wie die Knoten im Speicher des Dokuments.
     pub(crate) wrappers: RefCell<BTreeMap<NodeId, Persistent>>,
+    /// Die lebenden Sammlungen (`childNodes`, `children`, `getElementsBy…`)
+    /// mit ihren Wrappern, die ebenso bleiben.
+    pub(crate) collections: RefCell<Collections>,
     /// *current document readiness*
     readiness: Cell<DocumentReadiness>,
     /// Das `script`, das gerade läuft (`document.currentScript`).
@@ -234,6 +238,7 @@ impl WindowHost {
             encoding: info.encoding,
             base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
+            collections: RefCell::new(Collections::default()),
             readiness: Cell::new(DocumentReadiness::Loading),
             current_script: Cell::new(None),
             realm: Cell::new(None),
@@ -793,6 +798,8 @@ impl Host for WindowHost {
             &ERROR_EVENT,
             &PROMISE_REJECTION_EVENT,
             &NODE,
+            &NODE_LIST,
+            &HTML_COLLECTION,
             &DOCUMENT,
             &DOCUMENT_TYPE,
             &DOCUMENT_FRAGMENT,

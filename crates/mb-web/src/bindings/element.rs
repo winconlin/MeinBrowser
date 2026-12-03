@@ -8,7 +8,12 @@
 //!   readonly attribute DOMString? prefix;
 //!   readonly attribute DOMString localName;
 //!   readonly attribute DOMString tagName;
+//!   HTMLCollection getElementsByTagName(DOMString qualifiedName);
+//!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
+//!   HTMLCollection getElementsByClassName(DOMString classNames);
 //! };
+//! Element includes ParentNode; // die Attribute, siehe `parent_node.rs`
+//! Element includes NonDocumentTypeChildNode;
 //!
 //! [Exposed=Window]
 //! interface HTMLElement : Element {
@@ -18,8 +23,8 @@
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
 //! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente (`getAttribute` und die übrigen), die
-//! Suche und die Selektoren kommen mit dem zweiten Teil.
+//! hat. Die Attribute der Elemente (`getAttribute` und die übrigen) und die
+//! Selektoren kommen später.
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +36,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
 use super::node::{NODE, this_node};
+use super::parent_node::{self, IN_ELEMENT};
 use super::{dom_string_value, entry, interface_object, null, nullable_string, str_value};
 
 static OBJECT: Builtin = interface_object("Element", 0, illegal_constructor);
@@ -40,17 +46,54 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 4] = [
+static ATTRIBUTES: [Attribute; 10] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
     Attribute::readonly("tagName", &TAG_NAME_GETTER),
+    Attribute::readonly("children", &parent_node::ELEMENT_CHILDREN),
+    Attribute::readonly(
+        "firstElementChild",
+        &parent_node::ELEMENT_FIRST_ELEMENT_CHILD,
+    ),
+    Attribute::readonly("lastElementChild", &parent_node::ELEMENT_LAST_ELEMENT_CHILD),
+    Attribute::readonly(
+        "childElementCount",
+        &parent_node::ELEMENT_CHILD_ELEMENT_COUNT,
+    ),
+    Attribute::readonly(
+        "previousElementSibling",
+        &parent_node::ELEMENT_PREVIOUS_ELEMENT_SIBLING,
+    ),
+    Attribute::readonly(
+        "nextElementSibling",
+        &parent_node::ELEMENT_NEXT_ELEMENT_SIBLING,
+    ),
+];
+
+static OPERATIONS: [Builtin; 3] = [
+    entry(
+        "getElementsByTagName",
+        1,
+        parent_node::get_elements_by_tag_name::<IN_ELEMENT>,
+    ),
+    entry(
+        "getElementsByTagNameNS",
+        2,
+        parent_node::get_elements_by_tag_name_ns::<IN_ELEMENT>,
+    ),
+    entry(
+        "getElementsByClassName",
+        1,
+        parent_node::get_elements_by_class_name::<IN_ELEMENT>,
+    ),
 ];
 
 /// Die Schnittstelle `Element`.
 pub(crate) static ELEMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    operations: &OPERATIONS,
     ..Interface::new("Element", &OBJECT)
 };
 
@@ -62,28 +105,11 @@ pub(crate) static HTML_ELEMENT: Interface = Interface {
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
 
-/// Der *qualified name* eines Elements: `prefix:localName` mit Präfix,
-/// sonst `localName`.
-fn qualified_name(document: &Document, node: NodeId) -> DomString {
-    let Some(element) = document.element(node) else {
-        return DomString::default();
-    };
-    match &element.prefix {
-        Some(prefix) => {
-            let mut name = prefix.clone();
-            name.push_str(":");
-            name.push_dom_string(&element.local_name);
-            name
-        }
-        None => element.local_name.clone(),
-    }
-}
-
 /// Der *HTML-uppercased qualified name*: in einem HTML-Dokument für ein
 /// Element aus HTML in ASCII-Großbuchstaben, sonst der *qualified name*.
 /// Das ist `tagName` und `nodeName` eines Elements.
 pub(crate) fn html_uppercased_qualified_name(document: &Document, node: NodeId) -> DomString {
-    let name = qualified_name(document, node);
+    let name = document.qualified_name(node).unwrap_or_default();
     let html = document
         .element(node)
         .is_some_and(|element| element.namespace == Some(Namespace::Html));

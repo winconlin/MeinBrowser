@@ -19,6 +19,7 @@ Quellstand wie beim [Parser](m2-webidl-parser.md).
 |---|---|---|
 | `Interface` | `platform.rs` | Feste Tabelle einer Schnittstelle: Name, Eltern, Schnittstellenobjekt, Konstanten, Attribute, Operationen, statische Mitglieder, `global`, `exception` |
 | `Attribute`, `Constant` | `platform.rs` | Einträge der Tabelle |
+| `Indexed`, `Named` | `platform.rs` | Getter für Indizes und Namen; ihre Objekte haben eigene interne Methoden (`object/legacy_platform.rs`, seit 17d) |
 | `ObjectClass::Platform` | `heap/cells.rs` | Objektart mit vier internen Feldern: Nummer der Schnittstelle, dann `SLOTS` = 3 Plätze für den Host |
 | `Host::create_global_object` | `host.rs` | Hook, mit dem der Host das globale Objekt eines neuen Realms selbst anlegt |
 | `idl` | `platform/idl.rs` | Umwandlungen nach Abschnitt 3.2 |
@@ -161,6 +162,45 @@ Nullable Typen (`T?`) prüft das Binding mit `is_nullish` vor der
 Umwandlung. Unions, `Promise<T>`, `record<K, V>`, Puffertypen und
 Enumerationen fehlen noch; sie kommen, wenn das erste Binding sie braucht.
 
+## Indizes, Namen und Iteration (seit 17d)
+
+Eine Schnittstelle mit `getter` für Indizes oder Namen (Abschnitt 3.9,
+*legacy platform objects*) trägt in der Tabelle `indexed` oder `named`:
+
+```rust
+static INDEXED: Indexed = Indexed { length: anzahl, getter: an_index };
+static NAMED: Named = Named { names: namen, getter: mit_namen, unenumerable: true, override_builtins: false };
+
+pub static SAMMLUNG: Interface = Interface {
+    indexed: Some(&INDEXED),
+    named: Some(&NAMED),
+    ..Interface::new("Sammlung", &OBJECT)
+};
+```
+
+- `length` sagt, wie viele Indizes es gibt (0 bis `length` − 1, wie bei
+  allen Sammlungen der Plattform), `getter` liefert den Wert an einem Index
+  darunter. `names` liefert die unterstützten Namen in ihrer Reihenfolge,
+  `getter` den Wert zu einem Namen oder `None`. Die Funktionen bekommen das
+  Objekt, kein `this` aus einem Aufruf, und dürfen kein JavaScript
+  ausführen; sie laufen mitten in [[Get]] und den übrigen internen
+  Methoden.
+- `unenumerable` ist [LegacyUnenumerableNamedProperties],
+  `override_builtins` ist [LegacyOverrideBuiltIns].
+- Die Objekte haben die internen Methoden aus Abschnitt 3.9: Indizes und
+  sichtbare Namen sind eigene Eigenschaften, nur lesbar und
+  konfigurierbar. Solange ein Index oder Name unterstützt ist, lässt er
+  sich weder definieren noch löschen, und [[PreventExtensions]] gibt immer
+  *false*. Ein Name ist sichtbar, wenn ihn weder eine eigene Eigenschaft
+  noch die Prototypkette verdeckt (*named property visibility algorithm*).
+  So bleibt `length` einer `HTMLCollection` eine Zahl, auch wenn ein
+  Element die ID `length` hat.
+- `value_iterable: true` ist `iterable<V>` mit Indizes (*value
+  iterator*): `entries`, `keys`, `values`, `forEach` und @@iterator sind
+  die Funktionen von %Array.prototype%. Eine Schnittstelle mit Indizes und
+  einem Attribut `length` bekommt auch ohne `iterable` @@iterator als
+  %Array.prototype.values% (Abschnitt 3.7.10.1), etwa `HTMLCollection`.
+
 ## Das globale Objekt
 
 Der Host legt das globale Objekt in `Host::create_global_object` an, nach
@@ -207,10 +247,10 @@ hat.
   [LegacyWindowAlias]
 - Operationen mit [LegacyUnforgeable] (nur Attribute gehen)
 - Overloads in der Tabelle (siehe oben)
-- `iterable`, `maplike`, `setlike` und die Iteratorprototypen
-- Plattformobjekte mit eigenen internen Methoden (*legacy platform
-  objects*, etwa für Indizes und benannte Eigenschaften), das Objekt der
-  benannten Eigenschaften des globalen Objekts und `document.all`
+- `iterable` mit Paaren, `async iterable`, `maplike`, `setlike` und die
+  Iteratorprototypen; es gibt nur den *value iterator*
+- Setter und Deleter für Indizes und Namen, das Objekt der benannten
+  Eigenschaften des globalen Objekts und `document.all`
 - Callback-Schnittstellen in der Laufzeit: `EventListener` mit
   `handleEvent` behandelt das Binding von `EventTarget` bisher selbst
 - Namespaces (etwa `console`, `CSS`)
@@ -223,6 +263,7 @@ hat.
   Testplattform: Deskriptoren, Reihenfolge der Schlüssel, Konstruktoren mit
   und ohne new.target, Unterklassen, Markenprüfung, [LegacyUnforgeable],
   das globale Objekt mit [Global], DOMException, Plätze über Sammlungen
-  des Garbage Collectors (auch im Belastungsmodus) und die Umwandlungen.
+  des Garbage Collectors (auch im Belastungsmodus), Indizes und Namen mit
+  ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen.
 - Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`
   in der Shell (`tools/testrunner/testharness-alle-erwartet.txt`).

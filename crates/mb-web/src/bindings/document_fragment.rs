@@ -6,6 +6,7 @@
 //! interface DocumentFragment : Node {
 //!   constructor();
 //! };
+//! DocumentFragment includes ParentNode; // Attribute, siehe `parent_node.rs`
 //! ```
 //!
 //! `getElementById` und die Suche mit Selektoren kommen mit dem zweiten
@@ -16,17 +17,35 @@
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
-use mb_js::platform::{Interface, require_new_target};
+use mb_js::platform::{Attribute, Interface, require_new_target};
 
 use super::interface_object;
 use super::node::{NODE, wrap_new};
+use super::parent_node;
 use crate::script::host::window_host;
 
 static OBJECT: Builtin = interface_object("DocumentFragment", 0, construct);
 
+static ATTRIBUTES: [Attribute; 4] = [
+    Attribute::readonly("children", &parent_node::FRAGMENT_CHILDREN),
+    Attribute::readonly(
+        "firstElementChild",
+        &parent_node::FRAGMENT_FIRST_ELEMENT_CHILD,
+    ),
+    Attribute::readonly(
+        "lastElementChild",
+        &parent_node::FRAGMENT_LAST_ELEMENT_CHILD,
+    ),
+    Attribute::readonly(
+        "childElementCount",
+        &parent_node::FRAGMENT_CHILD_ELEMENT_COUNT,
+    ),
+];
+
 /// Die Schnittstelle `DocumentFragment`.
 pub(crate) static DOCUMENT_FRAGMENT: Interface = Interface {
     parent: Some(&NODE),
+    attributes: &ATTRIBUTES,
     ..Interface::new("DocumentFragment", &OBJECT)
 };
 

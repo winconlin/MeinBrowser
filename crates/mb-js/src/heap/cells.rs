@@ -25,6 +25,10 @@ const IMMUTABLE_PROTOTYPE_FLAG: u32 = 2;
 /// Kennzeichen eines Objekts mit [[IsRawJSON]] (Abschnitt 25.5.3). Der
 /// Slot hat keinen Wert; nur ob es ihn gibt, zählt.
 const RAW_JSON_FLAG: u32 = 4;
+/// Kennzeichen eines Plattformobjekts mit eigenen internen Methoden
+/// (WebIDL, *legacy platform object*, Abschnitt 3.9): seine Schnittstelle
+/// hat indizierte oder benannte Eigenschaften.
+const LEGACY_PLATFORM_FLAG: u32 = 8;
 /// Kennzeichen eines Symbols, das ein privater Name ist (Abschnitt 6.2.12).
 const PRIVATE_FLAG: u32 = 1;
 /// Kennzeichen eines Symbols aus der GlobalSymbolRegistry (Abschnitt
@@ -570,6 +574,24 @@ impl Heap {
     pub(crate) fn mark_raw_json(&self, object: Ref<'_>) {
         if let Some(head) = self.object_header(object) {
             let head = with_flags(head, header_flags(head) | RAW_JSON_FLAG);
+            self.write(object.offset(), 0, head);
+        }
+    }
+
+    /// Ob das Objekt ein Plattformobjekt mit eigenen internen Methoden ist.
+    pub(crate) fn object_is_legacy_platform(&self, object: Ref<'_>) -> bool {
+        self.object_header(object).is_some_and(|head| {
+            header_kind(head) == KIND_PLATFORM && header_flags(head) & LEGACY_PLATFORM_FLAG != 0
+        })
+    }
+
+    /// Kennzeichnet ein Plattformobjekt als eins mit eigenen internen
+    /// Methoden; das lässt sich nicht zurücknehmen.
+    pub(crate) fn mark_legacy_platform(&self, object: Ref<'_>) {
+        if let Some(head) = self.object_header(object)
+            && header_kind(head) == KIND_PLATFORM
+        {
+            let head = with_flags(head, header_flags(head) | LEGACY_PLATFORM_FLAG);
             self.write(object.offset(), 0, head);
         }
     }

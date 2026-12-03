@@ -25,7 +25,8 @@ mod html;
 mod node_api;
 
 pub use node_api::{
-    DomError, TreeSize, is_valid_element_local_name, strip_and_collapse_ascii_whitespace,
+    DomError, ElementFilter, TreeSize, is_valid_element_local_name, ordered_set,
+    strip_and_collapse_ascii_whitespace,
 };
 
 /// Ein Knoten: Nummer und Generation. Eine veraltete Nummer (falsche
@@ -224,6 +225,9 @@ pub struct Document {
     /// Die URLs der Namensräume [`Namespace::Other`], nach Nummer.
     namespaces: Vec<String>,
     journal: Vec<Change>,
+    /// Zählt jede Änderung am Baum und an Attributen
+    /// ([`Document::tree_version`]).
+    tree_version: u64,
     /// Mikroaufgaben aus den Schritten in `html.rs`. Bis es eine
     /// Ereignisschleife gibt, liegen sie hier, bis jemand
     /// [`Document::perform_microtask_checkpoint`] aufruft.
@@ -251,6 +255,7 @@ impl Document {
             html: true,
             namespaces: Vec::new(),
             journal: Vec::new(),
+            tree_version: 0,
             microtasks: VecDeque::new(),
         };
         document.push(Payload::Document);
@@ -624,6 +629,7 @@ impl Document {
         });
         element.attributes.push(attribute);
         self.journal.push(Change::Attributes(node));
+        self.tree_version = self.tree_version.wrapping_add(1);
         if let Some(name) = name {
             self.attribute_changed(node, &name, was_present, true);
         }
@@ -694,6 +700,7 @@ impl Document {
             self.remove(node);
             self.attach(node, parent, child);
             self.journal.push(Change::Inserted(node));
+            self.tree_version = self.tree_version.wrapping_add(1);
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen.
             let mut current = Some(node);
@@ -762,6 +769,7 @@ impl Document {
         Self::set_link(&mut self.previous_sibling, node, None);
         Self::set_link(&mut self.next_sibling, node, None);
         self.journal.push(Change::Removed { node, parent });
+        self.tree_version = self.tree_version.wrapping_add(1);
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.removing_steps(descendant);
@@ -895,6 +903,13 @@ impl Document {
         while let Some(task) = self.microtasks.pop_front() {
             self.run_microtask(task);
         }
+    }
+
+    /// Ein Zähler, der sich bei jeder Änderung am Baum und an Attributen
+    /// ändert, nicht bei Daten. Wer etwas aus dem Baum zwischenspeichert,
+    /// etwa die Elemente einer Sammlung, weiß damit, ob es noch stimmt.
+    pub fn tree_version(&self) -> u64 {
+        self.tree_version
     }
 
     /// Nimmt die Einträge des Journals heraus.

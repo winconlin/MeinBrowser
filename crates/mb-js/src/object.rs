@@ -38,6 +38,7 @@
 
 mod arguments;
 mod array;
+mod legacy_platform;
 mod primitive;
 mod proxy;
 pub(crate) mod shape;
@@ -135,6 +136,12 @@ fn find_own<'h>(heap: &'h Heap, object: Ref<'h>, key: Key<'_>) -> Option<Own<'h>
             attributes,
         }
     })
+}
+
+/// Ob `object` ein Plattformobjekt mit eigenen internen Methoden ist
+/// (`legacy_platform`).
+fn is_legacy_platform(heap: &Heap, object: Local<'_>) -> bool {
+    object_of(heap, object).is_some_and(|object| heap.object_is_legacy_platform(object))
 }
 
 /// Die Art des Objekts in `local`. Ein anderer Wert ist ein Fehler im
@@ -407,6 +414,9 @@ fn ordinary_is_extensible(heap: &Heap, object: Local<'_>) -> bool {
 /// [[PreventExtensions]] (Abschnitt 10.1.4).
 pub fn prevent_extensions(agent: &mut Agent, object: Local<'_>) -> Completion<bool> {
     match class(agent, object)? {
+        // [[PreventExtensions]] eines Plattformobjekts mit eigenen internen
+        // Methoden (WebIDL, Abschnitt 3.9.5).
+        ObjectClass::Platform if is_legacy_platform(agent.heap(), object) => Ok(false),
         ObjectClass::Ordinary
         | ObjectClass::Array
         | ObjectClass::Function
@@ -474,6 +484,9 @@ pub fn get_own_property<'s>(
     key: PropertyKey<'_>,
 ) -> Completion<Option<PropertyDescriptor<'s>>> {
     match class(agent, object)? {
+        ObjectClass::Platform if is_legacy_platform(agent.heap(), object) => {
+            legacy_platform::get_own_property(agent, scope, object, key, false)
+        }
         ObjectClass::Ordinary
         | ObjectClass::Array
         | ObjectClass::Function
@@ -564,6 +577,9 @@ pub fn define_own_property(
     descriptor: &PropertyDescriptor<'_>,
 ) -> Completion<bool> {
     match class(agent, object)? {
+        ObjectClass::Platform if is_legacy_platform(agent.heap(), object) => {
+            legacy_platform::define_own_property(agent, scope, object, key, descriptor)
+        }
         ObjectClass::Ordinary
         | ObjectClass::Function
         | ObjectClass::Error
@@ -933,6 +949,21 @@ pub fn has_property(
                 ObjectClass::Namespace if !matches!(key, PropertyKey::Symbol(_)) => {
                     return Ok(namespace::has_export(agent, cursor, key));
                 }
+                // OrdinaryHasProperty mit dem [[GetOwnProperty]] eines
+                // Plattformobjekts mit eigenen internen Methoden.
+                ObjectClass::Platform if is_legacy_platform(agent.heap(), cursor) => {
+                    if legacy_platform::get_own_property(agent, scope, cursor, key, false)?
+                        .is_some()
+                    {
+                        return Ok(true);
+                    }
+                    let Some(parent) = get_prototype_of(agent, scope, cursor)? else {
+                        return Ok(false);
+                    };
+                    let heap = agent.heap();
+                    heap.set(cursor, heap.get(parent));
+                    continue;
+                }
                 _ => {}
             }
             if let Found::Done(found) =
@@ -947,8 +978,9 @@ pub fn has_property(
 /// Was OrdinaryHasProperty auf der Prototypkette findet.
 enum Found {
     Done(bool),
-    /// Ein Proxy oder für einen Schlüssel, der kein Symbol ist, ein
-    /// Namensraum in der Kette; er steht in `cursor`, wenn es einen gibt.
+    /// Ein Proxy, ein Plattformobjekt mit eigenen internen Methoden oder für
+    /// einen Schlüssel, der kein Symbol ist, ein Namensraum in der Kette; er
+    /// steht in `cursor`, wenn es einen gibt.
     Proxy,
 }
 
@@ -972,8 +1004,9 @@ fn ordinary_has_property(
         {
             return Found::Done(typed_array::is_valid_integer_index(heap, current, index));
         }
-        if heap.object_class(current) == Some(ObjectClass::Namespace)
-            && !matches!(property, PropertyKey::Symbol(_))
+        if (heap.object_class(current) == Some(ObjectClass::Namespace)
+            && !matches!(property, PropertyKey::Symbol(_)))
+            || heap.object_is_legacy_platform(current)
         {
             if let Some(cursor) = cursor {
                 heap.set(cursor, Value::object(current));
@@ -1024,6 +1057,30 @@ pub fn get<'s>(
                 return typed_array::get_element(agent, scope, typed_array, index);
             }
             Walk::Namespace(object) => return namespace::get(agent, scope, object, key),
+            // OrdinaryGet mit dem [[GetOwnProperty]] eines Plattformobjekts
+            // mit eigenen internen Methoden (WebIDL, Abschnitt 3.9).
+            Walk::Legacy(object) => {
+                match legacy_platform::get_own_property(agent, scope, object, key, false)? {
+                    Some(own) if own.is_accessor() => {
+                        let Some(getter) = own.get.filter(|g| !agent.heap().get(*g).is_undefined())
+                        else {
+                            return Ok(agent.heap().local(scope, Value::UNDEFINED));
+                        };
+                        return call(agent, scope, getter, receiver, &[]);
+                    }
+                    Some(own) => {
+                        let undefined = agent.heap().local(scope, Value::UNDEFINED);
+                        return Ok(own.value.unwrap_or(undefined));
+                    }
+                    None => match get_prototype_of(agent, scope, object)? {
+                        None => return Ok(agent.heap().local(scope, Value::UNDEFINED)),
+                        Some(parent) if class(agent, parent)? == ObjectClass::Proxy => {
+                            walk = Walk::Proxy(parent);
+                        }
+                        Some(parent) => walk = ordinary_get_walk(agent.heap(), scope, parent, key),
+                    },
+                }
+            }
             Walk::Proxy(proxy) => match proxy::get(agent, scope, proxy, key, receiver)? {
                 Step::Done(value) => return Ok(value),
                 Step::Forward if class(agent, proxy)? == ObjectClass::Proxy => {}
@@ -1045,6 +1102,8 @@ enum Walk<'s> {
     /// Ein Namensraum und ein Schlüssel, der kein Symbol ist (Abschnitt
     /// 10.4.6.8).
     Namespace(Local<'s>),
+    /// Ein Plattformobjekt mit eigenen internen Methoden.
+    Legacy(Local<'s>),
 }
 
 /// OrdinaryGet (Abschnitt 10.1.8.1) bis zum ersten Proxy in der
@@ -1071,6 +1130,9 @@ fn ordinary_get_walk<'s>(
         {
             return Walk::Namespace(heap.local(scope, Value::object(current)));
         }
+        if heap.object_is_legacy_platform(current) {
+            return Walk::Legacy(heap.local(scope, Value::object(current)));
+        }
         match find_own(heap, current, key) {
             Some(Own::Data { value, .. }) => return Walk::Value(heap.local(scope, value)),
             Some(Own::Accessor { getter, .. }) => return Walk::Getter(heap.local(scope, getter)),
@@ -1096,6 +1158,8 @@ enum Holder<'s> {
     Element(Local<'s>, f64),
     /// Ein Proxy, an den [[Set]] weitergeht.
     Proxy(Local<'s>),
+    /// Ein Plattformobjekt mit eigenen internen Methoden.
+    Legacy(Local<'s>),
 }
 
 /// OrdinarySet bis zum ersten Proxy in der Prototypkette.
@@ -1119,6 +1183,9 @@ fn ordinary_set_walk<'s>(
         // [[Set]] eines Namensraums (Abschnitt 10.4.6.9) gelingt nie.
         if heap.object_class(current) == Some(ObjectClass::Namespace) {
             return Holder::ReadOnly;
+        }
+        if heap.object_is_legacy_platform(current) {
+            return Holder::Legacy(heap.local(scope, Value::object(current)));
         }
         match find_own(heap, current, key) {
             Some(Own::Data { attributes, .. }) if attributes & WRITABLE == 0 => {
@@ -1156,16 +1223,40 @@ pub fn set(
         }
         _ => ordinary_set_walk(agent.heap(), scope, object, key),
     };
-    while let Holder::Proxy(proxy) = holder {
-        match proxy::set(agent, proxy, key, value, receiver)? {
-            Step::Done(result) => return Ok(result),
-            Step::Forward if class(agent, proxy)? == ObjectClass::Proxy => {}
-            Step::Forward => holder = ordinary_set_walk(agent.heap(), scope, proxy, key),
+    loop {
+        match holder {
+            Holder::Proxy(proxy) => match proxy::set(agent, proxy, key, value, receiver)? {
+                Step::Done(result) => return Ok(result),
+                Step::Forward if class(agent, proxy)? == ObjectClass::Proxy => {}
+                Step::Forward => holder = ordinary_set_walk(agent.heap(), scope, proxy, key),
+            },
+            // [[Set]] eines Plattformobjekts mit eigenen internen Methoden
+            // ohne Setter (WebIDL, Abschnitt 3.9.2): OrdinarySetWithOwnDescriptor
+            // mit LegacyPlatformObjectGetOwnProperty ohne benannte
+            // Eigenschaften.
+            Holder::Legacy(object) => {
+                holder = match legacy_platform::get_own_property(agent, scope, object, key, true)? {
+                    Some(own) if own.is_accessor() => {
+                        let undefined = agent.heap().local(scope, Value::UNDEFINED);
+                        Holder::Setter(own.set.unwrap_or(undefined))
+                    }
+                    Some(own) if own.writable == Some(true) => Holder::Writable,
+                    Some(_) => Holder::ReadOnly,
+                    None => match get_prototype_of(agent, scope, object)? {
+                        None => Holder::Writable,
+                        Some(parent) if class(agent, parent)? == ObjectClass::Proxy => {
+                            Holder::Proxy(parent)
+                        }
+                        Some(parent) => ordinary_set_walk(agent.heap(), scope, parent, key),
+                    },
+                };
+            }
+            _ => break,
         }
     }
     match holder {
         // Die Schleife davor endet erst ohne Proxy.
-        Holder::ReadOnly | Holder::Proxy(_) => Ok(false),
+        Holder::ReadOnly | Holder::Proxy(_) | Holder::Legacy(_) => Ok(false),
         Holder::Setter(setter) => {
             if agent.heap().get(setter).is_undefined() {
                 return Ok(false);
@@ -1232,6 +1323,9 @@ pub fn delete(
         && let Some(result) = typed_array::delete(agent.heap(), object, key)
     {
         return Ok(result);
+    }
+    if object_class == ObjectClass::Platform && is_legacy_platform(agent.heap(), object) {
+        return legacy_platform::delete(agent, scope, object, key);
     }
     // [[Delete]] eines Namensraums (Abschnitt 10.4.6.10).
     if object_class == ObjectClass::Namespace && !matches!(key, PropertyKey::Symbol(_)) {
@@ -1314,6 +1408,10 @@ pub fn own_property_keys<'s>(
 ) -> Completion<Vec<PropertyKey<'s>>> {
     let mut keys: Vec<PropertyKey<'s>> = Vec::new();
     match class(agent, object)? {
+        // WebIDL, Abschnitt 3.9.6: Indizes und Namen, dann die eigenen.
+        ObjectClass::Platform if is_legacy_platform(agent.heap(), object) => {
+            legacy_platform::own_keys(agent, scope, object, &mut keys)?;
+        }
         ObjectClass::Ordinary
         | ObjectClass::Array
         | ObjectClass::Function

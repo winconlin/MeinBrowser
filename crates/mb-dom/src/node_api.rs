@@ -3,9 +3,11 @@
 //! nicht gab (Schritt 17d, „Skripte im Dokument“): Einfügen, Ersetzen und
 //! Entfernen mit allen Prüfungen und den Fehlern, die Skripte als
 //! `DOMException` sehen (§4.2.3), der Textinhalt (§4.4), Daten von
-//! Zeichenknoten (§4.10), die Namensprüfung für Elemente (§1.6) und die
+//! Zeichenknoten (§4.10), die Namensprüfung für Elemente (§1.6), die
 //! Elemente, die der HTML Standard am Dokument nennt (`head`, `body`,
-//! `title`).
+//! `title`), und was in den lebenden Sammlungen steht (§4.2.10, `children`
+//! und die Suchen `getElementsBy…`). Ob eine Sammlung noch stimmt, sagt
+//! [`Document::tree_version`].
 //!
 //! Skripte bezahlen die Arbeit an großen Bäumen: Die Zählungen
 //! ([`Document::measure_ancestors`], [`Document::measure_children`],
@@ -16,6 +18,8 @@
 //! Was hier fehlt, weil es noch keine Spur hat: Mutation Records und Live
 //! Ranges (Codex, siehe `docs/architektur.md` §4.5), Shadow Trees,
 //! Custom Elements und eigene Dokumente für Template-Inhalte.
+
+use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
@@ -130,6 +134,70 @@ pub fn strip_and_collapse_ascii_whitespace(text: &DomString) -> DomString {
         result.push_code_unit(unit);
     }
     result
+}
+
+/// Die Wörter eines Texts, getrennt durch ASCII-Leerraum, ohne doppelte
+/// (*ordered set parser*, DOM §2.3).
+pub fn ordered_set(text: &DomString) -> Vec<DomString> {
+    let mut tokens: Vec<DomString> = Vec::new();
+    let mut current = DomString::default();
+    for unit in text.code_units().chain(std::iter::once(0x20)) {
+        if matches!(unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20) {
+            if !current.is_empty() {
+                let token = std::mem::take(&mut current);
+                if !tokens.contains(&token) {
+                    tokens.push(token);
+                }
+            }
+            continue;
+        }
+        current.push_code_unit(unit);
+    }
+    tokens
+}
+
+/// Welche Elemente eine Sammlung enthält (DOM §4.2.10 und §4.4).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ElementFilter {
+    /// Die Kinder, die Elemente sind (`children`).
+    Children,
+    /// Die Nachkommen mit einem qualifizierten Namen, `*` für alle
+    /// (*list of elements with qualified name*, `getElementsByTagName`).
+    QualifiedName(DomString),
+    /// Die Nachkommen mit Namensraum und lokalem Namen, `*` für beliebige;
+    /// `None` ist der Namensraum *null* (*list of elements with namespace
+    /// and local name*, `getElementsByTagNameNS`).
+    NamespaceAndLocalName {
+        namespace: Option<DomString>,
+        local_name: DomString,
+    },
+    /// Die Nachkommen mit allen Klassen aus dem Text (*list of elements
+    /// with class names*, `getElementsByClassName`).
+    ClassNames(DomString),
+}
+
+/// Ein [`ElementFilter`], vorbereitet für die Suche.
+enum Matcher {
+    Any,
+    None,
+    QualifiedName {
+        name: DomString,
+        lowered: DomString,
+        html: bool,
+    },
+    NamespaceAndLocalName {
+        namespace: Option<Option<DomString>>,
+        local_name: Option<DomString>,
+    },
+    ClassNames {
+        classes: Vec<DomString>,
+        quirks: bool,
+    },
+}
+
+/// Gleichheit ohne Unterschied zwischen ASCII-Groß- und -Kleinbuchstaben.
+fn eq_ascii_case_insensitive(left: &DomString, right: &DomString) -> bool {
+    left.to_ascii_lowercase() == right.to_ascii_lowercase()
 }
 
 impl Document {
@@ -762,6 +830,188 @@ impl Document {
     }
 }
 
+impl Document {
+    // Sammlungen
+
+    /// Der qualifizierte Name eines Elements: Präfix, „:“ und lokaler Name.
+    pub fn qualified_name(&self, node: NodeId) -> Option<DomString> {
+        let element = self.element(node)?;
+        let Some(prefix) = &element.prefix else {
+            return Some(element.local_name.clone());
+        };
+        let mut name = prefix.clone();
+        name.push_code_unit(u16::from(b':'));
+        for unit in element.local_name.code_units() {
+            name.push_code_unit(unit);
+        }
+        Some(name)
+    }
+
+    /// Die ID eines Elements (DOM §3.9): sein Attribut `id`, wenn es nicht
+    /// leer ist.
+    pub fn element_id(&self, node: NodeId) -> Option<&DomString> {
+        self.element(node)?
+            .attribute("id")
+            .filter(|id| !id.is_empty())
+    }
+
+    fn matcher(&self, filter: &ElementFilter) -> Matcher {
+        let star = |text: &DomString| *text == "*";
+        match filter {
+            ElementFilter::Children => Matcher::Any,
+            ElementFilter::QualifiedName(name) if star(name) => Matcher::Any,
+            ElementFilter::QualifiedName(name) => Matcher::QualifiedName {
+                name: name.clone(),
+                lowered: name.to_ascii_lowercase(),
+                html: self.is_html_document(),
+            },
+            ElementFilter::NamespaceAndLocalName {
+                namespace,
+                local_name,
+            } => {
+                // Der leere Namensraum ist *null*.
+                let namespace = namespace.clone().filter(|namespace| !namespace.is_empty());
+                Matcher::NamespaceAndLocalName {
+                    namespace: (!namespace.as_ref().is_some_and(star)).then_some(namespace),
+                    local_name: (!star(local_name)).then(|| local_name.clone()),
+                }
+            }
+            ElementFilter::ClassNames(text) => {
+                let classes = ordered_set(text);
+                if classes.is_empty() {
+                    Matcher::None
+                } else {
+                    Matcher::ClassNames {
+                        classes,
+                        quirks: self.quirks_mode() == crate::QuirksMode::Quirks,
+                    }
+                }
+            }
+        }
+    }
+
+    fn matches(&self, node: NodeId, matcher: &Matcher) -> bool {
+        let Some(element) = self.element(node) else {
+            return false;
+        };
+        match matcher {
+            Matcher::Any => true,
+            Matcher::None => false,
+            Matcher::QualifiedName {
+                name,
+                lowered,
+                html,
+            } => {
+                let qualified = self.qualified_name(node).unwrap_or_default();
+                if *html && element.namespace == Some(Namespace::Html) {
+                    qualified == *lowered
+                } else {
+                    qualified == *name
+                }
+            }
+            Matcher::NamespaceAndLocalName {
+                namespace,
+                local_name,
+            } => {
+                if let Some(local_name) = local_name
+                    && element.local_name != *local_name
+                {
+                    return false;
+                }
+                match namespace {
+                    None => true,
+                    Some(wanted) => {
+                        let own = element
+                            .namespace
+                            .and_then(|namespace| self.namespace_url(namespace));
+                        match (own, wanted) {
+                            (None, None) => true,
+                            (Some(own), Some(wanted)) => *wanted == own,
+                            _ => false,
+                        }
+                    }
+                }
+            }
+            Matcher::ClassNames { classes, quirks } => {
+                let Some(class) = element.attribute("class") else {
+                    return false;
+                };
+                let own = ordered_set(class);
+                classes.iter().all(|wanted| {
+                    own.iter().any(|class| {
+                        if *quirks {
+                            eq_ascii_case_insensitive(class, wanted)
+                        } else {
+                            class == wanted
+                        }
+                    })
+                })
+            }
+        }
+    }
+
+    /// Die Elemente der Sammlung unter `root` in Baumreihenfolge, ohne
+    /// `root` selbst. Meldet die besuchten Knoten an `work` wie die
+    /// Zählungen; sagt es nein, ist das Ergebnis `None`.
+    pub fn filter_elements(
+        &self,
+        root: NodeId,
+        filter: &ElementFilter,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Vec<NodeId>> {
+        let matcher = self.matcher(filter);
+        let mut tally = Tally::new(work);
+        let mut found = Vec::new();
+        if *filter == ElementFilter::Children {
+            for child in self.children(root) {
+                tally.visit()?;
+                if self.matches(child, &matcher) {
+                    found.push(child);
+                }
+            }
+        } else if !matches!(matcher, Matcher::None) {
+            let mut current = self.first_child(root);
+            while let Some(node) = current {
+                tally.visit()?;
+                if self.matches(node, &matcher) {
+                    found.push(node);
+                }
+                current = self.following(node, root);
+            }
+        }
+        tally.flush()?;
+        Some(found)
+    }
+
+    /// Die benannten Elemente einer `HTMLCollection` (DOM §4.2.10.2): ihre
+    /// unterstützten Namen in Reihenfolge, je Element die ID und, im
+    /// HTML-Namensraum, ein nicht leeres Attribut `name`, jeder Name einmal
+    /// mit dem ersten Element, das ihn trägt. So findet `namedItem(key)`
+    /// das erste Element mit der ID `key` oder dem Namen `key`.
+    pub fn named_items(&self, elements: &[NodeId]) -> Vec<(DomString, NodeId)> {
+        let mut seen: BTreeSet<&DomString> = BTreeSet::new();
+        let mut items = Vec::new();
+        for &element in elements {
+            let names = [self.element_id(element), self.html_name_attribute(element)];
+            for name in names.into_iter().flatten() {
+                if seen.insert(name) {
+                    items.push((name.clone(), element));
+                }
+            }
+        }
+        items
+    }
+
+    /// Das Attribut `name` eines HTML-Elements, wenn es nicht leer ist.
+    fn html_name_attribute(&self, node: NodeId) -> Option<&DomString> {
+        let element = self.element(node)?;
+        if element.namespace != Some(Namespace::Html) {
+            return None;
+        }
+        element.attribute("name").filter(|name| !name.is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1131,5 +1381,111 @@ mod tests {
         let (index, generation) = node.to_parts();
         assert_eq!(NodeId::from_parts(index, generation), node);
         assert_eq!(document.kind(NodeId::from_parts(index, 7)), None);
+    }
+
+    #[test]
+    fn collections_find_their_elements() {
+        assert_eq!(
+            ordered_set(&DomString::from(" a\tb  a\nc ")),
+            ["a", "b", "c"].map(DomString::from)
+        );
+        let mut document = Document::new();
+        let root = document.root();
+        let attribute =
+            |name: &str, value: &str| Attribute::new(DomString::from(name), DomString::from(value));
+        let html = element(&mut document, "html");
+        let one = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("p"),
+            vec![attribute("id", "eins"), attribute("class", "a b")],
+        );
+        let two = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("p"),
+            vec![attribute("name", "zwei"), attribute("class", "B a")],
+        );
+        let svg = document.create_element_ns(
+            Some(Namespace::Svg),
+            Some(DomString::from("s")),
+            DomString::from("P"),
+            vec![attribute("id", ""), attribute("name", "nur-html")],
+        );
+        let text = document.create_text(DomString::from("x"));
+        document.append(root, html).expect("einfügbar");
+        document.append(html, one).expect("einfügbar");
+        document.append(one, two).expect("einfügbar");
+        document.append(html, svg).expect("einfügbar");
+        document.append(html, text).expect("einfügbar");
+        let mut work = |_: usize| true;
+        let mut find = |document: &Document, filter: ElementFilter| {
+            document
+                .filter_elements(root, &filter, &mut work)
+                .expect("gesucht")
+        };
+        let name = |text: &str| ElementFilter::QualifiedName(DomString::from(text));
+        assert_eq!(find(&document, ElementFilter::Children), [html]);
+        assert_eq!(find(&document, name("*")), [html, one, two, svg]);
+        // Im HTML-Dokument zählt für HTML-Elemente der kleingeschriebene
+        // Name, für andere der Name, wie er ist.
+        document.set_html_document(true);
+        assert_eq!(find(&document, name("P")), [one, two]);
+        assert_eq!(find(&document, name("s:P")), [svg]);
+        assert_eq!(find(&document, name("s:p")), Vec::<NodeId>::new());
+        let ns = |namespace: Option<&str>, local: &str| ElementFilter::NamespaceAndLocalName {
+            namespace: namespace.map(DomString::from),
+            local_name: DomString::from(local),
+        };
+        assert_eq!(find(&document, ns(Some("*"), "P")), [svg]);
+        assert_eq!(
+            find(&document, ns(Some("http://www.w3.org/1999/xhtml"), "*")),
+            [html, one, two]
+        );
+        assert_eq!(find(&document, ns(Some(""), "*")), Vec::<NodeId>::new());
+        assert_eq!(find(&document, ns(None, "p")), Vec::<NodeId>::new());
+        let classes = |text: &str| ElementFilter::ClassNames(DomString::from(text));
+        assert_eq!(find(&document, classes("a")), [one, two]);
+        assert_eq!(find(&document, classes(" b a ")), [one]);
+        assert_eq!(find(&document, classes("  ")), Vec::<NodeId>::new());
+        document.set_quirks_mode(crate::QuirksMode::Quirks);
+        assert_eq!(find(&document, classes("b a")), [one, two]);
+        // Namen: IDs, im HTML-Namensraum auch `name`, keine leeren.
+        let all = [html, one, two, svg];
+        assert_eq!(
+            document.named_items(&all),
+            [
+                (DomString::from("eins"), one),
+                (DomString::from("zwei"), two)
+            ]
+        );
+        // Ein Name zählt einmal, mit dem ersten Element, ob als ID oder
+        // als `name`.
+        let three = document.create_element(
+            Some(Namespace::Html),
+            DomString::from("a"),
+            vec![attribute("id", "zwei"), attribute("name", "eins")],
+        );
+        assert_eq!(
+            document.named_items(&[three, one, two]),
+            [
+                (DomString::from("zwei"), three),
+                (DomString::from("eins"), three)
+            ]
+        );
+        assert_eq!(document.qualified_name(svg), Some(DomString::from("s:P")));
+        // Wer nein sagt, beendet die Suche.
+        let mut refuse = |_: usize| false;
+        assert_eq!(
+            document.filter_elements(root, &name("*"), &mut refuse),
+            None
+        );
+        // Der Zähler ändert sich mit Baum und Attributen, nicht mit Daten.
+        let version = document.tree_version();
+        document.set_data(text, DomString::from("y"));
+        assert_eq!(document.tree_version(), version);
+        document.append_attribute(two, attribute("id", "neu"));
+        let attributed = document.tree_version();
+        assert_ne!(attributed, version);
+        document.remove(text);
+        assert_ne!(document.tree_version(), attributed);
     }
 }
