@@ -1,6 +1,7 @@
 //! Default-initialisierte Dictionaries als flache, iterativ aufgebaute Arena.
 //! Nur deklarative Werte: keine JavaScript-Objekte, Getter oder Callbacks.
 use super::{Input, Unsupported};
+use crate::conversion::literals::{bigint, floating};
 use crate::{
     index::{DefinitionId, DefinitionKind, Index, Location},
     members::{self, Members},
@@ -31,6 +32,19 @@ impl Default for Limits {
         }
     }
 }
+#[derive(Clone, Copy, Debug)]
+pub struct NumericLimits {
+    pub tree: Limits,
+    pub integer_words: usize,
+}
+impl Default for NumericLimits {
+    fn default() -> Self {
+        Self {
+            tree: Limits::default(),
+            integer_words: super::numeric::Limits::default().integer_words,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
     Values,
@@ -56,6 +70,14 @@ pub struct Id(u32);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind<'s> {
     Scalar(super::Value<'s>),
+    Float {
+        selected: TypeId,
+        value: floating::Value,
+    },
+    BigInt {
+        selected: TypeId,
+        value: bigint::Value,
+    },
     Dictionary {
         definition: DefinitionId,
         fields: Range<usize>,
@@ -287,6 +309,62 @@ pub fn materialize_within<'s>(
     limits: Limits,
     budget: &Budget,
 ) -> Result<Tree<'s>, Error> {
+    build_within(index, members, types, input, limits, budget, |input| {
+        super::materialize_within(index, members, types, input, limits.scalar, budget)
+            .map(Kind::Scalar)
+    })
+}
+pub fn materialize_numeric<'s>(
+    index: &Index<'s>,
+    members: &Members<'s>,
+    types: &Types,
+    input: Input,
+) -> Result<Tree<'s>, Error> {
+    materialize_numeric_within(
+        index,
+        members,
+        types,
+        input,
+        NumericLimits::default(),
+        &Budget::new(DEFAULT_STEPS),
+    )
+}
+pub fn materialize_numeric_within<'s>(
+    index: &Index<'s>,
+    members: &Members<'s>,
+    types: &Types,
+    input: Input,
+    limits: NumericLimits,
+    budget: &Budget,
+) -> Result<Tree<'s>, Error> {
+    let scalar = super::numeric::Limits {
+        scalar: limits.tree.scalar,
+        integer_words: limits.integer_words,
+    };
+    build_within(index, members, types, input, limits.tree, budget, |input| {
+        super::numeric::materialize_within(index, members, types, input, scalar, budget).map(|v| {
+            match v {
+                super::numeric::Value::Scalar(v) => Kind::Scalar(v),
+                super::numeric::Value::Float {
+                    selected, value, ..
+                } => Kind::Float { selected, value },
+                super::numeric::Value::BigInt {
+                    selected, value, ..
+                } => Kind::BigInt { selected, value },
+            }
+        })
+    })
+}
+// Nur interne reine Kernel, keine vom Host bereitgestellten Callbacks.
+fn build_within<'s>(
+    index: &Index<'s>,
+    members: &Members<'s>,
+    types: &Types,
+    input: Input,
+    limits: Limits,
+    budget: &Budget,
+    mut evaluate: impl FnMut(Input) -> Result<Kind<'s>, super::Error>,
+) -> Result<Tree<'s>, Error> {
     let location = |input: Input| Location {
         source: input.source,
         node: Some(input.node),
@@ -323,12 +401,12 @@ pub fn materialize_within<'s>(
             });
         };
         b.at = location(input);
-        match super::materialize_within(index, members, types, input, limits.scalar, budget) {
-            Ok(value) => b.put(
+        match evaluate(input) {
+            Ok(kind) => b.put(
                 id,
                 Node {
                     declared: input.ty,
-                    kind: Kind::Scalar(value),
+                    kind,
                 },
             )?,
             Err(super::Error {
@@ -356,5 +434,7 @@ pub fn materialize_within<'s>(
         fields: b.fields,
     })
 }
+#[cfg(test)]
+mod numeric_tests;
 #[cfg(test)]
 mod tests;

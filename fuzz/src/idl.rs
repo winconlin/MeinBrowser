@@ -23,6 +23,7 @@ mod member_attributes;
 mod metadata;
 mod numeric;
 mod numeric_defaults;
+mod numeric_tree;
 mod overload_types;
 mod overloads;
 mod special;
@@ -65,6 +66,7 @@ pub fn webidl(data: &[u8]) {
     string_literals::model(data);
     defaults::model(data);
     numeric_defaults::model(data);
+    numeric_tree::model(data);
     float_literals::model(data);
     bigint_literals::model(data);
     default_tree::model(data);

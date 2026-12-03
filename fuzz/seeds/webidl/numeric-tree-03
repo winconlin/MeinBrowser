@@ -1,0 +1,1 @@
+dictionary D { unrestricted double x=-Infinity; }; dictionary V { D value={}; };

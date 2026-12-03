@@ -1,0 +1,1 @@
+dictionary D { float x=1.5; }; dictionary V { D value={}; };
