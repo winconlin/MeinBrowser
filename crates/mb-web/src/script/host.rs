@@ -753,7 +753,6 @@ pub(super) fn error_name(kind: ErrorKind) -> &'static str {
 
 /// Die Meldung für die Ausnahme, die der Agent hält, und nimmt sie heraus.
 /// Ist der Heap dabei voll, kommt das zurück.
-#[cfg(test)]
 pub(super) fn describe_thrown(agent: &mut Agent) -> Completion<String> {
     use mb_js::agent::Exception;
 
