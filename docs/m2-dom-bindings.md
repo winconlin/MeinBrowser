@@ -18,13 +18,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `EventTarget` | Konstruktor, `addEventListener` (mit `capture`, `once`, `passive`), `removeEventListener`, `dispatchEvent` |
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
-| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `cloneNode`, `isSameNode`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createDocumentFragment`, `createTextNode`, `createComment`, dazu aus `ParentNode` alles außer `moveBefore` |
+| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
+| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, dazu aus `ParentNode` alles außer `moveBefore` |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
 | `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `CharacterData` | `data`, `length`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `Text`, `Comment` | Konstruktor |
+| `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `Text` | Konstruktor, `splitText`, `wholeText` |
+| `Comment` | Konstruktor |
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
@@ -94,6 +95,26 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   `with (element) { append }` sie nicht.
 - `getElementById` sucht in Baumreihenfolge unter `Document` und
   `DocumentFragment` das erste Element mit der ID, ohne Vorhalten.
+- `createElementNS` teilt den Namen mit *validate and extract* (§1.6) am
+  ersten „:“ und prüft Präfix, lokalen Namen und Namensraum
+  (`InvalidCharacterError`, `NamespaceError`). Ein Namensraum außerhalb
+  von Infra bekommt im Dokument eine Nummer.
+- `createCDATASection` wirft in einem HTML-Dokument `NotSupportedError`,
+  `createProcessingInstruction` prüft das Ziel gegen `Name` aus XML
+  (`mb_xml::is_name`) und beide die Folge, die den Knoten beenden würde.
+- `importNode` kopiert wie `cloneNode`, mit `true`, `{}` oder *null* samt
+  Teilbaum, mit `{ selfOnly: true }` ohne. `adoptNode` löst den Knoten aus
+  seinem Elternknoten. Ein Dokument wirft bei beiden
+  `NotSupportedError`.
+- `substringData`, `appendData`, `insertData`, `deleteData` und
+  `replaceData` gehen über *replace data* (§4.10) und werfen hinter dem
+  Ende `IndexSizeError`. `splitText` setzt den Rest in einen neuen
+  Textknoten dahinter, `wholeText` liest die Textknoten daneben mit,
+  `normalize` entfernt leere und legt benachbarte Textknoten zusammen.
+- `isEqualNode` vergleicht beide Bäume (*equals*, §4.4), die Attribute
+  unabhängig von ihrer Reihenfolge. `compareDocumentPosition` gibt für
+  getrennte Bäume *disconnected* und *implementation specific* mit einer
+  Richtung nach der Nummer der Knoten, die sich nicht ändert.
 
 ## Selektoren
 
@@ -167,25 +188,40 @@ festhalten oder den Speicher füllen.
   `appendChild` je eingefügten Knoten; `replaceChildren` zählt dazu den
   Teilbaum des Knotens, `replaceWith` und `remove` den des Knotens, der
   geht.
+- Teile der Daten zu ändern kopiert die Daten, also kostet jede Änderung
+  nach alter und neuer Länge; eine Schleife mit `appendData` an einem
+  wachsenden Text erschöpft die Quote. `substringData` kostet nach der
+  Länge der Daten, `wholeText` nach den Textknoten daneben, `normalize`
+  nach dem Teilbaum mit seinen Daten, `splitText` nach den Daten und den
+  Vorfahren.
+- `isEqualNode` kostet wie ein Durchlauf durch beide Bäume mit den
+  verglichenen Namen, Attributen und Daten; die Attribute schlägt es
+  nach, statt jedes mit jedem zu vergleichen. `compareDocumentPosition`
+  kostet nach den Vorfahren beider Knoten und den Geschwistern, die es
+  vom Knoten `other` aus durchsucht.
+- Das Dokument merkt sich jeden Namensraum, den `createElementNS` sieht.
+  Ein neuer zählt mit 64 Bytes und 2 Bytes je Byte seiner URL gegen
+  `Scripting::dom_bytes`, und nachgeschlagen wird in einer `BTreeMap`,
+  damit viele Namensräume nicht jede Suche langsamer machen.
+- Jede Zeichenkette aus einem Argument kopiert ein Binding erst, nachdem
+  es die Kopie bezahlt hat (`idl::string_units_charged` in `mb-js`).
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
-  128 Bytes je Knoten und 2 Bytes je Codeeinheit. Das Dokument gibt keinen
+  128 Bytes je Knoten und 2 Bytes je Codeeinheit, bei Elementen und
+  Attributen auch der Präfixe. Das Dokument gibt keinen
   Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
   anlegen kann, und nach den Mikroaufgaben des Dokuments ab, was seitdem
   neu ist (`WindowHost::charge_growth`), auch Kopien, die nebenbei
   entstehen, etwa für `selectedcontent`. Was der Parser anlegt, zählt
   nicht; er hat seine eigene Grenze. `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
-  Unterschied zu den alten. Wird es mehr, gibt es `OutOfMemory`, und die
+  Unterschied zu den alten; `splitText` schreibt erst gut, was der alte
+  Knoten abgibt, und bezahlt dann den neuen. Wird es mehr, gibt es `OutOfMemory`, und die
   Seite hält an wie bei einem vollen Heap.
 
 ## Was noch fehlt
 
 Mit dem Rest von 17d:
 
-- die Operationen auf Teilen der Daten, `splitText`, `wholeText`,
-  `normalize`, `isEqualNode` und `compareDocumentPosition`
-- `createElementNS`, `createCDATASection`,
-  `createProcessingInstruction`, `importNode` und `adoptNode`
 - Skripte, die ein Skript einfügt
 
 Später oder auf anderen Spuren:
@@ -194,12 +230,20 @@ Später oder auf anderen Spuren:
   Algorithmen dafür schreibt, entscheidet Matthias noch
 - `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
   entfernen und wieder einzufügen
+- `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`, die
+  Attribute für Namensräume lesen
+- der Konstruktor von `ProcessingInstruction` und ihre Pseudo-Attribute,
+  die der DOM Standard erst seit Kurzem hat
+- Die Tabelle der Namensräume hält URLs als UTF-8; ein Namensraum mit
+  einzelnen Surrogaten kommt mit U+FFFD zurück
 - Ranges, Traversal, Mutation Observer, `AbortSignal` (Codex). Bis es
   `AbortSignal` gibt, wirft die Option `signal` einen TypeError.
 - `rejectionhandled`, das eine schwache Menge der gemeldeten Promises
   braucht
 - `new Document()` wirft `NotSupportedError`, bis es mehrere Dokumente je
-  Seite gibt; von `ElementCreationOptions` liest `createElement` nur `is`
+  Seite gibt; von `ElementCreationOptions` lesen `createElement` und
+  `createElementNS` nur `is`, und `customElementRegistry` in
+  `ImportNodeOptions` wirft einen TypeError
 - Handler als Attribute (`onload`, `onerror` und die übrigen)
 - die einzelnen Schnittstellen der HTML-Elemente, Shadow Trees (also
   ändert `composed` noch nichts) und Custom Elements
@@ -227,12 +271,20 @@ Später oder auf anderen Spuren:
   `:scope`, festes `NodeList`, `SyntaxError`, `matches` und `closest`,
   die Methoden aus `ParentNode` und `ChildNode` mit Text, Umzug und
   `HierarchyRequestError`, @@unscopables, und dass Suchen Quote kosten.
+  Dazu die Teile der Daten mit `IndexSizeError`, `splitText`,
+  `wholeText`, `normalize`, `isEqualNode`, `compareDocumentPosition` auch
+  über getrennte Bäume, `createElementNS` mit allen Fehlern,
+  `createCDATASection`, `createProcessingInstruction`, `importNode` mit
+  allen Formen der Optionen und der Reihenfolge ihrer Getter,
+  `adoptNode`, und dass Vergleiche und wachsende Daten Quote kosten.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
   von Leerraum, die Nummern der Knoten, das Zählen in Portionen, das
   Zählen neuer Knoten, die Filter der Sammlungen, ihre Namen, den
   Zähler für Änderungen, `getElementById` und die Methoden aus
-  `ParentNode` und `ChildNode`.
+  `ParentNode` und `ChildNode`, die Teile der Daten, `splitText`,
+  `wholeText`, `normalize`, *equals*, `compareDocumentPosition`, *adopt*,
+  *validate and extract* und die Tabelle der Namensräume.
 - `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit
   mit einer Testschnittstelle ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).

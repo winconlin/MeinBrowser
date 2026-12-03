@@ -50,8 +50,9 @@ use mb_js::value::{Kind, Value};
 pub(crate) const NODES_PER_STEP: usize = 16;
 
 /// So viele Codeeinheiten kostet ein Arbeitsschritt, wenn ein Binding Text
-/// kopiert oder prüft. Festgelegt von diesem Browser.
-const UNITS_PER_STEP: usize = 256;
+/// kopiert oder prüft; dieselbe Zahl, mit der mb-js Kopien aus dem Heap
+/// berechnet.
+const UNITS_PER_STEP: usize = idl::UNITS_PER_HOST_STEP;
 
 /// So viele Bytes zählt ein neuer Knoten gegen [`crate::DOM_BYTES`], ohne
 /// seine Texte: die Spalten des Dokumentspeichers, der Inhalt und der
@@ -204,8 +205,7 @@ pub(crate) fn to_dom_string(
     value: Local<'_>,
 ) -> Completion<DomString> {
     let string = idl::to_dom_string(agent, scope, value)?;
-    let units = idl::string_units(agent, string);
-    spend_units(agent, units.len())?;
+    let units = idl::string_units_charged(agent, string)?;
     Ok(DomString::from_code_units(&units))
 }
 
@@ -217,8 +217,7 @@ pub(crate) fn to_dom_string_null_empty(
     value: Local<'_>,
 ) -> Completion<DomString> {
     let string = idl::to_dom_string_null_empty(agent, scope, value)?;
-    let units = idl::string_units(agent, string);
-    spend_units(agent, units.len())?;
+    let units = idl::string_units_charged(agent, string)?;
     Ok(DomString::from_code_units(&units))
 }
 
@@ -253,6 +252,8 @@ pub(crate) fn throw_dom_error(
         DomError::NotFound => "Der Bezugsknoten ist kein Kind dieses Knotens.",
         DomError::InvalidCharacter => "Der Name enthält ein ungültiges Zeichen.",
         DomError::NotSupported => "Das wird nicht unterstützt.",
+        DomError::IndexSize => "Die Stelle liegt hinter dem Ende der Daten.",
+        DomError::Namespace => "Präfix und Namensraum passen nicht zusammen.",
     };
     throw_dom_exception(agent, scope, realm, error.name(), message)
 }
