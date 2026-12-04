@@ -46,6 +46,10 @@
 //!   readonly attribute HTMLHeadElement? head;
 //!   readonly attribute HTMLOrSVGScriptElement? currentScript;
 //!   readonly attribute WindowProxy? defaultView;
+//!
+//!   // dynamic markup insertion
+//!   [CEReactions] undefined write((TrustedHTML or DOMString)... text);
+//!   [CEReactions] undefined writeln((TrustedHTML or DOMString)... text);
 //! };
 //! ```
 //!
@@ -58,6 +62,9 @@
 //! `importNode` kopiert und `adoptNode` löst den Knoten nur aus seinem
 //! Elternknoten, denn alle Knoten gehören zum einen Dokument. `head` und
 //! `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
+//! `write` und `writeln` schreiben, solange der Parser läuft
+//! ([`crate::script::parser`]); `open` und `close` fehlen noch. Ohne Trusted
+//! Types ist jedes Argument ein DOMString.
 
 #![forbid(unsafe_code)]
 
@@ -83,6 +90,7 @@ use super::{
 };
 use crate::DocumentReadiness;
 use crate::script::host::WindowHost;
+use crate::script::parser;
 
 static OBJECT: Builtin = interface_object("Document", 0, construct);
 
@@ -135,7 +143,7 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 18] = [
+static OPERATIONS: [Builtin; 20] = [
     entry(
         "getElementById",
         1,
@@ -186,6 +194,8 @@ static OPERATIONS: [Builtin; 18] = [
     ),
     entry("importNode", 1, import_node),
     entry("adoptNode", 1, adopt_node),
+    entry("write", 0, write),
+    entry("writeln", 0, writeln),
 ];
 
 /// Die Schnittstelle `Document`.
@@ -771,4 +781,57 @@ fn adopt_node<'s>(
         Ok(()) => wrap_option(agent, scope, &host, Some(node)),
         Err(error) => Err(throw_dom_error(agent, scope, call.realm, error)),
     }
+}
+
+/// `write(...text)` (HTML, Abschnitt 8.4.3).
+fn write<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    document_write(agent, scope, call, false)
+}
+
+/// `writeln(...text)`: wie `write` mit einem Zeilenumbruch dahinter.
+fn writeln<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    document_write(agent, scope, call, true)
+}
+
+/// *document write steps*: Die Argumente werden zu einem String
+/// zusammengesetzt, in einem XML-Dokument wirft das einen
+/// *InvalidStateError*, sonst schreibt der Parser ([`parser::write`]). Den
+/// Zähler *throw-on-dynamic-markup-insertion* erhöhen nur Custom Elements,
+/// die es noch nicht gibt.
+fn document_write<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    line_feed: bool,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    let mut text = DomString::new();
+    for index in 0..call.arguments.len() {
+        let value = call.argument(agent, scope, index);
+        let value = to_dom_string(agent, scope, value)?;
+        super::spend_units(agent, value.len())?;
+        text.push_dom_string(&value);
+    }
+    if line_feed {
+        text.push('\n');
+    }
+    if !host.document.borrow().is_html_document() {
+        return Err(throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            "InvalidStateError",
+            "Ein XML-Dokument kann nicht geschrieben werden.",
+        ));
+    }
+    parser::write(agent, scope, &host, &text)?;
+    Ok(idl::undefined(agent, scope))
 }

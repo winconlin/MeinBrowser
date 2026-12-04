@@ -42,7 +42,9 @@
 //! `document.currentScript` ist das klassische Skript, das gerade läuft.
 //! Skripte, die ein Skript ins Dokument bringt, bereitet `inserted.rs` vor:
 //! eingebettete laufen sofort im Aufruf, der sie einfügt, externe und
-//! Module in einer eigenen Task.
+//! Module in einer eigenen Task. Was ein Skript mit `document.write()`
+//! schreibt, verarbeitet der Parser an der Einfügestelle (`parser.rs`),
+//! mit den Skripten darin.
 
 #![forbid(unsafe_code)]
 
@@ -53,6 +55,7 @@ pub(crate) mod import_map;
 pub(crate) mod inserted;
 pub(crate) mod json;
 mod modules;
+pub(crate) mod parser;
 
 #[cfg(test)]
 mod tests;

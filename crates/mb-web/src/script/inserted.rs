@@ -62,7 +62,7 @@ pub(crate) fn run_inserted_scripts(
 
 /// Bezahlt die Kopie von `units` Codeeinheiten Quelltext, mindestens einen
 /// Schritt für das Vorbereiten.
-fn spend_units(agent: &Agent, units: usize) -> Completion<()> {
+pub(super) fn spend_units(agent: &Agent, units: usize) -> Completion<()> {
     let steps = units.div_ceil(UNITS_PER_HOST_STEP).max(1);
     agent.spend_host_steps(u64::try_from(steps).unwrap_or(u64::MAX))
 }
@@ -131,7 +131,7 @@ fn prepare_and_run(
 /// *execute the script element* für ein eingebettetes klassisches Skript,
 /// während schon JavaScript läuft: mit dem Element als
 /// `document.currentScript` und ohne Checkpoint danach.
-fn run_classic(
+pub(super) fn run_classic(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,

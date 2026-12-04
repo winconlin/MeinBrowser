@@ -17,6 +17,6 @@ pub use entities::named_character_reference;
 pub use error::{ErrorCode, ParseError};
 pub use tokenizer::{Attribute, Doctype, Tag, Token, Tokenizer, TokenizerState};
 pub use tree_builder::{
-    DocumentParser, Options, Parsed, Pause, ScriptingMode, parse_bytes, parse_document,
+    DocumentParser, Options, Parsed, Pause, ScriptingMode, Written, parse_bytes, parse_document,
     parse_fragment,
 };

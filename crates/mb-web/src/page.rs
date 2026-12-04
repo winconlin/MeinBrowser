@@ -59,10 +59,8 @@ use mb_style::{
 };
 use mb_url::Url;
 
-use crate::script::element::{self, ModuleSource, Prepared, Timing};
-use crate::script::{
-    Deferred, DocumentReadiness, HostDocument, LoadFile, ScriptReport, Scripting, Scripts,
-};
+use crate::script::element::{self, Prepared};
+use crate::script::{DocumentReadiness, HostDocument, LoadFile, ScriptReport, Scripting, Scripts};
 
 /// Ein Viewport: seine Größe in CSS-Pixeln und wie viele Gerätepixel auf
 /// einen CSS-Pixel kommen (`devicePixelRatio`).
@@ -648,7 +646,6 @@ fn parse_with_scripts(
         let encoding = parser.encoding();
         let document = Rc::new(RefCell::new(Document::new()));
         let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget, &document, url, encoding);
-        let mut deferred = Vec::new();
         loop {
             let pause = parser.resume(&mut document.borrow_mut());
             match pause {
@@ -662,58 +659,14 @@ fn parse_with_scripts(
                     if prepared == Prepared::Skip {
                         continue;
                     }
-                    let Some(scripts) = scripts.get() else {
+                    let Some(running) = scripts.get() else {
                         continue;
                     };
-                    match prepared {
-                        Prepared::Skip => {}
-                        Prepared::Inline(source) => {
-                            scripts.execute_script(node, Some(&source), None)
-                        }
-                        Prepared::External {
-                            url,
-                            encoding: charset,
-                            timing,
-                        } => {
-                            let source =
-                                load_script(fetch, budget, &url, charset.unwrap_or(encoding));
-                            let url = url.serialize(false);
-                            match timing {
-                                Timing::Blocking => {
-                                    scripts.execute_script(node, source.as_deref(), Some(&url));
-                                }
-                                Timing::Defer => deferred.push(Deferred::Classic {
-                                    element: node,
-                                    source,
-                                    url,
-                                }),
-                                Timing::Async | Timing::InOrder => {
-                                    scripts.queue_async_script(node, source, url);
-                                }
-                            }
-                        }
-                        Prepared::Module { source, timing } => {
-                            let external = matches!(source, ModuleSource::External(_));
-                            let source = match &source {
-                                ModuleSource::Inline(text) => Ok(text.as_slice()),
-                                ModuleSource::External(url) => Err(url),
-                            };
-                            let script = scripts.prepare_module(source);
-                            match timing {
-                                Timing::Async | Timing::InOrder => {
-                                    scripts.queue_async_module(node, external, script);
-                                }
-                                Timing::Blocking | Timing::Defer => {
-                                    deferred.push(Deferred::Module {
-                                        element: node,
-                                        external,
-                                        script,
-                                    });
-                                }
-                            }
-                        }
-                        Prepared::ImportMap(source) => scripts.register_import_map(&source, &base),
-                        Prepared::Error(message) => scripts.queue_element_error(node, message),
+                    match running.run_parser_script(parser, node, prepared, &base) {
+                        Some(back) => parser = back,
+                        // Die Bindings geben den Parser immer zurück; sonst
+                        // endet das Dokument hier.
+                        None => return finish_document(scripts, document, encoding),
                     }
                 }
                 Pause::ChangeEncoding(new) => {
@@ -721,19 +674,27 @@ fn parse_with_scripts(
                         DocumentParser::with_encoding(bytes, new, Confidence::Certain, options);
                     break;
                 }
-                Pause::Finished => {
-                    document.borrow_mut().perform_microtask_checkpoint();
-                    prepare_reported_scripts(&mut scripts, &document);
-                    scripts.base();
-                    let mut scripts = scripts.into_inner();
-                    if let Some(scripts) = scripts.as_mut() {
-                        scripts.finish_parsing(deferred);
-                    }
-                    return (document, encoding, scripts);
-                }
+                Pause::Finished => return finish_document(scripts, document, encoding),
             }
         }
     }
+}
+
+/// Nach dem Dateiende: die letzten Mikroaufgaben des Dokuments, die
+/// gemeldeten `script`, und *the end*, soweit es gleich geschieht.
+fn finish_document(
+    mut scripts: ScriptsOnDemand,
+    document: Rc<RefCell<Document>>,
+    encoding: Encoding,
+) -> (Rc<RefCell<Document>>, Encoding, Option<Scripts>) {
+    document.borrow_mut().perform_microtask_checkpoint();
+    prepare_reported_scripts(&mut scripts, &document);
+    scripts.base();
+    let mut scripts = scripts.into_inner();
+    if let Some(scripts) = scripts.as_mut() {
+        scripts.finish_parsing();
+    }
+    (document, encoding, scripts)
 }
 
 /// Bereitet die `script` vor, die das Dokument während des Parsens meldet,
@@ -873,19 +834,6 @@ impl ScriptsOnDemand {
     fn into_inner(self) -> Option<Scripts> {
         self.scripts.flatten()
     }
-}
-
-/// Lädt ein klassisches Skript aus dem Budget der Seite und dekodiert es:
-/// Eine Byte-Order-Mark geht vor `encoding` (*fetch a classic script*).
-fn load_script(
-    fetch: &SharedFetch,
-    budget: &Bytes,
-    url: &Url,
-    encoding: Encoding,
-) -> Option<Vec<u16>> {
-    let bytes = budget.fetch(fetch, url)?;
-    let (text, _) = mb_encoding::decode(&bytes, encoding);
-    Some(text.encode_utf16().collect())
 }
 
 fn device(viewport: Viewport, scripting: bool) -> Device {

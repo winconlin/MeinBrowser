@@ -292,8 +292,9 @@ nennt.
 
 ### Auswahl
 
-Sechs Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
-`html/semantics/scripting-1/`, `html/webappapis/scripting/`,
+Sieben Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
+(seit Schritt 17f), `html/webappapis/scripting/`,
 `html/webappapis/timers/` und `webidl/ecmascript-binding/`. Darin zählt
 wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 `/resources/testharness.js` lädt, jede Datei `*.any.js` mit `window` in
@@ -301,8 +302,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.203 Dateien. Die
-Testdaten enthalten die sechs Bereiche und die 20 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.358 Dateien. Die
+Testdaten enthalten die sieben Bereiche und die 22 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`).
 
 ### Seite und Abrufe
@@ -358,26 +359,37 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 3.12.2026
+### Stand am 4.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `dom/events` | 178 | 84 | 185 von 646 | 28,6 % |
 | `dom/nodes` | 360 | 297 | 1.320 von 5.634 | 23,4 % |
-| `html/semantics/scripting-1` | 493 | 239 | 661 von 2.788 | 23,7 % |
+| `html/semantics/scripting-1` | 493 | 240 | 662 von 2.801 | 23,6 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 94 | 62 von 315 | 19,6 % |
 | `html/webappapis/scripting` | 112 | 70 | 60 von 260 | 23,0 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
-| **alle** | 1.203 | 737 | 2.391 von 9.617 | 24,8 % |
+| **alle** | 1.358 | 832 | 2.454 von 9.945 | 24,6 % |
 
-Der Release-Build braucht für alle 1.203 Dateien gut zwei Minuten auf einer
-Maschine mit vier Kernen. Von den Dateien ist die Harness in 341 TIMEOUT
-und in 125 ERROR. Gut 200 der Dateien mit TIMEOUT brauchen Frames,
+Der Release-Build braucht für alle 1.358 Dateien gut zwei Minuten auf einer
+Maschine mit vier Kernen. Von den Dateien ist die Harness in 408 TIMEOUT
+und in 118 ERROR. Gut 200 der Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
 Elements oder Shadow DOM. Viele Untertests scheitern aus demselben Grund:
 Sie prüfen Schnittstellen, die es noch nicht gibt.
+
+In `html/webappapis/dynamic-markup-insertion/` bestehen die Tests von
+`document.write()` während des Parsens (`document-write/001.html` bis
+`046.html`). Die übrigen brauchen Frames, `window.open`, `document.open`
+und `close` oder Handler wie `onload`. Seit `document.write()` schreibt,
+sind in `html/semantics/scripting-1/the-script-element/execution-timing/`
+gut ein Dutzend Dateien von ERROR zu TIMEOUT gewechselt: Sie warten jetzt
+auf `onload`, statt am fehlenden `document.write` zu scheitern; eine
+(`108.html`) war vorher OK, weil der Fehler ihren einzigen Untertest
+beendete.
 
 ## Befunde
 

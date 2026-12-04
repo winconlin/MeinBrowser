@@ -46,10 +46,11 @@ const MAX_ROUNDS: usize = 100_000;
 
 /// Die Verzeichnisse, deren Tests im Dokument laufen, relativ zur Wurzel
 /// der WPT.
-pub const DOCUMENT_AREAS: [&str; 6] = [
+pub const DOCUMENT_AREAS: [&str; 7] = [
     "dom/events/",
     "dom/nodes/",
     "html/semantics/scripting-1/",
+    "html/webappapis/dynamic-markup-insertion/",
     "html/webappapis/scripting/",
     "html/webappapis/timers/",
     "webidl/ecmascript-binding/",

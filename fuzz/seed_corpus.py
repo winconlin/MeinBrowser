@@ -581,6 +581,16 @@ def main():
           "setTimeout('throw 3'); setTimeout(function () { null.x; }, 1);</script>"
           "<script src=9.js onerror=\"this.title = 'fehlt'\"></script><script>throw new RangeError('b')</script>"
           "<script>function (</script><p>ok</p>")
+    write("page-scripts", "write", b"<!doctype html><p>1<script>var log = [];"
+          b"document.write('2<b', '>3</b><script>log.push(document.currentScript.id || 0);"
+          b"document.writeln(\"4\")<\\/script>');"
+          b"document.write('<script src=1.js><\\/script>&am'); document.write('p;5');"
+          b"log.push(typeof eins)</script>6<script>log.push(typeof eins);"
+          b"document.write('<script defer src=2.js><\\/script><script async src=3.js><\\/script>')</script>"
+          b"<table><tr><script>document.write('<td>7</td>')</script></table>"
+          + part + b"var eins = 1; log.push('blockiert'); document.write('<i>8</i>')"
+          + part + b"log.push('defer')"
+          + part + b"log.push('async')")
     write("page-scripts", "inserted", "<!doctype html><div id=a></div><script>"
           "var a = document.getElementById('a'), s = document.createElement('script');"
           "s.textContent = 'window.eingefuegt = a.children.length; a.setAttribute(\"data-x\", \"1\")';"

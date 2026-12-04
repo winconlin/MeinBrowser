@@ -867,6 +867,12 @@ impl Document {
         }
         size
     }
+
+    /// Ob `node` zu den Knoten gehört, die [`Document::measure_created`]
+    /// ab `since` misst, also ab dieser Nummer angelegt wurde.
+    pub fn is_created_since(&self, node: NodeId, since: usize) -> bool {
+        self.slot(node).is_some_and(|slot| slot >= since)
+    }
 }
 
 impl Document {

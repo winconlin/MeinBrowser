@@ -20,11 +20,13 @@ use std::collections::BTreeMap;
 use mb_base::{CodePoint, DomString};
 use mb_dom::{Document, Namespace, NodeId, NodeKind};
 
-use super::{DocumentParser, Options, Pause, ScriptingMode, parse_document, parse_fragment};
+use super::{
+    DocumentParser, Options, Pause, ScriptingMode, Written, parse_document, parse_fragment,
+};
 use crate::error::ErrorCode;
 
-/// Diese Dateien erwarten, dass Skripte laufen und den Baum ändern; das
-/// geht erst mit der JavaScript-Engine.
+/// Diese Dateien erwarten, dass Skripte laufen und den Baum ändern; sie
+/// prüft `mb-web` mit der JavaScript-Engine (`script/tests/write.rs`).
 const SKIPPED_FILES: [&str; 4] = [
     "scripted_adoption01.dat",
     "scripted_ark.dat",
@@ -421,6 +423,233 @@ fn the_parser_pauses_after_each_script() {
             "<template><script></script></template><title></script></title><svg><script></script></svg><script>"
         ),
         ["script in  bei 6"]
+    );
+}
+
+/// Was `mb-web` mit dem Parser tut, im Kleinen: Jedes `script` schreibt
+/// seinen Text mit `document.write()`, `{` und `}` stehen darin für `<` und
+/// `>`, `(` und `)` für `{` und `}`, und `|` trennt zwei Aufrufe. Ein
+/// `script` mit `src` wartet als *pending parsing-blocking script* und
+/// schreibt dann den Wert von `src`.
+struct Writer {
+    parser: DocumentParser,
+    document: Document,
+    blocking: Option<NodeId>,
+    /// Das höchste *script nesting level*, das vorkam.
+    deepest: usize,
+    /// Wie oft das Verarbeiten nach einem Stück zurückkam.
+    pieces: usize,
+}
+
+impl Writer {
+    fn parse(input: &str) -> Writer {
+        let options = Options {
+            scripting: ScriptingMode::Normal,
+            collect_errors: false,
+        };
+        let mut writer = Writer {
+            parser: DocumentParser::new(input.chars().map(CodePoint::from), options),
+            document: Document::new(),
+            blocking: None,
+            deepest: 0,
+            pieces: 0,
+        };
+        loop {
+            match writer.parser.resume(&mut writer.document) {
+                Pause::Script(script) => {
+                    writer.run_parser_script(script);
+                    while let Some(script) = writer.blocking.take() {
+                        writer.parser.enter_script();
+                        writer.execute(script);
+                        writer.parser.leave_script();
+                    }
+                    assert_eq!(writer.parser.nesting_level(), 0);
+                    assert!(!writer.parser.has_insertion_point());
+                }
+                Pause::ChangeEncoding(_) => panic!("keine Kodierung im Test"),
+                Pause::Finished => break,
+            }
+        }
+        writer
+    }
+
+    /// Am End-Tag eines `script`: vorbereiten und ausführen, oder warten.
+    fn run_parser_script(&mut self, script: NodeId) {
+        self.parser.enter_script();
+        self.deepest = self.deepest.max(self.parser.nesting_level());
+        let external = self
+            .document
+            .element(script)
+            .is_some_and(|element| element.attribute("src").is_some());
+        if external {
+            self.blocking = Some(script);
+        } else {
+            self.execute(script);
+        }
+        self.parser.leave_script();
+    }
+
+    fn execute(&mut self, script: NodeId) {
+        let source = match self
+            .document
+            .element(script)
+            .and_then(|e| e.attribute("src"))
+        {
+            Some(src) => src.to_string_lossy(),
+            None => self.document.child_text_content(script).to_string_lossy(),
+        };
+        let source = source
+            .replace('{', "<")
+            .replace('}', ">")
+            .replace('(', "{")
+            .replace(')', "}");
+        for part in source.split('|') {
+            self.write(part);
+        }
+    }
+
+    /// `document.write()` mit einer Einfügestelle.
+    fn write(&mut self, text: &str) {
+        assert!(self.parser.has_insertion_point());
+        self.parser.write(text.chars().map(CodePoint::from));
+        if self.blocking.is_some() {
+            return;
+        }
+        loop {
+            // Kleine Stücke, damit auch die Grenze dazwischen vorkommt.
+            match self.parser.resume_to_insertion_point(&mut self.document, 1) {
+                Written::InsertionPoint => return,
+                Written::More => self.pieces += 1,
+                Written::Script(script) => {
+                    self.run_parser_script(script);
+                    // *parser pause flag*: zurück zum Aufrufer außen.
+                    if self.blocking.is_some() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Der Inhalt von `body` als Markup, ohne Attribute außer `src`.
+    fn body(&self) -> String {
+        let document = &self.document;
+        let html = document.children(document.root()).last().expect("html");
+        let body = document.children(html).last().expect("body");
+        let mut out = String::new();
+        let mut stack: Vec<(NodeId, bool)> = document.children(body).map(|n| (n, false)).collect();
+        stack.reverse();
+        while let Some((node, closing)) = stack.pop() {
+            let element = document.element(node);
+            if closing {
+                if let Some(element) = element {
+                    out.push_str(&format!("</{}>", element.local_name.to_string_lossy()));
+                }
+                continue;
+            }
+            match (element, document.kind(node)) {
+                (Some(element), _) => {
+                    let name = element.local_name.to_string_lossy();
+                    match element.attribute("src") {
+                        Some(src) => {
+                            out.push_str(&format!("<{name} src={}>", src.to_string_lossy()))
+                        }
+                        None => out.push_str(&format!("<{name}>")),
+                    }
+                    stack.push((node, true));
+                    let children: Vec<NodeId> = document.children(node).collect();
+                    stack.extend(children.into_iter().rev().map(|child| (child, false)));
+                }
+                (None, Some(NodeKind::Comment)) => {
+                    let data = document.data(node).map(DomString::to_string_lossy);
+                    out.push_str(&format!("<!--{}-->", data.unwrap_or_default()));
+                }
+                (None, _) => {
+                    let data = document.data(node).map(DomString::to_string_lossy);
+                    out.push_str(&data.unwrap_or_default());
+                }
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn scripts_write_at_the_insertion_point() {
+    // html5lib-tests, `scripted/webkit01.dat`: Das Geschriebene steht vor
+    // dem Rest des Dokuments.
+    let writer = Writer::parse("1<script>2</script>3");
+    assert_eq!(writer.body(), "1<script>2</script>23");
+    assert_eq!(writer.deepest, 1);
+    // Ein Skript im Geschriebenen läuft gleich, eine Ebene tiefer, und
+    // schreibt vor den Rest dessen, was das äußere geschrieben hat.
+    let writer = Writer::parse("1<script>{script}2{/script}3</script>4");
+    assert_eq!(
+        writer.body(),
+        "1<script>{script}2{/script}3</script><script>2</script>234"
+    );
+    assert_eq!(writer.deepest, 2);
+    // Was das äußere danach schreibt, steht hinter dem des inneren.
+    let writer = Writer::parse(".<script>{script}A{/script}|B</script>C");
+    assert_eq!(
+        writer.body(),
+        ".<script>{script}A{/script}|B</script><script>A</script>ABC"
+    );
+    // Drei Ebenen.
+    let writer = Writer::parse(".<script>{script}(script)x(/script)y{/script}z</script>.");
+    assert_eq!(writer.deepest, 3);
+    assert!(
+        writer.body().ends_with("<script>x</script>xyz."),
+        "{}",
+        writer.body()
+    );
+}
+
+#[test]
+fn the_tokenizer_waits_inside_a_token_at_the_insertion_point() {
+    // Ein Tag über zwei Aufrufe; dahinter folgt das Dokument.
+    let writer = Writer::parse(".<script>{b|}x</script>y");
+    assert_eq!(writer.body(), ".<script>{b|}x</script><b>xy</b>");
+    // Vorausschauen: `<!-` wartet, ob ein Kommentar daraus wird, `&am`, ob
+    // es `&amp;` wird, `<!DOCTYP` auf das `E`.
+    let writer = Writer::parse(".<script>{!-|-x--}</script>");
+    assert_eq!(writer.body(), ".<script>{!-|-x--}</script><!--x-->");
+    let writer = Writer::parse(".<script>&am|p;|&not|in;|&no|t</script>");
+    assert_eq!(writer.body(), ".<script>&am|p;|&not|in;|&no|t</script>&∉¬");
+    let writer = Writer::parse("<p><script>{!DOCTYP|E x}</script>");
+    assert_eq!(writer.body(), "<p><script>{!DOCTYP|E x}</script></p>");
+    // Ohne Fortsetzung entscheidet der Rest des Dokuments.
+    let writer = Writer::parse(".<script>&no</script>tx");
+    assert_eq!(writer.body(), ".<script>&no</script>¬x");
+}
+
+#[test]
+fn long_writes_come_back_in_pieces() {
+    // 200 Zeichen in Stücken zu 64, und ein Zeichen, das mitten in einem
+    // Stück wartet: `&amp;` steht über der Grenze nach 64 Zeichen.
+    let long = format!("{}&amp;{}", "a".repeat(62), "b".repeat(133));
+    let writer = Writer::parse(&format!(".<script>{long}</script>"));
+    let text = format!("{}&{}", "a".repeat(62), "b".repeat(133));
+    assert_eq!(writer.body(), format!(".<script>{long}</script>{text}"));
+    assert_eq!(writer.pieces, 3);
+}
+
+#[test]
+fn a_blocking_script_stops_the_writes_above_it() {
+    // Das Skript mit `src` wartet; das äußere schreibt weiter, aber erst
+    // danach wird verarbeitet, und was das wartende schreibt, kommt davor.
+    let writer = Writer::parse("1<script>{script src=2}{/script}|3</script>4");
+    assert_eq!(
+        writer.body(),
+        "1<script>{script src=2}{/script}|3</script><script src=2></script>234"
+    );
+    // Ein wartendes Skript, das selbst ein wartendes schreibt.
+    let writer =
+        Writer::parse(".<script>{script src='(script src=b)(/script)a'}{/script}c</script>d");
+    assert!(
+        writer.body().ends_with("<script src=b></script>bacd"),
+        "{}",
+        writer.body()
     );
 }
 

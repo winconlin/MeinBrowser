@@ -144,6 +144,18 @@ mod tests {
         assert_eq!(kinds(&page), expected);
         assert_eq!(evaluate(&mut page, "document.body.textContent"), "ok");
 
+        // `document.write()` mit Skripten im Geschriebenen, einem externen,
+        // das auf das äußere wartet, und `defer` und `async` daraus.
+        let mut page = seed("write");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "0,undefined,blockiert,number,defer,async"
+        );
+        let written = "[document.querySelector('td'), document.querySelector('i')]\
+                       .map(function (e) { return e.textContent; }).join()";
+        assert_eq!(evaluate(&mut page, written), "7,8");
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");

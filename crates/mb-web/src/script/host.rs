@@ -33,6 +33,7 @@ use mb_js::value::{Kind, Value};
 use mb_url::Url;
 
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
+use super::parser::ParserSlot;
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::character_data::{
     CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
@@ -204,9 +205,16 @@ pub(crate) struct WindowHost {
     /// dürfen ([`super::Scripting::dom_bytes`]).
     dom_bytes: Cell<u64>,
     dom_limit: u64,
+    /// Der Teil von `dom_bytes` für den Eingabestrom, in den
+    /// `document.write()` schreibt. Der gibt nichts frei; Gutschriften
+    /// gehen also nie darunter.
+    written_bytes: Cell<u64>,
     /// Bis zu welcher Nummer die Knoten des Dokuments bezahlt sind oder
     /// vom Parser stammen ([`WindowHost::charge_growth`]).
     dom_counted: Cell<usize>,
+    /// Der Parser des Dokuments, solange ein Skript des Parsers läuft, mit
+    /// den Skripten, die auf ihn warten.
+    pub(crate) parser: RefCell<ParserSlot>,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -251,7 +259,9 @@ impl WindowHost {
             error_reporting: Cell::new(false),
             dom_bytes: Cell::new(0),
             dom_limit: info.dom_limit,
+            written_bytes: Cell::new(0),
             dom_counted: Cell::new(counted),
+            parser: RefCell::new(ParserSlot::default()),
         }
     }
 
@@ -317,10 +327,23 @@ impl WindowHost {
         Ok(())
     }
 
-    /// Gibt `bytes` zurück, etwa wenn neue Daten alte ersetzen.
+    /// Bezahlt `bytes` für Text, der in den Eingabestrom des Parsers kommt
+    /// (`document.write()`), wie [`WindowHost::charge_dom_bytes`], aber für
+    /// immer: Was daraus wird, kann der Parser auch nach dem Skript parsen,
+    /// ohne es zu bezahlen, und gibt ein Skript diese Daten frei, bleibt der
+    /// Eingabestrom doch belegt.
+    pub(crate) fn charge_written_bytes(&self, bytes: u64) -> Completion<()> {
+        self.charge_dom_bytes(bytes)?;
+        self.written_bytes
+            .set(self.written_bytes.get().saturating_add(bytes));
+        Ok(())
+    }
+
+    /// Gibt `bytes` zurück, etwa wenn neue Daten alte ersetzen, aber nie
+    /// den Eingabestrom ([`WindowHost::charge_written_bytes`]).
     pub(crate) fn credit_dom_bytes(&self, bytes: u64) {
-        self.dom_bytes
-            .set(self.dom_bytes.get().saturating_sub(bytes));
+        let rest = self.dom_bytes.get().saturating_sub(bytes);
+        self.dom_bytes.set(rest.max(self.written_bytes.get()));
     }
 
     /// Bezahlt alle Knoten, die seit der letzten Abrechnung ins Dokument
@@ -339,6 +362,14 @@ impl WindowHost {
             document.measure_created(since)
         };
         self.charge_dom_bytes(crate::bindings::tree_bytes(size))
+    }
+
+    /// Wie viele Knoten seit der letzten Abrechnung dazukamen.
+    pub(crate) fn uncounted_nodes(&self) -> usize {
+        self.document
+            .borrow()
+            .len()
+            .saturating_sub(self.dom_counted.get())
     }
 
     /// Was der Parser bis jetzt angelegt hat, zählt nicht gegen die Grenze;
