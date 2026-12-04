@@ -87,8 +87,9 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 ## Ereignishandler (18a)
 
 Seit Schritt 18a gibt es die Ereignishandler als IDL-Attribute (HTML,
-Abschnitt 8.1.8.1), in `bindings/event_handlers.rs`. Handler als
-Inhaltsattribute (`<body onload="…">`) folgen mit 18b.
+Abschnitt 8.1.8.1), in `bindings/event_handlers.rs`, seit 18b auch als
+Inhaltsattribute wie `<body onload="…">`
+([unten](#handler-aus-inhaltsattributen-18b)).
 
 - Die Namen stehen wie in `html.idl` aus webref: 97 in GlobalEventHandlers
   (mit den Erweiterungen aus CSS Animations, CSS Transitions, Pointer
@@ -121,6 +122,49 @@ Inhaltsattribute (`<body onload="…">`) folgen mit 18b.
   Argumenten (`message`, `filename`, `lineno`, `colno`, `error`), und dort
   bricht *true* ab; dann kommt nichts in den Bericht. `beforeunload` gibt
   es noch nicht.
+
+### Handler aus Inhaltsattributen (18b)
+
+- Ein Attribut ohne Namensraum an einem HTML-Element, dessen Name ein
+  Handler aus GlobalEventHandlers ist, an `body` und `frameset` auch aus
+  WindowEventHandlers, setzt den Wert des Handlers auf einen rohen Handler
+  (*internal raw uncompiled handler*) und aktiviert ihn; entfernt, wird
+  der Handler deaktiviert. Das Ziel bestimmt sich wie beim IDL-Attribut,
+  `<body onload>` gehört also dem Fenster.
+- Wann das geschieht: Setzt, ändert oder entfernt ein Skript das Attribut
+  (`setAttribute`, `setAttributeNS`, `removeAttribute`,
+  `toggleAttribute` und Verwandte), sofort. Steht es schon da, wenn das
+  Element seinen ersten Wrapper bekommt (Parser, `document.write()`,
+  `cloneNode()`), dann; vorher konnte niemand einen Listener anhängen, die
+  Reihenfolge ist also dieselbe wie beim Setzen. Was der Parser an `body`
+  und `frameset` für das Fenster setzt oder bei einem zweiten `<html>`
+  oder `<body>` hinzufügt, gilt, bevor nach dem Parser wieder JavaScript
+  läuft. Welche Handler aus Attributen von `html`, `body` und `frameset`
+  schon gelten, hält der Host fest; `document.open()` vergisst es.
+- Übersetzt wird erst, wenn jemand den Wert braucht: der Getter oder der
+  Versand, wenn der Handler an der Reihe ist (*getting the current value
+  of the event handler*). mb-js liefert dafür `compile_event_handler`
+  ([Laufzeit](m2-bindings-laufzeit.md)): Der Quelltext ist `function
+  onclick(event) {`, Zeilenumbruch, Rumpf, Zeilenumbruch, `}`, bei
+  `onerror` am Fenster mit fünf Parametern (`event`, `source`, `lineno`,
+  `colno`, `error`). Der Rumpf wird erst allein gelesen und kann nicht aus
+  der Funktion hinausreichen. Strikt ist sie nur mit `"use strict"`.
+- Der Bereich eines Handlers an einem Element ist wie mit `with`:
+  innen das Element, dann sein Formularbesitzer, dann das Dokument, dann
+  die globale Umgebung; @@unscopables zählt. Der Formularbesitzer ist bei
+  `button`, `fieldset`, `img`, `input`, `object`, `output`, `select` und
+  `textarea` mit Attribut `form` das erste Element mit dieser ID, wenn es
+  ein `form` ist, sonst das nächste `form` darüber (ohne den Zeiger des
+  Parsers auf das offene Formular). Ein Handler des Fensters, etwa
+  `<body onload>`, sieht nur die globale Umgebung.
+- Lässt sich der Rumpf nicht lesen, wird der Wert *null*, der Listener
+  behält seine Stelle, und ein SyntaxError wird gemeldet, im `ErrorEvent`
+  mit der URL des Dokuments als `filename`, Zeile und Spalte 0. Das
+  geschieht nur einmal; danach ist der Wert einfach *null*.
+- Abweichungen: Die Funktion hat den Namen des Handlers als `name`, wie in
+  Chrome und Firefox; die Spezifikation setzt keinen. Handler an SVG- und
+  MathML-Elementen fehlen noch, ebenso die Zeile des Attributs. Eine Seite
+  ohne `script` bekommt JavaScript, wenn `body` Handler des Fensters hat.
 
 ## Knoten und Baum
 
@@ -374,8 +418,8 @@ Später oder auf anderen Spuren:
   Seite gibt; von `ElementCreationOptions` lesen `createElement` und
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
-- Handler als Inhaltsattribute (`<body onload="…">`, Schritt 18b),
-  `BeforeUnloadEvent`
+- `BeforeUnloadEvent`, Handler aus Attributen an SVG- und
+  MathML-Elementen, die Zeile eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
 - die einzelnen Schnittstellen der HTML-Elemente (von `HTMLTemplateElement`
   gibt es nur `content`), Shadow Trees (also ändert `composed` noch
@@ -434,7 +478,13 @@ Später oder auf anderen Spuren:
   lassen, `this`, Abbrechen mit *false*, Ausnahmen, `body` und `frameset`
   mit dem Fenster, `onload` und `onreadystatechange` beim Laden,
   `document.open()`, `onerror` mit fünf Argumenten und *true* und
-  `onunhandledrejection`.
+  `onunhandledrejection`. Seit 18b (`dom_tests/handler_attributes.rs`)
+  die Handler aus Attributen: spätes Übersetzen, `toString`, Element,
+  Formular und Dokument im Bereich, Abbrechen mit `return false`, Setzen,
+  Ändern, Entfernen und Kopieren, Stellen unter den Listenern, Rümpfe, die
+  sich nicht übersetzen lassen, `body` mit dem Fenster, eine Seite ohne
+  `script`, Attribute aus einem zweiten `<body>`, `document.write()` und
+  `document.open()`.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

@@ -99,6 +99,15 @@ Regeln für die Tabelle:
   mit demselben Mixin haben also je eine eigene Tabelle.
 - Konstanten sind Zahlen (`f64`); `boolean`-Konstanten gibt es in der
   Plattform nicht.
+- `compile_event_handler` (seit 18b) übersetzt den Rumpf eines
+  Ereignishandlers aus einem Inhaltsattribut zu einer Funktion: Quelltext
+  `function NAME(PARAMETER) {` mit Rumpf, gelesen wie bei
+  CreateDynamicFunction erst allein, nicht strikt ohne `"use strict"`, mit
+  den Arbeitsschritten von `Function`. Der Bereich ist die globale
+  Umgebung und darum je ein Kontext wie bei `with` für die übergebenen
+  Objekte, von außen nach innen; der Übersetzer löst freie Namen darüber
+  dynamisch auf, mit @@unscopables. Ein Rumpf, der sich nicht lesen lässt,
+  wirft einen SyntaxError, den der Host meldet.
 - `global: true` bei [Global], `exception: true` nur bei DOMException und
   Schnittstellen, die von ihr erben, ohne eigene Elternschnittstelle.
 - `unscopables` sind die Namen der Mitglieder mit [Unscopable] in der
