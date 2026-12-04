@@ -6,11 +6,11 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1358 Dateien, Harness OK in 832; bestanden 2454 von 9945 Untertests
+# 1358 Dateien, Harness OK in 831; bestanden 2456 von 9945 Untertests
 # dom/events	178	84	185	646
 # dom/nodes	360	297	1320	5634
 # html/semantics/scripting-1	493	240	662	2801
-# html/webappapis/dynamic-markup-insertion	155	94	62	315
+# html/webappapis/dynamic-markup-insertion	155	93	64	315
 # html/webappapis/scripting	112	70	60	260
 # html/webappapis/timers	16	13	21	23
 # webidl/ecmascript-binding	44	34	144	266
@@ -1094,8 +1094,8 @@ html/webappapis/dynamic-markup-insertion/document-write/044.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/document-write/045.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/document-write/046.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/document-write/047.html	OK	0	1
-html/webappapis/dynamic-markup-insertion/document-write/049.html	OK	0	1
-html/webappapis/dynamic-markup-insertion/document-write/050.html	OK	0	1
+html/webappapis/dynamic-markup-insertion/document-write/049.html	OK	1	1
+html/webappapis/dynamic-markup-insertion/document-write/050.html	TIMEOUT	0	1
 html/webappapis/dynamic-markup-insertion/document-write/051.html	TIMEOUT	0	1
 html/webappapis/dynamic-markup-insertion/document-write/contentType.window.js	ERROR	0	0
 html/webappapis/dynamic-markup-insertion/document-write/document.write-02.html	OK	1	3
@@ -1149,7 +1149,7 @@ html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-CERea
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html	OK	0	28
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-xml.html	OK	0	2
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe.html	OK	0	5
-html/webappapis/dynamic-markup-insertion/opening-the-input-stream/002.html	OK	0	1
+html/webappapis/dynamic-markup-insertion/opening-the-input-stream/002.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/004.html	TIMEOUT	0	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/006.html	TIMEOUT	0	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/011.html	TIMEOUT	0	1
