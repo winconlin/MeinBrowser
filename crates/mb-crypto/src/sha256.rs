@@ -5,13 +5,13 @@
 //! Die Nachricht besteht aus ganzen Bytes; Nachrichten mit einer Länge in
 //! Bit, die kein Vielfaches von acht ist, kommen im Web nicht vor.
 
-use crate::{Digest, HashAlgorithm, HashContext};
+use crate::{Digest, HashAlgorithm, HashContext, wipe};
 
 #[cfg(test)]
 mod tests;
 
 /// Die Länge eines Blocks in Bytes (512 Bit).
-const BLOCK: usize = 64;
+pub(crate) const BLOCK: usize = 64;
 
 /// Die längste erlaubte Nachricht in Bytes: Ihre Länge in Bit muss in
 /// 64 Bit passen (5.1.1).
@@ -69,6 +69,10 @@ impl Sha256 {
     /// Länge in Bit muss in 64 Bit passen (5.1.1). Das sind zwei Exbibyte;
     /// so viel Daten fallen nicht an.
     pub(crate) fn update(&mut self, data: &[u8]) {
+        self.update_inner::<false>(data);
+    }
+
+    pub(crate) fn update_inner<const SECRET: bool>(&mut self, data: &[u8]) {
         let length = u64::try_from(data.len())
             .ok()
             .and_then(|added| self.length.checked_add(added))
@@ -92,12 +96,15 @@ impl Sha256 {
             if self.filled < BLOCK {
                 return;
             }
-            compress(&mut self.state, &self.buffer);
+            compress_inner::<SECRET>(&mut self.state, &self.buffer);
+            if SECRET {
+                wipe(&mut self.buffer);
+            }
             self.filled = 0;
         }
         let (blocks, rest) = data.as_chunks::<BLOCK>();
         for block in blocks {
-            compress(&mut self.state, block);
+            compress_inner::<SECRET>(&mut self.state, block);
         }
         if let Some(slot) = self.buffer.get_mut(..rest.len()) {
             slot.copy_from_slice(rest);
@@ -108,6 +115,12 @@ impl Sha256 {
     /// Füllt die Nachricht nach 5.1.1 auf und liefert H(N) als Bytes mit
     /// dem höchsten zuerst (6.2.2, Schritt 4 und 3.1).
     pub(crate) fn finalize(mut self) -> Digest {
+        let mut bytes = [0; Digest::MAX_OUTPUT_LEN];
+        self.finalize_into::<false>(&mut bytes);
+        Digest::new(HashAlgorithm::Sha256, bytes)
+    }
+
+    pub(crate) fn finalize_into<const SECRET: bool>(&mut self, bytes: &mut [u8]) {
         // Eine 1, Nullen bis 448 modulo 512 Bit, dann die Länge in Bit als
         // 64-Bit-Zahl. Das passt in den angefangenen Block, wenn er höchstens
         // 55 Bytes hat, sonst braucht es einen zweiten. Die Länge ist
@@ -130,14 +143,20 @@ impl Sha256 {
         }
         let (blocks, _) = tail.get(..end).unwrap_or(&[]).as_chunks::<BLOCK>();
         for block in blocks {
-            compress(&mut self.state, block);
+            compress_inner::<SECRET>(&mut self.state, block);
         }
-        let mut bytes = [0_u8; Digest::MAX_OUTPUT_LEN];
         let (words, _) = bytes.as_chunks_mut::<4>();
-        for (slot, word) in words.iter_mut().zip(self.state) {
+        for (slot, word) in words.iter_mut().zip(&self.state) {
             *slot = word.to_be_bytes();
         }
-        Digest::new(HashAlgorithm::Sha256, bytes)
+        if SECRET {
+            wipe(&mut tail);
+        }
+    }
+
+    pub(crate) fn wipe(&mut self) {
+        wipe(&mut self.state);
+        wipe(&mut self.buffer);
     }
 }
 
@@ -152,7 +171,12 @@ impl HashContext for Sha256 {
 }
 
 /// Verarbeitet einen Block nach 6.2.2.
+#[cfg(test)]
 fn compress(state: &mut [u32; 8], block: &[u8; BLOCK]) {
+    compress_inner::<false>(state, block);
+}
+
+fn compress_inner<const SECRET: bool>(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     // Schritt 1: der Nachrichtenplan W.
     let mut w = [0_u32; 64];
     let (words, _) = block.as_chunks::<4>();
@@ -192,6 +216,9 @@ fn compress(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     // Schritt 4: der nächste Zwischenwert.
     for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
         *slot = slot.wrapping_add(value);
+    }
+    if SECRET {
+        wipe(&mut w);
     }
 }
 

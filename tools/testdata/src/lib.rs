@@ -245,6 +245,9 @@ pub const SOURCES: [Source; 11] = [
             "/gen-val/json-files/SHA2-256-1.0/internalProjection.json",
             "/gen-val/json-files/SHA2-384-1.0/internalProjection.json",
             "/gen-val/json-files/SHA2-512-1.0/internalProjection.json",
+            "/gen-val/json-files/HMAC-SHA2-256-1.0/internalProjection.json",
+            "/gen-val/json-files/HMAC-SHA2-384-1.0/internalProjection.json",
+            "/gen-val/json-files/HMAC-SHA2-512-1.0/internalProjection.json",
         ],
     },
     Source {
@@ -263,6 +266,9 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/hashes/SHA2/SHA512ShortMsg.rsp",
             "/vectors/cryptography_vectors/hashes/SHA2/SHA512LongMsg.rsp",
             "/vectors/cryptography_vectors/hashes/SHA2/SHA512Monte.rsp",
+            "/vectors/cryptography_vectors/HMAC/rfc-4231-sha256.txt",
+            "/vectors/cryptography_vectors/HMAC/rfc-4231-sha384.txt",
+            "/vectors/cryptography_vectors/HMAC/rfc-4231-sha512.txt",
         ],
     },
 ];

@@ -269,3 +269,10 @@ path = "fuzz_targets/sha512.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hmac"
+path = "fuzz_targets/hmac.rs"
+test = false
+doc = false
+bench = false

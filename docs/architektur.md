@@ -357,6 +357,8 @@ Stand: Umgesetzt ist bisher SHA-256 (Teil 11a der Schritte in [12.2](#122-nächs
 
 SHA-384 und SHA-512 ergänzen den Anbieter nach FIPS 180-4. Beide nutzen dieselbe 64-Bit-Kompression, je einen Anfangswert und getrennte ACVP- und CAVP-Prüfungen. Zwei Fuzz-Ziele vergleichen die Hashwerte mit einem unabhängigen Modell. [FIPS 180-4, August 2015](https://doi.org/10.6028/NIST.FIPS.180-4)
 
+HMAC ist für SHA-256, SHA-384 und SHA-512 hinter derselben Anbieter-Schnittstelle verfügbar. Nachrichten lassen sich stückweise verarbeiten. Der Anbieter liefert vollständige Tags und prüft bei gleicher Länge alle Bytes. Eigene Schlüssel- und Zwischenpuffer werden nach Gebrauch überschrieben. [FIPS 198-1, Juli 2008](https://doi.org/10.6028/NIST.FIPS.198-1)
+
 ### 4.12 Speicherung
 
 Ein eigener, absturzsicherer Speicherkern (Schreib-Log plus B-Baum) trägt alles, was dauerhaft gespeichert wird: Cookies, `localStorage`, IndexedDB, Cache API, das Origin Private File System, Verlauf, Lesezeichen, Einstellungen und Erweiterungsspeicher. Passwörter werden zusätzlich mit dem Schlüsselbund des Systems verschlüsselt.
@@ -543,6 +545,8 @@ Jede Schicht soll auch dann noch schützen, wenn die davor versagt hat.
 **Wichtig:** Vor M5 fehlen Isolation und Sandbox. Bis dahin ist der Browser ausdrücklich nur für Entwicklung und Tests gedacht, nicht für beliebige Websites.
 
 Für M3 prüfen je ein Fuzz-Ziel und NIST-Vektoren SHA-384 und SHA-512 hinter der Anbieter-Schnittstelle.
+
+HMAC wird mit RFC-4231- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hmac` geprüft.
 
 ### 8.4 Restrisiken, ehrlich benannt
 

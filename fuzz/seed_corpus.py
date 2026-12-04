@@ -639,6 +639,18 @@ def main():
             message = bytes(index % 256 for index in range(length))
             write(target, name, bytes([width - 1]) + message)
 
+    for name, algorithm, key_len, message_len, piece in (
+        ("leer", 0, 0, 0, 1),
+        ("sha256-block", 0, 64, 64, 1),
+        ("sha256-langer-schluessel", 0, 65, 130, 63),
+        ("sha384-block", 1, 128, 128, 128),
+        ("sha384-langer-schluessel", 1, 129, 250, 127),
+        ("sha512-langer-schluessel", 2, 255, 511, 129),
+    ):
+        header = bytes([algorithm]) + key_len.to_bytes(2, "big") + bytes([piece - 1])
+        payload = bytes(index % 256 for index in range(key_len + message_len))
+        write("hmac", name, header + payload)
+
 
 if __name__ == "__main__":
     main()

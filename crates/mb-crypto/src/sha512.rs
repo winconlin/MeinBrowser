@@ -3,12 +3,12 @@
 //! hat einen eigenen Anfangswert und gibt sechs der acht Wörter aus.
 //! Wie bei SHA-256 besteht die Nachricht aus ganzen Bytes.
 
-use crate::{Digest, HashAlgorithm, HashContext};
+use crate::{Digest, HashAlgorithm, HashContext, wipe};
 
 #[cfg(test)]
 mod tests;
 
-const BLOCK: usize = 128;
+pub(crate) const BLOCK: usize = 128;
 const LENGTH_BYTES: usize = 16;
 const MAX_BYTES: u128 = u128::MAX >> 3;
 
@@ -96,7 +96,11 @@ impl Sha512 {
         self.finalize()
     }
 
-    fn update(&mut self, data: &[u8]) {
+    pub(crate) fn update(&mut self, data: &[u8]) {
+        self.update_inner::<false>(data);
+    }
+
+    pub(crate) fn update_inner<const SECRET: bool>(&mut self, data: &[u8]) {
         self.length = u128::try_from(data.len())
             .ok()
             .and_then(|added| self.length.checked_add(added))
@@ -116,13 +120,16 @@ impl Sha512 {
             if end < BLOCK {
                 return;
             }
-            compress(&mut self.state, &self.buffer);
+            compress_inner::<SECRET>(&mut self.state, &self.buffer);
+            if SECRET {
+                wipe(&mut self.buffer);
+            }
             data = rest;
         }
 
         let (blocks, rest) = data.as_chunks::<BLOCK>();
         for block in blocks {
-            compress(&mut self.state, block);
+            compress_inner::<SECRET>(&mut self.state, block);
         }
         self.buffer
             .get_mut(..rest.len())
@@ -132,10 +139,17 @@ impl Sha512 {
     }
 
     fn finalize(mut self) -> Digest {
+        let mut bytes = [0; Digest::MAX_OUTPUT_LEN];
+        self.finalize_into::<false>(&mut bytes);
+        Digest::new(self.algorithm, bytes)
+    }
+
+    pub(crate) fn finalize_into<const SECRET: bool>(&mut self, bytes: &mut [u8]) {
         // Abschnitt 5.1.2. Nach dem letzten Byte folgt ein gesetztes Bit.
         // Die Bitlänge steht in den letzten 16 Bytes des letzten Blocks.
         let mut tail = [0; 2 * BLOCK];
-        tail[..self.filled].copy_from_slice(&self.buffer[..self.filled]);
+        tail[..self.filled]
+            .copy_from_slice(self.buffer.get(..self.filled).expect("Teil eines Blocks"));
         tail[self.filled] = 0x80;
         let end = if self.filled < BLOCK - LENGTH_BYTES {
             BLOCK
@@ -145,19 +159,25 @@ impl Sha512 {
         tail[end - LENGTH_BYTES..end].copy_from_slice(&(self.length << 3).to_be_bytes());
         let (blocks, _) = tail[..end].as_chunks::<BLOCK>();
         for block in blocks {
-            compress(&mut self.state, block);
+            compress_inner::<SECRET>(&mut self.state, block);
         }
 
-        let mut bytes = [0; Digest::MAX_OUTPUT_LEN];
         let (words, _) = bytes.as_chunks_mut::<8>();
         for (slot, word) in words
             .iter_mut()
-            .zip(self.state)
+            .zip(&self.state)
             .take(self.algorithm.output_len() / 8)
         {
             *slot = word.to_be_bytes();
         }
-        Digest::new(self.algorithm, bytes)
+        if SECRET {
+            wipe(&mut tail);
+        }
+    }
+
+    pub(crate) fn wipe(&mut self) {
+        wipe(&mut self.state);
+        wipe(&mut self.buffer);
     }
 }
 
@@ -172,7 +192,12 @@ impl HashContext for Sha512 {
 }
 
 /// Verarbeitet einen 1024-Bit-Block nach Abschnitt 6.4.2.
+#[cfg(test)]
 fn compress(state: &mut [u64; 8], block: &[u8; BLOCK]) {
+    compress_inner::<false>(state, block);
+}
+
+fn compress_inner<const SECRET: bool>(state: &mut [u64; 8], block: &[u8; BLOCK]) {
     let mut schedule = [0_u64; 80];
     let (words, _) = block.as_chunks::<8>();
     for (slot, word) in schedule.iter_mut().zip(words) {
@@ -190,7 +215,7 @@ fn compress(state: &mut [u64; 8], block: &[u8; BLOCK]) {
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for (constant, word) in K.into_iter().zip(schedule) {
+    for (&constant, &word) in K.iter().zip(&schedule) {
         let sigma1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
         let choose = (e & f) ^ (!e & g);
         let t1 = h
@@ -205,5 +230,8 @@ fn compress(state: &mut [u64; 8], block: &[u8; BLOCK]) {
     }
     for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
         *slot = slot.wrapping_add(value);
+    }
+    if SECRET {
+        wipe(&mut schedule);
     }
 }
