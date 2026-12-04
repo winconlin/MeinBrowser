@@ -140,7 +140,11 @@ Inhaltsattribute wie `<body onload="…">`
   und `frameset` für das Fenster setzt oder bei einem zweiten `<html>`
   oder `<body>` hinzufügt, gilt, bevor nach dem Parser wieder JavaScript
   läuft. Welche Handler aus Attributen von `html`, `body` und `frameset`
-  schon gelten, hält der Host fest; `document.open()` vergisst es.
+  schon gelten, hält der Host fest; `document.open()` vergisst es. Hat
+  ein Element mit solchen Attributen beim Löschen durch `document.open()`
+  noch keinen Wrapper, merkt sich der Host das Element: Mit dem ersten
+  Wrapper gelten seine Attribute dann nicht wieder, nur eines, das danach
+  gesetzt wird.
 - Übersetzt wird erst, wenn jemand den Wert braucht: der Getter oder der
   Versand, wenn der Handler an der Reihe ist (*getting the current value
   of the event handler*). mb-js liefert dafür `compile_event_handler`
@@ -484,7 +488,8 @@ Später oder auf anderen Spuren:
   Ändern, Entfernen und Kopieren, Stellen unter den Listenern, Rümpfe, die
   sich nicht übersetzen lassen, `body` mit dem Fenster, eine Seite ohne
   `script`, Attribute aus einem zweiten `<body>`, `document.write()` und
-  `document.open()`.
+  `document.open()`, auch für Elemente, die erst danach einen Wrapper
+  bekommen.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

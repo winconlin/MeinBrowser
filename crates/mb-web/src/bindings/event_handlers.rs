@@ -664,7 +664,8 @@ pub(crate) fn attribute_changed(
 /// hängen; sie stehen also vorn in der Liste, wie wenn sie beim Setzen der
 /// Attribute aktiviert worden wären (Parser, `innerHTML`, `cloneNode`).
 /// Die des Fensters kommen nur dazu, wenn sie noch nicht gelten, etwa bei
-/// einer Kopie von `body`.
+/// einer Kopie von `body`. Hat `document.open()` die Handler des Elements
+/// gelöscht ([`erase_unwrapped`]), kommt keiner.
 pub(crate) fn activate_on_wrap(
     agent: &mut Agent,
     scope: &Scope,
@@ -672,6 +673,9 @@ pub(crate) fn activate_on_wrap(
     node: NodeId,
     wrapper: Local<'_>,
 ) -> Completion<()> {
+    if host.erased_handlers.borrow_mut().remove(&node) {
+        return Ok(());
+    }
     let (handlers, recorded) = content_handlers(agent, host, node)?;
     for (handler, value) in handlers {
         let target = if handler.window {
@@ -690,6 +694,26 @@ pub(crate) fn activate_on_wrap(
         if recorded {
             record(host, node, handler.name, true);
         }
+    }
+    Ok(())
+}
+
+/// *erase all event listeners and handlers* für ein Element ohne Wrapper
+/// (`document.open()`): Listener hat es noch keine, aber die Handler aus
+/// seinen Attributen gälten mit dem ersten Wrapper ([`activate_on_wrap`]).
+/// Hat es solche Attribute, merkt sich der Host das Element, und sie
+/// gelten nicht; erst ein Attribut, das danach gesetzt wird, gilt wieder.
+pub(crate) fn erase_unwrapped(agent: &Agent, host: &WindowHost, node: NodeId) -> Completion<()> {
+    let document = host.document.borrow();
+    let Some(element) = document.element(node) else {
+        return Ok(());
+    };
+    let attributes = document.attributes(node);
+    spend_nodes(agent, attributes.len())?;
+    if attributes.iter().any(|attribute| {
+        content_handler(element, attribute.namespace, &attribute.local_name).is_some()
+    }) {
+        host.erased_handlers.borrow_mut().insert(node);
     }
     Ok(())
 }

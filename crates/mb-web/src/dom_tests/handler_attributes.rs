@@ -227,3 +227,19 @@ fn document_open_forgets_parsed_handlers() {
     assert_eq!(log(&mut page), "alt,1");
     assert_eq!(reports(&page), []);
 }
+
+#[test]
+fn document_open_also_erases_handlers_of_elements_without_wrapper() {
+    let mut page = load(
+        "<body onload=\"log.push('alt')\"><div id=p><span onclick=\"log.push('span')\"></span></div>\
+         <script>var log = []; var h = document.documentElement, p = document.getElementById('p'); \
+         addEventListener('load', () => setTimeout(() => { document.open(); document.close(); \
+         var s = p.firstChild; s.dispatchEvent(new Event('click')); \
+         log.push(String(s.onclick), h.lastChild.localName, String(window.onload)); \
+         s.setAttribute('onkeyup', 'x'); log.push(typeof s.onkeyup, String(s.onclick)); \
+         }))</script>",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "alt,null,body,null,function,null");
+    assert_eq!(reports(&page), []);
+}
