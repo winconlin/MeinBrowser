@@ -37,6 +37,32 @@ pub(crate) fn longest_match(input: &[CodePoint]) -> Option<(usize, &'static str)
     })
 }
 
+/// So viele Zeichen braucht [`longest_match`] höchstens.
+pub(crate) const LONGEST: usize = LONGEST_NAME;
+
+/// Ob nach `input` weitere Zeichen den längsten Namen noch ändern können:
+/// `input` besteht nur aus Buchstaben und Ziffern und ist der Anfang eines
+/// längeren Namens aus der Tabelle. Für den Tokenizer, der an der
+/// Einfügestelle wartet.
+pub(crate) fn may_continue(input: &[CodePoint]) -> bool {
+    let mut prefix = String::new();
+    for code_point in input {
+        match code_point.to_char() {
+            Some(c) if c.is_ascii_alphanumeric() && prefix.len() < LONGEST_NAME => prefix.push(c),
+            _ => return false,
+        }
+    }
+    // Die Namen, die so beginnen, stehen in der Tabelle beieinander; der
+    // erste kann `prefix` selbst sein, ein alter Name ohne `;`.
+    let index = ENTITIES.partition_point(|&(name, _)| name < prefix.as_str());
+    ENTITIES
+        .get(index..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|&&(name, _)| name.starts_with(&prefix))
+        .any(|&(name, _)| name.len() > prefix.len())
+}
+
 /// Die Zeichen, für die der Name `name` (ohne das führende `&`) genau steht.
 /// Der XML-Parser schlägt so die Entitäten nach, die der HTML Standard für
 /// XHTML-Dokumente vorsieht; dort enden alle Namen mit `;`.

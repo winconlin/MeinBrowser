@@ -316,3 +316,43 @@ fn unescape_double_escaped_input() {
     let units: Vec<u16> = text.code_units().collect();
     assert_eq!(units, [0x61, 0xD800, 0x62, 0x41, 0x5C, 0x75, 0x31, 0x32]);
 }
+
+/// Alle Tokens bis zum Dateiende und die Fehler.
+fn drain(tokenizer: &mut Tokenizer) -> (Vec<Token>, Vec<super::ParseError>) {
+    let mut tokens = Vec::new();
+    loop {
+        let token = tokenizer.next_token();
+        if token == Token::Eof {
+            break;
+        }
+        tokens.push(token);
+    }
+    (tokens, tokenizer.take_errors())
+}
+
+#[test]
+fn written_text_reads_like_the_whole_text() {
+    use mb_base::CodePoint;
+    let whole = "x\n😀\0\r\n\0&#0;<b>";
+    let mut expected = Tokenizer::new(whole);
+    expected.collect_errors();
+    let expected = drain(&mut expected);
+    assert_eq!(expected.1.len(), 3, "{:?}", expected.1);
+
+    // Erst bis zur Grenze, dann wird an ihr geschrieben, mit CR LF, einem
+    // Zeichen über U+FFFF und Fehlern in derselben und der nächsten Zeile.
+    let mut tokenizer = Tokenizer::new("x\n&#0;<b>");
+    tokenizer.collect_errors();
+    tokenizer.set_limit(Some(2));
+    let mut first = Vec::new();
+    while let Some(token) = tokenizer.poll() {
+        first.push(token);
+    }
+    assert_eq!(tokenizer.position(), 2);
+    let written = "😀\0\r\n\0".chars().map(CodePoint::from);
+    assert_eq!(tokenizer.insert(2, written), 4);
+    tokenizer.set_limit(None);
+    let (rest, errors) = drain(&mut tokenizer);
+    first.extend(rest);
+    assert_eq!((first, errors), expected);
+}

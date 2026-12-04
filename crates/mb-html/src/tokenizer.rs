@@ -2,8 +2,11 @@
 //!
 //! Von Hand nach dem Wortlaut des Standards: Jeder Zustand ist eine Methode,
 //! deren Kommentar den Abschnitt nennt, und die Fälle stehen in derselben
-//! Reihenfolge wie dort. Die Eingabe liegt vollständig vor; Nachladen und
-//! `document.write()` kommen mit der Netzwerk- und Skriptanbindung.
+//! Reihenfolge wie dort. Die Eingabe liegt vollständig vor; Nachladen
+//! kommt mit der Netzwerkanbindung. Skripte schreiben mit
+//! `document.write()` an der Einfügestelle ([`Tokenizer::insert`]), und der
+//! Tokenizer verarbeitet das Geschriebene bis dorthin ([`Tokenizer::poll`]
+//! mit einer Grenze).
 
 use std::collections::VecDeque;
 
@@ -11,6 +14,10 @@ use mb_base::{CodePoint, DomString};
 
 use crate::entities;
 use crate::error::{ErrorCode, ParseError};
+
+mod input;
+
+use input::Input;
 
 /// Ein Attribut eines Tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,10 +222,59 @@ fn push_next(string: &mut DomString, next: Next) {
     }
 }
 
+/// *Normalize newlines*: CR LF und einzelnes CR werden zu LF. Merkt sich
+/// dabei die Anfänge der Zeilen und die Stellen der Codepunkte über U+FFFF,
+/// gezählt ab `base`.
+fn normalize(
+    input: impl IntoIterator<Item = CodePoint>,
+    base: usize,
+    line_starts: &mut Vec<usize>,
+    astral: &mut Vec<usize>,
+) -> Vec<CodePoint> {
+    const CR: CodePoint = CodePoint::from_char('\r');
+    const LF: CodePoint = CodePoint::from_char('\n');
+    let mut normalized = Vec::new();
+    let mut after_cr = false;
+    for code_point in input {
+        if code_point == LF && after_cr {
+            after_cr = false;
+            continue;
+        }
+        after_cr = code_point == CR;
+        let code_point = if after_cr { LF } else { code_point };
+        if code_point.value() > 0xFFFF {
+            astral.push(base.saturating_add(normalized.len()));
+        }
+        normalized.push(code_point);
+        if code_point == LF {
+            line_starts.push(base.saturating_add(normalized.len()));
+        }
+    }
+    normalized
+}
+
+/// Nach dem Einfügen von `count` Zeichen an `at`: verschiebt die Stellen
+/// der sortierten Liste `list` dahinter und nimmt `new` dazu, die Stellen
+/// im Eingefügten. Ein Zeilenanfang genau an `at` (`keep_at`) bleibt, denn
+/// das Eingefügte beginnt dann die Zeile.
+fn shift_and_merge(list: &mut Vec<usize>, at: usize, count: usize, new: Vec<usize>, keep_at: bool) {
+    let split = list.partition_point(|&index| index < at || (keep_at && index == at));
+    let tail: Vec<usize> = list
+        .drain(split..)
+        .map(|index| index.saturating_add(count))
+        .collect();
+    list.extend(new);
+    list.extend(tail);
+}
+
 /// Der HTML-Tokenizer. [`Tokenizer::next_token`] liefert ein Token nach dem
 /// anderen; der Baumaufbau kann dazwischen den Zustand umschalten.
 pub struct Tokenizer {
-    input: Vec<CodePoint>,
+    input: Input,
+    /// Vor dieser Stelle hält der Tokenizer an, wenn er sie erreicht: die
+    /// Einfügestelle, während er verarbeitet, was ein Skript geschrieben
+    /// hat.
+    limit: Option<usize>,
     /// Anfang jeder Zeile in `input`, für die Stellen der Fehler.
     line_starts: Vec<usize>,
     /// Die Stellen der Codepunkte über U+FFFF; sie zählen in den Spalten
@@ -262,29 +318,12 @@ impl Tokenizer {
     /// darf. Zeilenumbrüche werden dabei vereinheitlicht (*normalize
     /// newlines*): CR LF und einzelnes CR werden zu LF.
     pub fn from_code_points(input: impl IntoIterator<Item = CodePoint>) -> Tokenizer {
-        const CR: CodePoint = CodePoint::from_char('\r');
-        const LF: CodePoint = CodePoint::from_char('\n');
-        let mut normalized = Vec::new();
         let mut line_starts = vec![0];
         let mut astral = Vec::new();
-        let mut after_cr = false;
-        for code_point in input {
-            if code_point == LF && after_cr {
-                after_cr = false;
-                continue;
-            }
-            after_cr = code_point == CR;
-            let code_point = if after_cr { LF } else { code_point };
-            if code_point.value() > 0xFFFF {
-                astral.push(normalized.len());
-            }
-            normalized.push(code_point);
-            if code_point == LF {
-                line_starts.push(normalized.len());
-            }
-        }
+        let normalized = normalize(input, 0, &mut line_starts, &mut astral);
         Tokenizer {
-            input: normalized,
+            input: Input::new(normalized),
+            limit: None,
             line_starts,
             astral,
             pos: 0,
@@ -349,16 +388,103 @@ impl Tokenizer {
     }
 
     /// Das nächste Token. Nach dem Dateiende immer wieder [`Token::Eof`].
+    /// Für einen Tokenizer ohne Grenze ([`Tokenizer::set_limit`]).
     pub fn next_token(&mut self) -> Token {
+        self.poll().unwrap_or(Token::Eof)
+    }
+
+    /// Das nächste Token, oder `None`, wenn der Tokenizer an der Grenze
+    /// angekommen ist und auf weitere Zeichen wartet. Ohne Grenze kommt
+    /// immer ein Token, nach dem Dateiende immer wieder [`Token::Eof`].
+    pub(crate) fn poll(&mut self) -> Option<Token> {
         loop {
             if let Some(token) = self.pending.pop_front() {
-                return token;
+                return Some(token);
             }
             if self.finished {
-                return Token::Eof;
+                return Some(Token::Eof);
+            }
+            if self.must_wait() {
+                return None;
             }
             self.step();
         }
+    }
+
+    /// Hält den Tokenizer vor dem Zeichen an `limit` an, ohne Grenze bei
+    /// `None`.
+    pub(crate) fn set_limit(&mut self, limit: Option<usize>) {
+        self.limit = limit;
+    }
+
+    /// Wo das nächste Eingabezeichen steht (*just before the next input
+    /// character*).
+    pub(crate) fn position(&self) -> usize {
+        self.pos.min(self.input.len())
+    }
+
+    /// Fügt `text` vor dem Zeichen an `at` in den Eingabestrom ein, mit
+    /// vereinheitlichten Zeilenumbrüchen, und gibt zurück, wie viele
+    /// Zeichen es danach sind. `at` liegt nicht vor dem nächsten
+    /// Eingabezeichen: Was der Tokenizer schon gelesen hat, bleibt, wie es
+    /// war.
+    ///
+    /// Ein CR am Ende von `text` wird zu LF, auch wenn das nächste
+    /// geschriebene Stück mit LF beginnt; das gibt dann zwei Zeilenumbrüche.
+    pub(crate) fn insert(&mut self, at: usize, text: impl IntoIterator<Item = CodePoint>) -> usize {
+        let at = at.max(self.position()).min(self.input.len());
+        let collecting = self.errors.is_some();
+        let mut lines = Vec::new();
+        let mut astral = Vec::new();
+        let text = normalize(text, at, &mut lines, &mut astral);
+        let count = text.len();
+        if count == 0 {
+            return 0;
+        }
+        self.input.insert(at, &text);
+        if collecting {
+            shift_and_merge(&mut self.line_starts, at, count, lines, true);
+            shift_and_merge(&mut self.astral, at, count, astral, false);
+        }
+        count
+    }
+
+    /// Ob der Tokenizer an der Grenze warten muss: Das nächste
+    /// Eingabezeichen liegt nicht mehr davor, oder der Zustand schaut auf
+    /// Zeichen voraus, und was davor liegt, ist der Anfang dessen, was er
+    /// sucht. Weitere Zeichen könnten dann anders entscheiden. Jeder Schritt
+    /// verbraucht mindestens das nächste Eingabezeichen.
+    fn must_wait(&self) -> bool {
+        let Some(limit) = self.limit else {
+            return false;
+        };
+        let available = limit.saturating_sub(self.pos);
+        if available == 0 {
+            return true;
+        }
+        let cut_short = |expected: &[&str], ignore_case: bool| {
+            expected.iter().any(|expected| {
+                available < expected.len() && self.next_is_within(expected, available, ignore_case)
+            })
+        };
+        match self.state {
+            State::MarkupDeclarationOpen => {
+                cut_short(&["--", "[CDATA["], false) || cut_short(&["DOCTYPE"], true)
+            }
+            State::AfterDoctypeName => cut_short(&["PUBLIC", "SYSTEM"], true),
+            State::NamedCharacterReference => {
+                available < entities::LONGEST
+                    && entities::may_continue(&self.input.window(self.pos, available))
+            }
+            _ => false,
+        }
+    }
+
+    /// Ob die `available` Zeichen ab dem nächsten Eingabezeichen die ersten
+    /// von `expected` sind.
+    fn next_is_within(&self, expected: &str, available: usize, ignore_case: bool) -> bool {
+        let prefix: String = expected.chars().take(available).collect();
+        self.next_is(self.pos, &prefix, ignore_case)
     }
 
     // Eingabe und Ausgabe
@@ -410,7 +536,7 @@ impl Tokenizer {
             return;
         }
         self.checked = index.saturating_add(1);
-        let Some(&code_point) = self.input.get(index) else {
+        let Some(code_point) = self.input.get(index) else {
             return;
         };
         let value = code_point.value();
@@ -428,7 +554,7 @@ impl Tokenizer {
 
     fn consume(&mut self) -> Next {
         let index = self.pos;
-        match self.input.get(index).copied() {
+        match self.input.get(index) {
             Some(code_point) => {
                 self.pos = index.saturating_add(1);
                 self.check_input(index);
@@ -2073,8 +2199,8 @@ impl Tokenizer {
 
     /// „Named character reference state“
     fn named_character_reference(&mut self) {
-        let rest = self.input.get(self.pos..).unwrap_or_default();
-        let Some((length, characters)) = entities::longest_match(rest) else {
+        let rest = self.input.window(self.pos, entities::LONGEST);
+        let Some((length, characters)) = entities::longest_match(&rest) else {
             self.flush_character_reference();
             self.state = State::AmbiguousAmpersand;
             return;

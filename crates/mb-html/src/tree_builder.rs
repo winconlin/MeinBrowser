@@ -6,12 +6,18 @@
 //! (SVG und MathML) stehen in `foreign.rs`, die gemeinsamen Algorithmen hier.
 //! Die Kommentare nennen die Abschnitte und Begriffe des Standards.
 //!
+//! Ein `script` bereitet der Aufrufer von [`DocumentParser`] vor, wenn der
+//! Parser an seinem Ende anhält. Für `document.write()` führt der Parser die
+//! Einfügestelle (*insertion point*) und die Verschachtelung der Skripte
+//! (*script nesting level*); was ein Skript schreibt, verarbeitet er bis
+//! zur Einfügestelle. Wann Skripte laufen und warten (*pending
+//! parsing-blocking script*), entscheidet der Aufrufer.
+//!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
-//! - `document.write()` und die Verschachtelung von Skripten (*script
-//!   nesting level*): Ein `script` bereitet der Aufrufer von
-//!   [`DocumentParser`] vor, wenn der Parser an seinem Ende anhält; aus dem
-//!   Skript heraus schreibt noch nichts in den Eingabestrom.
+//! - Ein Parser, den ein Skript anlegt (*script-created parser*, für
+//!   `document.open()`), und das ausdrückliche Dateiende von
+//!   `document.close()`.
 //! - Der Sanitizer (*parser sanitizer configuration* bleibt null) und
 //!   deklarative Shadow Roots (*allow declarative shadow roots* bleibt
 //!   false).
@@ -155,6 +161,25 @@ pub enum Pause {
     Finished,
 }
 
+/// Wo [`DocumentParser::resume_to_insertion_point`] anhält.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    /// Am End-Tag eines HTML-`script` im Geschriebenen, wie bei
+    /// [`Pause::Script`].
+    Script(NodeId),
+    /// An der Einfügestelle: Was davor steht, ist verarbeitet, bis auf ein
+    /// Token, das erst mit weiteren Zeichen fertig wird.
+    InsertionPoint,
+    /// Nach so vielen Zeichen, wie der Aufrufer am Stück zulässt; davor
+    /// steht noch mehr.
+    More,
+}
+
+/// So viele Zeichen verarbeitet [`DocumentParser::resume_to_insertion_point`]
+/// mindestens am Stück: mehr, als der Tokenizer vorausschaut, damit jedes
+/// Stück vorankommt.
+const MIN_CHUNK: usize = 64;
+
 /// Ein Parser für ein ganzes Dokument, der am Ende jedes HTML-`script`
 /// anhält (*parser pause flag*), damit der Aufrufer es ausführen kann,
 /// bevor der Rest des Dokuments entsteht. Das Dokument gehört dem
@@ -163,6 +188,13 @@ pub struct DocumentParser {
     builder: TreeBuilder,
     encoding: Encoding,
     finished: bool,
+    /// *insertion point*: vor dem Zeichen an dieser Stelle des
+    /// Eingabestroms; `None` heißt undefiniert.
+    insertion_point: Option<usize>,
+    /// Die Einfügestellen der Skripte, die gerade laufen, von außen nach
+    /// innen (*old insertion point*); ihre Zahl ist das *script nesting
+    /// level*.
+    outer: Vec<Option<usize>>,
 }
 
 impl std::fmt::Debug for DocumentParser {
@@ -189,6 +221,8 @@ impl DocumentParser {
             builder,
             encoding: Encoding::Utf8,
             finished: false,
+            insertion_point: None,
+            outer: Vec::new(),
         }
     }
 
@@ -234,9 +268,93 @@ impl DocumentParser {
             return Pause::Script(script);
         }
         self.finished = true;
+        self.insertion_point = None;
         match self.builder.restart {
             Some(encoding) => Pause::ChangeEncoding(encoding),
             None => Pause::Finished,
+        }
+    }
+
+    /// Ob der Parser das Dateiende verarbeitet hat oder neu parsen muss;
+    /// dann tut er nichts mehr.
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Bevor ein Skript des Parsers läuft, am End-Tag eines `script` oder
+    /// für ein *pending parsing-blocking script*: Die alte Einfügestelle
+    /// bleibt für danach, die neue liegt vor dem nächsten Eingabezeichen,
+    /// und das *script nesting level* steigt um eins.
+    pub fn enter_script(&mut self) {
+        self.outer.push(self.insertion_point);
+        self.insertion_point = Some(self.builder.tokenizer.position());
+    }
+
+    /// Nachdem das Skript gelaufen ist: Das *script nesting level* sinkt um
+    /// eins, und die Einfügestelle ist wieder die alte (vielleicht
+    /// undefiniert).
+    pub fn leave_script(&mut self) {
+        self.insertion_point = self.outer.pop().flatten();
+    }
+
+    /// *script nesting level*: wie viele Skripte des Parsers gerade laufen.
+    pub fn nesting_level(&self) -> usize {
+        self.outer.len()
+    }
+
+    /// Ob es eine Einfügestelle gibt; ohne sie öffnet `document.write()`
+    /// das Dokument neu.
+    pub fn has_insertion_point(&self) -> bool {
+        self.insertion_point.is_some()
+    }
+
+    /// *Insert input into the input stream just before the insertion
+    /// point*, für `document.write()`. Die Einfügestelle liegt danach
+    /// hinter dem Geschriebenen, ebenso jede alte, die dort oder dahinter
+    /// lag: Was ein Skript innen schreibt, steht vor dem, was eins außen
+    /// danach schreibt. Ohne Einfügestelle geschieht nichts.
+    ///
+    /// Nach dem ersten Schreiben ist die Kodierung sicher, auch wenn ein
+    /// `meta` danach eine andere nennt. Der Standard würde dann neu laden und
+    /// die Skripte noch einmal laufen lassen; Browser übergehen ein `meta`
+    /// im Geschriebenen.
+    pub fn write(&mut self, text: impl IntoIterator<Item = CodePoint>) {
+        let Some(at) = self.insertion_point else {
+            return;
+        };
+        let count = self.builder.tokenizer.insert(at, text);
+        if let Some((encoding, _)) = self.builder.encoding {
+            self.builder.encoding = Some((encoding, Confidence::Certain));
+        }
+        let shift = |point: &mut usize| {
+            if *point >= at {
+                *point = point.saturating_add(count);
+            }
+        };
+        self.insertion_point.iter_mut().for_each(shift);
+        self.outer.iter_mut().flatten().for_each(shift);
+    }
+
+    /// Verarbeitet die Eingabe, bis der Tokenizer die Einfügestelle
+    /// erreicht oder ein `script` endet (`document.write()`, Schritt 6),
+    /// höchstens `max` Zeichen am Stück (mindestens 64); so kann der
+    /// Aufrufer zwischendurch die neuen Knoten bezahlen. Ohne Einfügestelle,
+    /// oder wenn der Parser fertig ist, geschieht nichts.
+    pub fn resume_to_insertion_point(&mut self, document: &mut Document, max: usize) -> Written {
+        let Some(insertion_point) = self.insertion_point.filter(|_| !self.finished) else {
+            return Written::InsertionPoint;
+        };
+        let start = self.builder.tokenizer.position();
+        let limit = insertion_point.min(start.saturating_add(max.max(MIN_CHUNK)));
+        self.builder.tokenizer.set_limit(Some(limit));
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.run();
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.tokenizer.set_limit(None);
+        match self.builder.paused.take() {
+            Some(script) => Written::Script(script),
+            None if limit < insertion_point => Written::More,
+            None => Written::InsertionPoint,
         }
     }
 
@@ -631,13 +749,14 @@ impl TreeBuilder {
     /// beendet das Parsen beim Dateiende („stop parsing“). Mit
     /// `pause_at_scripts` hält der Durchlauf nach dem End-Tag eines
     /// `script` an und geht beim nächsten Aufruf mit dem nächsten Token
-    /// weiter.
+    /// weiter, ebenso an der Grenze des Tokenizers.
     fn run(&mut self) {
         // Beim Fragment-Parsen ist der Kontext schon vor dem ersten Token der
         // angepasste aktuelle Knoten; ein `<![CDATA[` am Anfang braucht das.
         self.update_foreign_content();
-        loop {
-            let token = self.tokenizer.next_token();
+        // Mit einer Grenze (der Einfügestelle) wartet der Tokenizer an ihr;
+        // ohne liefert er immer ein Token.
+        while let Some(token) = self.tokenizer.poll() {
             let end = token == Token::Eof;
             self.process(token);
             if end || self.restart.is_some() || self.paused.is_some() {
