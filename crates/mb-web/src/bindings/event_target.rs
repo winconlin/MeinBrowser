@@ -35,7 +35,9 @@
 //! Callbacks steht dann der Wert des Handlers, und der Versand ruft ihn mit
 //! dem *event handler processing algorithm*. So hält der Handler seine
 //! Stelle in der Liste, auch wenn sein Wert wechselt, und `document.open()`
-//! löscht ihn mit den übrigen Listenern.
+//! löscht ihn mit den übrigen Listenern. Der Wert kann auch ein roher
+//! Handler aus einem Inhaltsattribut sein; den übersetzt der Versand, wenn
+//! er an die Reihe kommt.
 //!
 //! `AbortSignal` gibt es noch nicht (es gehört zu Codex' Spur); eine
 //! Option `signal` wirft deshalb immer einen TypeError, wie für jeden Wert,
@@ -384,16 +386,36 @@ fn handler_listener<'s>(
 }
 
 /// Der Wert des Ereignishandlers für `event_type` an `target`, `None` für
-/// *null* (*getting the current value of the event handler*; rohe
-/// Handler aus Inhaltsattributen gibt es noch nicht).
+/// *null* (*getting the current value of the event handler*): Ein roher
+/// Handler aus einem Inhaltsattribut wird dabei übersetzt
+/// ([`event_handlers::current_value`]).
 pub(crate) fn handler_value<'s>(
-    agent: &Agent,
+    agent: &mut Agent,
     scope: &'s Scope,
+    host: &Rc<WindowHost>,
     target: Local<'_>,
     event_type: &str,
 ) -> Completion<Option<Local<'s>>> {
-    Ok(handler_listener(agent, scope, target, event_type)?
-        .map(|listener| cell_get(agent, scope, listener, LISTENER_CALLBACK)))
+    match handler_listener(agent, scope, target, event_type)? {
+        Some(listener) => event_handlers::current_value(agent, scope, host, target, listener),
+        None => Ok(None),
+    }
+}
+
+/// Der Wert am Platz des Callbacks eines Listeners; bei einem Handler sein
+/// Wert, roh, als Funktion oder *null*.
+pub(crate) fn listener_callback<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    listener: Local<'_>,
+) -> Local<'s> {
+    cell_get(agent, scope, listener, LISTENER_CALLBACK)
+}
+
+/// Setzt den Wert eines Handlers, ohne dass sein Listener die Stelle
+/// wechselt.
+pub(crate) fn set_listener_callback(agent: &Agent, listener: Local<'_>, value: Local<'_>) {
+    cell_set(agent, listener, LISTENER_CALLBACK, value);
 }
 
 /// Setzt den Wert des Ereignishandlers für `event_type` an `target` und
@@ -711,10 +733,16 @@ fn invoke(
         if passive {
             event::update_flags(agent, record, event::IN_PASSIVE_LISTENER, 0);
         }
-        let callback = cell_get(agent, scope, listener, LISTENER_CALLBACK);
         let result = if flags & HANDLER != 0 {
-            event_handlers::process(agent, scope, callback, current, event, record)
+            match event_handlers::current_value(agent, scope, host, current, listener) {
+                Ok(Some(callback)) => {
+                    event_handlers::process(agent, scope, callback, current, event, record)
+                }
+                Ok(None) => Ok(()),
+                Err(abrupt) => Err(abrupt),
+            }
         } else {
+            let callback = cell_get(agent, scope, listener, LISTENER_CALLBACK);
             call_listener(agent, scope, callback, current, event)
         };
         if passive {

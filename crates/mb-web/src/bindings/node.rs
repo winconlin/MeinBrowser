@@ -88,6 +88,7 @@ use super::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
     html_uppercased_qualified_name,
 };
+use super::event_handlers;
 use super::event_target::{EVENT_TARGET, realm_of};
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
@@ -220,7 +221,8 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
 
 /// Der Wrapper von `node` im Realm `realm`: beim ersten Mal neu, danach
 /// immer derselbe. Einen unbekannten Knoten gibt es nicht; dann wirft es
-/// einen TypeError.
+/// einen TypeError. Der erste Wrapper eines Elements aktiviert die Handler
+/// aus seinen Attributen ([`event_handlers::activate_on_wrap`]).
 pub(crate) fn wrap<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -248,6 +250,12 @@ pub(crate) fn wrap<'s>(
         interface,
         &[index, listeners, generation],
     )?;
+    // Erst die Handler, dann gilt der Wrapper: Reicht die Quote dafür nicht,
+    // versucht es der nächste Aufruf mit einem neuen Wrapper noch einmal.
+    let element = host.document.borrow().kind(node) == Some(NodeKind::Element);
+    if element {
+        event_handlers::activate_on_wrap(agent, scope, host, node, object)?;
+    }
     let handle = agent.heap_mut().persist(object);
     host.wrappers.borrow_mut().insert(node, handle);
     Ok(object)

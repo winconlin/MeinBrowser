@@ -59,6 +59,7 @@ use mb_style::{
 };
 use mb_url::Url;
 
+use crate::bindings::event_handlers;
 use crate::script::element::{self, Prepared};
 use crate::script::{DocumentReadiness, HostDocument, LoadFile, ScriptReport, Scripting, Scripts};
 
@@ -689,6 +690,10 @@ fn finish_document(
 ) -> (Rc<RefCell<Document>>, Encoding, Option<Scripts>) {
     document.borrow_mut().perform_microtask_checkpoint();
     prepare_reported_scripts(&mut scripts, &document);
+    // Handler des Fensters an `body` brauchen JavaScript, auch ohne `script`.
+    if event_handlers::has_window_handlers(&document.borrow()) {
+        scripts.get();
+    }
     scripts.base();
     let mut scripts = scripts.into_inner();
     if let Some(scripts) = scripts.as_mut() {

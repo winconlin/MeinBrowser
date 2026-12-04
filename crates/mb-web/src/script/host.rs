@@ -12,7 +12,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -199,6 +199,10 @@ pub(crate) struct WindowHost {
     /// Die lebenden Sammlungen (`childNodes`, `children`, `getElementsBy…`)
     /// mit ihren Wrappern, die ebenso bleiben.
     pub(crate) collections: RefCell<Collections>,
+    /// Die Handler aus Attributen von `html`, `body` und `frameset`, die
+    /// schon gelten: Elementknoten und Name des Handlers
+    /// ([`crate::bindings::event_handlers::apply_parsed`]).
+    pub(crate) handler_attributes: RefCell<BTreeSet<(NodeId, &'static str)>>,
     /// *current document readiness*
     readiness: Cell<DocumentReadiness>,
     /// Das `script`, das gerade läuft (`document.currentScript`).
@@ -263,6 +267,7 @@ impl WindowHost {
             base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
             collections: RefCell::new(Collections::default()),
+            handler_attributes: RefCell::new(BTreeSet::new()),
             readiness: Cell::new(DocumentReadiness::Loading),
             current_script: Cell::new(None),
             realm: Cell::new(None),
@@ -633,6 +638,25 @@ pub(crate) fn report_exception(
     }
 }
 
+/// *report an exception* für die Ausnahme, die der Agent hält, mit der
+/// Datei `filename` im `ErrorEvent`, etwa für einen Handler aus einem
+/// Attribut, der sich nicht übersetzen ließ. Zeile und Spalte sind 0.
+pub(crate) fn report_exception_at(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    filename: &str,
+) -> Completion<()> {
+    let realm = realm_of(agent, host)?;
+    match agent.take_exception_value(scope, realm)? {
+        Some(value) => {
+            let message = describe(agent, scope, value)?;
+            report_error_from(agent, scope, host, message, value, filename)
+        }
+        None => Ok(()),
+    }
+}
+
 /// *report an exception* für den Wert `value`, auch aus `reportError`,
 /// mit seiner Beschreibung als Meldung ([`report_error`]).
 pub(crate) fn report_value(
@@ -658,10 +682,22 @@ pub(crate) fn report_error(
     message: String,
     error: Local<'_>,
 ) -> Completion<()> {
+    report_error_from(agent, scope, host, message, error, "")
+}
+
+/// [`report_error`] mit der Datei `filename` im `ErrorEvent`.
+fn report_error_from(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    message: String,
+    error: Local<'_>,
+    filename: &str,
+) -> Completion<()> {
     let mut after = Ok(());
     if !host.error_reporting.get() {
         host.error_reporting.set(true);
-        let fired = fire_error_event(agent, scope, host, &message, error);
+        let fired = fire_error_event(agent, scope, host, &message, filename, error);
         host.error_reporting.set(false);
         match fired {
             Ok(false) => return Ok(()),
@@ -678,19 +714,20 @@ pub(crate) fn report_error(
 }
 
 /// Das `ErrorEvent` aus *report an exception*: vertrauenswürdig,
-/// abbrechbar, ohne Datei und Position. Gibt zurück, ob es nicht
-/// abgebrochen wurde.
+/// abbrechbar, mit der Datei `filename` (bisher meist leer) und ohne
+/// Position. Gibt zurück, ob es nicht abgebrochen wurde.
 fn fire_error_event(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
     message: &str,
+    filename: &str,
     error: Local<'_>,
 ) -> Completion<bool> {
     let realm = realm_of(agent, host)?;
     let (event, record) =
         event::create_event(agent, scope, realm, &ERROR_EVENT, "error", false, true)?;
-    event::set_error_fields(agent, scope, record, message, "", error)?;
+    event::set_error_fields(agent, scope, record, message, filename, error)?;
     event::set_trusted(agent, record);
     let global = agent.global_object(scope, realm);
     dispatch(agent, scope, host, event, global, false)
