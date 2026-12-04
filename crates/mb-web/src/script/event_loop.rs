@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use mb_base::Budget;
 use mb_dom::NodeId;
+use mb_html::DocumentParser;
 use mb_js::PromiseState;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::heap::{Local, Options, Persistent, Scope};
@@ -18,12 +19,14 @@ use mb_js::value::Value;
 
 use mb_url::Url;
 
+use super::element::Prepared;
 use super::host::{
     HostDocument, Task, WindowHost, fire_at_document, fire_at_element, fire_load, notify_rejection,
     release_timer, report_error, report_exception, report_value, update_readiness,
 };
 use super::inserted;
 use super::modules::{LoadFile, ModuleScript, Modules};
+use super::parser;
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
 
 /// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
@@ -139,41 +142,6 @@ impl Scripts {
         self.host.document_base()
     }
 
-    /// *register an import map* für eine eingebettete Importmap mit der
-    /// Basis-URL `base`. Lässt sie sich nicht lesen, kommt das in den
-    /// Bericht.
-    pub(crate) fn register_import_map(&mut self, source: &[u16], base: &Url) {
-        if self.stopped {
-            return;
-        }
-        self.start_budget();
-        if self.stopped {
-            return;
-        }
-        inserted::register_import_map(&self.host, source, base);
-    }
-
-    /// Lädt den Graphen eines Modulskripts, eingebettet mit seinem
-    /// Quelltext oder extern mit seiner URL. Lässt sich ein Modul nicht
-    /// laden, kommt das in den Bericht (statt `error` am Element), und es
-    /// gibt `None`.
-    pub(crate) fn prepare_module(&mut self, source: Result<&[u16], &Url>) -> Option<ModuleScript> {
-        if self.stopped {
-            return None;
-        }
-        self.start_budget();
-        if self.stopped {
-            return None;
-        }
-        match inserted::load_module_graph(&mut self.agent, &self.host, self.realm, source) {
-            Ok(script) => script,
-            Err(abrupt) => {
-                self.abrupt(abrupt);
-                None
-            }
-        }
-    }
-
     /// *execute the script element* für ein Modulskript mit der Quote, die
     /// gerade gilt: Ließ sich sein Graph nicht laden, kommt `error` an das
     /// Element. Sonst *run a module script*: den *error to rethrow* melden
@@ -220,28 +188,6 @@ impl Scripts {
                 fire_at_element(agent, scope, host, element, "load")
             });
         }
-    }
-
-    /// Ein `async`-Modulskript oder ein eingebettetes Modul mit `async`:
-    /// Es läuft in einer eigenen Task und hält `load` auf, bis es gelaufen
-    /// ist.
-    pub(crate) fn queue_async_module(
-        &mut self,
-        element: NodeId,
-        external: bool,
-        script: Option<ModuleScript>,
-    ) {
-        self.host.queue_script_task(Task::Module {
-            element,
-            external,
-            script,
-        });
-    }
-
-    /// Ein `script`, das sich nicht vorbereiten ließ: `error` kommt in
-    /// einer eigenen Task an das Element, mit der Meldung im Bericht.
-    pub(crate) fn queue_element_error(&mut self, element: NodeId, message: String) {
-        self.host.queue_element_error(element, message);
     }
 
     /// Meldet die Modulskripte, deren Evaluate inzwischen abgelehnt ist.
@@ -333,20 +279,59 @@ impl Scripts {
         }
     }
 
-    /// Ein `async`-Skript: Es läuft in einer eigenen Task, sobald die
-    /// Ereignisschleife dazu kommt, und hält das Ereignis `load` auf, bis
-    /// es gelaufen ist.
-    pub(crate) fn queue_async_script(
+    /// Das Ende eines `script` des Parsers (*tree construction*, Modus
+    /// „text“, `</script>`), wenn kein anderes Skript läuft, nach dem
+    /// Microtask-Checkpoint: Der Host bekommt den Parser geliehen, die
+    /// Einfügestelle rückt vor das nächste Zeichen, und das vorbereitete
+    /// Skript läuft mit eigener Quote oder wartet
+    /// ([`parser::schedule`]). Danach läuft jedes *pending parsing-blocking
+    /// script*, auch eins, das ein Skript dabei geschrieben hat, ebenso mit
+    /// eigener Quote. Gibt den Parser zurück; behält ihn der Host, ist er
+    /// verloren (die Bindings legen ihn immer zurück).
+    pub(crate) fn run_parser_script(
         &mut self,
+        mut parser: DocumentParser,
         element: NodeId,
-        source: Option<Vec<u16>>,
-        url: String,
-    ) {
-        self.host.queue_script_task(Task::Script {
-            element,
-            source,
-            url,
-        });
+        prepared: Prepared,
+        base: &Url,
+    ) -> Option<DocumentParser> {
+        parser.enter_script();
+        self.host.parser.borrow_mut().lend(parser);
+        match prepared {
+            Prepared::Inline(source) => self.execute_script(element, Some(&source), None),
+            prepared => {
+                // Module und Importmaps arbeiten mit JavaScript und haben
+                // eine eigene Quote.
+                if matches!(prepared, Prepared::Module { .. } | Prepared::ImportMap(_)) {
+                    self.start_budget();
+                }
+                self.run_host_steps(|agent, _, host| {
+                    parser::schedule(agent, host, element, prepared, base).map(drop)
+                });
+            }
+        }
+        self.with_parser(DocumentParser::leave_script);
+        loop {
+            let blocking = self.host.parser.borrow_mut().blocking.take();
+            let Some(blocking) = blocking else {
+                break;
+            };
+            self.with_parser(DocumentParser::enter_script);
+            self.execute_script(
+                blocking.element,
+                blocking.source.as_deref(),
+                Some(&blocking.url),
+            );
+            self.with_parser(DocumentParser::leave_script);
+        }
+        self.host.parser.borrow_mut().take()
+    }
+
+    /// Wendet `change` auf den Parser an, den der Host geliehen hat.
+    fn with_parser(&self, change: fn(&mut DocumentParser)) {
+        if let Some(parser) = self.host.parser.borrow_mut().parser_mut() {
+            change(parser);
+        }
     }
 
     /// *the end*, soweit es nach dem Dateiende sofort geschieht: Das
@@ -355,7 +340,8 @@ impl Scripts {
     /// eigener Quote, und eine Task für `DOMContentLoaded` kommt in die
     /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
     /// ausgeführt.
-    pub(crate) fn finish_parsing(&mut self, deferred: Vec<Deferred>) {
+    pub(crate) fn finish_parsing(&mut self) {
+        let deferred = std::mem::take(&mut self.host.parser.borrow_mut().deferred);
         self.host.skip_parser_nodes();
         self.start_budget();
         self.run_host_steps(|agent, scope, host| {
