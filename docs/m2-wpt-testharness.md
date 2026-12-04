@@ -366,14 +366,14 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `dom/events` | 178 | 84 | 185 von 646 | 28,6 % |
 | `dom/nodes` | 360 | 297 | 1.320 von 5.634 | 23,4 % |
 | `html/semantics/scripting-1` | 493 | 240 | 662 von 2.801 | 23,6 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 94 | 62 von 315 | 19,6 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 93 | 64 von 315 | 20,3 % |
 | `html/webappapis/scripting` | 112 | 70 | 60 von 260 | 23,0 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
-| **alle** | 1.358 | 832 | 2.454 von 9.945 | 24,6 % |
+| **alle** | 1.358 | 831 | 2.456 von 9.945 | 24,6 % |
 
 Der Release-Build braucht für alle 1.358 Dateien gut zwei Minuten auf einer
-Maschine mit vier Kernen. Von den Dateien ist die Harness in 408 TIMEOUT
+Maschine mit vier Kernen. Von den Dateien ist die Harness in 409 TIMEOUT
 und in 118 ERROR. Gut 200 der Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
@@ -383,8 +383,14 @@ Sie prüfen Schnittstellen, die es noch nicht gibt.
 
 In `html/webappapis/dynamic-markup-insertion/` bestehen die Tests von
 `document.write()` während des Parsens (`document-write/001.html` bis
-`046.html`). Die übrigen brauchen Frames, `window.open`, `document.open`
-und `close` oder Handler wie `onload`. Seit `document.write()` schreibt,
+`046.html`), seit dem zweiten Teil von 17f auch `document-write/049.html`
+(`close` ohne Parser von `open` tut nichts) und
+`opening-the-input-stream/002.html` (`open` während eines Skripts des
+Parsers). `document-write/050.html` ging dabei von OK zu TIMEOUT: Vorher
+beendete der Fehler beim fehlenden `close` ihren einzigen Untertest,
+jetzt wartet sie auf `onload = function`, und Handler als Eigenschaften
+gibt es noch nicht. Die übrigen brauchen Frames, `window.open` oder
+solche Handler. Seit `document.write()` schreibt,
 sind in `html/semantics/scripting-1/the-script-element/execution-timing/`
 gut ein Dutzend Dateien von ERROR zu TIMEOUT gewechselt: Sie warten jetzt
 auf `onload`, statt am fehlenden `document.write` zu scheitern; eine

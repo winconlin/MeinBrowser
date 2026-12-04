@@ -161,18 +161,24 @@ pub enum Pause {
     Finished,
 }
 
-/// Wo [`DocumentParser::resume_to_insertion_point`] anhält.
+/// Wo [`DocumentParser::resume_to_insertion_point`] und
+/// [`DocumentParser::resume_to_end`] anhalten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Written {
     /// Am End-Tag eines HTML-`script` im Geschriebenen, wie bei
     /// [`Pause::Script`].
     Script(NodeId),
-    /// An der Einfügestelle: Was davor steht, ist verarbeitet, bis auf ein
-    /// Token, das erst mit weiteren Zeichen fertig wird.
+    /// An der Einfügestelle, oder am Ende der Eingabe, wenn es keine gibt
+    /// oder bis dorthin verarbeitet werden soll: Was davor steht, ist
+    /// verarbeitet, bis auf ein Token, das erst mit weiteren Zeichen fertig
+    /// wird.
     InsertionPoint,
     /// Nach so vielen Zeichen, wie der Aufrufer am Stück zulässt; davor
     /// steht noch mehr.
     More,
+    /// Das explizite Dateiende ([`DocumentParser::close`]) ist verarbeitet
+    /// (*stop parsing*); jetzt kommt beim Aufrufer *the end*.
+    Finished,
 }
 
 /// So viele Zeichen verarbeitet [`DocumentParser::resume_to_insertion_point`]
@@ -195,6 +201,11 @@ pub struct DocumentParser {
     /// innen (*old insertion point*); ihre Zahl ist das *script nesting
     /// level*.
     outer: Vec<Option<usize>>,
+    /// Ein Parser von `document.open()` (*script-created parser*): Das
+    /// Dateiende kommt erst mit [`DocumentParser::close`].
+    script_created: bool,
+    /// Das explizite Dateiende steht am Ende des Eingabestroms.
+    closed: bool,
 }
 
 impl std::fmt::Debug for DocumentParser {
@@ -203,6 +214,7 @@ impl std::fmt::Debug for DocumentParser {
             .debug_struct("DocumentParser")
             .field("encoding", &self.encoding)
             .field("finished", &self.finished)
+            .field("script_created", &self.script_created)
             .finish_non_exhaustive()
     }
 }
@@ -223,6 +235,35 @@ impl DocumentParser {
             finished: false,
             insertion_point: None,
             outer: Vec::new(),
+            script_created: false,
+            closed: false,
+        }
+    }
+
+    /// Der Parser, den `document.open()` anlegt (*document open steps*,
+    /// Schritte 16 und 17): ein *script-created parser* ohne Eingabe, die
+    /// Einfügestelle am Ende des Eingabestroms. Was geschrieben wird,
+    /// verarbeitet [`DocumentParser::resume_to_insertion_point`]; das
+    /// Dateiende kommt erst nach [`DocumentParser::close`]. Die Kodierung
+    /// spielt keine Rolle, also lässt kein `meta` neu parsen.
+    pub fn script_created(options: Options) -> DocumentParser {
+        let mut parser = DocumentParser::new(std::iter::empty(), options);
+        parser.script_created = true;
+        parser.insertion_point = Some(0);
+        parser
+    }
+
+    /// Ob `document.open()` den Parser angelegt hat.
+    pub fn is_script_created(&self) -> bool {
+        self.script_created
+    }
+
+    /// `document.close()`, Schritt 4: ein explizites Dateiende am Ende des
+    /// Eingabestroms. Nur ein Parser von `document.open()` wartet darauf;
+    /// bei den übrigen geschieht nichts.
+    pub fn close(&mut self) {
+        if self.script_created {
+            self.closed = true;
         }
     }
 
@@ -297,6 +338,13 @@ impl DocumentParser {
         self.insertion_point = self.outer.pop().flatten();
     }
 
+    /// Die Einfügestelle wird undefiniert, nachdem ein *pending
+    /// parsing-blocking script* ohne äußeres Skript gelaufen ist (Modus
+    /// „text“, `</script>`, „Otherwise“, Schritt 13).
+    pub fn forget_insertion_point(&mut self) {
+        self.insertion_point = None;
+    }
+
     /// *script nesting level*: wie viele Skripte des Parsers gerade laufen.
     pub fn nesting_level(&self) -> usize {
         self.outer.len()
@@ -339,25 +387,63 @@ impl DocumentParser {
     /// erreicht oder ein `script` endet (`document.write()`, Schritt 6),
     /// höchstens `max` Zeichen am Stück (mindestens 64); so kann der
     /// Aufrufer zwischendurch die neuen Knoten bezahlen, und mit
-    /// [`DocumentParser::take_growth`], was ältere Knoten dazubekamen. Ohne
-    /// Einfügestelle, oder wenn der Parser fertig ist, geschieht nichts.
+    /// [`DocumentParser::take_growth`], was ältere Knoten dazubekamen.
+    ///
+    /// Ohne Einfügestelle verarbeitet ein Parser von `document.open()` bis
+    /// zum Ende der Eingabe: So geht es weiter, nachdem er ein *pending
+    /// parsing-blocking script* ohne äußeres Skript ausgeführt hat. Jeder
+    /// andere tut dann nichts, ebenso ein fertiger.
     pub fn resume_to_insertion_point(&mut self, document: &mut Document, max: usize) -> Written {
-        let Some(insertion_point) = self.insertion_point.filter(|_| !self.finished) else {
+        match self.insertion_point {
+            Some(point) => self.process(document, point, max),
+            None if self.script_created => self.resume_to_end(document, max),
+            None => Written::InsertionPoint,
+        }
+    }
+
+    /// `document.close()`, Schritt 6: Verarbeitet die Eingabe bis zu ihrem
+    /// Ende, beim Parser von `document.open()` nach
+    /// [`DocumentParser::close`] samt dem Dateiende, sonst wartet er dort.
+    /// Sonst wie [`DocumentParser::resume_to_insertion_point`].
+    pub fn resume_to_end(&mut self, document: &mut Document, max: usize) -> Written {
+        if !self.script_created {
             return Written::InsertionPoint;
-        };
+        }
+        let end = self.builder.tokenizer.input_len();
+        self.process(document, end, max)
+    }
+
+    /// Verarbeitet bis `target`, höchstens `max` Zeichen am Stück; liegt
+    /// `target` am Ende eines geschlossenen Eingabestroms, auch das
+    /// Dateiende.
+    fn process(&mut self, document: &mut Document, target: usize, max: usize) -> Written {
+        if self.finished {
+            return Written::Finished;
+        }
         let start = self.builder.tokenizer.position();
-        let limit = insertion_point.min(start.saturating_add(max.max(MIN_CHUNK)));
-        self.builder.tokenizer.set_limit(Some(limit));
+        let limit = target.min(start.saturating_add(max.max(MIN_CHUNK)));
+        let to_end = self.closed && limit >= self.builder.tokenizer.input_len();
+        self.builder
+            .tokenizer
+            .set_limit(if to_end { None } else { Some(limit) });
         self.builder.counted = Some(document.len());
         std::mem::swap(&mut self.builder.document, document);
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
         self.builder.counted = None;
         self.builder.tokenizer.set_limit(None);
-        match self.builder.paused.take() {
-            Some(script) => Written::Script(script),
-            None if limit < insertion_point => Written::More,
-            None => Written::InsertionPoint,
+        if let Some(script) = self.builder.paused.take() {
+            return Written::Script(script);
+        }
+        if self.builder.ended {
+            self.finished = true;
+            self.insertion_point = None;
+            return Written::Finished;
+        }
+        if limit < target {
+            Written::More
+        } else {
+            Written::InsertionPoint
         }
     }
 
@@ -729,6 +815,8 @@ struct TreeBuilder {
     pause_at_scripts: bool,
     /// Das `script`, an dessen Ende der Durchlauf angehalten hat.
     paused: Option<NodeId>,
+    /// Das Dateiende ist verarbeitet (*stop parsing*).
+    ended: bool,
     /// Beim Schreiben ([`DocumentParser::resume_to_insertion_point`]): Ab
     /// dieser Nummer gelten Knoten als neu
     /// ([`Document::measure_created`]); um wie viele Codeeinheiten ältere
@@ -762,6 +850,7 @@ impl TreeBuilder {
             restart: None,
             pause_at_scripts: false,
             paused: None,
+            ended: false,
             counted: None,
             grown: 0,
         }
@@ -791,6 +880,9 @@ impl TreeBuilder {
         while let Some(token) = self.tokenizer.poll() {
             let end = token == Token::Eof;
             self.process(token);
+            if end {
+                self.ended = true;
+            }
             if end || self.restart.is_some() || self.paused.is_some() {
                 break;
             }

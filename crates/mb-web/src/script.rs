@@ -44,7 +44,9 @@
 //! eingebettete laufen sofort im Aufruf, der sie einfügt, externe und
 //! Module in einer eigenen Task. Was ein Skript mit `document.write()`
 //! schreibt, verarbeitet der Parser an der Einfügestelle (`parser.rs`),
-//! mit den Skripten darin.
+//! mit den Skripten darin. Dort stehen auch `document.open()` und
+//! `close()`: Nach dem Laden ersetzen sie das Dokument durch das, was ein
+//! Skript schreibt, und es lädt von Neuem.
 
 #![forbid(unsafe_code)]
 

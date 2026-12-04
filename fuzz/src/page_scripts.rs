@@ -156,6 +156,20 @@ mod tests {
                        .map(function (e) { return e.textContent; }).join()";
         assert_eq!(evaluate(&mut page, written), "7,8");
 
+        // `document.open()` und `close()` aus einem Zeitgeber zwischen
+        // `DOMContentLoaded` und `load`: Ein blockierendes Skript läuft
+        // gleich. Die Task für `load` des alten Dokuments stand schon an
+        // und kommt trotzdem, `open` nimmt sie nicht zurück. Danach ein
+        // `async`-Skript, das ins Leere schreibt, und `defer` vor dem neuen
+        // `DOMContentLoaded`. Ein `write` nach dem Laden öffnet neu.
+        let mut page = seed("open");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "loading,0,blockiert,interactive,complete,async,defer,dcl,loading"
+        );
+        assert_eq!(evaluate(&mut page, "document.body.textContent"), "wieder");
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");

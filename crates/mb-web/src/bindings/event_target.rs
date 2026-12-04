@@ -303,6 +303,26 @@ fn remove_listener(
     Ok(())
 }
 
+/// *erase all event listeners and handlers* (HTML, für `document.open()`):
+/// Jeder Listener von `target` gilt danach als entfernt (*removed*), auch
+/// für einen Versand, der gerade läuft, und die Liste ist leer. Handler wie
+/// `onclick` gibt es noch nicht.
+pub(crate) fn erase_listeners(agent: &Agent, scope: &Scope, target: Local<'_>) -> Completion<()> {
+    let list = listeners(agent, scope, target);
+    let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
+    if count == 0 {
+        return Ok(());
+    }
+    spend_nodes(agent, count)?;
+    for index in 0..count {
+        let listener = cell_get(agent, scope, list, index + 1);
+        let flags = cell_int(agent, listener, LISTENER_FLAGS);
+        cell_set_int(agent, listener, LISTENER_FLAGS, flags | REMOVED);
+    }
+    set_slot(agent, target, LISTENERS, idl::undefined(agent, scope));
+    Ok(())
+}
+
 fn add_event_listener<'s>(
     agent: &mut Agent,
     scope: &'s Scope,

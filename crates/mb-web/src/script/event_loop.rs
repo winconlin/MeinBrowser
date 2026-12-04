@@ -169,11 +169,14 @@ impl Scripts {
             Err(failure) => self.host.report(failure.kind, failure.message),
             Ok(module) => {
                 let budget = Rc::clone(&self.budget);
-                let result = self.agent.with_execution_budget(budget, |agent| {
-                    agent.scope(|agent, scope| {
-                        let promise = agent.evaluate_module(scope, module)?;
-                        agent.mark_promise_handled(scope, promise);
-                        Ok(agent.heap_mut().persist(promise))
+                let agent = &mut self.agent;
+                let result = self.host.ignoring_destructive_writes(|| {
+                    agent.with_execution_budget(budget, |agent| {
+                        agent.scope(|agent, scope| {
+                            let promise = agent.evaluate_module(scope, module)?;
+                            agent.mark_promise_handled(scope, promise);
+                            Ok(agent.heap_mut().persist(promise))
+                        })
                     })
                 });
                 match result {
@@ -270,7 +273,12 @@ impl Scripts {
             return;
         };
         let old = self.host.current_script.replace(Some(element));
-        self.run_classic_script(source);
+        if url.is_some() {
+            let host = Rc::clone(&self.host);
+            host.ignoring_destructive_writes(|| self.run_classic_script(source));
+        } else {
+            self.run_classic_script(source);
+        }
         self.host.current_script.set(old);
         if url.is_some() {
             self.run_host_steps(|agent, scope, host| {
@@ -341,12 +349,19 @@ impl Scripts {
     /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
     /// ausgeführt.
     pub(crate) fn finish_parsing(&mut self) {
-        let deferred = std::mem::take(&mut self.host.parser.borrow_mut().deferred);
         self.host.skip_parser_nodes();
         self.start_budget();
         self.run_host_steps(|agent, scope, host| {
             update_readiness(agent, scope, host, DocumentReadiness::Interactive)
         });
+        self.run_deferred();
+    }
+
+    /// *the end* ab Schritt 5: die `defer`-Skripte und Module ohne
+    /// `async` in ihrer Reihenfolge, jedes mit eigener Quote, dann eine
+    /// Task für `DOMContentLoaded`.
+    fn run_deferred(&mut self) {
+        let deferred = std::mem::take(&mut self.host.parser.borrow_mut().deferred);
         for script in deferred {
             if self.stopped {
                 break;
@@ -744,6 +759,13 @@ impl Scripts {
                 update_readiness(agent, scope, host, DocumentReadiness::Complete)?;
                 fire_load(agent, scope, host)
             }),
+            Task::Reopened => {
+                // Das Dokument lädt von Neuem: `DOMContentLoaded` und
+                // `load` kommen noch einmal.
+                self.content_loaded = false;
+                self.load_queued = false;
+                self.run_deferred();
+            }
         }
         self.checkpoint();
         self.host.nesting.set(None);
