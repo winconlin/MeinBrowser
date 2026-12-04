@@ -144,9 +144,58 @@ in `mb_html::DocumentParser`.
   anderen Kodierung lässt den Parser dann nicht mehr von vorn beginnen,
   wie Browser ein `meta` im Geschriebenen übergehen. Ein CR am Ende eines
   Aufrufs und ein LF am Anfang des nächsten ergeben zwei Zeilenumbrüche.
-- Ohne Einfügestelle, also nach dem Parsen, müsste `document.write()` das
-  Dokument neu öffnen. `document.open()` und `close()` fehlen noch; bis
-  dahin geschieht nichts, und ein Bericht `Unsupported` sagt es.
+- Ohne Einfügestelle, also nach dem Parsen, öffnet `document.write()` das
+  Dokument neu (nächster Abschnitt).
+
+## `document.open` und `close` (17f)
+
+Seit dem zweiten Teil von 17f gibt es `document.open()` und `close()`
+(HTML, Abschnitte 8.4.1 und 8.4.2, *document open steps* und *document
+close steps*), ebenfalls in `script/parser.rs`.
+
+- `open` mit höchstens zwei Argumenten gibt das Dokument zurück. Läuft
+  gerade ein Skript des Parsers (*script nesting level* über 0), geschieht
+  sonst nichts. Andernfalls verlieren alle Knoten im Baum und das Fenster
+  ihre Listener (*erase all event listeners and handlers*), das Dokument
+  verliert seine Kinder (*replace all* mit nichts) und den Quirks-Modus,
+  und ein neuer Parser (*script-created parser*) kommt in den Slot, die
+  Einfügestelle am Ende seiner leeren Eingabe. Der Zustand wird
+  `loading`, mit `readystatechange`. Knoten außerhalb des Baums behalten
+  ihre Listener.
+- `write` ohne Einfügestelle ruft dieses `open` auf, außer während ein
+  externes klassisches Skript oder ein Modul läuft: Der Host zählt dann
+  den *ignore-destructive-writes counter* hoch, und das Schreiben tut
+  nichts. Ein `async`- oder `defer`-Skript nach dem Parsen kann das
+  Dokument also nicht löschen, ein Zeitgeber oder ein Listener schon.
+- Was ein Skript danach schreibt, verarbeitet der neue Parser wie oben bis
+  zur Einfügestelle, mit denselben Kosten. Ein externes blockierendes
+  Skript im Geschriebenen läuft gleich, wenn außen kein Skript des
+  Parsers läuft (Modus „text“, `</script>`, Zweig „Otherwise“); danach ist
+  die Einfügestelle undefiniert, und der Parser verarbeitet weiter bis zum
+  Ende der Eingabe. Ein weiteres `write` öffnet dann wieder neu.
+- `close` gibt nur einem Parser von `open` sein explizites Dateiende; ohne
+  einen solchen geschieht nichts, auch während das Dokument noch aus dem
+  Netz geparst wird. Wartet kein Skript, verarbeitet der Parser alles und
+  kommt zu *the end*: Er gehört nicht mehr zum Dokument, und der Zustand
+  wird gleich `interactive`. Eine Task danach (`Task::Reopened`) setzt
+  `DOMContentLoaded` und `load` zurück und führt die `defer`-Skripte aus,
+  dann kommen beide Ereignisse wie nach dem ersten Parsen.
+- Stand die Task für `load` des alten Dokuments schon an, als `open` kam,
+  kommt sie trotzdem (*the end*, Schritt 8, wird nicht zurückgenommen):
+  Sie setzt den Zustand auf `complete` und trifft die neuen Listener.
+- Ein `open`, das in einem Listener für `readystatechange` wieder `open`
+  und `close` aufruft, ergibt eine Kette von Tasks ohne Ende, wie in einem
+  Browser; die Grenze sind die `page_steps`. Ruft sich
+  `write` über geschriebene Skripte immer tiefer auf, endet das an der
+  Tiefe der Aufrufe in `mb-js` mit `RangeError`.
+- Für ein Dokument, das kein HTML ist, werfen `open`, `close` und `write`
+  `InvalidStateError`. Die Herkunft ist immer die des Fensters, und
+  Navigationen, die `open` anhalten müsste, gibt es noch nicht.
+- Nicht unterstützt (Bericht `Unsupported`): `open` mit drei Argumenten,
+  also `window.open`, und `open`, während das Dokument aus dem Netz
+  geparst wird, aber keines seiner Skripte läuft, etwa aus einem Skript,
+  das ein DOM-Algorithmus an einer Pause des Parsers einfügt. Diesen
+  Parser abzubrechen (*abort*) fehlt noch.
 
 ## Module und Importmaps
 
@@ -291,8 +340,9 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   keinen Script Record hat
 - Der Rest des DOM und `rejectionhandled` (siehe
   [m2-dom-bindings.md](m2-dom-bindings.md))
-- `document.open()` und `close()`, und damit `document.write()` nach dem
-  Parsen (zweiter Teil von 17f)
+- `window.open` und `document.open()`, während das Dokument aus dem Netz
+  geparst wird, ohne dass eines seiner Skripte läuft (den Parser
+  abzubrechen fehlt)
 - Skripte in XML-Dokumenten und das `script` von SVG
 - Laden über das Netz, und damit auch Stylesheets, auf die ein Skript
   warten muss (*has a style sheet that is blocking scripts*)
@@ -330,7 +380,12 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   `defer` und `async` aus dem Geschriebenen, Fehler darin, Schreiben nach
   dem Parsen und die Kosten in Schritten und Speicher, auch für Text an
   älteren Knoten und für Geschriebenes, dessen Daten ein Skript wieder
-  freigibt.
+  freigibt. Seit dem zweiten Teil (`script/tests/open.rs`): `open` und
+  `close` nach dem Laden mit `defer`, `DOMContentLoaded` und `load` des
+  neuen Parsers, das implizite `open` durch `write`, entfernte Listener
+  und Kinder, `open` und `close` während eines Skripts des Parsers,
+  `window.open`, externe Skripte, die nicht neu öffnen, ein blockierendes
+  Skript nach `open`, eine alte Task für `load` und die Kosten.
 - `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
   Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen
@@ -341,7 +396,8 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   wartendes Skript, Stücke zu 64 Zeichen, Tokens über zwei Aufrufe und
   das Warten beim Vorausschauen, dazu den Lückenpuffer und dass
   Geschriebenes dieselben Fehler an denselben Stellen ergibt wie der ganze
-  Text.
+  Text. Seit dem zweiten Teil auch einen Parser von `open`, der erst nach
+  `close` zum Ende kommt.
 - `cargo test -p meinbrowser` prüft, dass das Programm mit einem endlosen
   Intervall weiter zeichnet und `noscript` verbirgt.
 - `cargo test -p mb-js host` prüft die Host-Jobs in der Warteschlange der
