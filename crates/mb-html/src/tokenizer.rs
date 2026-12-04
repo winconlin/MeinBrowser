@@ -423,6 +423,12 @@ impl Tokenizer {
         self.pos.min(self.input.len())
     }
 
+    /// Wie viele Zeichen der Eingabestrom hat, gelesene mitgezählt; dort
+    /// ist sein Ende.
+    pub(crate) fn input_len(&self) -> usize {
+        self.input.len()
+    }
+
     /// Fügt `text` vor dem Zeichen an `at` in den Eingabestrom ein, mit
     /// vereinheitlichten Zeilenumbrüchen, und gibt zurück, wie viele
     /// Zeichen es danach sind. `at` liegt nicht vor dem nächsten

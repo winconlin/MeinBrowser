@@ -518,7 +518,7 @@ impl Writer {
         loop {
             // Kleine Stücke, damit auch die Grenze dazwischen vorkommt.
             match self.parser.resume_to_insertion_point(&mut self.document, 1) {
-                Written::InsertionPoint => return,
+                Written::InsertionPoint | Written::Finished => return,
                 Written::More => self.pieces += 1,
                 Written::Script(script) => {
                     self.run_parser_script(script);
@@ -650,6 +650,71 @@ fn a_blocking_script_stops_the_writes_above_it() {
         writer.body().ends_with("<script src=b></script>bacd"),
         "{}",
         writer.body()
+    );
+}
+
+/// Skripte laufen, ohne Fehler zu sammeln.
+const SCRIPTED: Options = Options {
+    scripting: ScriptingMode::Normal,
+    collect_errors: false,
+};
+
+/// Der Baum, den `parse_document` aus `input` macht, wie [`serialize`].
+fn parsed(input: &str) -> DomString {
+    let mut document = Document::new();
+    parse_document(&mut document, input.chars().map(CodePoint::from), SCRIPTED);
+    serialize(&document, document.root())
+}
+
+#[test]
+fn a_script_created_parser_waits_for_close() {
+    let mut document = Document::new();
+    let mut parser = DocumentParser::script_created(SCRIPTED);
+    assert!(parser.is_script_created() && parser.has_insertion_point());
+    let write = |parser: &mut DocumentParser, document: &mut Document, text: &str| {
+        parser.write(text.chars().map(CodePoint::from));
+        parser.resume_to_insertion_point(document, 4096)
+    };
+    // `&am` könnte noch `&amp;` werden, und ohne Dateiende wartet der
+    // Parser auch am Ende der Eingabe.
+    let written = write(&mut parser, &mut document, "<!doctype html><p>a&am");
+    assert_eq!(written, Written::InsertionPoint);
+    assert_eq!(
+        parser.resume_to_end(&mut document, 4096),
+        Written::InsertionPoint
+    );
+    assert!(!parser.is_finished());
+    assert_eq!(
+        serialize(&document, document.root()),
+        parsed("<!doctype html><p>a")
+    );
+    let script = write(&mut parser, &mut document, "p;b<script>x</script>c");
+    assert!(matches!(script, Written::Script(_)), "{script:?}");
+    assert_eq!(
+        parser.resume_to_insertion_point(&mut document, 4096),
+        Written::InsertionPoint
+    );
+    // Mit dem expliziten Dateiende endet das Parsen; `<b` wird dabei nicht
+    // mehr fertig.
+    parser.write("d<b".chars().map(CodePoint::from));
+    parser.close();
+    assert_eq!(parser.resume_to_end(&mut document, 64), Written::Finished);
+    assert!(parser.is_finished() && !parser.has_insertion_point());
+    assert_eq!(
+        serialize(&document, document.root()),
+        parsed("<!doctype html><p>a&amp;b<script>x</script>cd<b")
+    );
+    assert_eq!(
+        parser.resume_to_insertion_point(&mut document, 64),
+        Written::Finished
+    );
+    // Ein Parser des Netzes geht nicht bis ans Ende, und `close` ändert
+    // nichts an ihm.
+    let mut parser = DocumentParser::new("<p>".chars().map(CodePoint::from), SCRIPTED);
+    parser.close();
+    assert_eq!(
+        parser.resume_to_end(&mut Document::new(), 64),
+        Written::InsertionPoint
     );
 }
 
