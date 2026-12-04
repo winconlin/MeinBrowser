@@ -1,29 +1,25 @@
 # Arbeitsweg zu M5
 
 Dieses Dokument ordnet die nächsten Pakete nach den bestehenden Abnahmekriterien
-in [Architektur 12](architektur.md#12-meilensteine). Es ersetzt weder diese Kriterien
+in [Architektur 12](architektur.md#12-roadmap-und-meilensteine). Es ersetzt weder diese Kriterien
 noch die Sicherheitsaufgaben in [8.3](architektur.md#83-sicherheit-in-jedem-meilenstein).
-Dokumentationsabgleich vom 30.11.2026 anhand von Main `77dab6431c4dbef4d2dd3bd1ac22bc8f9f786f66`:
-M0 und M1 sind abgeschlossen, M2 läuft. Der WebIDL-Katalog mit effektiven
-Overload-Mengen und Anzahlauswahl ist gemergt; weitere Typ- und Binding-Stufen folgen.
+M0 und M1 sind abgeschlossen. M2 und die Vorarbeiten für M3 laufen parallel.
+Die Formate für M5 bilden eine eigene Spur mit Schnittstellen zu M3.
 
-## Zuerst M2 schließen
+## M2 und M3 parallel
 
-| Reihenfolge | Konkretes nächstes Ergebnis | Nachweis |
+| Spur | Konkretes nächstes Ergebnis | Nachweis |
 | --- | --- | --- |
-| WebIDL-Deklarationen vervollständigen | die [sieben Legacy-Prüfungen](m2-webidl-legacy.md) aus diesem Paket; das [Factory-/Alias-Folgepaket](m2-webidl-legacy-names.md); anschließend übrige unterstützte Attribute und ihre Metadaten | Normative Formen, Anbringung, Konflikte, Quellpositionen, Budget-/Speichergrenzen; unbekannte Attribute erteilen keine Generatorfreigabe |
-| Effektive Overloads und Binding-Modell | [kompakte effektive Mengen und Anzahlauswahl](m2-webidl-overloads.md) sind vorbereitet; danach vollständige Unterscheidbarkeit, Typkonvertierungen, Defaults und JS-Wertauswahl | unabhängige Entscheidungsfälle, Fehlerpfade und WPT-/WebIDL-Tests; keine pauschale Wiederverwendung der Union-Unterscheidbarkeit als Overload-Beweis |
-| Eigener Binding-Generator | aus dem geprüften Modell erzeugte, reproduzierbare Bindings für einen klar benannten ersten DOM-Umfang | Generatorprüfung, erzeugter Code, Host-/GC-Wurzeln, korrekte Prototypen, Ausnahmen und Property-Deskriptoren |
-| DOM und Skripte im Dokument | DOM-Objekte an mb-js anbinden, script-Elemente ausführen, Ereignisschleife mit Task-/Microtask-Reihenfolge verbinden | Dokumenttests, Script-Reihenfolge, Ereignisse und die bisher ausgesparten HTML-Baumaufbau-Fälle |
-| M2-Abnahme | testharness.js im Dokument und täglich gemessene DOM-WPT-Bereiche | zusätzlich zur vorhandenen Shell-Messung echte Dokumentläufe; Test262 ohne Intl mindestens 85 Prozent gemäß Repo-Kriterium |
+| M2, Skripte und DOM | Ereignishandler und weitere Dokumentfunktionen | Dokumenttests, Test262 und täglich gemessene DOM- und HTML-WPT-Bereiche |
+| M2, WebIDL | Erstes Binding-Modell und daraus erzeugte Rust-Bindings für den vereinbarten DOM-Umfang | Golden Files und Übersetzungsprobe gegen `mb_js::platform` |
+| M3, Netzwerk | [M3-Pakete](m3-netzwerk.md) in Reihenfolge, zuerst Kryptografie, Protokollformate und TLS ohne Sockets | Testvektoren, unabhängiges Fuzzing, Offline-Transkripte, später HTTPS und Fetch-/Cookie-WPT |
+| Formate für M5 | gzip, danach Brotli und zstd für M3. Darauf folgen Bilder und Schriften, darunter WOFF2 mit Brotli | Referenzdateien, Grenztests und Fuzz-Ziel je Dekoder |
 
-Die JavaScript-85-Prozent-Grenze ist laut bestehender Architektur bereits erreicht.
-Das allein schließt M2 nicht ab: DOM im Dokument und dessen tägliche WPT-Messung
-fehlen weiterhin. Claudes Temporal-Arbeit läuft auf einem getrennten Bereich und
-hilft außerdem dem M5-Vergleich mit der besten großen Engine auf test262.fyi. Der aktuelle Temporal-Plan
-steht in [m2-temporal.md](m2-temporal.md).
+`testharness.js` läuft bereits im Dokument. Die nächtliche WPT-Messung umfasst
+sieben DOM- und HTML-Bereiche. Für den WebIDL-Generator geht es jetzt vom
+vorhandenen Konvertierungsmodell direkt zum ersten erzeugten Code.
 
-## Danach Netzwerk und Darstellung
+## Abnahme bis M5
 
 | Meilenstein | Noch notwendige Arbeit | Abnahmekriterium aus dem Repo |
 | --- | --- | --- |
@@ -44,8 +40,8 @@ Ein Paket soll möglichst eine vollständige, zusammenhängende Voraussetzung li
 Implementierung, unabhängige Tests/Fuzz-Orakel, reproduzierbare Daten und ausführliches
 Arbeitsprotokoll. Vor Upload werden Main und offene PR-Dateien abgeglichen. Ein
 abhängiges Folgepaket kann separat vorbereitet werden; seine Integrationsbasis und
-Tests müssen nach dem Merge erneut stimmen. Claudes JavaScript-/Temporal-Dateien
-werden bei den aktuellen WebIDL-Paketen nicht mitgeändert.
+Tests müssen nach dem Merge erneut stimmen. Die Pakete bleiben in den vereinbarten Dateien. Änderungen an der Laufzeit und
+an der Seitenpipeline benötigen eine eigene Abstimmung.
 
 Nach jedem Paket wird zwischen lokal geprüft, CI noch laufend und tatsächlich
 gemergt unterschieden. Native Plattformläufe, vollständige JS-/Test262-Ergebnisse
