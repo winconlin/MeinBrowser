@@ -5,7 +5,8 @@ Baum, lebende Sammlungen und Ereignisse, die der Browser selbst feuert.
 Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `event.rs`, `node.rs`, `document.rs`, `element.rs`, `character_data.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
-`parent_node.rs`, `attributes.rs`), die Algorithmen des DOM
+`parent_node.rs`, `attributes.rs`, seit 18a `event_handlers.rs`), die
+Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
@@ -27,6 +28,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
 | `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `HTMLTemplateElement` | `content` |
+| `HTMLBodyElement`, `HTMLFrameSetElement` | seit 18a die Handler aus WindowEventHandlers |
+| `Window`, `Document`, `HTMLElement` | seit 18a die Handler aus GlobalEventHandlers, am Fenster auch WindowEventHandlers, am Dokument `onreadystatechange` und `onvisibilitychange` ([Ereignishandler](#ereignishandler-18a)) |
 | `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `Text` | Konstruktor, `splitText`, `wholeText` |
 | `Comment` | Konstruktor |
@@ -44,9 +47,10 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   [architektur.md](architektur.md)). Bis auf Weiteres lebt ein Wrapper so
   lange wie der Realm (Entscheidung vom 1.12.2026).
 - Die Schnittstelle folgt der Art des Knotens. Ein `template` ist ein
-  `HTMLTemplateElement`, jedes andere Element im HTML-Namensraum ein
-  `HTMLElement`, jedes übrige ein `Element`; die einzelnen Schnittstellen
-  wie `HTMLScriptElement` kommen später.
+  `HTMLTemplateElement`, seit 18a `body` ein `HTMLBodyElement` und
+  `frameset` ein `HTMLFrameSetElement`, jedes andere Element im
+  HTML-Namensraum ein `HTMLElement`, jedes übrige ein `Element`; die
+  einzelnen Schnittstellen wie `HTMLScriptElement` kommen später.
 - Die Seite und das Fenster teilen sich das Dokument. Ein Binding leiht es
   nur kurz und nie, während JavaScript läuft (RS-10).
 
@@ -79,6 +83,44 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   Skript fertig ist.
 - `document.currentScript` ist während eines klassischen Skripts sein
   `script`, sonst *null*, auch während eines Moduls.
+
+## Ereignishandler (18a)
+
+Seit Schritt 18a gibt es die Ereignishandler als IDL-Attribute (HTML,
+Abschnitt 8.1.8.1), in `bindings/event_handlers.rs`. Handler als
+Inhaltsattribute (`<body onload="…">`) folgen mit 18b.
+
+- Die Namen stehen wie in `html.idl` aus webref: 97 in GlobalEventHandlers
+  (mit den Erweiterungen aus CSS Animations, CSS Transitions, Pointer
+  Events und der Selection API) an `Window`, `Document` und
+  `HTMLElement`, 18 in WindowEventHandlers an `Window`, `HTMLBodyElement`
+  und `HTMLFrameSetElement`, dazu `onreadystatechange` mit
+  [LegacyLenientThis] und `onvisibilitychange` am Dokument. Die Handler
+  für Berührungen und Gamepads fehlen, wie auf dem Desktop.
+- Die Attribute kommen über `Interface::mixin_attributes` aus mb-js. Jede
+  Schnittstelle hat ihre eigene Tabelle eines Mixins, deren Getter und
+  Setter generisch über Ort und Index des Namens sind; sie prüfen die
+  Marke ihrer Schnittstelle.
+- Ein Handler ist ein Listener in der Liste seines Ziels mit dem Flag
+  `HANDLER`; am Platz des Callbacks steht sein Wert. Der erste Wert hängt
+  den Listener an (passiv nach *default passive value*), ein neuer Wert
+  behält seine Stelle, *null* oder ein Wert, der kein Objekt ist, nimmt
+  ihn heraus. `removeEventListener` erreicht ihn nicht, und derselbe
+  Callback darf zusätzlich ein Listener sein. `document.open()` löscht
+  Handler mit den übrigen Listenern.
+- An `body` und `frameset` gehören WindowEventHandlers und `onblur`,
+  `onerror`, `onfocus`, `onload`, `onresize` und `onscroll` dem Fenster
+  (*determine the target of an event handler*), auch an einem `body`,
+  der nicht im Dokument steht. Die Seite hat nur ein Dokument, und es ist
+  aktiv.
+- Beim Versand ruft der Handler seinen Wert mit dem Ziel als `this` und dem
+  Ereignis auf (*event handler processing algorithm*). Ein Objekt, das
+  sich nicht aufrufen lässt, tut nichts ([LegacyTreatNonObjectAsNull]).
+  *false* als Ergebnis bricht ein abbrechbares Ereignis ab. Ein
+  `ErrorEvent` namens `error` am Fenster bekommt `onerror` mit fünf
+  Argumenten (`message`, `filename`, `lineno`, `colno`, `error`), und dort
+  bricht *true* ab; dann kommt nichts in den Bericht. `beforeunload` gibt
+  es noch nicht.
 
 ## Knoten und Baum
 
@@ -332,7 +374,8 @@ Später oder auf anderen Spuren:
   Seite gibt; von `ElementCreationOptions` lesen `createElement` und
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
-- Handler als Attribute (`onload`, `onerror` und die übrigen)
+- Handler als Inhaltsattribute (`<body onload="…">`, Schritt 18b),
+  `BeforeUnloadEvent`
 - `window.open`, also `document.open()` mit drei Argumenten
 - die einzelnen Schnittstellen der HTML-Elemente (von `HTMLTemplateElement`
   gibt es nur `content`), Shadow Trees (also ändert `composed` noch
@@ -384,7 +427,14 @@ Später oder auf anderen Spuren:
   extract*, Präfixe beim Ändern, leerer und unbekannter Namensraum, dass
   Sammlungen, Selektoren und `getElementById` Änderungen sehen, dass ein
   gesetztes `src` ein Skript startet, und dass Attribute Quote und
-  Speicher kosten und Speicher wieder freigeben.
+  Speicher kosten und Speicher wieder freigeben. Seit 18a
+  (`dom_tests/handlers.rs`) die Ereignishandler: wo sie stehen, ihre
+  Deskriptoren und Marken, [LegacyLenientThis], ihre Stelle unter den
+  Listenern, Werte, die keine Objekte sind oder sich nicht aufrufen
+  lassen, `this`, Abbrechen mit *false*, Ausnahmen, `body` und `frameset`
+  mit dem Fenster, `onload` und `onreadystatechange` beim Laden,
+  `document.open()`, `onerror` mit fünf Argumenten und *true* und
+  `onunhandledrejection`.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

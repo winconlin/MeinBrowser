@@ -156,12 +156,12 @@ close steps*), ebenfalls in `script/parser.rs`.
 - `open` mit höchstens zwei Argumenten gibt das Dokument zurück. Läuft
   gerade ein Skript des Parsers (*script nesting level* über 0), geschieht
   sonst nichts. Andernfalls verlieren alle Knoten im Baum und das Fenster
-  ihre Listener (*erase all event listeners and handlers*), das Dokument
-  verliert seine Kinder (*replace all* mit nichts) und den Quirks-Modus,
-  und ein neuer Parser (*script-created parser*) kommt in den Slot, die
-  Einfügestelle am Ende seiner leeren Eingabe. Der Zustand wird
-  `loading`, mit `readystatechange`. Knoten außerhalb des Baums behalten
-  ihre Listener.
+  ihre Listener und seit 18a ihre Ereignishandler (*erase all event
+  listeners and handlers*), das Dokument verliert seine Kinder (*replace
+  all* mit nichts) und den Quirks-Modus, und ein neuer Parser
+  (*script-created parser*) kommt in den Slot, die Einfügestelle am Ende
+  seiner leeren Eingabe. Der Zustand wird `loading`, mit
+  `readystatechange`. Knoten außerhalb des Baums behalten ihre Listener.
 - `write` ohne Einfügestelle ruft dieses `open` auf, außer während ein
   externes klassisches Skript oder ein Modul läuft: Der Host zählt dann
   den *ignore-destructive-writes counter* hoch, und das Schreiben tut
