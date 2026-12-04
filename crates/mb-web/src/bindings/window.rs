@@ -50,6 +50,7 @@ use mb_js::platform::idl::{self, Integer};
 use mb_js::platform::{Attribute, Interface, illegal_constructor, this_object, throw_type_error};
 use mb_js::value::Value;
 
+use super::event_handlers;
 use super::event_target::EVENT_TARGET;
 use super::node::wrap_option;
 use super::{entry, interface_object, require_arguments};
@@ -112,6 +113,7 @@ static OPERATIONS: [Builtin; 6] = [
 pub(crate) static WINDOW: Interface = Interface {
     parent: Some(&EVENT_TARGET),
     attributes: &ATTRIBUTES,
+    mixin_attributes: &event_handlers::WINDOW_MIXINS,
     operations: &OPERATIONS,
     global: true,
     ..Interface::new("Window", &OBJECT)

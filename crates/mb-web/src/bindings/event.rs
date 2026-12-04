@@ -279,7 +279,7 @@ pub(crate) fn set_phase(agent: &Agent, record: Local<'_>, phase: Phase) {
 }
 
 /// *set the canceled flag* (DOM, Abschnitt 2.2).
-fn set_canceled(agent: &Agent, record: Local<'_>) {
+pub(crate) fn set_canceled(agent: &Agent, record: Local<'_>) {
     let flags = flags(agent, record);
     if flags & CANCELABLE != 0 && flags & IN_PASSIVE_LISTENER == 0 {
         set_flags(agent, record, flags | CANCELED);
@@ -764,6 +764,16 @@ pub(crate) fn clear_trusted(agent: &Agent, record: Local<'_>) {
 }
 
 // `ErrorEvent`
+
+/// Die fünf Argumente eines Handlers `onerror` am Fenster: `message`,
+/// `filename`, `lineno`, `colno` und `error` des Ereignisses.
+pub(crate) fn error_arguments<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    record: Local<'_>,
+) -> [Local<'s>; 5] {
+    [MESSAGE, FILENAME, LINENO, COLNO, ERROR].map(|index| cell_get(agent, scope, record, index))
+}
 
 fn get_message<'s>(
     agent: &mut Agent,

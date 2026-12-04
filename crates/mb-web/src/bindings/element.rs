@@ -51,6 +51,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
 use super::attributes;
+use super::event_handlers;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
 use super::{
@@ -168,10 +169,32 @@ pub(crate) static ELEMENT: Interface = Interface {
 
 static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, illegal_constructor);
 
-/// Die Schnittstelle `HTMLElement`.
+/// Die Schnittstelle `HTMLElement`, bisher nur mit den Ereignishandlern
+/// aus GlobalEventHandlers ([`event_handlers`]).
 pub(crate) static HTML_ELEMENT: Interface = Interface {
     parent: Some(&ELEMENT),
+    mixin_attributes: &event_handlers::HTML_ELEMENT_MIXINS,
     ..Interface::new("HTMLElement", &HTML_OBJECT)
+};
+
+static BODY_OBJECT: Builtin = interface_object("HTMLBodyElement", 0, illegal_constructor);
+
+/// Die Schnittstelle `HTMLBodyElement` (HTML, Abschnitt 4.3.1), bisher nur
+/// mit den Handlern aus WindowEventHandlers; sie gehören dem Fenster.
+pub(crate) static HTML_BODY_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &event_handlers::BODY_MIXINS,
+    ..Interface::new("HTMLBodyElement", &BODY_OBJECT)
+};
+
+static FRAME_SET_OBJECT: Builtin = interface_object("HTMLFrameSetElement", 0, illegal_constructor);
+
+/// Die Schnittstelle `HTMLFrameSetElement` (HTML, Abschnitt 16.1.2), bisher
+/// nur mit den Handlern aus WindowEventHandlers.
+pub(crate) static HTML_FRAME_SET_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &event_handlers::FRAME_SET_MIXINS,
+    ..Interface::new("HTMLFrameSetElement", &FRAME_SET_OBJECT)
 };
 
 static TEMPLATE_OBJECT: Builtin = interface_object("HTMLTemplateElement", 0, illegal_constructor);

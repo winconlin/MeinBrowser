@@ -83,6 +83,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
+use super::event_handlers;
 use super::node::{
     NODE, charge_mutation, clone, finish_mutation, node_argument, nullable_node_argument,
     this_node, wrap_option,
@@ -208,6 +209,7 @@ static OPERATIONS: [Builtin; 22] = [
 pub(crate) static DOCUMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    mixin_attributes: &event_handlers::DOCUMENT_MIXINS,
     operations: &OPERATIONS,
     unscopables: &parent_node::PARENT_NODE_UNSCOPABLES,
     ..Interface::new("Document", &OBJECT)

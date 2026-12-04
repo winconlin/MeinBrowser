@@ -42,7 +42,9 @@ use crate::bindings::collections::{Collections, HTML_COLLECTION, NODE_LIST};
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
-use crate::bindings::element::{ELEMENT, HTML_ELEMENT, HTML_TEMPLATE_ELEMENT};
+use crate::bindings::element::{
+    ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
+};
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
 use crate::bindings::node::{NODE, wrap_option};
@@ -890,6 +892,8 @@ impl Host for WindowHost {
             &ELEMENT,
             &HTML_ELEMENT,
             &HTML_TEMPLATE_ELEMENT,
+            &HTML_BODY_ELEMENT,
+            &HTML_FRAME_SET_ELEMENT,
             &CHARACTER_DATA,
             &TEXT,
             &CDATA_SECTION,
