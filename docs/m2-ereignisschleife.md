@@ -1,4 +1,4 @@
-# M2: Realm mit `Window`, Ereignisschleife und Skripte im Dokument (Schritte 17b bis 17d)
+# M2: Realm mit `Window`, Ereignisschleife und Skripte im Dokument (Schritte 17b bis 17f)
 
 Eine Seite in `mb-web` kann ihre Skripte ausführen. Sie hat dann einen
 eigenen Agent von `mb-js` mit einem Realm, dessen globales Objekt `Window`
@@ -97,6 +97,52 @@ Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
   auf einer Seite, die nicht *cross-origin isolated* ist (COOP und COEP
   kommen mit dem Netz in M3). `Atomics` bleibt.
 
+## `document.write` (17f)
+
+Seit 17f schreiben `document.write()` und `writeln()` in den Eingabestrom,
+solange der Parser läuft (HTML, Abschnitt 8.4.3, *document write steps*).
+Der Code steht in `crates/mb-web/src/script/parser.rs`, die Einfügestelle
+in `mb_html::DocumentParser`.
+
+- Am Ende eines `script` leiht die Seite den Parser dem Host
+  (`ParserSlot`), solange das Skript läuft. Der Parser führt die
+  Einfügestelle (*insertion point*) und das *script nesting level*:
+  `enter_script` legt die alte Einfügestelle beiseite und setzt die neue
+  vor das nächste Zeichen, `leave_script` stellt die alte wieder her.
+  Geschriebenes kommt vor die Einfügestelle, und eine alte Einfügestelle
+  dahinter rückt mit; so steht, was ein Skript innen schreibt, vor dem,
+  was eins außen danach schreibt.
+- Danach verarbeitet der Parser die Eingabe bis zur Einfügestelle
+  (`resume_to_insertion_point`). Der Tokenizer hält dort an, auch mitten
+  in einem Token, und wartet, wenn er vorausschauen muss und das
+  Vorhandene der Anfang dessen ist, was er sucht (`<!-`, `<!DOCTYP`,
+  `&am`). Die Zeichen liegen in einem Lückenpuffer, damit nicht jedes
+  Schreiben den Rest des Dokuments verschiebt.
+- Endet im Geschriebenen ein `script`, steigt das *script nesting level*,
+  und das Skript wird vorbereitet. Ein eingebettetes klassisches läuft
+  gleich, mit der Quote, die gerade gilt, und ohne Microtask-Checkpoint,
+  denn außen läuft noch JavaScript. Ein externes ohne `defer` und `async`
+  wird das *pending parsing-blocking script*: Das Schreiben kehrt zurück
+  (*parser pause flag*), weiteres Schreiben wird nur angehängt, und wenn
+  das äußerste Skript fertig ist, führt die Seite es mit eigener Quote aus,
+  die Einfügestelle vor dem nächsten Zeichen. `defer`, `async`, Module und
+  Importmaps aus dem Geschriebenen gehen dieselben Wege wie aus dem
+  Dokument; die Liste für nach dem Parsen hält dafür der Host.
+- Geschriebenes kostet einen Arbeitsschritt je Codeeinheit und
+  2 Bytes je Codeeinheit aus `dom_bytes`, denn der Eingabestrom gibt nichts
+  frei. Der Parser verarbeitet höchstens 4.096 Zeichen am Stück; danach
+  bezahlt das Schreiben die neuen Knoten aus `dom_bytes` und einen
+  Schritt je 16 Knoten. Bricht das Schreiben an einer Grenze ab, bleibt der
+  Rest im Eingabestrom, und die Seite parst ihn nach dem Skript wie das
+  Dokument.
+- Nach dem ersten Schreiben ist die Kodierung sicher: Ein `meta` mit einer
+  anderen Kodierung lässt den Parser dann nicht mehr von vorn beginnen,
+  wie Browser ein `meta` im Geschriebenen übergehen. Ein CR am Ende eines
+  Aufrufs und ein LF am Anfang des nächsten ergeben zwei Zeilenumbrüche.
+- Ohne Einfügestelle, also nach dem Parsen, müsste `document.write()` das
+  Dokument neu öffnen. `document.open()` und `close()` fehlen noch; bis
+  dahin geschieht nichts, und ein Bericht `Unsupported` sagt es.
+
 ## Module und Importmaps
 
 Der Code steht in `script/modules.rs` (Modulkarte, HostLoadImportedModule,
@@ -182,7 +228,7 @@ endet `run_until_idle` erst dort.
 | `Scripting::heap_bytes` | `HEAP_BYTES` = 256 MiB | Die Seite verwirft ihre Tasks und Zeitgeber und führt keine Skripte mehr aus. |
 | `MAX_TIMERS` | 65.536 | `setTimeout` und `setInterval` werfen einen RangeError. |
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
-| `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)). |
+| `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten und Geschriebenes | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)), `document.write` einen Schritt je Codeeinheit. |
 
 Ein Bericht über einen Wert ruft ToString mit einer eigenen kleinen Quote
 auf; wirft das oder ist sie verbraucht, steht „Ausnahme ohne Text“ im
@@ -240,7 +286,8 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   keinen Script Record hat
 - Der Rest des DOM und `rejectionhandled` (siehe
   [m2-dom-bindings.md](m2-dom-bindings.md))
-- `document.write` (17f)
+- `document.open()` und `close()`, und damit `document.write()` nach dem
+  Parsen (zweiter Teil von 17f)
 - Skripte in XML-Dokumenten und das `script` von SVG
 - Laden über das Netz, und damit auch Stylesheets, auf die ein Skript
   warten muss (*has a style sheet that is blocking scripts*)
@@ -270,13 +317,24 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   `defer` und `async`, Importe, die Modulkarte, Importmaps auch über zwei
   Karten, `import.meta`, JSON-Module, Fehler beim Laden, Auflösen, Parsen,
   Linken und Ausführen, auch nach Top-Level-`await`, und `import()` aus
-  klassischen Skripten.
+  klassischen Skripten. Seit 17f (`script/tests/write.rs`): die sechs
+  Bäume aus `html/syntax/parsing/resources/scripted_*.dat` der WPT (früher
+  html5lib-tests, in `mb-html` ohne JavaScript übersprungen), Schreiben an
+  der Einfügestelle mit mehreren Argumenten und `writeln`, Skripte im
+  Geschriebenen mit `currentScript`, ein externes, das den Rest aufhält,
+  `defer` und `async` aus dem Geschriebenen, Fehler darin, Schreiben nach
+  dem Parsen und die Kosten in Schritten und Speicher.
 - `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
   Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen
   264 Erwartungen aus `import-maps/data-driven/resources/` der WPT (der
   Pfad steht dafür in `tools/testdata`), dazu das Zusammenführen.
-- `cargo test -p mb-html` prüft, wo der Parser anhält.
+- `cargo test -p mb-html` prüft, wo der Parser anhält, und seit 17f das
+  Schreiben ohne JavaScript: Einfügestellen über drei Ebenen, ein
+  wartendes Skript, Stücke zu 64 Zeichen, Tokens über zwei Aufrufe und
+  das Warten beim Vorausschauen, dazu den Lückenpuffer und dass
+  Geschriebenes dieselben Fehler an denselben Stellen ergibt wie der ganze
+  Text.
 - `cargo test -p meinbrowser` prüft, dass das Programm mit einem endlosen
   Intervall weiter zeichnet und `noscript` verbirgt.
 - `cargo test -p mb-js host` prüft die Host-Jobs in der Warteschlange der
