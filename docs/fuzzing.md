@@ -61,6 +61,8 @@ Das Fuzzing-Lockfile legt die vollständigen Entwicklungsabhängigkeiten fest, d
 | `sha256` | SHA-256 aus `mb-crypto` über die Anbieter-Schnittstelle gegen ein unabhängiges Modell: das erste Byte teilt die Nachricht für `update` in Stücke (alles auf einmal, feste Länge, zufällige Längen auch leer, einzelne Bytes); der Hash in einem Aufruf, in Stücken und für jedes Anfangsstück an einer Grenze der Teilung passt zum Modell |
 | `code-cache` | Der Zwischenspeicher für Bytecode in `mb-js` (`mb_js::code_cache`): Bit 0 des ersten Bytes wählt zwischen Vergleich und veränderten Einträgen; ein übersetzbares Script muss sich speichern und unverändert laden lassen und endet aus dem Speicher wie frisch übersetzt; ein veränderter Eintrag wird abgelehnt oder läuft unter der Quote ohne Panik und mit gültigem Heap |
 | `js-pre-check` | Vorgeprüfte Funktionsrümpfe in `mb-js`: das erste Byte wählt Script oder Modul, UTF-8 oder UTF-16LE und die Regeln für vorgeprüfte Rümpfe; nach dem Nachlesen gleichen Fehler, Funktionen, die Analyse für den Übersetzer und der Bytecode denen des ganz gelesenen Quelltexts |
+| `sha384` | SHA-384 über den Anbieter, mit ganzer und stückweiser Eingabe gegen ein unabhängiges 64-Bit-Modell |
+| `sha512` | SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen dasselbe Modell mit dem Anfangswert und der Ausgabelänge von SHA-512 |
 
 Die eingecheckten Startkorpora liegen unter `fuzz/seeds/ZIEL/`. Der Läufer kopiert sie in das veränderliche, ignorierte Arbeitskorpus `fuzz/corpus/ZIEL/`. Nach dem Einrichten der Werkzeuge und Abhängigkeiten brauchen die Testläufe keine externen Testsammlungen oder Netzverbindungen. Generierte Korpora, Rohprotokolle, Buildausgaben und Fehlerdateien bleiben in ignorierten lokalen Verzeichnissen.
 
@@ -143,3 +145,17 @@ CARGO_NET_OFFLINE=true cargo +nightly-2026-10-27 fuzz run ZIEL DATEI -- -runs=1 
 ```
 
 Dieser direkte lokale Aufruf zeigt ungekürzte Ausgaben und gehört deshalb nicht in öffentliche CI-Protokolle. Die Ursache prüfen und anschließend eine geeignete minimierte Regression ergänzen. Vertrauliche Reproduktionsdaten erst nach Abstimmung über den Sicherheitsmeldeweg veröffentlichen. Parserfehler nicht durch das Verwerfen einer bekannten problematischen Eingabe oder das Abschalten einer Zusicherung verdecken.
+
+## SHA-384 und SHA-512
+
+Bei `sha384` und `sha512` ist die Eingabe auf 4 KiB begrenzt. Das erste
+Byte plus eins ist die Stücklänge für die restlichen Bytes. Der Anbieter
+hasht die Nachricht in einem Aufruf und mit der gewählten Teilung,
+einschließlich leerer Aufrufe von `update`. Das Modell füllt die ganze
+Nachricht vorab auf und verwendet einen Ring aus 16 Wörtern für den
+Nachrichtenplan. Die Rundkonstanten und Anfangswerte berechnet es
+einmalig mit ganzzahligen Quadrat- und Kubikwurzeln aus Primzahlen
+nach FIPS 180-4, Abschnitte 4.2.3, 5.3.4 und 5.3.5. Ein Test prüft das
+Modell für beide Varianten gegen veröffentlichte CAVP-Vektoren.
+Die Startdateien decken die leere Nachricht, die Auffüllgrenze bei 111
+und 112 Bytes, die Blockgrenze bei 128 Bytes und mehrere Blöcke ab.
