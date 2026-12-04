@@ -85,10 +85,17 @@ static DERIVED_OBJECT: Builtin = Builtin {
     behaviour: construct_derived,
 };
 static DERIVED_OPERATIONS: [Builtin; 1] = [entry("describe", 0, describe)];
+static TAG_GETTER: Builtin = entry("get tag", 0, describe);
+static SIZE_GETTER: Builtin = entry("get size", 0, kind);
+static DERIVED_MIXINS: [&[Attribute]; 2] = [
+    &[Attribute::readonly("tag", &TAG_GETTER)],
+    &[Attribute::readonly("size", &SIZE_GETTER)],
+];
 
 static DERIVED: Interface = Interface {
     parent: Some(&BASE),
     operations: &DERIVED_OPERATIONS,
+    mixin_attributes: &DERIVED_MIXINS,
     ..Interface::new("Derived", &DERIVED_OBJECT)
 };
 
@@ -114,10 +121,13 @@ static GLOBAL_OBJECT: Builtin = Builtin {
 static ANSWER_GETTER: Builtin = entry("get answer", 0, answer);
 static GLOBAL_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("answer", &ANSWER_GETTER)];
 static GLOBAL_OPERATIONS: [Builtin; 1] = [entry("hello", 0, hello)];
+static GREETING_GETTER: Builtin = entry("get greeting", 0, hello);
+static GLOBAL_MIXINS: [&[Attribute]; 1] = [&[Attribute::readonly("greeting", &GREETING_GETTER)]];
 
 static GLOBAL: Interface = Interface {
     parent: Some(&TARGET),
     attributes: &GLOBAL_ATTRIBUTES,
+    mixin_attributes: &GLOBAL_MIXINS,
     operations: &GLOBAL_OPERATIONS,
     global: true,
     ..Interface::new("TestGlobal", &GLOBAL_OBJECT)
@@ -572,6 +582,12 @@ fn members_have_the_descriptors_from_webidl() {
             "!Object.prototype.hasOwnProperty.call(Base.prototype, 'id')",
             "typeof Base.prototype.describe === 'undefined' \
              && typeof Derived.prototype.describe === 'function'",
+            // Attribute aus Mixins stehen nach den eigenen am Prototyp.
+            "var d = Object.getOwnPropertyDescriptor(Derived.prototype, 'tag'); \
+             d.get.name === 'get tag' && d.set === undefined && d.enumerable && d.configurable",
+            "var keys = Reflect.ownKeys(Derived.prototype); \
+             keys.indexOf('tag') + 1 === keys.indexOf('size') && keys.indexOf('size') < keys.indexOf('describe')",
+            "var x = new Derived(5); x.tag === 'derived' && x.size === 5 && !('tag' in Base.prototype)",
         ],
     );
 }
@@ -652,7 +668,9 @@ fn the_global_object_is_a_platform_object() {
         &[
             "Object.getPrototypeOf(globalThis) === TestGlobal.prototype",
             "Object.getPrototypeOf(TestGlobal.prototype) === TestTarget.prototype",
-            "answer === 42 && hello() === 'hallo' && ping() === 'pong'",
+            "answer === 42 && hello() === 'hallo' && ping() === 'pong' && greeting === 'hallo'",
+            "Object.prototype.hasOwnProperty.call(globalThis, 'greeting') \
+             && !Object.prototype.hasOwnProperty.call(TestGlobal.prototype, 'greeting')",
             "Object.prototype.hasOwnProperty.call(globalThis, 'hello') \
              && !Object.prototype.hasOwnProperty.call(TestGlobal.prototype, 'hello') \
              && !Object.prototype.hasOwnProperty.call(TestGlobal.prototype, 'answer')",

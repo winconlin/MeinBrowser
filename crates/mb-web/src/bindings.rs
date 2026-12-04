@@ -31,6 +31,7 @@ pub(crate) mod document_fragment;
 pub(crate) mod document_type;
 pub(crate) mod element;
 pub(crate) mod event;
+pub(crate) mod event_handlers;
 pub(crate) mod event_target;
 pub(crate) mod node;
 pub(crate) mod parent_node;

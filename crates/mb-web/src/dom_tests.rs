@@ -4,6 +4,8 @@
 //! am Fenster, die Sammlungen `NodeList` und `HTMLCollection` mit der
 //! Suche nach Elementen und die Grenzen für Arbeit und Speicher.
 
+mod handlers;
+
 use std::collections::BTreeMap;
 
 use mb_url::Url;
@@ -99,7 +101,8 @@ fn interfaces_and_their_prototypes() {
                 "true",
             ),
             (
-                "Object.getPrototypeOf(document.body) === HTMLElement.prototype",
+                "Object.getPrototypeOf(document.head) === HTMLElement.prototype \
+                 && Object.getPrototypeOf(document.body) === HTMLBodyElement.prototype",
                 "true",
             ),
             (
@@ -120,7 +123,7 @@ fn interfaces_and_their_prototypes() {
             ),
             (
                 "Object.prototype.toString.call(document.body)",
-                "[object HTMLElement]",
+                "[object HTMLBodyElement]",
             ),
             ("Node.ELEMENT_NODE + Node.prototype.DOCUMENT_NODE", "10"),
             ("Node.DOCUMENT_POSITION_CONTAINED_BY", "16"),

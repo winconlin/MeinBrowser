@@ -91,6 +91,12 @@ Regeln für die Tabelle:
 - Die Reihenfolge der Einträge ist die der IDL-Datei. Die Laufzeit
   definiert in der Reihenfolge Attribute, Operationen, Konstanten,
   `constructor`, `@@toStringTag`.
+- `mixin_attributes` (seit 18a) sind die Attribute aus Mixins, je Mixin
+  eine Tabelle, in der Reihenfolge der `includes`. Sie kommen nach den
+  eigenen Attributen, beim [Global] ebenso an das globale Objekt. Eine
+  Tabelle wie die von GlobalEventHandlers gehört zu genau einer
+  Schnittstelle, weil ihre Funktionen deren Marke prüfen; Schnittstellen
+  mit demselben Mixin haben also je eine eigene Tabelle.
 - Konstanten sind Zahlen (`f64`); `boolean`-Konstanten gibt es in der
   Plattform nicht.
 - `global: true` bei [Global], `exception: true` nur bei DOMException und

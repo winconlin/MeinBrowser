@@ -85,7 +85,8 @@ use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
 use super::element::{
-    ELEMENT, HTML_ELEMENT, HTML_TEMPLATE_ELEMENT, html_uppercased_qualified_name,
+    ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
+    html_uppercased_qualified_name,
 };
 use super::event_target::{EVENT_TARGET, realm_of};
 use super::{
@@ -189,8 +190,8 @@ pub(crate) static NODE: Interface = Interface {
 // Wrapper
 
 /// Die Schnittstelle, die der Wrapper eines Knotens implementiert. Ein
-/// HTML-Element ist bisher ein `HTMLElement`, nur `template` hat seine
-/// eigene; die der übrigen Elemente kommen später.
+/// HTML-Element ist bisher ein `HTMLElement`, nur `template`, `body` und
+/// `frameset` haben ihre eigene; die der übrigen Elemente kommen später.
 fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface> {
     Some(match document.kind(node)? {
         NodeKind::Document => &DOCUMENT,
@@ -200,6 +201,10 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
             let element = document.element(node)?;
             if element.is_html("template") {
                 &HTML_TEMPLATE_ELEMENT
+            } else if element.is_html("body") {
+                &HTML_BODY_ELEMENT
+            } else if element.is_html("frameset") {
+                &HTML_FRAME_SET_ELEMENT
             } else if element.namespace == Some(Namespace::Html) {
                 &HTML_ELEMENT
             } else {

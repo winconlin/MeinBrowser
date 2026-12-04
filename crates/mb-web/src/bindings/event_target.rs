@@ -30,6 +30,13 @@
 //! Länge zu Beginn durchläuft, sieht also die Liste, wie sie war (*clone*),
 //! und das Flag *removed* eines Listeners, das er an ihm selbst prüft.
 //!
+//! Ein Ereignishandler wie `onclick` ([`super::event_handlers`]) ist ein
+//! Listener derselben Liste mit dem Flag [`HANDLER`]: Am Platz des
+//! Callbacks steht dann der Wert des Handlers, und der Versand ruft ihn mit
+//! dem *event handler processing algorithm*. So hält der Handler seine
+//! Stelle in der Liste, auch wenn sein Wert wechselt, und `document.open()`
+//! löscht ihn mit den übrigen Listenern.
+//!
 //! `AbortSignal` gibt es noch nicht (es gehört zu Codex' Spur); eine
 //! Option `signal` wirft deshalb immer einen TypeError, wie für jeden Wert,
 //! der kein `AbortSignal` ist.
@@ -53,6 +60,7 @@ use mb_js::realm::RealmId;
 use mb_js::value::Kind;
 
 use super::event::{self, EVENT, Phase};
+use super::event_handlers;
 use super::node::{node_of, wrap};
 use super::window::WINDOW;
 use super::{
@@ -74,6 +82,9 @@ const CAPTURE: i32 = 1;
 const PASSIVE: i32 = 1 << 1;
 const ONCE: i32 = 1 << 2;
 const REMOVED: i32 = 1 << 3;
+/// Der Listener eines Ereignishandlers; `removeEventListener` erreicht ihn
+/// nicht.
+const HANDLER: i32 = 1 << 4;
 
 /// So viele Listener passen in eine neue Liste, bevor sie wächst.
 const INITIAL_CAPACITY: usize = 4;
@@ -216,7 +227,7 @@ fn add_listener(
     callback: Local<'_>,
     flags: i32,
 ) -> Completion<()> {
-    let mut list = listeners(agent, scope, target);
+    let list = listeners(agent, scope, target);
     let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
     spend_listeners(agent, count, event_type)?;
     for index in 0..count {
@@ -232,6 +243,21 @@ fn add_listener(
             return Ok(());
         }
     }
+    append_listener(agent, scope, target, event_type, callback, flags)
+}
+
+/// Hängt einen Listener ans Ende der Liste von `target`, an Ort und
+/// Stelle, solange Platz ist.
+fn append_listener(
+    agent: &mut Agent,
+    scope: &Scope,
+    target: Local<'_>,
+    event_type: Local<'_>,
+    callback: Local<'_>,
+    flags: i32,
+) -> Completion<()> {
+    let mut list = listeners(agent, scope, target);
+    let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
     if count + 1 >= cell_len(agent, list) {
         let capacity = count.saturating_mul(2).max(INITIAL_CAPACITY);
         let grown = new_cell(agent, scope, capacity + 1)?;
@@ -261,7 +287,7 @@ fn matches_listener(
     capture: i32,
 ) -> bool {
     let flags = cell_int(agent, listener, LISTENER_FLAGS);
-    if flags & REMOVED != 0 || flags & CAPTURE != capture {
+    if flags & (REMOVED | HANDLER) != 0 || flags & CAPTURE != capture {
         return false;
     }
     let heap = agent.heap();
@@ -305,8 +331,9 @@ fn remove_listener(
 
 /// *erase all event listeners and handlers* (HTML, für `document.open()`):
 /// Jeder Listener von `target` gilt danach als entfernt (*removed*), auch
-/// für einen Versand, der gerade läuft, und die Liste ist leer. Handler wie
-/// `onclick` gibt es noch nicht.
+/// für einen Versand, der gerade läuft, und die Liste ist leer. Die
+/// Ereignishandler sind Listener derselben Liste, ihr Wert ist damit
+/// ebenfalls weg.
 pub(crate) fn erase_listeners(agent: &Agent, scope: &Scope, target: Local<'_>) -> Completion<()> {
     let list = listeners(agent, scope, target);
     let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
@@ -321,6 +348,88 @@ pub(crate) fn erase_listeners(agent: &Agent, scope: &Scope, target: Local<'_>) -
     }
     set_slot(agent, target, LISTENERS, idl::undefined(agent, scope));
     Ok(())
+}
+
+/// Der Listener des Ereignishandlers für die Art `event_type` an
+/// `target`, wenn es einen gibt. Kostet einen Durchlauf über die Liste.
+fn handler_listener<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    target: Local<'_>,
+    event_type: &str,
+) -> Completion<Option<Local<'s>>> {
+    let list = listeners(agent, scope, target);
+    let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
+    spend_nodes(agent, count)?;
+    for index in 0..count {
+        let listener = cell_get(agent, scope, list, index + 1);
+        let flags = cell_int(agent, listener, LISTENER_FLAGS);
+        if flags & HANDLER == 0 || flags & REMOVED != 0 {
+            continue;
+        }
+        let found = cell_get(agent, scope, listener, LISTENER_TYPE);
+        let heap = agent.heap();
+        let same = match heap.get(found).kind() {
+            Kind::String(string) => heap.string_len(string) == event_type.encode_utf16().count(),
+            _ => false,
+        } && idl::string_units(agent, found)
+            .iter()
+            .copied()
+            .eq(event_type.encode_utf16());
+        if same {
+            return Ok(Some(listener));
+        }
+    }
+    Ok(None)
+}
+
+/// Der Wert des Ereignishandlers für `event_type` an `target`, `None` für
+/// *null* (*getting the current value of the event handler*; rohe
+/// Handler aus Inhaltsattributen gibt es noch nicht).
+pub(crate) fn handler_value<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    target: Local<'_>,
+    event_type: &str,
+) -> Completion<Option<Local<'s>>> {
+    Ok(handler_listener(agent, scope, target, event_type)?
+        .map(|listener| cell_get(agent, scope, listener, LISTENER_CALLBACK)))
+}
+
+/// Setzt den Wert des Ereignishandlers für `event_type` an `target` und
+/// aktiviert ihn (*activate an event handler*): Gibt es seinen Listener
+/// schon, behält er seine Stelle; sonst kommt ein neuer ans Ende, passiv
+/// nach *default passive value*.
+pub(crate) fn set_handler(
+    agent: &mut Agent,
+    scope: &Scope,
+    target: Local<'_>,
+    event_type: &str,
+    value: Local<'_>,
+) -> Completion<()> {
+    if let Some(listener) = handler_listener(agent, scope, target, event_type)? {
+        cell_set(agent, listener, LISTENER_CALLBACK, value);
+        return Ok(());
+    }
+    let units: Vec<u16> = event_type.encode_utf16().collect();
+    let passive = default_passive(agent, scope, &units, target)?;
+    let type_value = agent.heap_mut().alloc_string(scope, &units)?;
+    let flags = HANDLER | if passive { PASSIVE } else { 0 };
+    append_listener(agent, scope, target, type_value, value, flags)
+}
+
+/// *deactivate an event handler*: Der Wert ist *null*, und sein Listener
+/// verschwindet aus der Liste.
+pub(crate) fn clear_handler(
+    agent: &mut Agent,
+    scope: &Scope,
+    target: Local<'_>,
+    event_type: &str,
+) -> Completion<()> {
+    match handler_listener(agent, scope, target, event_type)? {
+        Some(listener) => remove_listener(agent, scope, target, listener),
+        None => Ok(()),
+    }
 }
 
 fn add_event_listener<'s>(
@@ -603,7 +712,11 @@ fn invoke(
             event::update_flags(agent, record, event::IN_PASSIVE_LISTENER, 0);
         }
         let callback = cell_get(agent, scope, listener, LISTENER_CALLBACK);
-        let result = call_listener(agent, scope, callback, current, event);
+        let result = if flags & HANDLER != 0 {
+            event_handlers::process(agent, scope, callback, current, event, record)
+        } else {
+            call_listener(agent, scope, callback, current, event)
+        };
         if passive {
             event::update_flags(agent, record, 0, event::IN_PASSIVE_LISTENER);
         }

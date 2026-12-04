@@ -160,6 +160,11 @@ pub struct Interface {
     pub constants: &'static [Constant],
     /// Die regulären Attribute.
     pub attributes: &'static [Attribute],
+    /// Die regulären Attribute aus Mixins (`includes`), je Mixin eine
+    /// Liste; sie kommen nach den eigenen. So teilen sich Schnittstellen
+    /// wie `Window`, `Document` und `HTMLElement` die Tabellen eines Mixins
+    /// wie GlobalEventHandlers.
+    pub mixin_attributes: &'static [&'static [Attribute]],
     /// Die regulären Operationen.
     pub operations: &'static [Builtin],
     pub static_attributes: &'static [Attribute],
@@ -196,6 +201,7 @@ impl Interface {
             object,
             constants: &[],
             attributes: &[],
+            mixin_attributes: &[],
             operations: &[],
             static_attributes: &[],
             static_operations: &[],
@@ -237,7 +243,7 @@ impl Interface {
     pub(crate) fn has_unforgeable(&'static self, name: &[u16]) -> bool {
         let mut current = Some(self);
         while let Some(interface) = current {
-            let found = interface.attributes.iter().any(|attribute| {
+            let found = interface.all_attributes().any(|attribute| {
                 attribute.unforgeable && attribute.name.encode_utf16().eq(name.iter().copied())
             });
             if found {
@@ -246,6 +252,13 @@ impl Interface {
             current = interface.parent;
         }
         false
+    }
+
+    /// Die regulären Attribute, erst die eigenen, dann die aus Mixins.
+    pub fn all_attributes(&'static self) -> impl Iterator<Item = &'static Attribute> {
+        self.attributes
+            .iter()
+            .chain(self.mixin_attributes.iter().flat_map(|mixin| mixin.iter()))
     }
 
     /// Ob diese Schnittstelle `other` ist oder von ihr erbt.
@@ -458,9 +471,9 @@ fn create_objects(
         constructor_prototype,
     )?;
     // Schritte 5 bis 8: [[Unforgeables]].
-    let unforgeables = if !interface.global && interface.attributes.iter().any(|a| a.unforgeable) {
+    let unforgeables = if !interface.global && interface.all_attributes().any(|a| a.unforgeable) {
         let object = ordinary_object_create(agent, scope, None)?;
-        for attribute in interface.attributes.iter().filter(|a| a.unforgeable) {
+        for attribute in interface.all_attributes().filter(|a| a.unforgeable) {
             define_attribute(agent, scope, realm, object, attribute)?;
         }
         Some(object)
@@ -482,7 +495,7 @@ fn create_objects(
         define_property_or_throw(agent, scope, prototype, key, &descriptor)?;
     }
     if !interface.global {
-        for attribute in interface.attributes.iter().filter(|a| !a.unforgeable) {
+        for attribute in interface.all_attributes().filter(|a| !a.unforgeable) {
             define_attribute(agent, scope, realm, prototype, attribute)?;
         }
         define_operations(agent, scope, realm, prototype, interface.operations)?;
@@ -683,7 +696,7 @@ fn copy_unforgeables(
     let mut current = Some(interface);
     while let Some(entry) = current {
         current = entry.parent;
-        if entry.global || !entry.attributes.iter().any(|a| a.unforgeable) {
+        if entry.global || !entry.all_attributes().any(|a| a.unforgeable) {
             continue;
         }
         let number = ensure_objects(agent, scope, realm, entry)?;
@@ -810,7 +823,7 @@ pub fn create_global_object<'s>(
     }
     let object = create_platform_object(agent, scope, realm, interface, slots)?;
     make_prototype_immutable(agent, object);
-    for attribute in interface.attributes {
+    for attribute in interface.all_attributes() {
         define_attribute(agent, scope, realm, object, attribute)?;
     }
     define_operations(agent, scope, realm, object, interface.operations)?;
