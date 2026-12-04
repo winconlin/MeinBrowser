@@ -110,7 +110,7 @@ fn html5lib_trees_with_scripts() {
 }
 
 /// Der Text der Kinder von `body`, die Text sind.
-fn body_text(page: &mut crate::Page) -> String {
+pub(super) fn body_text(page: &mut crate::Page) -> String {
     eval(
         page,
         "var t = ''; for (var n = document.body.firstChild; n; n = n.nextSibling) \
@@ -192,19 +192,6 @@ fn written_scripts_report_their_errors() {
     );
     assert_eq!(log(&mut page), "weiter");
     assert_eq!(reports(&page), [report(ReportKind::Exception, "1")]);
-    // Nach dem Parsen gibt es keine Einfügestelle; `document.open()` fehlt
-    // noch.
-    let mut page =
-        load("<body>x<script>addEventListener('load', () => document.write('y'))</script>");
-    page.run_until_idle(1_000.0);
-    assert_eq!(body_text(&mut page), "x");
-    assert_eq!(
-        reports(&page),
-        [report(
-            ReportKind::Unsupported,
-            "document.write() nach dem Parsen (document.open() fehlt noch)"
-        )]
-    );
 }
 
 #[test]

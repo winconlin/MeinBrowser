@@ -1135,4 +1135,5 @@ fn a_page_has_a_limited_number_of_timers() {
     );
 }
 
+mod open;
 mod write;

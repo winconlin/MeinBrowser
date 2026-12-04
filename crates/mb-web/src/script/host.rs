@@ -110,6 +110,10 @@ pub(super) enum Task {
     /// *the end*: `readyState` wird `complete`, und das Ereignis `load`
     /// kommt (*DOM manipulation task source*).
     Load,
+    /// *the end* für den Parser von `document.open()`, nachdem er das
+    /// Dateiende verarbeitet hat und das Dokument `interactive` ist: die
+    /// `defer`-Skripte, dann `DOMContentLoaded` und `load` von Neuem.
+    Reopened,
 }
 
 /// Was der Host zwischen den Läufen hält.
@@ -215,6 +219,10 @@ pub(crate) struct WindowHost {
     /// Der Parser des Dokuments, solange ein Skript des Parsers läuft, mit
     /// den Skripten, die auf ihn warten.
     pub(crate) parser: RefCell<ParserSlot>,
+    /// *ignore-destructive-writes counter*: Solange ein externes Skript
+    /// oder ein Modul läuft, öffnet `document.write()` das Dokument nicht
+    /// neu.
+    pub(crate) ignore_destructive_writes: Cell<u32>,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -262,6 +270,7 @@ impl WindowHost {
             written_bytes: Cell::new(0),
             dom_counted: Cell::new(counted),
             parser: RefCell::new(ParserSlot::default()),
+            ignore_destructive_writes: Cell::new(0),
         }
     }
 
@@ -378,6 +387,17 @@ impl WindowHost {
     /// bezahlt ([`WindowHost::charge_growth`] im Checkpoint).
     pub(crate) fn skip_parser_nodes(&self) {
         self.dom_counted.set(self.document.borrow().len());
+    }
+
+    /// Führt `run` aus, während der *ignore-destructive-writes counter*
+    /// um eins höher steht (*execute the script element* für ein externes
+    /// Skript oder ein Modul).
+    pub(crate) fn ignoring_destructive_writes<T>(&self, run: impl FnOnce() -> T) -> T {
+        let counter = &self.ignore_destructive_writes;
+        counter.set(counter.get().saturating_add(1));
+        let result = run();
+        counter.set(counter.get().saturating_sub(1));
+        result
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.

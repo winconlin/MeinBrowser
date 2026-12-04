@@ -48,6 +48,9 @@
 //!   readonly attribute WindowProxy? defaultView;
 //!
 //!   // dynamic markup insertion
+//!   [CEReactions] Document open(optional DOMString unused1, optional DOMString unused2); // both arguments are ignored
+//!   WindowProxy? open(USVString url, DOMString name, DOMString features);
+//!   [CEReactions] undefined close();
 //!   [CEReactions] undefined write((TrustedHTML or DOMString)... text);
 //!   [CEReactions] undefined writeln((TrustedHTML or DOMString)... text);
 //! };
@@ -62,9 +65,10 @@
 //! `importNode` kopiert und `adoptNode` löst den Knoten nur aus seinem
 //! Elternknoten, denn alle Knoten gehören zum einen Dokument. `head` und
 //! `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
-//! `write` und `writeln` schreiben, solange der Parser läuft
-//! ([`crate::script::parser`]); `open` und `close` fehlen noch. Ohne Trusted
-//! Types ist jedes Argument ein DOMString.
+//! `open`, `close`, `write` und `writeln` treiben den Parser des Dokuments
+//! an ([`crate::script::parser`]). `open` mit drei Argumenten wäre
+//! `window.open`, das es noch nicht gibt: Es meldet das und gibt *null*.
+//! Ohne Trusted Types ist jedes Argument von `write` ein DOMString.
 
 #![forbid(unsafe_code)]
 
@@ -143,7 +147,7 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 20] = [
+static OPERATIONS: [Builtin; 22] = [
     entry(
         "getElementById",
         1,
@@ -194,6 +198,8 @@ static OPERATIONS: [Builtin; 20] = [
     ),
     entry("importNode", 1, import_node),
     entry("adoptNode", 1, adopt_node),
+    entry("open", 0, open),
+    entry("close", 0, close),
     entry("write", 0, write),
     entry("writeln", 0, writeln),
 ];
@@ -783,6 +789,65 @@ fn adopt_node<'s>(
     }
 }
 
+/// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument.
+fn require_html(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+) -> Completion<()> {
+    if host.document.borrow().is_html_document() {
+        return Ok(());
+    }
+    Err(throw_dom_exception(
+        agent,
+        scope,
+        call.realm,
+        "InvalidStateError",
+        "Ein XML-Dokument kann nicht geschrieben werden.",
+    ))
+}
+
+/// `open()` (HTML, Abschnitt 8.4.2): Mit höchstens zwei Argumenten, die
+/// nichts bewirken, die *document open steps*, mit drei `window.open`.
+fn open<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    if call.arguments.len() >= 3 {
+        let url = call.argument(agent, scope, 0);
+        idl::to_usv_string(agent, scope, url)?;
+        for index in 1..3 {
+            let value = call.argument(agent, scope, index);
+            to_dom_string(agent, scope, value)?;
+        }
+        parser::open_window(&host);
+        return wrap_option(agent, scope, &host, None);
+    }
+    for index in 0..call.arguments.len() {
+        let value = call.argument(agent, scope, index);
+        to_dom_string(agent, scope, value)?;
+    }
+    require_html(agent, scope, call, &host)?;
+    parser::open(agent, scope, &host)?;
+    let root = host.document.borrow().root();
+    wrap_option(agent, scope, &host, Some(root))
+}
+
+/// `close()` (HTML, Abschnitt 8.4.2, *document close steps*).
+fn close<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_html(agent, scope, call, &host)?;
+    parser::close(agent, scope, &host)?;
+    Ok(idl::undefined(agent, scope))
+}
+
 /// `write(...text)` (HTML, Abschnitt 8.4.3).
 fn write<'s>(
     agent: &mut Agent,
@@ -823,15 +888,7 @@ fn document_write<'s>(
     if line_feed {
         text.push('\n');
     }
-    if !host.document.borrow().is_html_document() {
-        return Err(throw_dom_exception(
-            agent,
-            scope,
-            call.realm,
-            "InvalidStateError",
-            "Ein XML-Dokument kann nicht geschrieben werden.",
-        ));
-    }
+    require_html(agent, scope, call, &host)?;
     parser::write(agent, scope, &host, &text)?;
     Ok(idl::undefined(agent, scope))
 }
