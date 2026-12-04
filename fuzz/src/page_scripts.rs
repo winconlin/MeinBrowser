@@ -181,6 +181,19 @@ mod tests {
             "fehler,x,interactive,complete,load,p,danach,danach,true"
         );
 
+        // Handler aus Attributen: `onload` an `body` gehört dem Fenster und
+        // sieht nur die globale Umgebung, `onclick` am `input` sieht
+        // Element, Formular und Dokument, ein Rumpf, der sich nicht
+        // übersetzen lässt, meldet einen SyntaxError und ist *null*; das
+        // gilt auch für `onerror="{"` am `body`, das den ersten deshalb
+        // nicht fängt: zwei Berichte.
+        let mut page = seed("attributes");
+        assert_eq!(kinds(&page), [ReportKind::Exception, ReportKind::Exception]);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            ",load,undefined,p,undefined,f,click"
+        );
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");
