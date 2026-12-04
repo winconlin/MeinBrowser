@@ -1039,3 +1039,160 @@ fn charged_strings_pay_before_copying() {
     });
     assert_eq!(copied, (1000, 0, true, Some(1000), 0));
 }
+
+/// Übersetzt `body` als Handler `name` mit den globalen Objekten aus
+/// `objects` (von außen nach innen) als Bereich und legt die Funktion als
+/// globales `handler` ab. Gibt den Namen des Fehlers zurück, wenn es
+/// wirft.
+fn compile_handler(
+    agent: &mut Agent,
+    realm: RealmId,
+    name: &str,
+    parameters: &[&str],
+    body: &str,
+    objects: &[&str],
+) -> Option<String> {
+    agent.scope(|agent, scope| {
+        let global = agent.global_object(scope, realm);
+        let mut values = Vec::new();
+        for object in objects {
+            let units: Vec<u16> = object.encode_utf16().collect();
+            let key = agent.key_from_units(scope, &units).expect("Schlüssel");
+            values.push(get(agent, scope, global, key).expect("Objekt"));
+        }
+        let body: Vec<u16> = body.encode_utf16().collect();
+        let compiled = compile_event_handler(agent, scope, realm, name, parameters, &body, &values);
+        match compiled {
+            Ok(function) => {
+                let units: Vec<u16> = "handler".encode_utf16().collect();
+                let key = agent.key_from_units(scope, &units).expect("Schlüssel");
+                crate::operations::set(agent, scope, global, key, function, true).expect("handler");
+                None
+            }
+            Err(Abrupt::Throw) => Some(match agent.take_exception(scope) {
+                Some(Exception::Error(kind)) => format!("{kind:?}"),
+                _ => "throw".to_owned(),
+            }),
+            Err(abrupt) => Some(format!("{abrupt:?}")),
+        }
+    })
+}
+
+#[test]
+fn event_handlers_compile_with_a_chain_of_objects() {
+    let (mut agent, realm) = platform();
+    run(
+        &mut agent,
+        realm,
+        "var a = 'global', b = 'global', c = 'global', seen = [];
+         var outer = { a: 'outer', b: 'outer', c: 'outer' };
+         var inner = { a: 'inner', b: 'verdeckt', [Symbol.unscopables]: { b: true } };
+         delete outer.c;
+         var receiver = { name: 'receiver' };",
+    );
+    let body = "seen.push(a, b, c, typeof event, this.name);
+                a = 'neu'; d = 'global neu';
+                return function () { return a + ',' + b; };";
+    assert_eq!(
+        compile_handler(
+            &mut agent,
+            realm,
+            "onclick",
+            &["event"],
+            body,
+            &["outer", "inner"]
+        ),
+        None
+    );
+    check(
+        &mut agent,
+        realm,
+        &[
+            "handler.toString() === 'function onclick(event) {\\n' + \
+             \"seen.push(a, b, c, typeof event, this.name);\\n                a = 'neu'; \
+             d = 'global neu';\\n                return function () { return a + ',' + b; };\\n}\"",
+            "handler.name === 'onclick' && handler.length === 1",
+            "Object.getPrototypeOf(handler) === Function.prototype",
+            "var inside = handler.call(receiver, {}); \
+             seen.join() === 'inner,outer,global,object,receiver' && \
+             inner.a === 'neu' && outer.a === 'outer' && a === 'global' && d === 'global neu' && \
+             inside() === 'neu,outer'",
+        ],
+    );
+    // Ohne `"use strict"` ist `this` beim Aufruf ohne Empfänger das globale
+    // Objekt, mit ist es *undefined*, und strikt wirft eine Zuweisung an
+    // einen unbekannten Namen.
+    assert_eq!(
+        compile_handler(&mut agent, realm, "onload", &["event"], "return this", &[]),
+        None
+    );
+    check(&mut agent, realm, &["handler() === globalThis"]);
+    let strict = "'use strict'; unbekannt = 1;";
+    assert_eq!(
+        compile_handler(&mut agent, realm, "onload", &["event"], strict, &["outer"]),
+        None
+    );
+    check(
+        &mut agent,
+        realm,
+        &["try { handler(); false } catch (e) { e instanceof ReferenceError }"],
+    );
+    // `onerror` am Fenster bekommt fünf Parameter.
+    let parameters = ["event", "source", "lineno", "colno", "error"];
+    assert_eq!(
+        compile_handler(
+            &mut agent,
+            realm,
+            "onerror",
+            &parameters,
+            "return lineno",
+            &[]
+        ),
+        None
+    );
+    check(
+        &mut agent,
+        realm,
+        &[
+            "handler.length === 5 && handler('m', 'f', 7) === 7",
+            "handler.toString() === \
+             'function onerror(event, source, lineno, colno, error) {\\nreturn lineno\\n}'",
+        ],
+    );
+}
+
+#[test]
+fn event_handler_bodies_stay_inside_their_function() {
+    let (mut agent, realm) = platform();
+    for body in [
+        "}",
+        "{",
+        "}); (function () {",
+        "return 1 } function f() {",
+        "let event;",
+        "'use strict'; with (a) {}",
+        "await 1",
+        "yield 1",
+        "super.x",
+        "new.target; }",
+    ] {
+        assert_eq!(
+            compile_handler(&mut agent, realm, "onclick", &["event"], body, &[]),
+            Some("SyntaxError".to_owned()),
+            "{body}"
+        );
+    }
+    // Eine Funktion ohne `function` davor gibt es nicht: `await` und `yield`
+    // sind im nicht strikten Rumpf gewöhnliche Namen.
+    assert_eq!(
+        compile_handler(
+            &mut agent,
+            realm,
+            "onclick",
+            &["event"],
+            "var yield, await; new.target",
+            &[]
+        ),
+        None
+    );
+}

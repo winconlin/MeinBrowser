@@ -841,3 +841,27 @@ pub fn create_global_object<'s>(
 pub fn throw_type_error(agent: &mut Agent) -> Abrupt {
     agent.throw_error(ErrorKind::TypeError)
 }
+
+/// Übersetzt den Rumpf eines Ereignishandlers aus einem Inhaltsattribut
+/// wie `onclick="…"` zu einer Funktion im Realm `realm` (HTML, *getting
+/// the current value of the event handler*): `function NAME(PARAMETER) {`
+/// mit dem Rumpf, nicht strikt ohne `"use strict"`. Ihr Bereich ist die
+/// globale Umgebung und darum, von außen nach innen, je eine Umgebung wie
+/// bei `with` für die Objekte aus `objects`, beim Element etwa Dokument,
+/// Formular und Element. Ein Rumpf, der sich nicht lesen lässt, wirft
+/// einen SyntaxError; den meldet der Host mit der Stelle des Attributs.
+/// Das Lesen kostet Arbeitsschritte wie bei `Function`, ohne Quote des
+/// Hosts aus der Standardquote.
+pub fn compile_event_handler<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    name: &str,
+    parameters: &[&str],
+    body: &[u16],
+    objects: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    agent.with_default_execution_budget(|agent| {
+        crate::eval::create_handler_function(agent, scope, realm, name, parameters, body, objects)
+    })
+}
