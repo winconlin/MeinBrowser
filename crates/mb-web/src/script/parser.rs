@@ -186,7 +186,7 @@ pub(crate) fn write(
     let units = text.len();
     let count = u64::try_from(units).unwrap_or(u64::MAX);
     agent.spend_host_steps(count)?;
-    host.charge_dom_bytes(count.saturating_mul(2))?;
+    host.charge_written_bytes(count.saturating_mul(2))?;
     if let Some(parser) = host.parser.borrow_mut().parser_mut() {
         parser.write(text.code_points());
     }
@@ -194,12 +194,16 @@ pub(crate) fn write(
         return Ok(());
     }
     loop {
+        // Was Skripte bis hier anlegten, ist bezahlt; ab hier ist neu, was
+        // der Parser anlegt.
+        host.charge_growth()?;
         let Some(mut parser) = host.parser.borrow_mut().take() else {
             return Ok(());
         };
         let written = parser.resume_to_insertion_point(&mut host.document.borrow_mut(), CHUNK);
+        let grown = parser.take_growth();
         host.parser.borrow_mut().lend(parser);
-        charge_written_nodes(agent, host)?;
+        charge_written_nodes(agent, host, grown)?;
         match written {
             Written::InsertionPoint => break,
             Written::More => {}
@@ -215,11 +219,15 @@ pub(crate) fn write(
     inserted::run_inserted_scripts(agent, scope, host)
 }
 
-/// Bezahlt die Knoten, die der Parser aus Geschriebenem angelegt hat: ihren
-/// Speicher und einen Schritt je 16.
-fn charge_written_nodes(agent: &Agent, host: &WindowHost) -> Completion<()> {
+/// Bezahlt die Knoten, die der Parser aus Geschriebenem angelegt hat, ihren
+/// Speicher und einen Schritt je 16, und die `grown` Codeeinheiten, um die
+/// ältere Knoten gewachsen sind (Text an einem Textknoten, Attribute an
+/// `html` und `body`).
+fn charge_written_nodes(agent: &Agent, host: &WindowHost, grown: usize) -> Completion<()> {
     let created = host.uncounted_nodes();
     host.charge_growth()?;
+    let grown = u64::try_from(grown).unwrap_or(u64::MAX);
+    host.charge_dom_bytes(grown.saturating_mul(2))?;
     spend_nodes(agent, created)
 }
 

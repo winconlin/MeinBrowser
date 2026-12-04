@@ -130,11 +130,16 @@ in `mb_html::DocumentParser`.
   Dokument; die Liste für nach dem Parsen hält dafür der Host.
 - Geschriebenes kostet einen Arbeitsschritt je Codeeinheit und
   2 Bytes je Codeeinheit aus `dom_bytes`, denn der Eingabestrom gibt nichts
-  frei. Der Parser verarbeitet höchstens 4.096 Zeichen am Stück; danach
+  frei. Diese Bytes bekommt die Seite auch nicht zurück, wenn ein Skript
+  später Daten freigibt (`charge_written_bytes`): Sonst ließe sich der
+  Eingabestrom mit Schreiben und Leeren eines Textknotens ohne Grenze
+  füllen. Der Parser verarbeitet höchstens 4.096 Zeichen am Stück; danach
   bezahlt das Schreiben die neuen Knoten aus `dom_bytes` und einen
-  Schritt je 16 Knoten. Bricht das Schreiben an einer Grenze ab, bleibt der
-  Rest im Eingabestrom, und die Seite parst ihn nach dem Skript wie das
-  Dokument.
+  Schritt je 16 Knoten, dazu, was ältere Knoten dazubekamen: Text an einem
+  Textknoten und Attribute an `html` und `body`
+  (`DocumentParser::take_growth`). Bricht das Schreiben an einer Grenze ab
+  oder wartet ein blockierendes Skript, bleibt der Rest im Eingabestrom,
+  und die Seite parst ihn nach dem Skript wie das Dokument.
 - Nach dem ersten Schreiben ist die Kodierung sicher: Ein `meta` mit einer
   anderen Kodierung lässt den Parser dann nicht mehr von vorn beginnen,
   wie Browser ein `meta` im Geschriebenen übergehen. Ein CR am Ende eines
@@ -323,7 +328,9 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   der Einfügestelle mit mehreren Argumenten und `writeln`, Skripte im
   Geschriebenen mit `currentScript`, ein externes, das den Rest aufhält,
   `defer` und `async` aus dem Geschriebenen, Fehler darin, Schreiben nach
-  dem Parsen und die Kosten in Schritten und Speicher.
+  dem Parsen und die Kosten in Schritten und Speicher, auch für Text an
+  älteren Knoten und für Geschriebenes, dessen Daten ein Skript wieder
+  freigibt.
 - `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
   Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen

@@ -587,10 +587,11 @@ impl TreeBuilder {
                     .any(|existing| qualified_name_is(existing, &attribute.name))
             });
             if !present {
-                self.document.append_attribute(
-                    node,
-                    dom::Attribute::new(attribute.name.clone(), attribute.value.clone()),
-                );
+                let attribute =
+                    dom::Attribute::new(attribute.name.clone(), attribute.value.clone());
+                let units = dom::attribute_units(&attribute).saturating_add(dom::ATTRIBUTE_UNITS);
+                self.document.append_attribute(node, attribute);
+                self.count_growth(node, units);
             }
         }
     }

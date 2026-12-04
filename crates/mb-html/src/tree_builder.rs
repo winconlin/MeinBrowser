@@ -338,8 +338,9 @@ impl DocumentParser {
     /// Verarbeitet die Eingabe, bis der Tokenizer die Einfügestelle
     /// erreicht oder ein `script` endet (`document.write()`, Schritt 6),
     /// höchstens `max` Zeichen am Stück (mindestens 64); so kann der
-    /// Aufrufer zwischendurch die neuen Knoten bezahlen. Ohne Einfügestelle,
-    /// oder wenn der Parser fertig ist, geschieht nichts.
+    /// Aufrufer zwischendurch die neuen Knoten bezahlen, und mit
+    /// [`DocumentParser::take_growth`], was ältere Knoten dazubekamen. Ohne
+    /// Einfügestelle, oder wenn der Parser fertig ist, geschieht nichts.
     pub fn resume_to_insertion_point(&mut self, document: &mut Document, max: usize) -> Written {
         let Some(insertion_point) = self.insertion_point.filter(|_| !self.finished) else {
             return Written::InsertionPoint;
@@ -347,15 +348,28 @@ impl DocumentParser {
         let start = self.builder.tokenizer.position();
         let limit = insertion_point.min(start.saturating_add(max.max(MIN_CHUNK)));
         self.builder.tokenizer.set_limit(Some(limit));
+        self.builder.counted = Some(document.len());
         std::mem::swap(&mut self.builder.document, document);
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
+        self.builder.counted = None;
         self.builder.tokenizer.set_limit(None);
         match self.builder.paused.take() {
             Some(script) => Written::Script(script),
             None if limit < insertion_point => Written::More,
             None => Written::InsertionPoint,
         }
+    }
+
+    /// Um wie viele Codeeinheiten Knoten, die es vor dem jeweiligen
+    /// Durchlauf schon gab, seit dem letzten Aufruf in
+    /// [`DocumentParser::resume_to_insertion_point`] gewachsen sind: Text,
+    /// der an einen Textknoten kam, und Attribute, die `html` oder `body`
+    /// dazubekamen, jedes mit [`mb_dom::ATTRIBUTE_UNITS`] wie in
+    /// [`Document::measure_node`]. Die neuen Knoten misst
+    /// [`Document::measure_created`].
+    pub fn take_growth(&mut self) -> usize {
+        std::mem::take(&mut self.builder.grown)
     }
 
     /// Die Parse-Fehler bis jetzt, falls [`Options::collect_errors`]
@@ -715,6 +729,12 @@ struct TreeBuilder {
     pause_at_scripts: bool,
     /// Das `script`, an dessen Ende der Durchlauf angehalten hat.
     paused: Option<NodeId>,
+    /// Beim Schreiben ([`DocumentParser::resume_to_insertion_point`]): Ab
+    /// dieser Nummer gelten Knoten als neu
+    /// ([`Document::measure_created`]); um wie viele Codeeinheiten ältere
+    /// Knoten dabei wachsen, zählt `grown`.
+    counted: Option<usize>,
+    grown: usize,
 }
 
 impl TreeBuilder {
@@ -742,6 +762,18 @@ impl TreeBuilder {
             restart: None,
             pause_at_scripts: false,
             paused: None,
+            counted: None,
+            grown: 0,
+        }
+    }
+
+    /// Zählt `units` Codeeinheiten, um die `node` wächst, wenn der Knoten
+    /// beim Schreiben schon vor diesem Durchlauf da war.
+    fn count_growth(&mut self, node: NodeId, units: usize) {
+        if let Some(since) = self.counted
+            && !self.document.is_created_since(node, since)
+        {
+            self.grown = self.grown.saturating_add(units);
         }
     }
 
@@ -1420,6 +1452,7 @@ impl TreeBuilder {
             && self.document.kind(previous) == Some(NodeKind::Text)
         {
             self.document.append_data(previous, c);
+            self.count_growth(previous, if c.value() > 0xFFFF { 2 } else { 1 });
             return;
         }
         let mut data = DomString::new();

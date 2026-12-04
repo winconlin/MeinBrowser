@@ -261,3 +261,55 @@ fn writing_costs_steps_and_memory() {
     );
     assert_eq!(log(&mut page), "");
 }
+
+#[test]
+fn written_text_stays_paid_for() {
+    let small = Scripting {
+        dom_bytes: 5_000,
+        ..VIRTUAL
+    };
+    let oom = [report(
+        ReportKind::OutOfMemory,
+        "Speicher der Seite erschöpft",
+    )];
+    // Text, der an einen älteren Textknoten kommt, kostet wie ein neuer
+    // Knoten, ebenso Attribute, die `body` dazubekommt.
+    let mut page = load_with(
+        "<body><script>var log = []; document.write('x'); \
+         document.write('x'.repeat(1000)); log.push(document.body.lastChild.data.length)</script>",
+        small,
+    );
+    assert_eq!(reports(&page), []);
+    assert_eq!(log(&mut page), "1001");
+    let mut page = load_with(
+        "<body><script>var log = []; document.write('x'); \
+         document.write('x'.repeat(1500)); log.push(1)</script>",
+        small,
+    );
+    assert_eq!(reports(&page), oom);
+    assert_eq!(log(&mut page), "");
+    let mut page = load_with(
+        "<body><script>var log = []; \
+         document.write('<body a=' + 'x'.repeat(1500) + '>'); log.push(1)</script>",
+        small,
+    );
+    assert_eq!(reports(&page), oom);
+    assert_eq!(log(&mut page), "");
+    // Daten freizugeben gibt den Eingabestrom nicht frei.
+    let mut page = load_with(
+        "<body><script>var log = []; document.write('x'); var t = document.body.lastChild; \
+         for (var i = 0; i < 100; i++) { document.write('x'.repeat(1000)); t.data = '' } \
+         log.push(i)</script>",
+        small,
+    );
+    assert_eq!(reports(&page), oom);
+    assert_eq!(log(&mut page), "");
+    // Auch nicht, wenn der Parser den Rest erst nach dem Skript parst.
+    let html = "<body><script>document.write('<script src=b.js><\\/script>' + 'x'.repeat(2000))\
+                </script><script>var log = []; var t = document.currentScript.previousSibling; \
+                log.push(t.data.length); t.data = ''; t.data = 'y'.repeat(2000); \
+                log.push('weiter')</script>";
+    let mut page = load_files(&[("a.html", html.as_bytes()), ("b.js", b"")], small);
+    assert_eq!(reports(&page), oom);
+    assert_eq!(log(&mut page), "2000");
+}
