@@ -255,3 +255,17 @@ path = "fuzz_targets/temporal_zoned.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sha384"
+path = "fuzz_targets/sha384.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sha512"
+path = "fuzz_targets/sha512.rs"
+test = false
+doc = false
+bench = false

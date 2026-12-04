@@ -241,7 +241,11 @@ pub const SOURCES: [Source; 11] = [
         // Testvektoren des NIST für die Kryptografie in `mb-crypto`, je
         // Verfahren Aufgaben und Antworten in einer Datei, siehe
         // `crates/mb-crypto/src/sha256/tests.rs`.
-        paths: &["/gen-val/json-files/SHA2-256-1.0/internalProjection.json"],
+        paths: &[
+            "/gen-val/json-files/SHA2-256-1.0/internalProjection.json",
+            "/gen-val/json-files/SHA2-384-1.0/internalProjection.json",
+            "/gen-val/json-files/SHA2-512-1.0/internalProjection.json",
+        ],
     },
     Source {
         name: "pyca-cryptography",
@@ -253,6 +257,12 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/hashes/SHA2/SHA256ShortMsg.rsp",
             "/vectors/cryptography_vectors/hashes/SHA2/SHA256LongMsg.rsp",
             "/vectors/cryptography_vectors/hashes/SHA2/SHA256Monte.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA384ShortMsg.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA384LongMsg.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA384Monte.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA512ShortMsg.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA512LongMsg.rsp",
+            "/vectors/cryptography_vectors/hashes/SHA2/SHA512Monte.rsp",
         ],
     },
 ];

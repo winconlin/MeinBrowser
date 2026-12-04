@@ -42,6 +42,9 @@ pub use temporal_plain::temporal_plain;
 pub use temporal_zoned::temporal_zoned;
 pub use weak::weak;
 
+mod sha512;
+pub use sha512::{sha384, sha512};
+
 pub const MAX_INPUT: usize = 4096;
 pub const MAX_FONT_INPUT: usize = 65536;
 const MAX_PIXELS: u64 = 4096;

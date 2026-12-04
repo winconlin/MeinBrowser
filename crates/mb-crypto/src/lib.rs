@@ -4,7 +4,7 @@
 //! spricht nur mit einem [`Provider`]. Der eigene Anbieter ist [`Builtin`];
 //! ein anderer lässt sich einsetzen, ohne die Aufrufer zu ändern.
 //!
-//! Bisher gibt es ein Verfahren, SHA-256 nach FIPS 180-4.
+//! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
 //!
 //! # Konstante Laufzeit
 //!
@@ -12,12 +12,20 @@
 //! bitweisen Operatoren auf 32-Bit-Wörtern. Es verzweigt und liest Tabellen
 //! nur nach öffentlichen Größen, dem Rundenzähler und der Länge der Daten,
 //! nie nach ihrem Inhalt. Die Laufzeit hängt darum nur von der Länge ab.
-//! Ein Vergleich von [`Digest`] mit `==` hat dagegen keine konstante
+//!
+//! SHA-384 und SHA-512 verwenden dieselbe Kompression auf 64-Bit-Wörtern.
+//! Die 80 Runden nutzen modulare Additionen, feste Rotationen und bitweise
+//! Operatoren. Verzweigungen und Speicheradressen hängen nur vom gewählten
+//! Verfahren, der Datenlänge, der Aufteilung der Eingabe und den
+//! Schleifenindizes ab. Das ist eine Eigenschaft des Quelltexts.
+//!
+//! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
 #![forbid(unsafe_code)]
 
 mod sha256;
+mod sha512;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +38,10 @@ use std::fmt;
 pub enum HashAlgorithm {
     /// SHA-256 nach FIPS 180-4, Abschnitt 6.2.
     Sha256,
+    /// SHA-384 nach FIPS 180-4, Abschnitt 6.5.
+    Sha384,
+    /// SHA-512 nach FIPS 180-4, Abschnitt 6.4.
+    Sha512,
 }
 
 impl HashAlgorithm {
@@ -37,6 +49,8 @@ impl HashAlgorithm {
     pub const fn output_len(self) -> usize {
         match self {
             HashAlgorithm::Sha256 => 32,
+            HashAlgorithm::Sha384 => 48,
+            HashAlgorithm::Sha512 => 64,
         }
     }
 }
@@ -46,14 +60,18 @@ impl HashAlgorithm {
 pub struct Digest {
     algorithm: HashAlgorithm,
     /// Die Bytes des Hashwerts, dahinter Nullen.
-    bytes: [u8; Digest::MAX_LEN],
+    bytes: [u8; Digest::MAX_OUTPUT_LEN],
 }
 
 impl Digest {
-    /// Die größte Länge eines Hashwerts in Bytes.
+    /// Die Länge von SHA-256 in Bytes. Diese Konstante stammt aus der Zeit,
+    /// als SHA-256 das einzige Verfahren war.
     pub const MAX_LEN: usize = 32;
 
-    fn new(algorithm: HashAlgorithm, bytes: [u8; Digest::MAX_LEN]) -> Digest {
+    /// Die größte Länge eines Hashwerts aller unterstützten Verfahren in Bytes.
+    pub const MAX_OUTPUT_LEN: usize = 64;
+
+    fn new(algorithm: HashAlgorithm, bytes: [u8; Digest::MAX_OUTPUT_LEN]) -> Digest {
         Digest { algorithm, bytes }
     }
 
@@ -63,7 +81,7 @@ impl Digest {
         if bytes.len() != algorithm.output_len() {
             return None;
         }
-        let mut buffer = [0; Digest::MAX_LEN];
+        let mut buffer = [0; Digest::MAX_OUTPUT_LEN];
         buffer.get_mut(..bytes.len())?.copy_from_slice(bytes);
         Some(Digest::new(algorithm, buffer))
     }
@@ -129,6 +147,8 @@ impl Provider for Builtin {
     fn hash(&self, algorithm: HashAlgorithm) -> Box<dyn HashContext> {
         match algorithm {
             HashAlgorithm::Sha256 => Box::new(sha256::Sha256::new()),
+            HashAlgorithm::Sha384 => Box::new(sha512::Sha512::new_384()),
+            HashAlgorithm::Sha512 => Box::new(sha512::Sha512::new_512()),
         }
     }
 
@@ -139,6 +159,8 @@ impl Provider for Builtin {
                 context.update(data);
                 context.finalize()
             }
+            HashAlgorithm::Sha384 => sha512::Sha512::new_384().digest(data),
+            HashAlgorithm::Sha512 => sha512::Sha512::new_512().digest(data),
         }
     }
 }

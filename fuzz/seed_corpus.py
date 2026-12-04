@@ -627,6 +627,18 @@ def main():
           "document.body.append(String(window.eingefuegt), a.matches('div#a'), t.querySelectorAll('td').length);"
           "</script>")
 
+    for target in ("sha384", "sha512"):
+        for name, length, width in (
+            ("leer", 0, 1),
+            ("polster-ein-block", 111, 1),
+            ("polster-zwei-bloecke", 112, 112),
+            ("block", 128, 128),
+            ("block-mit-rest", 129, 127),
+            ("mehrere-bloecke", 512, 129),
+        ):
+            message = bytes(index % 256 for index in range(length))
+            write(target, name, bytes([width - 1]) + message)
+
 
 if __name__ == "__main__":
     main()

@@ -132,7 +132,7 @@ impl Sha256 {
         for block in blocks {
             compress(&mut self.state, block);
         }
-        let mut bytes = [0_u8; Digest::MAX_LEN];
+        let mut bytes = [0_u8; Digest::MAX_OUTPUT_LEN];
         let (words, _) = bytes.as_chunks_mut::<4>();
         for (slot, word) in words.iter_mut().zip(self.state) {
             *slot = word.to_be_bytes();

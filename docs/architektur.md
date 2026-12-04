@@ -355,6 +355,8 @@ Eigener Validierer, Interpreter und Basis-Übersetzer. Später teilt es sich das
 
 Stand: Umgesetzt ist bisher SHA-256 (Teil 11a der Schritte in [12.2](#122-nächste-schritte)), geprüft mit den Testvektoren des NIST und gefuzzt. Die konstante Laufzeit folgt dort aus dem Aufbau, denn SHA-256 verzweigt und liest Tabellen nur nach der Länge der Daten. Ein Werkzeug, das die Laufzeit misst, fehlt noch; für die Verfahren mit geheimen Schlüsseln wird es gebraucht.
 
+SHA-384 und SHA-512 ergänzen den Anbieter nach FIPS 180-4. Beide nutzen dieselbe 64-Bit-Kompression, je einen Anfangswert und getrennte ACVP- und CAVP-Prüfungen. Zwei Fuzz-Ziele vergleichen die Hashwerte mit einem unabhängigen Modell. [FIPS 180-4, August 2015](https://doi.org/10.6028/NIST.FIPS.180-4)
+
 ### 4.12 Speicherung
 
 Ein eigener, absturzsicherer Speicherkern (Schreib-Log plus B-Baum) trägt alles, was dauerhaft gespeichert wird: Cookies, `localStorage`, IndexedDB, Cache API, das Origin Private File System, Verlauf, Lesezeichen, Einstellungen und Erweiterungsspeicher. Passwörter werden zusätzlich mit dem Schlüsselbund des Systems verschlüsselt.
@@ -539,6 +541,8 @@ Jede Schicht soll auch dann noch schützen, wenn die davor versagt hat.
 | M10 | externes Audit, signierte Updates, Ablauf für Sicherheitsupdates |
 
 **Wichtig:** Vor M5 fehlen Isolation und Sandbox. Bis dahin ist der Browser ausdrücklich nur für Entwicklung und Tests gedacht, nicht für beliebige Websites.
+
+Für M3 prüfen je ein Fuzz-Ziel und NIST-Vektoren SHA-384 und SHA-512 hinter der Anbieter-Schnittstelle.
 
 ### 8.4 Restrisiken, ehrlich benannt
 
