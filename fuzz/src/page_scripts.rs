@@ -170,6 +170,17 @@ mod tests {
         );
         assert_eq!(evaluate(&mut page, "document.body.textContent"), "wieder");
 
+        // Ereignishandler als Eigenschaften: `onerror` an `body` gehört dem
+        // Fenster und fängt den Fehler mit *true*, *false* aus
+        // `onunhandledrejection` die Ablehnung, `onclick` bricht ab und
+        // behält seine Stelle vor dem späteren Listener.
+        let mut page = seed("handlers");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "fehler,x,interactive,complete,load,p,danach,danach,true"
+        );
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");

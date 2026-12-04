@@ -603,6 +603,17 @@ def main():
           + part + b"log.push('blockiert')"
           + part + b"log.push('defer')"
           + part + b"document.write('weg'); log.push('async')")
+    write("page-scripts", "handlers", "<!doctype html><body><p id=p>x</p><script>var log = [];"
+          "var p = document.getElementById('p');"
+          "document.body.onerror = function (message, source, line, column, error) {"
+          " log.push('fehler', error.message); return true; };"
+          "document.onreadystatechange = function () { log.push(document.readyState); };"
+          "onunhandledrejection = function () { return false; }; Promise.reject(1);"
+          "onload = function () { log.push('load'); p.onclick = function (e) { log.push(this.id); return false; };"
+          " p.addEventListener('click', function () { log.push('danach'); });"
+          " var e = new Event('click', { cancelable: true }); p.dispatchEvent(e);"
+          " p.onclick = null; p.dispatchEvent(new Event('click')); log.push(e.defaultPrevented); };"
+          "</script><script>throw new Error('x')</script>")
     write("page-scripts", "inserted", "<!doctype html><div id=a></div><script>"
           "var a = document.getElementById('a'), s = document.createElement('script');"
           "s.textContent = 'window.eingefuegt = a.children.length; a.setAttribute(\"data-x\", \"1\")';"
