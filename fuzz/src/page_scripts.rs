@@ -1,0 +1,157 @@
+//! Eine Seite, die ihre Skripte auf der virtuellen Uhr ausführt und dann
+//! gezeichnet wird: der HTML-Parser mit Skripten, die Bindings von `mb-web`
+//! und die Ereignisschleife mit Tasks, Zeitgebern und Mikroaufgaben.
+//!
+//! Die Eingabe hat das Format des Ziels `page`: Teil 0 ist das Dokument
+//! `0.html`, Teil `N` kommt für jede URL unter dem Ursprung, deren Pfad mit
+//! `N` beginnt, für externe Skripte, Module, Stylesheets und Bilder. Eine
+//! Seite aus XML führt keine Skripte aus; dafür gibt es `page`.
+
+use std::hint::black_box;
+
+use super::{MAX_INPUT, MAX_PAGE_BYTES, MAX_RENDER_STEPS, ORIGIN, font_library, parts, resource};
+
+/// Schritte je Task. Klein, damit eine endlose Schleife bald an die
+/// nächste Task abgibt.
+const TASK_STEPS: u64 = 50_000;
+/// Schritte aller Tasks und Skripte einer Seite zusammen, mit
+/// `mb_web::TASK_COST` je Task. Ohne diese Grenze hielte eine Kette von
+/// Zeitgebern oder von Tasks zur selben Zeit die Seite ewig beschäftigt.
+/// Gemessen am 3.12.2026 mit AddressSanitizer: Je nach Art der Schritte
+/// dauern 500.000 bis zu 1,7 s, Zeitgeber mit Schleifen über Vergleiche am
+/// längsten.
+const PAGE_STEPS: u64 = 500_000;
+/// Heap und Wachstum des Dokuments: viel mehr, als 4 KiB Eingabe für
+/// beliebige Strukturen brauchen, und wenig genug für AddressSanitizer
+/// unter der Grenze von 512 MiB für den ganzen Prozess.
+const HEAP_BYTES: usize = 8 << 20;
+const DOM_BYTES: u64 = 1 << 20;
+/// So viele Millisekunden der virtuellen Uhr darf eine Seite laufen, wie
+/// ein Test mit `long` im Läufer der WPT für das Dokument.
+const TIME_LIMIT: f64 = 60_000.0;
+
+const SCRIPTING: mb_web::Scripting = mb_web::Scripting {
+    clock: mb_web::Clock::Virtual,
+    task_steps: TASK_STEPS,
+    page_steps: PAGE_STEPS,
+    heap_bytes: HEAP_BYTES,
+    dom_bytes: DOM_BYTES,
+};
+
+/// Lädt Teil 0 als `0.html`; seine Skripte laufen, während der Parser
+/// liest.
+pub(super) fn load_page_with_scripts(data: &[u8]) -> mb_web::Page {
+    let parts = parts(data);
+    let url = mb_url::Url::parse(&format!("{ORIGIN}0.html"), None).expect("feste URL");
+    mb_web::Page::load_with_scripts(
+        url,
+        Box::new(move |url: &mb_url::Url, limit| resource(&parts, url, limit)),
+        MAX_PAGE_BYTES,
+        SCRIPTING,
+    )
+    .expect("Dokument innerhalb der Bytes der Seite")
+}
+
+/// Führt die Tasks der Seite bis [`TIME_LIMIT`] aus. Die Quote der Seite
+/// beendet jede Seite, und die virtuelle Uhr geht nur vorwärts.
+pub(super) fn run_scripts(page: &mut mb_web::Page) {
+    let start = page.clock_time();
+    let next = page.run_until_idle(TIME_LIMIT);
+    let now = page.clock_time();
+    assert!(start.is_finite() && start <= now);
+    if let Some(next) = next {
+        assert!(next > TIME_LIMIT && next >= now);
+    }
+    let (reports, _) = page.script_reports();
+    assert!(reports.len() <= mb_web::MAX_REPORTS);
+}
+
+/// Laden mit Skripten, die Ereignisschleife, dann Kaskade, Layout und
+/// Zeichnen dessen, was die Skripte hinterlassen haben.
+pub fn page_scripts(data: &[u8]) {
+    if data.len() > MAX_INPUT {
+        return;
+    }
+    let mut page = load_page_with_scripts(data);
+    run_scripts(&mut page);
+    let library = font_library();
+    let fonts = mb_layout::Fonts::new(&library);
+    let budget = mb_base::Budget::new(MAX_RENDER_STEPS);
+    match page.render_within(&fonts, 800.0, 600.0, &budget) {
+        Ok(scene) => {
+            black_box(scene);
+        }
+        Err(error) => assert_eq!(error, mb_base::Exhausted::Steps),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mb_web::ReportKind;
+
+    /// Der Seed `name` nach dem Lauf seiner Skripte.
+    fn seed(name: &str) -> mb_web::Page {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("seeds/page-scripts")
+            .join(name);
+        let mut page = load_page_with_scripts(&std::fs::read(path).expect("Seed"));
+        run_scripts(&mut page);
+        page
+    }
+
+    fn kinds(page: &mb_web::Page) -> Vec<ReportKind> {
+        let (reports, dropped) = page.script_reports();
+        assert_eq!(dropped, 0);
+        reports.iter().map(|report| report.kind).collect()
+    }
+
+    fn evaluate(page: &mut mb_web::Page, source: &str) -> String {
+        page.evaluate(source).expect("Seite mit Skripten")
+    }
+
+    #[test]
+    fn page_scripts_seeds_reach_the_event_loop() {
+        // Ereignisse mit Einfangen, Mikroaufgaben, ein Zeitgeber und die
+        // Ereignisse des Dokuments.
+        let mut page = seed("dom");
+        assert_eq!(kinds(&page), []);
+        let text = "document.getElementById('d').firstChild.data + ' ' + document.title";
+        assert_eq!(evaluate(&mut page, text), "body,ping,2 interactive");
+
+        // Externe, `defer`- und `async`-Skripte und Module mit `await`.
+        let mut page = seed("external");
+        assert_eq!(
+            evaluate(&mut page, "order.join()"),
+            "eins,defer,interactive,modul,5,https://example.test/4.mjs,async"
+        );
+
+        // Die Quote der Seite beendet endlose Schleifen und Zeitgeber.
+        // Danach läuft nur noch, was der Aufrufer auswertet.
+        let mut page = seed("endless");
+        let exhausted = kinds(&page);
+        assert!(exhausted.len() > 2, "{exhausted:?}");
+        assert!(exhausted.iter().all(|kind| *kind == ReportKind::Exhausted));
+        let (reports, _) = page.script_reports();
+        let last = reports.last().expect("Bericht");
+        assert_eq!(last.message, "Arbeitsschritte der Seite verbraucht");
+        assert_eq!(evaluate(&mut page, "n > 10"), "true");
+
+        // Ausnahmen, ein fehlendes Skript und ein Syntaxfehler.
+        let mut page = seed("errors");
+        let mut expected = vec![ReportKind::Exception; 6];
+        expected[1] = ReportKind::LoadFailed;
+        assert_eq!(kinds(&page), expected);
+        assert_eq!(evaluate(&mut page, "document.body.textContent"), "ok");
+
+        // Eingefügte Skripte und Module; die Kopie eines gelaufenen
+        // Skripts läuft nicht noch einmal.
+        let mut page = seed("inserted");
+        assert_eq!(kinds(&page), []);
+        let globals = "[window.eingefuegt, window.modul, window.kopie].join()";
+        assert_eq!(
+            evaluate(&mut page, globals),
+            "1,https://example.test/0.html,"
+        );
+    }
+}

@@ -421,8 +421,10 @@ impl Page {
     /// für Läufer wie den der WPT (`tools/testrunner`): Zeichenketten,
     /// Zahlen und Wahrheitswerte kommen als Text zurück, andere Werte als
     /// ihre Art (`undefined`, `null`, `object`), eine Ausnahme als ihre
-    /// Meldung. Das Skript bekommt die Quote einer Task. `None`, wenn die
-    /// Seite keine Skripte ausführt.
+    /// Meldung. Das Skript bekommt eine eigene Quote einer Task, die nicht
+    /// zur Quote der Seite zählt ([`crate::Scripting::page_steps`]), und
+    /// läuft auch, wenn die verbraucht ist. `None`, wenn die Seite keine
+    /// Skripte ausführt.
     pub fn evaluate(&mut self, source: &str) -> Option<String> {
         Some(self.scripts.as_mut()?.evaluate(source))
     }

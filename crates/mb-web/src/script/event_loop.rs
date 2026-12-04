@@ -24,7 +24,7 @@ use super::host::{
 };
 use super::inserted;
 use super::modules::{LoadFile, ModuleScript, Modules};
-use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting};
+use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
 
 /// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
 /// that will execute when the document has finished parsing*), mit seinem
@@ -59,7 +59,13 @@ pub(crate) struct Scripts {
     /// Die Quote der Task oder des Skripts, das gerade läuft. Auch die
     /// Listener von `error` und `unhandledrejection` bezahlen aus ihr.
     budget: Rc<Budget>,
-    /// Ob der Heap voll war; dann laufen keine Skripte mehr.
+    /// Wie viele Schritte `budget` hatte, als die Seite zuletzt abrechnete.
+    budget_steps: u64,
+    /// Was von der Quote der Seite noch übrig ist, ohne das, was `budget`
+    /// seit der letzten Abrechnung verbraucht hat.
+    page_left: u64,
+    /// Ob der Heap voll war oder die Quote der Seite verbraucht ist; dann
+    /// laufen keine Skripte mehr.
     stopped: bool,
     /// Ob die Task für `DOMContentLoaded` gelaufen ist.
     content_loaded: bool,
@@ -104,12 +110,15 @@ impl Scripts {
         agent.set_host(Rc::<WindowHost>::clone(&host));
         let realm = agent.create_realm().ok()?;
         host.set_realm(realm);
+        let steps = scripting.task_steps.min(scripting.page_steps);
         Some(Scripts {
             agent,
             realm,
             host,
             task_steps: scripting.task_steps,
-            budget: Rc::new(Budget::new(scripting.task_steps)),
+            budget: Rc::new(Budget::new(steps)),
+            budget_steps: steps,
+            page_left: scripting.page_steps,
             stopped: false,
             content_loaded: false,
             load_queued: false,
@@ -138,6 +147,9 @@ impl Scripts {
             return;
         }
         self.start_budget();
+        if self.stopped {
+            return;
+        }
         inserted::register_import_map(&self.host, source, base);
     }
 
@@ -150,6 +162,9 @@ impl Scripts {
             return None;
         }
         self.start_budget();
+        if self.stopped {
+            return None;
+        }
         match inserted::load_module_graph(&mut self.agent, &self.host, self.realm, source) {
             Ok(script) => script,
             Err(abrupt) => {
@@ -286,6 +301,9 @@ impl Scripts {
         }
         self.host.skip_parser_nodes();
         self.start_budget();
+        if self.stopped {
+            return;
+        }
         self.execute_classic(element, source, url);
     }
 
@@ -348,6 +366,9 @@ impl Scripts {
                 break;
             }
             self.start_budget();
+            if self.stopped {
+                break;
+            }
             match script {
                 Deferred::Classic {
                     element,
@@ -405,10 +426,44 @@ impl Scripts {
         (state.reports.clone(), state.dropped)
     }
 
-    /// Beginnt eine neue Quote für eine Task oder ein Skript des Parsers.
+    /// Beginnt eine neue Quote für eine Task oder ein Skript des Parsers,
+    /// höchstens so groß wie der Rest der Quote der Seite. Was die vorige
+    /// verbraucht hat, rechnet [`Scripts::charge_page`] vorher ab, dazu
+    /// kostet jede neue Quote die Seite [`TASK_COST`]. Bleibt dann nichts
+    /// übrig, hält die Seite an; wer hier anfängt, prüft danach
+    /// `self.stopped`.
     fn start_budget(&mut self) -> Rc<Budget> {
-        self.budget = Rc::new(Budget::new(self.task_steps));
+        self.charge_page();
+        self.page_left = self.page_left.saturating_sub(TASK_COST);
+        if self.page_left == 0 {
+            self.stop_page();
+        }
+        let steps = self.task_steps.min(self.page_left);
+        self.budget = Rc::new(Budget::new(steps));
+        self.budget_steps = steps;
         Rc::clone(&self.budget)
+    }
+
+    /// Zieht von der Quote der Seite ab, was die laufende Quote seit der
+    /// letzten Abrechnung verbraucht hat.
+    fn charge_page(&mut self) {
+        let remaining = self.budget.remaining();
+        let used = self.budget_steps.saturating_sub(remaining);
+        self.budget_steps = remaining;
+        self.page_left = self.page_left.saturating_sub(used);
+    }
+
+    /// Die Quote der Seite ist verbraucht: Sie hält an wie bei vollem Heap.
+    fn stop_page(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.host.report(
+            ReportKind::Exhausted,
+            "Arbeitsschritte der Seite verbraucht".to_owned(),
+        );
+        self.stopped = true;
+        self.release_all();
     }
 
     /// Führt Schritte des Hosts aus, die JavaScript erreichen können, etwa
@@ -489,6 +544,13 @@ impl Scripts {
                 }
             }
             Abrupt::Exhausted(_) => {
+                // War es der Rest der Quote der Seite, hält sie an wie bei
+                // vollem Heap.
+                self.charge_page();
+                if self.page_left == 0 {
+                    self.stop_page();
+                    return;
+                }
                 self.host.report(
                     ReportKind::Exhausted,
                     "Arbeitsschritte der Task verbraucht".to_owned(),
@@ -652,6 +714,15 @@ impl Scripts {
     /// auch für die Mikroaufgaben, die er anstößt.
     fn run_task(&mut self, task: Task) {
         self.start_budget();
+        if self.stopped {
+            // Die Seite hält gerade an; die Task kommt nicht mehr dran.
+            if let Task::Rejections(promises) = task {
+                for promise in promises {
+                    self.agent.heap_mut().release(promise);
+                }
+            }
+            return;
+        }
         match task {
             Task::Timer { id, nesting } => {
                 self.host.nesting.set(Some(nesting));
@@ -813,7 +884,9 @@ impl Scripts {
 
         let units: Vec<u16> = source.encode_utf16().collect();
         let realm = self.realm;
-        let budget = self.start_budget();
+        // Eine eigene Quote einer Task, die nicht zur Quote der Seite
+        // zählt: Hier wertet der Aufrufer aus, nicht die Seite.
+        let budget = Rc::new(Budget::new(self.task_steps));
         self.agent.scope(|agent, scope| {
             match agent.evaluate_script_within(scope, realm, &units, budget) {
                 Ok(value) => match agent.heap().get(value).kind() {

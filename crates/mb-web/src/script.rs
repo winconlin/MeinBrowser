@@ -79,6 +79,21 @@ pub enum Clock {
 /// diesem Browser, wie die Grenze des WPT-Läufers für eine ganze Datei.
 pub const TASK_STEPS: u64 = 50_000_000;
 
+/// So viele Arbeitsschritte dürfen alle Tasks und Skripte einer Seite
+/// zusammen kosten ([`Scripting::page_steps`]); vorgabemäßig ohne Grenze,
+/// denn eine Seite darf so lange laufen, wie sie offen ist. Das Fuzzing
+/// setzt eine Grenze, damit jede Seite ein Ende findet.
+pub const PAGE_STEPS: u64 = u64::MAX;
+
+/// Was jede Task und jedes Skript die Quote der Seite außer seinen
+/// Schritten kostet, für die Arbeit des Hosts darum herum, die keine
+/// Schritte zählt: Ereignisse, Berichte, Zeitgeber und Checkpoints. Sonst
+/// hielte eine Seite mit vielen Tasks, die je kaum Schritte brauchen, ihren
+/// Aufrufer trotz der Quote lange auf. Festgelegt von diesem Browser: Im
+/// Build zum Fuzzing dauert eine leere Task etwa so lange wie 250
+/// Schritte, eine, die eine Ausnahme meldet, etwa wie 1.250.
+pub const TASK_COST: u64 = 1_000;
+
 /// So viele Bytes darf der Heap einer Seite belegen. Festgelegt von diesem
 /// Browser.
 pub const HEAP_BYTES: usize = 256 << 20;
@@ -107,6 +122,11 @@ pub struct Scripting {
     pub clock: Clock,
     /// Die Quote je Task, siehe [`TASK_STEPS`].
     pub task_steps: u64,
+    /// Die Quote aller Tasks und Skripte zusammen, siehe [`PAGE_STEPS`]; jede
+    /// Task kostet zusätzlich [`TASK_COST`]. Ist sie verbraucht, führt die
+    /// Seite keine Skripte mehr aus, wie bei vollem Heap, und meldet das als
+    /// [`ReportKind::Exhausted`].
+    pub page_steps: u64,
     /// Die Grenze des Heaps, siehe [`HEAP_BYTES`].
     pub heap_bytes: usize,
     /// Die Grenze für das, was Skripte dem Dokument hinzufügen, siehe
@@ -119,6 +139,7 @@ impl Default for Scripting {
         Scripting {
             clock: Clock::System,
             task_steps: TASK_STEPS,
+            page_steps: PAGE_STEPS,
             heap_bytes: HEAP_BYTES,
             dom_bytes: DOM_BYTES,
         }
@@ -134,7 +155,9 @@ pub enum ReportKind {
     /// Ein abgelehntes Promise, das bis zum Ende seines Checkpoints keinen
     /// Handler bekam.
     UnhandledRejection,
-    /// Eine Task hat ihre Arbeitsschritte verbraucht.
+    /// Eine Task hat ihre Arbeitsschritte verbraucht, und die Seite geht
+    /// weiter. Oder die Seite hat alle ihre verbraucht
+    /// ([`Scripting::page_steps`]); dann führt sie keine Skripte mehr aus.
     Exhausted,
     /// Der Heap ist voll; die Seite führt keine Skripte mehr aus.
     OutOfMemory,

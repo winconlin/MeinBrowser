@@ -14,6 +14,7 @@ use crate::{Clock, DocumentReadiness, PAGE_BYTES, Page, ReportKind, ScriptReport
 const VIRTUAL: Scripting = Scripting {
     clock: Clock::Virtual,
     task_steps: crate::TASK_STEPS,
+    page_steps: crate::PAGE_STEPS,
     heap_bytes: crate::HEAP_BYTES,
     dom_bytes: crate::DOM_BYTES,
 };

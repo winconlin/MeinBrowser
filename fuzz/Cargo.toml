@@ -124,6 +124,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "page-scripts"
+path = "fuzz_targets/page_scripts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "js"
 path = "fuzz_targets/js.rs"
 test = false

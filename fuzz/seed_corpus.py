@@ -548,6 +548,51 @@ def main():
           "<head><style>p { color: blue }</style></head><body><p>x</p></body></html>")
     write("page", "charset", b"<meta charset=windows-1252><link rel=stylesheet href=1><p>\xe9</p>"
           + part + b'p::after { content: "\xfc" }')
+    # page-scripts: Seiten mit Skripten auf der virtuellen Uhr (src/page_scripts.rs).
+    write("page-scripts", "dom", "<!doctype html><style>.b { color: green } div { margin: 4px }</style>"
+          "<p id=p class=a>Text <b>fett</b></p><ul><li>1<li>2</ul><script>"
+          "var p = document.getElementById('p'), log = [];"
+          "p.textContent = 'Neu'; p.setAttribute('title', 'x'); p.removeAttribute('class');"
+          "for (var li of document.querySelectorAll('ul > li')) li.append(document.createTextNode('!'));"
+          "var d = document.createElement('div'); d.id = 'd'; document.body.insertBefore(d, p);"
+          "d.addEventListener('ping', function (e) { log.push(e.type, e.eventPhase); e.stopPropagation(); });"
+          "document.body.addEventListener('ping', function () { log.push('body'); }, true);"
+          "d.dispatchEvent(new Event('ping', { bubbles: true }));"
+          "Promise.resolve().then(function () { p.className = 'b'; });"
+          "queueMicrotask(function () { d.textContent = log.join(); });"
+          "setTimeout(function () { d.appendChild(p.cloneNode(true)); }, 10);"
+          "document.addEventListener('DOMContentLoaded', function () { document.title = document.readyState; });"
+          "addEventListener('load', function () { p.remove(); });</script>")
+    write("page-scripts", "external", b"<!doctype html><script src=1.js></script><script src=2.js defer></script>"
+          b"<script src=3.js async></script><script type=module src=4.mjs></script><p id=p>x</p>"
+          + part + b"var order = ['eins']; document.write('<i>geschrieben</i>');"
+          + part + b"order.push('defer', document.readyState);"
+          + part + b"order.push('async');"
+          + part + b"import { wert } from './5.mjs'; order.push('modul', wert, import.meta.url);"
+          b" document.getElementById('p').textContent = order.join(' ');"
+          + part + b"export const wert = await Promise.resolve(5);")
+    write("page-scripts", "endless", "<!doctype html><p>x</p><script>var n = 0;"
+          "(function f() { n++; setTimeout(f); for (var i = 0; i < 1000; i++); })();"
+          "(function g() { queueMicrotask(g); })();</script>"
+          "<script>setInterval(function () { document.body.append(n); }, 4); for (;;) {}</script>")
+    write("page-scripts", "errors", "<!doctype html><script>onerror = function (m) { document.title = m; };"
+          "addEventListener('unhandledrejection', function (e) { e.preventDefault(); });"
+          "reportError(new TypeError('a')); Promise.reject(1); new Promise(function (_, r) { r(2); });"
+          "setTimeout('throw 3'); setTimeout(function () { null.x; }, 1);</script>"
+          "<script src=9.js onerror=\"this.title = 'fehlt'\"></script><script>throw new RangeError('b')</script>"
+          "<script>function (</script><p>ok</p>")
+    write("page-scripts", "inserted", "<!doctype html><div id=a></div><script>"
+          "var a = document.getElementById('a'), s = document.createElement('script');"
+          "s.textContent = 'window.eingefuegt = a.children.length; a.setAttribute(\"data-x\", \"1\")';"
+          "a.appendChild(s); var t = document.createElement('table');"
+          "for (var r = 0; r < 20; r++) { var row = t.appendChild(document.createElement('tr'));"
+          " row.appendChild(document.createElement('td')).textContent = r; }"
+          "a.after(t); a.setAttribute('style', 'border: 2px solid blue');"
+          "var m = document.createElement('script'); m.setAttribute('type', 'module');"
+          "m.textContent = 'window.modul = import.meta.url'; document.head.append(m);"
+          "var c = s.cloneNode(true); c.textContent = 'window.kopie = 1'; document.body.append(c);"
+          "document.body.append(String(window.eingefuegt), a.matches('div#a'), t.querySelectorAll('td').length);"
+          "</script>")
 
 
 if __name__ == "__main__":

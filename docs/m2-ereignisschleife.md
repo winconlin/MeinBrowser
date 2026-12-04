@@ -39,8 +39,9 @@ let title: Option<String> = page.evaluate("document.title");
   `noscript` im Stylesheet des Browsers verbirgt.
 - Hat eine Seite kein Skript, das läuft, entsteht kein Agent. Das merkt
   kein Skript, denn keins läuft.
-- `Page::evaluate` (seit 17e) wertet ein klassisches Skript mit der Quote
-  einer Task aus und gibt Zeichenketten, Zahlen und Wahrheitswerte als
+- `Page::evaluate` (seit 17e) wertet ein klassisches Skript mit einer
+  eigenen Quote einer Task aus, die nicht zur Quote der Seite zählt
+  (`Scripting::page_steps`), und gibt Zeichenketten, Zahlen und Wahrheitswerte als
   Text zurück, andere Werte als ihre Art, eine Ausnahme als ihre Meldung.
   Mikroaufgaben, die es anstößt, laufen erst nach der nächsten Task. Der
   Läufer der WPT liest damit die Ergebnisse von testharness.js
@@ -177,6 +178,7 @@ endet `run_until_idle` erst dort.
 | Grenze | Wert | Was passiert |
 | --- | --- | --- |
 | `Scripting::task_steps` | `TASK_STEPS` = 50 Mio. Arbeitsschritte | Das Skript oder die Task bricht ab, mit dem Checkpoint danach in derselben Quote; die Seite läuft weiter. |
+| `Scripting::page_steps` | `PAGE_STEPS` = ohne Grenze | Alle Tasks und Skripte einer Seite zusammen, ohne `Page::evaluate`. Jede Task und jedes Skript kostet dazu `TASK_COST` = 1.000 für die Arbeit des Hosts, die keine Schritte zählt, und ihre Quote ist höchstens so groß wie der Rest; ist er verbraucht, hält die Seite an wie bei vollem Heap. Das Fuzz-Ziel `page-scripts` setzt eine Grenze, damit jede Seite ein Ende findet (seit 17e). |
 | `Scripting::heap_bytes` | `HEAP_BYTES` = 256 MiB | Die Seite verwirft ihre Tasks und Zeitgeber und führt keine Skripte mehr aus. |
 | `MAX_TIMERS` | 65.536 | `setTimeout` und `setInterval` werfen einen RangeError. |
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
