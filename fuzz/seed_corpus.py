@@ -591,6 +591,18 @@ def main():
           + part + b"var eins = 1; log.push('blockiert'); document.write('<i>8</i>')"
           + part + b"log.push('defer')"
           + part + b"log.push('async')")
+    write("page-scripts", "open", b"<!doctype html><p>alt<script>var log = [];"
+          b"setTimeout(function () { document.open(); log.push(document.readyState, document.childNodes.length);"
+          b"document.write('<!doctype html><p>neu<script src=1.js><\\/script>"
+          b"<script defer src=2.js><\\/script><script async src=3.js><\\/script>');"
+          b"document.close(); log.push(document.readyState);"
+          b"document.addEventListener('DOMContentLoaded', function () { log.push('dcl'); });"
+          b"addEventListener('load', function () { log.push(document.readyState);"
+          b"setTimeout(function () { document.write('<b>wieder</b>'); log.push(document.readyState); }); });"
+          b"});</script>"
+          + part + b"log.push('blockiert')"
+          + part + b"log.push('defer')"
+          + part + b"document.write('weg'); log.push('async')")
     write("page-scripts", "inserted", "<!doctype html><div id=a></div><script>"
           "var a = document.getElementById('a'), s = document.createElement('script');"
           "s.textContent = 'window.eingefuegt = a.children.length; a.setAttribute(\"data-x\", \"1\")';"
