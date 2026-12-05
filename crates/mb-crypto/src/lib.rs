@@ -245,7 +245,10 @@ pub trait Provider: Send + Sync {
 
     /// Verschlüsselt den Puffer und liefert den vollständigen GCM-Tag.
     /// Der Aufrufer muss pro Schlüssel eine einmalige, nicht leere
-    /// Initialisierungsfolge (IV) wählen.
+    /// Initialisierungsfolge (IV) wählen und die Schlüsselgrenzen aus
+    /// NIST SP 800-38D §8 einhalten. Bei zufällig erzeugten IVs oder
+    /// IVs mit anderer Länge als 96 Bit sind nach §8.3 über alle Geräte
+    /// und IV-Längen hinweg höchstens 2³² Verschlüsselungen je Schlüssel zulässig.
     fn aes_gcm_seal(
         &self,
         _key: &[u8],
@@ -256,7 +259,7 @@ pub trait Provider: Send + Sync {
         Err(AesError::Unsupported)
     }
 
-    /// Prüft den vollständigen GCM-Tag, dann entschlüsselt es den Puffer.
+    /// Entschlüsselt den Puffer nach erfolgreicher Prüfung des vollständigen GCM-Tags.
     /// Bei einem Fehler bleibt der Puffer unverändert.
     fn aes_gcm_open(
         &self,
