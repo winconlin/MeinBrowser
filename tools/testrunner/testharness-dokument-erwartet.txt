@@ -6,18 +6,18 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1358 Dateien, Harness OK in 984; bestanden 2609 von 10031 Untertests
-# dom/events	178	110	211	721
-# dom/nodes	360	298	1323	5634
-# html/semantics/scripting-1	493	358	759	2805
+# 1358 Dateien, Harness OK in 999; bestanden 2690 von 10053 Untertests
+# dom/events	178	119	235	744
+# dom/nodes	360	298	1329	5634
+# html/semantics/scripting-1	493	363	796	2804
 # html/webappapis/dynamic-markup-insertion	155	97	66	315
-# html/webappapis/scripting	112	74	85	267
+# html/webappapis/scripting	112	75	99	267
 # html/webappapis/timers	16	13	21	23
 # webidl/ecmascript-binding	44	34	144	266
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
 dom/events/AddEventListenerOptions-passive.any.js	OK	5	5
 dom/events/AddEventListenerOptions-signal.any.js	OK	2	11
-dom/events/Body-FrameSet-Event-Handlers.html	OK	24	48
+dom/events/Body-FrameSet-Event-Handlers.html	OK	48	48
 dom/events/CustomEvent.html	OK	0	3
 dom/events/Event-cancelBubble.html	OK	0	8
 dom/events/Event-constants.html	ERROR	0	0
@@ -147,7 +147,7 @@ dom/events/preventDefault-during-activation-behavior.html	OK	0	1
 dom/events/relatedTarget.window.js	ERROR	0	0
 dom/events/remove-all-listeners.html	OK	2	2
 dom/events/scrolling/iframe-chains.html	OK	0	1
-dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	TIMEOUT	0	0
+dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	TIMEOUT	0	2
 dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	TIMEOUT	0	2
 dom/events/scrolling/scroll-cross-origin-iframes.html	ERROR	0	1
 dom/events/scrolling/scroll-event-fired-to-element.html	OK	0	4
@@ -157,21 +157,21 @@ dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html
 dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html	ERROR	0	0
 dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html	OK	0	1
-dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-fired-after-snap.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html	TIMEOUT	0	0
+dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html	OK	0	2
+dom/events/scrolling/scrollend-event-fired-after-snap.html	OK	0	2
+dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	ERROR	0	0
 dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	ERROR	0	0
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	ERROR	0	0
-dom/events/scrolling/scrollend-event-fired-to-document.html	TIMEOUT	0	0
+dom/events/scrolling/scrollend-event-fired-to-document.html	OK	0	2
 dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html	ERROR	0	0
-dom/events/scrolling/scrollend-event-fired-to-window.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html	TIMEOUT	0	0
+dom/events/scrolling/scrollend-event-fired-to-window.html	OK	0	1
+dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html	OK	0	1
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html	ERROR	0	0
-dom/events/scrolling/scrollend-event-fires-to-iframe-window.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-for-user-scroll.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-handler-content-attributes.html	TIMEOUT	0	0
-dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html	TIMEOUT	0	0
+dom/events/scrolling/scrollend-event-fires-to-iframe-window.html	ERROR	0	0
+dom/events/scrolling/scrollend-event-for-user-scroll.html	OK	0	5
+dom/events/scrolling/scrollend-event-handler-content-attributes.html	OK	0	4
+dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html	OK	0	3
 dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html	OK	0	4
 dom/events/scrolling/scrollend-fires-to-text-input.html	ERROR	0	5
 dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html	ERROR	0	0
@@ -549,7 +549,7 @@ dom/nodes/querySelector-id-nth-child.html	OK	1	2
 dom/nodes/querySelector-mixed-case.html	OK	1	1
 dom/nodes/remove-and-adopt-thcrash.html	OK	0	1
 dom/nodes/remove-next-sibling-during-replace-with.html	OK	0	1
-dom/nodes/remove-unscopable.html	OK	0	6
+dom/nodes/remove-unscopable.html	OK	6	6
 dom/nodes/rootNode.html	OK	4	5
 dom/nodes/svg-template-querySelector.html	OK	3	3
 html/semantics/scripting-1/the-noscript-element/non-html-noscript.html	OK	0	1
@@ -568,15 +568,15 @@ html/semantics/scripting-1/the-script-element/change-src-attr-prepare-a-script.h
 html/semantics/scripting-1/the-script-element/changing-src.html	TIMEOUT	0	1
 html/semantics/scripting-1/the-script-element/css-module/charset-2.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/css-module/charset-bom.html	TIMEOUT	0	0
-html/semantics/scripting-1/the-script-element/css-module/charset.html	TIMEOUT	0	0
-html/semantics/scripting-1/the-script-element/css-module/content-type-checking.html	TIMEOUT	0	6
+html/semantics/scripting-1/the-script-element/css-module/charset.html	ERROR	0	0
+html/semantics/scripting-1/the-script-element/css-module/content-type-checking.html	OK	3	6
 html/semantics/scripting-1/the-script-element/css-module/cors-crossorigin-requests.html	OK	0	3
 html/semantics/scripting-1/the-script-element/css-module/css-module-parse-error.html	OK	0	3
 html/semantics/scripting-1/the-script-element/css-module/css-module-worker-test.html	OK	0	3
-html/semantics/scripting-1/the-script-element/css-module/import-css-module-basic.html	TIMEOUT	0	1
+html/semantics/scripting-1/the-script-element/css-module/import-css-module-basic.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/css-module/import-css-module-dynamic.html	OK	0	2
-html/semantics/scripting-1/the-script-element/css-module/integrity.html	OK	0	2
-html/semantics/scripting-1/the-script-element/css-module/load-error-events.html	TIMEOUT	1	8
+html/semantics/scripting-1/the-script-element/css-module/integrity.html	OK	1	2
+html/semantics/scripting-1/the-script-element/css-module/load-error-events.html	TIMEOUT	3	8
 html/semantics/scripting-1/the-script-element/css-module/redirect-relative-urls.html	OK	0	1
 html/semantics/scripting-1/the-script-element/css-module/redirect.html	OK	0	3
 html/semantics/scripting-1/the-script-element/css-module/relative-urls.html	TIMEOUT	0	0
@@ -596,7 +596,7 @@ html/semantics/scripting-1/the-script-element/execution-timing/008.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/009.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/010.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/011.html	OK	1	1
-html/semantics/scripting-1/the-script-element/execution-timing/012.html	OK	0	1
+html/semantics/scripting-1/the-script-element/execution-timing/012.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/013.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/014.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/015.html	OK	1	1
@@ -751,27 +751,27 @@ html/semantics/scripting-1/the-script-element/import-attributes/invalid-type-att
 html/semantics/scripting-1/the-script-element/import-attributes/unsupported-attribute.html	OK	0	1
 html/semantics/scripting-1/the-script-element/json-module/charset-2.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/json-module/charset-bom.any.js	OK	3	3
-html/semantics/scripting-1/the-script-element/json-module/charset.html	TIMEOUT	0	0
+html/semantics/scripting-1/the-script-element/json-module/charset.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/json-module/cors-crossorigin-requests.html	TIMEOUT	0	3
-html/semantics/scripting-1/the-script-element/json-module/integrity.html	OK	0	2
+html/semantics/scripting-1/the-script-element/json-module/integrity.html	OK	1	2
 html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js	OK	0	100
 html/semantics/scripting-1/the-script-element/json-module/json-module-service-worker-test.https.html	OK	0	3
-html/semantics/scripting-1/the-script-element/json-module/load-error-events.html	TIMEOUT	3	8
+html/semantics/scripting-1/the-script-element/json-module/load-error-events.html	TIMEOUT	5	8
 html/semantics/scripting-1/the-script-element/json-module/module.html	OK	1	1
 html/semantics/scripting-1/the-script-element/json-module/non-object.any.js	OK	5	5
 html/semantics/scripting-1/the-script-element/json-module/parse-error-location.tentative.html	OK	0	1
 html/semantics/scripting-1/the-script-element/json-module/parse-error.html	OK	0	1
 html/semantics/scripting-1/the-script-element/json-module/repeated-imports.any.js	OK	2	8
-html/semantics/scripting-1/the-script-element/json-module/script-element-json-src.html	OK	0	1
-html/semantics/scripting-1/the-script-element/json-module/valid-content-type.html	TIMEOUT	0	8
-html/semantics/scripting-1/the-script-element/load-error-events-1.html	TIMEOUT	1	11
+html/semantics/scripting-1/the-script-element/json-module/script-element-json-src.html	OK	1	1
+html/semantics/scripting-1/the-script-element/json-module/valid-content-type.html	OK	0	8
+html/semantics/scripting-1/the-script-element/load-error-events-1.html	TIMEOUT	4	11
 html/semantics/scripting-1/the-script-element/load-error-events-2.html	OK	1	1
 html/semantics/scripting-1/the-script-element/load-error-events-3.html	OK	1	1
 html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html	TIMEOUT	0	2
 html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html	TIMEOUT	0	2
 html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror-module.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror.html	ERROR	0	0
-html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1.html	TIMEOUT	0	4
+html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1.html	OK	3	4
 html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-2.html	OK	1	1
 html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-3.html	OK	1	1
 html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-4.html	OK	0	1
@@ -780,7 +780,7 @@ html/semantics/scripting-1/the-script-element/module/charset-02.html	OK	2	3
 html/semantics/scripting-1/the-script-element/module/charset-03.html	OK	0	4
 html/semantics/scripting-1/the-script-element/module/choice-of-error-1.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/choice-of-error-2.html	OK	0	1
-html/semantics/scripting-1/the-script-element/module/choice-of-error-3.html	OK	0	1
+html/semantics/scripting-1/the-script-element/module/choice-of-error-3.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/compilation-error-1.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/compilation-error-2.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/concurrent-failed-imports.html	TIMEOUT	0	2
@@ -811,14 +811,14 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/repeated-imp
 html/semantics/scripting-1/the-script-element/module/dynamic-import/shared-dependency-repeated-import.https.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html	TIMEOUT	0	5
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html	TIMEOUT	0	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	OK	0	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	OK	0	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-classic.html	OK	3	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-module.html	OK	3	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	OK	1	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	OK	1	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-classic.html	OK	4	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-module.html	OK	4	5
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html	OK	4	6
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html	OK	4	6
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html	OK	2	4
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html	TIMEOUT	0	0
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/module/dynamic-import/tla-deferred-evaluation.tentative.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/module/dynamic-import/v8-code-cache.html	TIMEOUT	0	10
 html/semantics/scripting-1/the-script-element/module/error-and-slow-dependency.html	OK	1	1
@@ -826,14 +826,14 @@ html/semantics/scripting-1/the-script-element/module/error-type-1.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/error-type-2.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/error-type-3.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/errorhandling.html	TIMEOUT	0	5
-html/semantics/scripting-1/the-script-element/module/evaluation-error-1.html	OK	0	1
-html/semantics/scripting-1/the-script-element/module/evaluation-error-2.html	OK	0	1
-html/semantics/scripting-1/the-script-element/module/evaluation-error-3.html	OK	0	1
-html/semantics/scripting-1/the-script-element/module/evaluation-error-4.html	OK	0	1
+html/semantics/scripting-1/the-script-element/module/evaluation-error-1.html	OK	1	1
+html/semantics/scripting-1/the-script-element/module/evaluation-error-2.html	OK	1	1
+html/semantics/scripting-1/the-script-element/module/evaluation-error-3.html	OK	1	1
+html/semantics/scripting-1/the-script-element/module/evaluation-error-4.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/execorder.html	TIMEOUT	3	6
-html/semantics/scripting-1/the-script-element/module/fetch-error-1.html	OK	0	1
-html/semantics/scripting-1/the-script-element/module/fetch-error-2.html	OK	0	1
+html/semantics/scripting-1/the-script-element/module/fetch-error-1.html	OK	1	1
+html/semantics/scripting-1/the-script-element/module/fetch-error-2.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	OK	4	4
 html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	OK	0	3
 html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html	ERROR	0	0
@@ -853,11 +853,11 @@ html/semantics/scripting-1/the-script-element/module/instantiation-error-5.html	
 html/semantics/scripting-1/the-script-element/module/instantiation-error-6.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/instantiation-error-7.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/instantiation-error-8.html	TIMEOUT	0	1
-html/semantics/scripting-1/the-script-element/module/integrity.html	OK	1	3
+html/semantics/scripting-1/the-script-element/module/integrity.html	OK	2	3
 html/semantics/scripting-1/the-script-element/module/late-namespace-request.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/late-star-export-request.html	OK	1	1
-html/semantics/scripting-1/the-script-element/module/load-error-events-inline.html	TIMEOUT	6	8
-html/semantics/scripting-1/the-script-element/module/load-error-events.html	TIMEOUT	0	8
+html/semantics/scripting-1/the-script-element/module/load-error-events-inline.html	OK	8	8
+html/semantics/scripting-1/the-script-element/module/load-error-events.html	TIMEOUT	2	8
 html/semantics/scripting-1/the-script-element/module/module-import-referrer-base-url.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/module/module-import-referrer.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/module/module-vs-script-1.html	OK	1	1
@@ -937,7 +937,7 @@ html/semantics/scripting-1/the-script-element/nomodule-set-on-async-classic-scri
 html/semantics/scripting-1/the-script-element/nomodule-set-on-external-module-script.html	OK	1	1
 html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-classic-scripts.html	OK	3	4
 html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html	OK	1	1
-html/semantics/scripting-1/the-script-element/nomodule-set-on-synchronously-loaded-classic-scripts.html	OK	1	2
+html/semantics/scripting-1/the-script-element/nomodule-set-on-synchronously-loaded-classic-scripts.html	OK	2	2
 html/semantics/scripting-1/the-script-element/promise-reject-and-remove.html	OK	1	1
 html/semantics/scripting-1/the-script-element/remove-src-attr-prepare-a-script.html	OK	1	1
 html/semantics/scripting-1/the-script-element/script-charset-01.html	OK	0	6
@@ -967,13 +967,13 @@ html/semantics/scripting-1/the-script-element/src-empty-or-invalid-error-event-q
 html/semantics/scripting-1/the-script-element/svg-script-fragment-parsed-not-executed-on-clone.html	OK	0	4
 html/semantics/scripting-1/the-script-element/text-module/charset-2.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/text-module/charset-bom.any.js	OK	0	3
-html/semantics/scripting-1/the-script-element/text-module/charset.html	TIMEOUT	0	0
+html/semantics/scripting-1/the-script-element/text-module/charset.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/text-module/cors-crossorigin-requests.html	TIMEOUT	0	2
 html/semantics/scripting-1/the-script-element/text-module/ignore-content-type.any.js	OK	0	106
 html/semantics/scripting-1/the-script-element/text-module/ignore-extension.any.js	OK	0	4
-html/semantics/scripting-1/the-script-element/text-module/integrity.html	OK	0	2
-html/semantics/scripting-1/the-script-element/text-module/load-error-events.html	TIMEOUT	1	8
-html/semantics/scripting-1/the-script-element/text-module/module.html	TIMEOUT	0	1
+html/semantics/scripting-1/the-script-element/text-module/integrity.html	OK	1	2
+html/semantics/scripting-1/the-script-element/text-module/load-error-events.html	TIMEOUT	3	8
+html/semantics/scripting-1/the-script-element/text-module/module.html	OK	0	1
 html/semantics/scripting-1/the-script-element/text-module/repeated-imports.any.js	OK	0	7
 html/semantics/scripting-1/the-script-element/text-module/script-element-json-src.html	ERROR	0	1
 html/semantics/scripting-1/the-script-element/text-module/service-worker-test.https.html	OK	0	3
@@ -1223,7 +1223,7 @@ html/webappapis/scripting/events/event-handler-attributes-window.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-attributes-windowless-body.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-handleEvent-ignored.html	OK	0	2
 html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js	OK	0	2
-html/webappapis/scripting/events/event-handler-javascript.html	TIMEOUT	0	1
+html/webappapis/scripting/events/event-handler-javascript.html	OK	1	1
 html/webappapis/scripting/events/event-handler-no-browsing-context.html	OK	0	12
 html/webappapis/scripting/events/event-handler-non-content-document-idl-attributes.html	OK	6	6
 html/webappapis/scripting/events/event-handler-onmove-01.tentative.html	OK	0	1
@@ -1243,14 +1243,14 @@ html/webappapis/scripting/events/event-handler-processing-algorithm-error/window
 html/webappapis/scripting/events/event-handler-processing-algorithm-error/worker.html	OK	0	3
 html/webappapis/scripting/events/event-handler-processing-algorithm.html	OK	5	7
 html/webappapis/scripting/events/event-handler-removal.window.js	OK	0	5
-html/webappapis/scripting/events/event-handler-sourcetext.html	OK	0	5
+html/webappapis/scripting/events/event-handler-sourcetext.html	OK	5	5
 html/webappapis/scripting/events/event-handler-spec-example.window.js	OK	0	9
 html/webappapis/scripting/events/event-listener-sandboxed-scripts.html	TIMEOUT	0	4
 html/webappapis/scripting/events/eventhandler-cancellation.html	OK	0	1
-html/webappapis/scripting/events/inline-event-handler-ordering.html	OK	0	3
-html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.js	OK	0	1
-html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.window.js	OK	0	1
-html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.js	OK	0	1
+html/webappapis/scripting/events/inline-event-handler-ordering.html	OK	3	3
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-late.window.js	OK	1	1
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.window.js	OK	1	1
+html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.js	OK	1	1
 html/webappapis/scripting/events/messageevent-constructor.https.html	OK	0	9
 html/webappapis/scripting/events/onerroreventhandler.html	TIMEOUT	0	3
 html/webappapis/scripting/events/uncompiled_event_handler_with_scripting_disabled.html	OK	0	1
@@ -1263,7 +1263,7 @@ html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setTimeo
 html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	TIMEOUT	0	2
 html/webappapis/scripting/processing-model-2/compile-error-data-url.html	OK	0	2
 html/webappapis/scripting/processing-model-2/compile-error-in-attribute.html	OK	0	2
-html/webappapis/scripting/processing-model-2/compile-error-in-body-onerror.html	OK	0	1
+html/webappapis/scripting/processing-model-2/compile-error-in-body-onerror.html	OK	1	1
 html/webappapis/scripting/processing-model-2/compile-error-in-setInterval.html	OK	1	2
 html/webappapis/scripting/processing-model-2/compile-error-in-setTimeout.html	OK	1	2
 html/webappapis/scripting/processing-model-2/compile-error-same-origin-with-hash.html	OK	1	2
@@ -1280,7 +1280,7 @@ html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setTimeo
 html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	TIMEOUT	0	2
 html/webappapis/scripting/processing-model-2/runtime-error-data-url.html	OK	0	2
 html/webappapis/scripting/processing-model-2/runtime-error-in-attribute.html	OK	0	2
-html/webappapis/scripting/processing-model-2/runtime-error-in-body-onerror.html	OK	0	1
+html/webappapis/scripting/processing-model-2/runtime-error-in-body-onerror.html	OK	1	1
 html/webappapis/scripting/processing-model-2/runtime-error-in-setInterval.html	OK	1	2
 html/webappapis/scripting/processing-model-2/runtime-error-in-setTimeout.html	OK	1	2
 html/webappapis/scripting/processing-model-2/runtime-error-in-window-onerror.html	OK	1	1

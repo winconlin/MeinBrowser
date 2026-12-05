@@ -15,16 +15,17 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
 use crate::ast::Node;
 use crate::builtin::BuiltinCall;
-use crate::bytecode::{EvalSite, FunctionTemplate};
+use crate::bytecode::{ContextLayout, Enclosing, EvalSite, FunctionTemplate};
 use crate::compare::same_value;
 use crate::compiler::{CompileError, EvalError, compile_eval};
 use crate::conversion::to_string;
-use crate::function::instantiate_function;
+use crate::function::{instantiate_closure, instantiate_function};
 use crate::heap::{Local, Scope};
 use crate::interpreter::execute_eval;
 use crate::object::{get_prototype_from_constructor, set_prototype_of};
@@ -221,6 +222,98 @@ pub(crate) fn create_dynamic_function<'s>(
         set_prototype_of(agent, object, Some(prototype))?;
     }
     Ok(object)
+}
+
+/// Die Funktion eines Ereignishandlers aus einem Inhaltsattribut wie
+/// `onclick="…"` (HTML, Abschnitt 8.1.8.1, *getting the current value of
+/// the event handler*, Schritte 1.7 bis 1.12): `body` ist der Rumpf,
+/// `name` der Name des Handlers, `parameters` sind seine Parameter.
+///
+/// Der Quelltext für `toString` ist `function NAME(PARAMETER) {`, ein
+/// Zeilenumbruch, der Rumpf, ein Zeilenumbruch und `}`. Wie bei
+/// CreateDynamicFunction wird der Rumpf erst allein gelesen, damit er nicht
+/// aus der Funktion hinausreicht; strikt ist die Funktion nur mit `"use
+/// strict"` im Rumpf. Ihr Bereich ist die globale Umgebung von `realm` und
+/// darum je eine Umgebung mit einem der Objekte aus `objects`, von außen
+/// nach innen, mit der Semantik von `with` (NewObjectEnvironment mit
+/// *withEnvironment* true, @@unscopables zählt). Lässt sich der Rumpf
+/// nicht lesen, wirft es einen SyntaxError, den der Host melden muss.
+///
+/// Anders als OrdinaryFunctionCreate in der Spezifikation hat die Funktion
+/// den Namen des Handlers als `name`, wie in Chrome und Firefox.
+pub(crate) fn create_handler_function<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    name: &str,
+    parameters: &[&str],
+    body: &[u16],
+    objects: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    let line_feed = u16::from(b'\n');
+    let parameter_units: Vec<u16> = parameters.join(", ").encode_utf16().collect();
+    let mut body_parse = Vec::with_capacity(body.len().saturating_add(2));
+    body_parse.push(line_feed);
+    body_parse.extend_from_slice(body);
+    body_parse.push(line_feed);
+    let mut source: Vec<u16> = "function ".encode_utf16().collect();
+    source.extend(name.encode_utf16());
+    source.push(u16::from(b'('));
+    source.extend_from_slice(&parameter_units);
+    source.extend(") {".encode_utf16());
+    source.extend_from_slice(&body_parse);
+    source.push(u16::from(b'}'));
+    let units = source
+        .len()
+        .saturating_add(parameter_units.len())
+        .saturating_add(body_parse.len());
+    spend_source_steps(agent, units)?;
+    let parsed = parse_dynamic_function(
+        DynamicFunctionKind::Normal,
+        &parameter_units,
+        &body_parse,
+        &source,
+    );
+    let Ok(ast) = parsed else {
+        return Err(agent.throw_error(ErrorKind::SyntaxError));
+    };
+    let function = match ast.body().first().map(|&item| ast.node(item)) {
+        Some(&Node::FunctionDeclaration(function)) => function,
+        _ => return Err(agent.throw_error(ErrorKind::SyntaxError)),
+    };
+    agent.spend_execution_steps(0)?;
+    // Je Objekt ein Kontext wie der einer `with`-Anweisung: Platz 0 ist der
+    // äußere Kontext, Platz 1 das Objekt als Erweiterung. Der Übersetzer
+    // sieht sie von innen nach außen.
+    let layout = ContextLayout {
+        extension: Some(1),
+        with: true,
+        ..ContextLayout::default()
+    };
+    let outer = Enclosing {
+        contexts: vec![layout; objects.len()],
+        registers: BTreeSet::new(),
+        parent: None,
+    };
+    let template = FunctionTemplate {
+        function,
+        binds_name: false,
+        outer: Rc::new(outer),
+    };
+    let shared = agent.add_shared_function(Unit::from_ast(ast), template)?;
+    let mut environment = agent.heap().local(scope, Value::UNDEFINED);
+    for &object in objects {
+        let context = agent.heap_mut().alloc_slots(scope, 2)?;
+        let heap = agent.heap();
+        if let Kind::Internal(cell) = heap.get(context).kind() {
+            heap.set_slot(cell, 0, heap.get(environment));
+            heap.set_slot(cell, 1, heap.get(object));
+        }
+        environment = context;
+    }
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let key = agent.key_from_units(scope, &units)?;
+    instantiate_closure(agent, scope, realm, shared, key, environment)
 }
 
 /// Die Codeeinheiten von ToString(`value`).

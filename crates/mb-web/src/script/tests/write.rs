@@ -180,7 +180,7 @@ fn a_written_external_script_blocks_the_rest() {
     );
     page.run_until_idle(1_000.0);
     assert_eq!(reports(&page), []);
-    assert_eq!(log(&mut page), "b,ende,d,e,async");
+    assert_eq!(log(&mut page), "b,load,ende,d,e,async");
 }
 
 #[test]

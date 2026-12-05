@@ -4,6 +4,7 @@
 //! am Fenster, die Sammlungen `NodeList` und `HTMLCollection` mit der
 //! Suche nach Elementen und die Grenzen für Arbeit und Speicher.
 
+mod handler_attributes;
 mod handlers;
 
 use std::collections::BTreeMap;

@@ -162,6 +162,9 @@ close steps*), ebenfalls in `script/parser.rs`.
   (*script-created parser*) kommt in den Slot, die Einfügestelle am Ende
   seiner leeren Eingabe. Der Zustand wird `loading`, mit
   `readystatechange`. Knoten außerhalb des Baums behalten ihre Listener.
+  Welche Handler aus Attributen von `html`, `body` und `frameset` schon
+  gelten, vergisst der Host (18b); die des neuen `body` gelten, bevor
+  wieder JavaScript läuft, wie nach jeder Pause des Parsers.
 - `write` ohne Einfügestelle ruft dieses `open` auf, außer während ein
   externes klassisches Skript oder ein Modul läuft: Der Host zählt dann
   den *ignore-destructive-writes counter* hoch, und das Schreiben tut

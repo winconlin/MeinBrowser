@@ -614,6 +614,16 @@ def main():
           " var e = new Event('click', { cancelable: true }); p.dispatchEvent(e);"
           " p.onclick = null; p.dispatchEvent(new Event('click')); log.push(e.defaultPrevented); };"
           "</script><script>throw new Error('x')</script>")
+    write("page-scripts", "attributes", "<!doctype html>"
+          "<body onload=\"log.push('load', typeof getElementById);"
+          " document.getElementById('p').dispatchEvent(new Event('click', { bubbles: true }))\""
+          " onerror=\"{\">"
+          "<form id=f><input id=p form=f onclick=\"log.push(this.id, typeof elements, kopf)\"></form>"
+          "<p id=q onclick=\"}\"></p><script>var log = []; document.getElementById('f').kopf = 'f';"
+          "var q = document.getElementById('q'); log.push(q.onclick);"
+          "q.setAttribute('onclick', 'return false'); q.removeAttribute('onclick');"
+          "document.body.setAttribute('onclick', 'log.push(event.type)');"
+          "document.write('<body onpageshow=\"x\">');</script>")
     write("page-scripts", "inserted", "<!doctype html><div id=a></div><script>"
           "var a = document.getElementById('a'), s = document.createElement('script');"
           "s.textContent = 'window.eingefuegt = a.children.length; a.setAttribute(\"data-x\", \"1\")';"

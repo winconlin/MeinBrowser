@@ -32,28 +32,55 @@
 //! Ziels ([`super::event_target`]). Jede Schnittstelle hat ihre eigene
 //! Tabelle eines Mixins, weil die Funktionen die Marke ihrer Schnittstelle
 //! prüfen; Getter und Setter sind generisch über den Ort und den Index des
-//! Namens. Handler als Inhaltsattribute (`<body onload="…">`) kommen mit
-//! dem zweiten Teil von Schritt 18.
+//! Namens.
+//!
+//! Ein Inhaltsattribut wie `<p onclick="…">` setzt den Wert des Handlers
+//! auf einen rohen Handler (*internal raw uncompiled handler*, eine
+//! interne Zelle mit Rumpf und Name). Übersetzt wird er erst, wenn jemand
+//! den Wert braucht, der Getter oder der Versand ([`current_value`]), mit
+//! `compile_event_handler` aus mb-js. Wann ein Attribut zum Handler wird:
+//!
+//! - Setzt, ändert oder entfernt ein Skript es, sofort
+//!   ([`attribute_changed`], aus den Bindings der Attribute).
+//! - Hat das Element noch keinen Wrapper, mit dem ersten Wrapper
+//!   ([`activate_on_wrap`]): Vorher kann niemand einen Listener an das
+//!   Element hängen, die Reihenfolge bleibt also dieselbe. Das deckt den
+//!   Parser, `document.write()` und `cloneNode()` ab.
+//! - Die Handler des Fensters an `body` und `frameset` und was der Parser
+//!   bei einem zweiten `<html>` oder `<body>` hinzufügt, bevor nach dem
+//!   Parser wieder JavaScript läuft ([`apply_parsed`]). Welche davon schon
+//!   gelten, hält der Host fest.
+//!
+//! Handler an Elementen in anderen Namensräumen (SVG, MathML) gibt es noch
+//! nicht, ebenso wenig die Zeile des Attributs für Fehlerberichte.
 
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
 
-use mb_js::agent::{Agent, Completion};
+use mb_base::DomString;
+use mb_dom::{Document, Element, Namespace, NodeId};
+use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::operations::{call, is_callable};
 use mb_js::platform::idl;
-use mb_js::platform::{Attribute, implements, this_object};
+use mb_js::platform::{Attribute, compile_event_handler, implements, this_object};
 use mb_js::value::Kind;
 
 use super::document::DOCUMENT;
 use super::element::{HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT};
 use super::event::{self, ERROR_EVENT};
-use super::event_target::{clear_handler, handler_value, realm_of, set_handler};
+use super::event_target::{
+    clear_handler, handler_value, listener_callback, realm_of, set_handler, set_listener_callback,
+};
+use super::node::{node_of, wrap};
 use super::window::WINDOW;
-use super::{cell_get, entry, is_object, null};
-use crate::script::host::{WindowHost, window_host};
+use super::{
+    cell_get, cell_set, dom_string_value, entry, is_cell, is_object, measure, new_cell, null,
+    spend_nodes, str_value,
+};
+use crate::script::host::{WindowHost, report_exception_at, window_host};
 
 /// Ruft `$callback!` mit den Namen von GlobalEventHandlers auf.
 macro_rules! global_event_handlers {
@@ -362,8 +389,9 @@ fn get<'s>(
     let Some(target) = target(agent, scope, call, at, name)? else {
         return Ok(null(agent, scope));
     };
+    let host = window_host(agent)?;
     Ok(
-        handler_value(agent, scope, target, event_type(name))?
+        handler_value(agent, scope, &host, target, event_type(name))?
             .unwrap_or_else(|| null(agent, scope)),
     )
 }
@@ -461,4 +489,372 @@ pub(crate) fn process(
         event::set_canceled(agent, record);
     }
     Ok(())
+}
+
+// Handler aus Inhaltsattributen (`<body onload="…">`)
+
+// Die Felder eines rohen Handlers (*internal raw uncompiled handler*): der
+// Rumpf aus dem Attribut und der Name des Handlers.
+const RAW_BODY: usize = 0;
+const RAW_NAME: usize = 1;
+const RAW_FIELDS: usize = 2;
+
+/// Die Parameter eines Handlers aus einem Inhaltsattribut.
+const EVENT_PARAMETERS: [&str; 1] = ["event"];
+/// Die Parameter von `onerror` am Fenster (OnErrorEventHandler).
+const ERROR_PARAMETERS: [&str; 5] = ["event", "source", "lineno", "colno", "error"];
+
+/// Die Elemente, die einen Formularbesitzer haben können
+/// (*form-associated elements*, ohne eigene Elemente).
+const FORM_ASSOCIATED: [&str; 8] = [
+    "button", "fieldset", "img", "input", "object", "output", "select", "textarea",
+];
+
+/// Ein Inhaltsattribut eines Handlers: der Name des Handlers und ob er dem
+/// Fenster gehört.
+#[derive(Clone, Copy)]
+struct ContentHandler {
+    name: &'static str,
+    window: bool,
+}
+
+/// Ob ein Attribut (`namespace`, `local_name`) an `element` das
+/// Inhaltsattribut eines Handlers ist (*event handler content
+/// attribute*): ohne Namensraum an einem HTML-Element ein Name aus
+/// GlobalEventHandlers, an `body` und `frameset` auch aus
+/// WindowEventHandlers. Dort gehören diese und die aus
+/// [`WINDOW_REFLECTING`] dem Fenster (*determining the target of an event
+/// handler*).
+fn content_handler(
+    element: &Element,
+    namespace: Option<Namespace>,
+    local_name: &DomString,
+) -> Option<ContentHandler> {
+    if namespace.is_some() || element.namespace != Some(Namespace::Html) {
+        return None;
+    }
+    let local_name = local_name
+        .as_ascii()
+        .filter(|name| name.starts_with("on"))?;
+    let body_or_frame_set = element.is_html("body") || element.is_html("frameset");
+    if let Some(&name) = GLOBAL.iter().find(|&&name| name == local_name) {
+        let window = body_or_frame_set && WINDOW_REFLECTING.contains(&name);
+        return Some(ContentHandler { name, window });
+    }
+    if !body_or_frame_set {
+        return None;
+    }
+    let name = *WINDOW_HANDLERS.iter().find(|&&name| name == local_name)?;
+    Some(ContentHandler { name, window: true })
+}
+
+/// Ob der Host für `element` festhält, welche Handler aus Attributen
+/// schon gelten: Nur an `html` und `body` fügt der Parser später noch
+/// Attribute hinzu, und nur die Handler von `body` und `frameset` können
+/// dem Fenster gehören.
+fn recorded(element: &Element) -> bool {
+    element.is_html("html") || element.is_html("body") || element.is_html("frameset")
+}
+
+/// Die Handler unter den Attributen von `node`, mit ihren Werten, und ob
+/// der Host sie festhält. Kostet einen Durchlauf über die Attribute.
+fn content_handlers(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+) -> Completion<(Vec<(ContentHandler, DomString)>, bool)> {
+    let document = host.document.borrow();
+    let Some(element) = document.element(node) else {
+        return Ok((Vec::new(), false));
+    };
+    let attributes = document.attributes(node);
+    spend_nodes(agent, attributes.len())?;
+    let handlers = attributes
+        .iter()
+        .filter_map(|attribute| {
+            content_handler(element, attribute.namespace, &attribute.local_name)
+                .map(|handler| (handler, attribute.value.clone()))
+        })
+        .collect();
+    Ok((handlers, recorded(element)))
+}
+
+/// Das Ziel eines Handlers aus einem Attribut von `node`: das Fenster
+/// oder der Wrapper des Elements.
+fn content_target<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    node: NodeId,
+    window: bool,
+) -> Completion<Local<'s>> {
+    let realm = realm_of(agent, host)?;
+    if window {
+        Ok(agent.global_object(scope, realm))
+    } else {
+        wrap(agent, scope, host, realm, node)
+    }
+}
+
+/// Setzt den Wert des Handlers `name` an `target` auf einen rohen Handler
+/// mit dem Rumpf `body` und aktiviert ihn ([`set_handler`]): Übersetzt
+/// wird erst, wenn jemand den Wert braucht ([`current_value`]).
+fn set_raw(
+    agent: &mut Agent,
+    scope: &Scope,
+    target: Local<'_>,
+    name: &'static str,
+    body: &DomString,
+) -> Completion<()> {
+    let raw = new_cell(agent, scope, RAW_FIELDS)?;
+    let body = dom_string_value(agent, scope, body)?;
+    let name_value = str_value(agent, scope, name)?;
+    cell_set(agent, raw, RAW_BODY, body);
+    cell_set(agent, raw, RAW_NAME, name_value);
+    set_handler(agent, scope, target, event_type(name), raw)
+}
+
+/// Hält fest, dass der Handler `name` aus dem Attribut an `node` gilt
+/// (`true`) oder nicht mehr (`false`).
+fn record(host: &WindowHost, node: NodeId, name: &'static str, applies: bool) {
+    let mut applied = host.handler_attributes.borrow_mut();
+    if applies {
+        applied.insert((node, name));
+    } else {
+        applied.remove(&(node, name));
+    }
+}
+
+/// Die *event handler content attribute change steps*, wenn ein Skript an
+/// `node` ein Attribut (`namespace`, `local_name`) gesetzt oder geändert
+/// hat (`value`) oder entfernt (`None`): Ist es das Attribut eines
+/// Handlers, wird dessen Wert roh, oder er wird deaktiviert.
+pub(crate) fn attribute_changed(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    node: NodeId,
+    namespace: Option<Namespace>,
+    local_name: &DomString,
+    value: Option<&DomString>,
+) -> Completion<()> {
+    let found = {
+        let document = host.document.borrow();
+        document.element(node).and_then(|element| {
+            content_handler(element, namespace, local_name)
+                .map(|handler| (handler, recorded(element)))
+        })
+    };
+    let Some((handler, recorded)) = found else {
+        return Ok(());
+    };
+    let target = content_target(agent, scope, host, node, handler.window)?;
+    match value {
+        Some(value) => set_raw(agent, scope, target, handler.name, value)?,
+        None => clear_handler(agent, scope, target, event_type(handler.name))?,
+    }
+    if recorded {
+        record(host, node, handler.name, value.is_some());
+    }
+    Ok(())
+}
+
+/// Aktiviert beim ersten Wrapper eines Elements die Handler aus seinen
+/// Attributen. Bis dahin konnte niemand einen Listener an das Element
+/// hängen; sie stehen also vorn in der Liste, wie wenn sie beim Setzen der
+/// Attribute aktiviert worden wären (Parser, `innerHTML`, `cloneNode`).
+/// Die des Fensters kommen nur dazu, wenn sie noch nicht gelten, etwa bei
+/// einer Kopie von `body`.
+pub(crate) fn activate_on_wrap(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    node: NodeId,
+    wrapper: Local<'_>,
+) -> Completion<()> {
+    let (handlers, recorded) = content_handlers(agent, host, node)?;
+    for (handler, value) in handlers {
+        let target = if handler.window {
+            if host
+                .handler_attributes
+                .borrow()
+                .contains(&(node, handler.name))
+            {
+                continue;
+            }
+            content_target(agent, scope, host, node, true)?
+        } else {
+            wrapper
+        };
+        set_raw(agent, scope, target, handler.name, &value)?;
+        if recorded {
+            record(host, node, handler.name, true);
+        }
+    }
+    Ok(())
+}
+
+/// Was der Parser an `html` und `body` (oder `frameset`) an Attributen von
+/// Handlern setzte und noch nicht gilt, beim Anlegen oder bei einem
+/// zweiten Tag `<html>` oder `<body>`: Die Seite ruft das, bevor nach dem
+/// Parser wieder JavaScript läuft. Die Handler des Fensters gelten dann;
+/// die eines Elements ohne Wrapper kommen mit dem Wrapper
+/// ([`activate_on_wrap`]).
+pub(crate) fn apply_parsed(agent: &mut Agent, scope: &Scope, host: &WindowHost) -> Completion<()> {
+    let elements = {
+        let document = host.document.borrow();
+        [document.document_element(), document.body()]
+    };
+    for node in elements.into_iter().flatten() {
+        let (handlers, _) = content_handlers(agent, host, node)?;
+        for (handler, value) in handlers {
+            if host
+                .handler_attributes
+                .borrow()
+                .contains(&(node, handler.name))
+            {
+                continue;
+            }
+            let target = if handler.window {
+                content_target(agent, scope, host, node, true)?
+            } else {
+                let wrapper = host.wrappers.borrow().get(&node).map(|handle| {
+                    let heap = agent.heap();
+                    heap.local(scope, heap.get_persistent(handle))
+                });
+                match wrapper {
+                    Some(wrapper) => wrapper,
+                    None => continue,
+                }
+            };
+            set_raw(agent, scope, target, handler.name, &value)?;
+            record(host, node, handler.name, true);
+        }
+    }
+    Ok(())
+}
+
+/// Ob der Parser an `body` oder `frameset` Handler des Fensters gesetzt
+/// hat; dann braucht die Seite JavaScript, auch ohne `script`.
+pub(crate) fn has_window_handlers(document: &Document) -> bool {
+    let Some(body) = document.body() else {
+        return false;
+    };
+    let Some(element) = document.element(body) else {
+        return false;
+    };
+    document.attributes(body).iter().any(|attribute| {
+        content_handler(element, attribute.namespace, &attribute.local_name)
+            .is_some_and(|handler| handler.window)
+    })
+}
+
+/// *getting the current value of the event handler* für `listener` an
+/// `target`: Ein roher Handler wird jetzt übersetzt, mit `event` als
+/// Parameter, bei `onerror` am Fenster mit fünf. Der Handler eines
+/// Elements sieht Dokument, Formularbesitzer und Element wie mit `with`,
+/// einer des Fensters nur die globale Umgebung. Lässt sich der Rumpf nicht
+/// übersetzen, wird der Wert *null*, der Listener bleibt, und der
+/// SyntaxError wird mit der URL des Dokuments gemeldet. `None` steht für
+/// *null*.
+pub(crate) fn current_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &Rc<WindowHost>,
+    target: Local<'_>,
+    listener: Local<'_>,
+) -> Completion<Option<Local<'s>>> {
+    let value = listener_callback(agent, scope, listener);
+    if is_object(agent, value) {
+        return Ok(Some(value));
+    }
+    if !is_cell(agent, value) {
+        return Ok(None);
+    }
+    let body = idl::string_units(agent, cell_get(agent, scope, value, RAW_BODY));
+    let name = idl::string_units(agent, cell_get(agent, scope, value, RAW_NAME));
+    let name = String::from_utf16_lossy(&name);
+    let window = implements(agent, target, &WINDOW);
+    let parameters: &[&str] = if window && name == "onerror" {
+        &ERROR_PARAMETERS
+    } else {
+        &EVENT_PARAMETERS
+    };
+    let realm = realm_of(agent, host)?;
+    let mut objects = Vec::new();
+    if !window && let Some(node) = node_of(agent, scope, target) {
+        let (root, form) = {
+            let document = host.document.borrow();
+            (document.root(), form_owner(agent, &document, node)?)
+        };
+        objects.push(wrap(agent, scope, host, realm, root)?);
+        if let Some(form) = form {
+            objects.push(wrap(agent, scope, host, realm, form)?);
+        }
+        objects.push(target);
+    }
+    match compile_event_handler(agent, scope, realm, &name, parameters, &body, &objects) {
+        Ok(function) => {
+            set_listener_callback(agent, listener, function);
+            Ok(Some(function))
+        }
+        Err(Abrupt::Throw) => {
+            set_listener_callback(agent, listener, null(agent, scope));
+            let filename = host.url().serialize(false);
+            report_exception_at(agent, scope, host, &filename)?;
+            Ok(None)
+        }
+        Err(abrupt) => Err(abrupt),
+    }
+}
+
+/// Der Formularbesitzer (*form owner*) von `node`, wenn es zu einem
+/// Formular gehören kann (*reset the form owner*): Hat es als *listed
+/// element* (alle außer `img`) ein Attribut `form` und hängt am Dokument,
+/// ist es das erste Element mit dieser ID, wenn das ein `form` ist; sonst
+/// das nächste `form` unter seinen Vorfahren. Den Zeiger des Parsers auf
+/// das offene Formular (*form element pointer*) gibt es dabei nicht.
+fn form_owner(agent: &Agent, document: &Document, node: NodeId) -> Completion<Option<NodeId>> {
+    let Some(element) = document.element(node) else {
+        return Ok(None);
+    };
+    if element.namespace != Some(Namespace::Html)
+        || !FORM_ASSOCIATED
+            .iter()
+            .any(|&name| element.local_name == *name)
+    {
+        return Ok(None);
+    }
+    let form_attribute = if element.is_html("img") {
+        None
+    } else {
+        document
+            .attributes(node)
+            .iter()
+            .find(|attribute| attribute.namespace.is_none() && attribute.local_name == *"form")
+            .map(|attribute| attribute.value.clone())
+    };
+    let root = document.root();
+    let mut ancestors = Vec::new();
+    let mut current = document.parent(node);
+    while let Some(ancestor) = current {
+        ancestors.push(ancestor);
+        current = document.parent(ancestor);
+    }
+    spend_nodes(agent, ancestors.len())?;
+    if let Some(id) = form_attribute
+        && ancestors.last() == Some(&root)
+    {
+        let found = measure(agent, |work| document.element_by_id(root, &id, work))?;
+        return Ok(found.filter(|&found| {
+            document
+                .element(found)
+                .is_some_and(|element| element.is_html("form"))
+        }));
+    }
+    Ok(ancestors.into_iter().find(|&ancestor| {
+        document
+            .element(ancestor)
+            .is_some_and(|element| element.is_html("form"))
+    }))
 }

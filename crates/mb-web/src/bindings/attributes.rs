@@ -45,6 +45,7 @@ use mb_js::platform::idl;
 
 use super::document::intern_namespace;
 use super::element::ELEMENT;
+use super::event_handlers;
 use super::node::{charge_data_change, finish_mutation, this_node};
 use super::{
     boolean, dom_string_value, entry, measure, nullable_string, require_arguments, spend_nodes,
@@ -107,6 +108,9 @@ fn value_at(host: &WindowHost, node: NodeId, index: Option<usize>) -> Option<Dom
 }
 
 /// *change an attribute*: zählt den Unterschied der Werte und ändert dann.
+/// Danach die Schritte für Handler aus Attributen
+/// ([`event_handlers::attribute_changed`]), wie auch beim Anhängen und
+/// Entfernen.
 fn change(
     agent: &mut Agent,
     scope: &Scope,
@@ -117,9 +121,25 @@ fn change(
 ) -> Completion<()> {
     let old = value_at(host, node, Some(index)).map_or(0, |old| old.len());
     charge_data_change(host, old, value.len())?;
-    host.document
-        .borrow_mut()
-        .change_attribute(node, index, value);
+    let name = {
+        let mut document = host.document.borrow_mut();
+        document.change_attribute(node, index, value.clone());
+        document
+            .attributes(node)
+            .get(index)
+            .map(|attribute| (attribute.namespace, attribute.local_name.clone()))
+    };
+    if let Some((namespace, local_name)) = name {
+        event_handlers::attribute_changed(
+            agent,
+            scope,
+            host,
+            node,
+            namespace,
+            &local_name,
+            Some(&value),
+        )?;
+    }
     finish_mutation(agent, scope, host)
 }
 
@@ -132,7 +152,21 @@ fn append(
     attribute: Attribute,
 ) -> Completion<()> {
     host.charge_dom_bytes(attribute_bytes(attribute_units(&attribute)))?;
+    let (namespace, local_name, value) = (
+        attribute.namespace,
+        attribute.local_name.clone(),
+        attribute.value.clone(),
+    );
     host.document.borrow_mut().append_attribute(node, attribute);
+    event_handlers::attribute_changed(
+        agent,
+        scope,
+        host,
+        node,
+        namespace,
+        &local_name,
+        Some(&value),
+    )?;
     finish_mutation(agent, scope, host)
 }
 
@@ -157,6 +191,15 @@ fn remove(
     let removed = host.document.borrow_mut().remove_attribute_at(node, index);
     if let Some(attribute) = removed {
         host.credit_dom_bytes(attribute_bytes(attribute_units(&attribute)));
+        event_handlers::attribute_changed(
+            agent,
+            scope,
+            host,
+            node,
+            attribute.namespace,
+            &attribute.local_name,
+            None,
+        )?;
     }
     finish_mutation(agent, scope, host)
 }

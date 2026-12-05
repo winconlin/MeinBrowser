@@ -28,6 +28,7 @@ use super::inserted;
 use super::modules::{LoadFile, ModuleScript, Modules};
 use super::parser;
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
+use crate::bindings::event_handlers;
 
 /// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
 /// that will execute when the document has finished parsing*), mit seinem
@@ -253,7 +254,15 @@ impl Scripts {
         if self.stopped {
             return;
         }
+        self.apply_parsed_handlers();
         self.execute_classic(element, source, url);
+    }
+
+    /// Lässt gelten, was der Parser an `html` und `body` an Handlern aus
+    /// Attributen setzte, bevor wieder JavaScript läuft
+    /// ([`event_handlers::apply_parsed`]).
+    fn apply_parsed_handlers(&mut self) {
+        self.run_host_steps(|agent, scope, host| event_handlers::apply_parsed(agent, scope, host));
     }
 
     /// *execute the script element* für ein klassisches Skript mit der
@@ -351,6 +360,7 @@ impl Scripts {
     pub(crate) fn finish_parsing(&mut self) {
         self.host.skip_parser_nodes();
         self.start_budget();
+        self.apply_parsed_handlers();
         self.run_host_steps(|agent, scope, host| {
             update_readiness(agent, scope, host, DocumentReadiness::Interactive)
         });
@@ -413,6 +423,7 @@ impl Scripts {
             return;
         }
         self.start_budget();
+        self.apply_parsed_handlers();
         self.run_host_steps(inserted::run_inserted_scripts);
     }
 

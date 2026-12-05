@@ -53,6 +53,7 @@ use super::element::{self, ModuleSource, Prepared, Timing};
 use super::host::{Task, WindowHost, fire_at_element, update_readiness};
 use super::inserted;
 use super::{Deferred, DocumentReadiness, ReportKind};
+use crate::bindings::event_handlers;
 use crate::bindings::event_target::{erase_listeners, realm_of};
 use crate::bindings::node::{charge_mutation, finish_mutation};
 use crate::bindings::spend_nodes;
@@ -280,6 +281,7 @@ fn erase_all_listeners(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) 
         std::iter::successors(Some(root), |&node| document.following(node, root)).collect()
     };
     spend_nodes(agent, nodes.len())?;
+    host.handler_attributes.borrow_mut().clear();
     for node in nodes {
         let wrapper = host.wrappers.borrow().get(&node).map(|handle| {
             let heap = agent.heap();
@@ -353,6 +355,7 @@ fn process(
             host.parser.borrow_mut().lend(parser);
         }
         charge_written_nodes(agent, host, grown)?;
+        event_handlers::apply_parsed(agent, scope, host)?;
         match written {
             Written::InsertionPoint => break,
             Written::More => {}

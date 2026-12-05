@@ -363,18 +363,18 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 110 | 211 von 721 | 29,2 % |
-| `dom/nodes` | 360 | 298 | 1.323 von 5.634 | 23,4 % |
-| `html/semantics/scripting-1` | 493 | 358 | 759 von 2.805 | 27,0 % |
+| `dom/events` | 178 | 119 | 235 von 744 | 31,5 % |
+| `dom/nodes` | 360 | 298 | 1.329 von 5.634 | 23,5 % |
+| `html/semantics/scripting-1` | 493 | 363 | 796 von 2.804 | 28,3 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 66 von 315 | 20,9 % |
-| `html/webappapis/scripting` | 112 | 74 | 85 von 267 | 31,8 % |
+| `html/webappapis/scripting` | 112 | 75 | 99 von 267 | 37,0 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
-| **alle** | 1.358 | 984 | 2.609 von 10.031 | 26,0 % |
+| **alle** | 1.358 | 999 | 2.690 von 10.053 | 26,7 % |
 
 Der Release-Build braucht für alle 1.358 Dateien gut zwei Minuten auf einer
-Maschine mit vier Kernen. Von den Dateien ist die Harness in 235 TIMEOUT
-und in 139 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+Maschine mit vier Kernen. Von den Dateien ist die Harness in 214 TIMEOUT
+und in 145 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -388,7 +388,7 @@ In `html/webappapis/dynamic-markup-insertion/` bestehen die Tests von
 `opening-the-input-stream/002.html` (`open` während eines Skripts des
 Parsers). `document-write/050.html` ging dabei von OK zu TIMEOUT, weil
 sie auf `onload = function` wartete; seit 18a besteht sie. Die übrigen
-brauchen Frames, `window.open` oder Handler als Inhaltsattribute. Seit
+brauchen vor allem Frames oder `window.open`. Seit
 `document.write()` schreibt, warteten in
 `html/semantics/scripting-1/the-script-element/execution-timing/` gut ein
 Dutzend Dateien auf `onload`, statt am fehlenden `document.write` zu
@@ -402,7 +402,18 @@ eine Schnittstelle fehlt. In `html/webappapis/scripting/events/` bestehen
 `processing-model-2/compile-error-in-body-onerror.html` bestand nur, weil
 `window.onerror` nichts tat. Sie setzt den Handler über das
 Inhaltsattribut `onerror` von `body` auf einen, der sich nicht übersetzen
-lässt, und das kommt erst mit 18b.
+lässt; seit 18b besteht sie wieder.
+
+Mit den Handlern aus Inhaltsattributen (18b) wechseln 15 weitere Dateien
+von TIMEOUT zu OK, vor allem in `dom/events/scrolling/` und bei Modulen,
+deren Tests auf `<script onload>` oder `onerror` warten; 6 enden mit
+ERROR statt TIMEOUT. Keine Datei besteht weniger Untertests als vorher.
+In `html/webappapis/scripting/events/` bestehen 44 von 119 Untertests,
+darunter `event-handler-sourcetext.html`, `inline-event-handler-ordering.html`
+und die drei `invalid-uncompiled-raw-handler-*`; in `dom/events`
+`Body-FrameSet-Event-Handlers.html` ganz (48 statt 24), in `dom/nodes`
+`remove-unscopable.html` (Bereich wie `with`). Die Tests mit `click()`
+oder `location` scheitern weiter an diesen Schnittstellen.
 
 ## Befunde
 
