@@ -252,7 +252,18 @@ pub(crate) fn attribute_value(
     node: NodeId,
     local_name: &str,
 ) -> Completion<Option<DomString>> {
-    let index = find_by_namespace(agent, host, node, None, &DomString::from(local_name))?;
+    attribute_value_of(agent, host, node, &DomString::from(local_name))
+}
+
+/// Wie [`attribute_value`], mit einem lokalen Namen aus einem Skript
+/// (`dataset`).
+pub(crate) fn attribute_value_of(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    local_name: &DomString,
+) -> Completion<Option<DomString>> {
+    let index = find_by_namespace(agent, host, node, None, local_name)?;
     let units = {
         let document = host.document.borrow();
         index
@@ -272,7 +283,19 @@ pub(crate) fn remove_attribute_value(
     node: NodeId,
     local_name: &str,
 ) -> Completion<()> {
-    let index = find_by_namespace(agent, host, node, None, &DomString::from(local_name))?;
+    remove_attribute_value_of(agent, scope, host, node, &DomString::from(local_name))
+}
+
+/// Wie [`remove_attribute_value`], mit einem lokalen Namen aus einem
+/// Skript (`dataset`).
+pub(crate) fn remove_attribute_value_of(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+    local_name: &DomString,
+) -> Completion<()> {
+    let index = find_by_namespace(agent, host, node, None, local_name)?;
     match index {
         Some(index) => remove(agent, scope, host, node, index),
         None => Ok(()),
@@ -290,7 +313,19 @@ pub(crate) fn set_attribute_value(
     local_name: &str,
     value: DomString,
 ) -> Completion<()> {
-    let local_name = DomString::from(local_name);
+    set_attribute_value_of(agent, scope, host, node, DomString::from(local_name), value)
+}
+
+/// Wie [`set_attribute_value`], mit einem lokalen Namen aus einem Skript
+/// (`dataset`).
+pub(crate) fn set_attribute_value_of(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+    local_name: DomString,
+    value: DomString,
+) -> Completion<()> {
     match find_by_namespace(agent, host, node, None, &local_name)? {
         Some(index) => change(agent, scope, host, node, index, value),
         None => append(agent, scope, host, node, Attribute::new(local_name, value)),

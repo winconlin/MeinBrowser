@@ -41,6 +41,7 @@ use crate::bindings::character_data::{
     CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
 };
 use crate::bindings::collections::{Collections, HTML_COLLECTION, NODE_LIST};
+use crate::bindings::dataset::DOM_STRING_MAP;
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
@@ -51,6 +52,7 @@ use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::node::{NODE, wrap_option};
+use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::window::WINDOW;
 use crate::page::BaseTracker;
 
@@ -955,6 +957,8 @@ impl Host for WindowHost {
             &PROCESSING_INSTRUCTION,
             &ATTR,
             &NAMED_NODE_MAP,
+            &DOM_TOKEN_LIST,
+            &DOM_STRING_MAP,
             &WINDOW,
             &DOM_EXCEPTION,
         ]) {

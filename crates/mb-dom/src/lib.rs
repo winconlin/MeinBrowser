@@ -22,8 +22,10 @@ use std::collections::{BTreeMap, VecDeque};
 use mb_base::DomString;
 
 mod attributes;
+pub mod dataset;
 mod html;
 mod node_api;
+pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use html::ScriptFlags;

@@ -48,6 +48,13 @@
 //!   readonly attribute HTMLHeadElement? head;
 //!   readonly attribute HTMLOrSVGScriptElement? currentScript;
 //!   readonly attribute WindowProxy? defaultView;
+//!   [SameObject] readonly attribute HTMLCollection images;
+//!   [SameObject] readonly attribute HTMLCollection embeds;
+//!   [SameObject] readonly attribute HTMLCollection plugins;
+//!   [SameObject] readonly attribute HTMLCollection links;
+//!   [SameObject] readonly attribute HTMLCollection forms;
+//!   [SameObject] readonly attribute HTMLCollection scripts;
+//!   NodeList getElementsByName(DOMString elementName);
 //!
 //!   // dynamic markup insertion
 //!   [CEReactions] Document open(optional DOMString unused1, optional DOMString unused2); // both arguments are ignored
@@ -63,8 +70,15 @@
 //!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString vlinkColor;
 //!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString alinkColor;
 //!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString bgColor;
+//!   [SameObject] readonly attribute HTMLCollection anchors;
+//!   [SameObject] readonly attribute HTMLCollection applets;
 //! };
 //! ```
+//!
+//! Die Sammlungen sind lebende `HTMLCollection` am Dokument
+//! ([`collection`]); `plugins` ist dieselbe wie `embeds`.
+//! `getElementsByName` gibt ein lebendes `NodeList`, für denselben Namen
+//! dasselbe.
 //!
 //! Abweichungen, bis es mehrere Dokumente je Seite gibt: Der Konstruktor
 //! wirft *NotSupportedError*, und von `ElementCreationOptions` lesen
@@ -84,8 +98,8 @@
 
 use mb_base::DomString;
 use mb_dom::{
-    Document, DomError, NameContext, Namespace, NodeId, NodeKind, is_valid_attribute_local_name,
-    is_valid_element_local_name, validate_and_extract,
+    Document, DomError, ElementFilter, NameContext, Namespace, NodeId, NodeKind,
+    is_valid_attribute_local_name, is_valid_element_local_name, validate_and_extract,
 };
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
@@ -93,6 +107,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
+use super::collections::{Members, collection};
 use super::event_handlers;
 use super::html_element;
 use super::node::{
@@ -128,7 +143,7 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 19] = [
+static ATTRIBUTES: [Attribute; 27] = [
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
     Attribute::readonly("compatMode", &COMPAT_MODE_GETTER),
@@ -144,6 +159,14 @@ static ATTRIBUTES: [Attribute; 19] = [
     Attribute::readonly("head", &HEAD_GETTER),
     Attribute::readonly("currentScript", &CURRENT_SCRIPT_GETTER),
     Attribute::readonly("defaultView", &DEFAULT_VIEW_GETTER),
+    Attribute::readonly("images", &IMAGES_GETTER),
+    Attribute::readonly("embeds", &EMBEDS_GETTER),
+    Attribute::readonly("plugins", &PLUGINS_GETTER),
+    Attribute::readonly("links", &LINKS_GETTER),
+    Attribute::readonly("forms", &FORMS_GETTER),
+    Attribute::readonly("scripts", &SCRIPTS_GETTER),
+    Attribute::readonly("anchors", &ANCHORS_GETTER),
+    Attribute::readonly("applets", &APPLETS_GETTER),
     Attribute::readonly("children", &parent_node::DOCUMENT_CHILDREN),
     Attribute::readonly(
         "firstElementChild",
@@ -159,7 +182,7 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 24] = [
+static OPERATIONS: [Builtin; 25] = [
     entry(
         "getElementById",
         1,
@@ -208,6 +231,7 @@ static OPERATIONS: [Builtin; 24] = [
         2,
         create_processing_instruction,
     ),
+    entry("getElementsByName", 1, get_elements_by_name),
     entry("createAttribute", 1, create_attribute),
     entry("createAttributeNS", 2, create_attribute_ns),
     entry("importNode", 1, import_node),
@@ -673,6 +697,50 @@ fn create_comment<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     create_character_data(agent, scope, call, Document::create_comment)
+}
+
+/// Die Sammlungen des Dokuments, nach Nummer für [`get_collection`].
+static COLLECTIONS: [ElementFilter; 7] = [
+    ElementFilter::IMAGES,
+    ElementFilter::EMBEDS,
+    ElementFilter::LINKS,
+    ElementFilter::FORMS,
+    ElementFilter::SCRIPTS,
+    ElementFilter::ANCHORS,
+    ElementFilter::APPLETS,
+];
+
+static IMAGES_GETTER: Builtin = entry("get images", 0, get_collection::<0>);
+static EMBEDS_GETTER: Builtin = entry("get embeds", 0, get_collection::<1>);
+static PLUGINS_GETTER: Builtin = entry("get plugins", 0, get_collection::<1>);
+static LINKS_GETTER: Builtin = entry("get links", 0, get_collection::<2>);
+static FORMS_GETTER: Builtin = entry("get forms", 0, get_collection::<3>);
+static SCRIPTS_GETTER: Builtin = entry("get scripts", 0, get_collection::<4>);
+static ANCHORS_GETTER: Builtin = entry("get anchors", 0, get_collection::<5>);
+static APPLETS_GETTER: Builtin = entry("get applets", 0, get_collection::<6>);
+
+/// Der Getter einer Sammlung des Dokuments: immer dieselbe ([SameObject]).
+fn get_collection<'s, const WHICH: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &DOCUMENT)?;
+    let filter = COLLECTIONS[WHICH].clone();
+    collection(agent, scope, &host, node, Members::Elements(filter))
+}
+
+/// `getElementsByName(elementName)`
+fn get_elements_by_name<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &DOCUMENT)?;
+    require_arguments(agent, call, 1)?;
+    let name = to_dom_string(agent, scope, call.arguments[0])?;
+    let members = Members::ElementNodes(ElementFilter::Name(name));
+    collection(agent, scope, &host, node, members)
 }
 
 /// `createAttribute(localName)`: Ein Name, der kein *valid attribute local

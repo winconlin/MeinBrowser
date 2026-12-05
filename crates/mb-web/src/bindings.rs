@@ -28,6 +28,7 @@ pub(crate) mod attr;
 pub(crate) mod attributes;
 pub(crate) mod character_data;
 pub(crate) mod collections;
+pub(crate) mod dataset;
 pub(crate) mod document;
 pub(crate) mod document_fragment;
 pub(crate) mod document_type;
@@ -40,6 +41,7 @@ pub(crate) mod node;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;
 pub(crate) mod selectors;
+pub(crate) mod token_list;
 pub(crate) mod window;
 
 use mb_base::DomString;

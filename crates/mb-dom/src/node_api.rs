@@ -200,6 +200,56 @@ pub enum ElementFilter {
     /// Die Nachkommen mit allen Klassen aus dem Text (*list of elements
     /// with class names*, `getElementsByClassName`).
     ClassNames(DomString),
+    /// Die Sammlungen des Dokuments (HTML §3.1.3, *DOM tree accessors*):
+    /// HTML-Elemente mit einem dieser lokalen Namen, auf Wunsch nur mit
+    /// einem Attribut ohne Namensraum. `images`, `embeds` (und `plugins`),
+    /// `forms`, `scripts`, `links` (`a` und `area` mit `href`) und
+    /// `anchors` (`a` mit `name`); `applets` hat keine Namen und bleibt leer.
+    Html {
+        local_names: &'static [&'static str],
+        attribute: Option<&'static str>,
+    },
+    /// Die HTML-Elemente, deren Attribut `name` genau der Text ist
+    /// (`getElementsByName`).
+    Name(DomString),
+}
+
+impl ElementFilter {
+    /// `document.images`
+    pub const IMAGES: ElementFilter = ElementFilter::Html {
+        local_names: &["img"],
+        attribute: None,
+    };
+    /// `document.embeds` und `document.plugins`
+    pub const EMBEDS: ElementFilter = ElementFilter::Html {
+        local_names: &["embed"],
+        attribute: None,
+    };
+    /// `document.forms`
+    pub const FORMS: ElementFilter = ElementFilter::Html {
+        local_names: &["form"],
+        attribute: None,
+    };
+    /// `document.scripts`
+    pub const SCRIPTS: ElementFilter = ElementFilter::Html {
+        local_names: &["script"],
+        attribute: None,
+    };
+    /// `document.links`
+    pub const LINKS: ElementFilter = ElementFilter::Html {
+        local_names: &["a", "area"],
+        attribute: Some("href"),
+    };
+    /// `document.anchors`
+    pub const ANCHORS: ElementFilter = ElementFilter::Html {
+        local_names: &["a"],
+        attribute: Some("name"),
+    };
+    /// `document.applets`: immer leer.
+    pub const APPLETS: ElementFilter = ElementFilter::Html {
+        local_names: &[],
+        attribute: None,
+    };
 }
 
 /// Ein [`ElementFilter`], vorbereitet für die Suche.
@@ -220,12 +270,21 @@ enum Matcher {
         classes: BTreeSet<DomString>,
         quirks: bool,
     },
+    Html {
+        local_names: &'static [&'static str],
+        attribute: Option<&'static str>,
+    },
+    Name(DomString),
 }
 
 /// So viele verglichene Codeeinheiten zählen beim Suchen wie ein besuchter
 /// Knoten, wie bei den Bindings (256 Codeeinheiten oder 16 Knoten je
 /// Arbeitsschritt).
 pub(crate) const UNITS_PER_NODE: usize = 16;
+
+/// Ein Attribut, an dem die Suche nach `href` oder `name` vorbeigeht, zählt
+/// wie ein besuchter Knoten.
+const UNITS_PER_ATTRIBUTE: usize = UNITS_PER_NODE;
 
 impl Document {
     // Lesen
@@ -951,6 +1010,17 @@ impl Document {
                     Matcher::ClassNames { classes, quirks }
                 }
             }
+            ElementFilter::Html {
+                local_names: [], ..
+            } => Matcher::None,
+            ElementFilter::Html {
+                local_names,
+                attribute,
+            } => Matcher::Html {
+                local_names,
+                attribute: *attribute,
+            },
+            ElementFilter::Name(name) => Matcher::Name(name.clone()),
         }
     }
 
@@ -1041,6 +1111,32 @@ impl Document {
                     }
                 });
                 (found.len() == classes.len(), class.len())
+            }
+            Matcher::Html {
+                local_names,
+                attribute,
+            } => {
+                let matched = element.namespace == Some(Namespace::Html)
+                    && local_names
+                        .iter()
+                        .any(|local_name| element.local_name == **local_name)
+                    && attribute.is_none_or(|name| element.attribute(name).is_some());
+                (
+                    matched,
+                    element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE),
+                )
+            }
+            Matcher::Name(name) => {
+                if element.namespace != Some(Namespace::Html) {
+                    return (false, 0);
+                }
+                let scanned = element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE);
+                match element.attribute("name") {
+                    Some(value) if value.len() == name.len() => {
+                        (value == name, scanned.saturating_add(name.len()))
+                    }
+                    _ => (false, scanned),
+                }
             }
         }
     }

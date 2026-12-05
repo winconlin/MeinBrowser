@@ -60,6 +60,7 @@ use super::attributes;
 use super::html_element;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
+use super::token_list;
 use super::{
     boolean, dom_string_value, entry, interface_object, null, nullable_string, require_arguments,
     selectors, str_value, to_dom_string,
@@ -72,7 +73,7 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 13] = [
+static ATTRIBUTES: [Attribute; 14] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
@@ -82,6 +83,11 @@ static ATTRIBUTES: [Attribute; 13] = [
         "className",
         &attributes::CLASS_NAME_GETTER,
         &attributes::CLASS_NAME_SETTER,
+    ),
+    Attribute::writable(
+        "classList",
+        &token_list::CLASS_LIST_GETTER,
+        &token_list::CLASS_LIST_SETTER,
     ),
     Attribute::readonly("attributes", &attr::ATTRIBUTES_GETTER),
     Attribute::readonly("children", &parent_node::ELEMENT_CHILDREN),

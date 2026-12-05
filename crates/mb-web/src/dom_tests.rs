@@ -5,9 +5,12 @@
 //! Suche nach Elementen und die Grenzen für Arbeit und Speicher.
 
 mod attr_nodes;
+mod dataset;
+mod document_collections;
 mod handler_attributes;
 mod handlers;
 mod html_elements;
+mod token_lists;
 
 use std::collections::BTreeMap;
 
