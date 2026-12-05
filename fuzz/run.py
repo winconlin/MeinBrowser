@@ -14,7 +14,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLCHAIN = "nightly-2026-10-27"
-TARGETS = ("html", "css", "url", "xml", "png", "gif", "deflate", "font", "json", "encoding", "unicode", "page", "page-scripts", "js", "js-runtime", "js-execute", "webidl", "regexp", "bigint", "date", "arraybuffer", "weak", "atomics", "sha256", "code-cache", "js-pre-check", "temporal", "temporal-plain", "temporal-date-time", "temporal-instant", "temporal-zoned", "sha384", "sha512", "hmac")
+TARGETS = ("html", "css", "url", "xml", "png", "gif", "deflate", "font", "json", "encoding", "unicode", "page", "page-scripts", "js", "js-runtime", "js-execute", "webidl", "regexp", "bigint", "date", "arraybuffer", "weak", "atomics", "sha256", "code-cache", "js-pre-check", "temporal", "temporal-plain", "temporal-date-time", "temporal-instant", "temporal-zoned", "sha384", "sha512", "hmac", "hkdf")
 WATCHDOG_GRACE = 120
 STAT = re.compile(r"^stat::(number_of_executed_units|average_exec_per_sec|peak_rss_mb):\s*(\d+)\s*$")
 

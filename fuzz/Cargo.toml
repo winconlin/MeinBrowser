@@ -276,3 +276,10 @@ path = "fuzz_targets/hmac.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hkdf"
+path = "fuzz_targets/hkdf.rs"
+test = false
+doc = false
+bench = false

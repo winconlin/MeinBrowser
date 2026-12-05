@@ -248,6 +248,7 @@ pub const SOURCES: [Source; 11] = [
             "/gen-val/json-files/HMAC-SHA2-256-1.0/internalProjection.json",
             "/gen-val/json-files/HMAC-SHA2-384-1.0/internalProjection.json",
             "/gen-val/json-files/HMAC-SHA2-512-1.0/internalProjection.json",
+            "/gen-val/json-files/KDA-HKDF-Sp800-56Cr1/internalProjection.json",
         ],
     },
     Source {
@@ -269,6 +270,8 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/HMAC/rfc-4231-sha256.txt",
             "/vectors/cryptography_vectors/HMAC/rfc-4231-sha384.txt",
             "/vectors/cryptography_vectors/HMAC/rfc-4231-sha512.txt",
+            "/vectors/cryptography_vectors/KDF/rfc-5869-HKDF-SHA256.txt",
+            "/vectors/cryptography_vectors/KDF/hkdf-generated.txt",
         ],
     },
 ];

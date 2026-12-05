@@ -48,6 +48,9 @@ pub use sha512::{sha384, sha512};
 mod hmac;
 pub use hmac::hmac;
 
+mod hkdf;
+pub use hkdf::hkdf;
+
 pub const MAX_INPUT: usize = 4096;
 pub const MAX_FONT_INPUT: usize = 65536;
 const MAX_PIXELS: u64 = 4096;
