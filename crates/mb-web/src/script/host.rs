@@ -203,6 +203,10 @@ pub(crate) struct WindowHost {
     /// schon gelten: Elementknoten und Name des Handlers
     /// ([`crate::bindings::event_handlers::apply_parsed`]).
     pub(crate) handler_attributes: RefCell<BTreeSet<(NodeId, &'static str)>>,
+    /// Elemente ohne Wrapper, deren Handler aus Attributen `document.open()`
+    /// gelöscht hat: Mit dem ersten Wrapper gelten sie nicht wieder
+    /// ([`crate::bindings::event_handlers::erase_unwrapped`]).
+    pub(crate) erased_handlers: RefCell<BTreeSet<NodeId>>,
     /// *current document readiness*
     readiness: Cell<DocumentReadiness>,
     /// Das `script`, das gerade läuft (`document.currentScript`).
@@ -268,6 +272,7 @@ impl WindowHost {
             wrappers: RefCell::new(BTreeMap::new()),
             collections: RefCell::new(Collections::default()),
             handler_attributes: RefCell::new(BTreeSet::new()),
+            erased_handlers: RefCell::new(BTreeSet::new()),
             readiness: Cell::new(DocumentReadiness::Loading),
             current_script: Cell::new(None),
             realm: Cell::new(None),

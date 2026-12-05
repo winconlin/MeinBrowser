@@ -289,6 +289,8 @@ fn erase_all_listeners(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) 
         });
         if let Some(wrapper) = wrapper {
             erase_listeners(agent, scope, wrapper)?;
+        } else {
+            event_handlers::erase_unwrapped(agent, host, node)?;
         }
     }
     let realm = realm_of(agent, host)?;
