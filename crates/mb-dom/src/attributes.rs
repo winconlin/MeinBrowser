@@ -260,6 +260,18 @@ impl Document {
         Some(node)
     }
 
+    /// Ob das Attribut an der Stelle `index` einen Attr-Knoten hat. Der
+    /// behält den Wert, wenn das Attribut das Element verlässt
+    /// ([`Document::remove_attribute_at`], [`Document::replace_attribute_at`]).
+    pub fn attribute_has_node(&self, element: NodeId, index: usize) -> bool {
+        self.attributes(element)
+            .get(index)
+            .is_some_and(|attribute| {
+                let key = (element, attribute.namespace, attribute.local_name.clone());
+                self.attr_nodes.contains_key(&key)
+            })
+    }
+
     /// Setzt den Wert eines Attr ohne Element (*set an existing attribute
     /// value*, Schritt 1). An einem Element ändert sich der Wert über
     /// [`Document::change_attribute`].
@@ -483,8 +495,12 @@ mod tests {
             ],
         );
         // Derselbe Knoten bei jeder Frage; er liest den Wert am Element.
+        assert!(!document.attribute_has_node(div, 0));
         let a = document.attribute_node(div, 0).expect("Attr");
         assert_eq!(document.attribute_node(div, 0), Some(a));
+        assert!(document.attribute_has_node(div, 0));
+        assert!(!document.attribute_has_node(div, 1));
+        assert!(!document.attribute_has_node(div, 5));
         assert_eq!(document.kind(a), Some(crate::NodeKind::Attribute));
         assert_eq!(document.attr_index(a), Some((div, 0)));
         document.change_attribute(div, 0, string("neu"));

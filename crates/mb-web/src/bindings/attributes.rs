@@ -223,9 +223,18 @@ pub(crate) fn remove(
         .len()
         .saturating_sub(index.saturating_add(1));
     spend_nodes(agent, behind)?;
+    let kept = host.document.borrow().attribute_has_node(node, index);
     let removed = host.document.borrow_mut().remove_attribute_at(node, index);
     if let Some(attribute) = removed {
-        host.credit_dom_bytes(attribute_bytes(attribute_units(&attribute)));
+        // Hat das Attribut einen Attr-Knoten, behält der den Wert; der
+        // bleibt bezahlt.
+        let units = attribute_units(&attribute);
+        let freed = if kept {
+            units.saturating_sub(attribute.value.len())
+        } else {
+            units
+        };
+        host.credit_dom_bytes(attribute_bytes(freed));
         event_handlers::attribute_changed(
             agent,
             scope,
@@ -667,7 +676,7 @@ pub(crate) fn set_attribute_node<'s>(
     element: NodeId,
     attr: NodeId,
 ) -> Completion<Local<'s>> {
-    let (owner, namespace, local_name, units) = {
+    let (owner, namespace, local_name, units, value_units) = {
         let document = host.document.borrow();
         let Some(data) = document.attr(attr) else {
             return Err(throw_type_error(agent));
@@ -676,13 +685,20 @@ pub(crate) fn set_attribute_node<'s>(
             .namespace
             .and_then(|namespace| document.namespace_url(namespace))
             .map(DomString::from);
+        let value_units = document.attr_value(attr).map_or(0, DomString::len);
         let units = data
             .prefix
             .as_ref()
             .map_or(0, DomString::len)
             .saturating_add(data.local_name.len())
-            .saturating_add(document.attr_value(attr).map_or(0, DomString::len));
-        (data.element(), namespace, data.local_name.clone(), units)
+            .saturating_add(value_units);
+        (
+            data.element(),
+            namespace,
+            data.local_name.clone(),
+            units,
+            value_units,
+        )
     };
     if owner.is_some_and(|owner| owner != element) {
         return Err(throw_dom_error(
@@ -697,21 +713,28 @@ pub(crate) fn set_attribute_node<'s>(
     if old == Some(attr) {
         return wrap_option(agent, scope, host, Some(attr));
     }
+    // Der Wert des neuen Attr ist schon bezahlt (er hängt an keinem
+    // Element) und geht ans Element; der Attr selbst behält keine Kopie.
     match index {
         Some(index) => {
-            let old_units = host
+            // Der alte Attr behält den alten Wert, der bleibt bezahlt.
+            let (old_units, old_value_units) = host
                 .document
                 .borrow()
                 .attributes(element)
                 .get(index)
-                .map_or(0, attribute_units);
-            charge_data_change(host, old_units, units)?;
+                .map_or((0, 0), |old| (attribute_units(old), old.value.len()));
+            charge_data_change(
+                host,
+                old_units.saturating_add(value_units),
+                units.saturating_add(old_value_units),
+            )?;
             host.document
                 .borrow_mut()
                 .replace_attribute_at(element, index, attr);
         }
         None => {
-            host.charge_dom_bytes(attribute_bytes(units))?;
+            host.charge_dom_bytes(attribute_bytes(units.saturating_sub(value_units)))?;
             host.document.borrow_mut().append_attr(element, attr);
         }
     }

@@ -484,7 +484,10 @@ festhalten oder den Speicher füllen.
   Kopien. Argumente bezahlen nach ihrer Länge, der neue Wert ebenso.
   `NamedNodeMap` und `dataset` bezahlen ihre Namen nach der Zahl der
   Attribute und der Länge der Namen. Neue `Attr` zählen wie andere Knoten
-  gegen `Scripting::dom_bytes`. Die Sammlungen des Dokuments und
+  gegen `Scripting::dom_bytes`. Behält ein `Attr` den Wert, wenn sein
+  Attribut entfernt oder ersetzt wird, bleibt der Wert bezahlt; geht ein
+  `Attr` ohne Element an ein Element, wandert sein schon bezahlter Wert
+  mit und zählt nicht doppelt. Die Sammlungen des Dokuments und
   `getElementsByName` bezahlen je Element seine Attribute wie Knoten,
   denn sie suchen darin nach `href` und `name`.
 - Teile der Daten zu ändern kopiert die Daten, also kostet jede Änderung

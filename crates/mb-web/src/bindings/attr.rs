@@ -306,10 +306,7 @@ fn supported_names(agent: &mut Agent, scope: &Scope, map: Local<'_>) -> Completi
     let document = host.document.borrow();
     let attributes = document.attributes(element);
     spend_nodes(agent, attributes.len())?;
-    let lowered = document.is_html_document()
-        && document
-            .element(element)
-            .is_some_and(|data| data.namespace == Some(Namespace::Html));
+    let lowered = hides_uppercase(&document, element);
     let mut names: Vec<Vec<u16>> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for attribute in attributes {
@@ -320,7 +317,7 @@ fn supported_names(agent: &mut Agent, scope: &Scope, map: Local<'_>) -> Completi
         }
         name.extend(attribute.local_name.code_units());
         spend_units(agent, name.len())?;
-        if lowered && name.iter().any(|unit| (0x41..=0x5A).contains(unit)) {
+        if lowered && has_ascii_upper(&name) {
             continue;
         }
         if seen.insert(name.clone()) {
@@ -330,6 +327,23 @@ fn supported_names(agent: &mut Agent, scope: &Scope, map: Local<'_>) -> Completi
     Ok(names)
 }
 
+/// Ob die Namen von `element` keine großen ASCII-Buchstaben haben dürfen:
+/// an einem HTML-Element in einem HTML-Dokument.
+fn hides_uppercase(document: &Document, element: NodeId) -> bool {
+    document.is_html_document()
+        && document
+            .element(element)
+            .is_some_and(|data| data.namespace == Some(Namespace::Html))
+}
+
+fn has_ascii_upper(name: &[u16]) -> bool {
+    name.iter().any(|unit| (0x41..=0x5A).contains(unit))
+}
+
+/// Der Getter benannter Eigenschaften: `getNamedItem`, aber nur für
+/// unterstützte Namen. `getNamedItem` schreibt an HTML-Elementen klein und
+/// fände zu `ID` das Attribut `id`; `ID` ist dort aber kein unterstützter
+/// Name, also auch keine Eigenschaft.
 fn named_item<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -338,6 +352,9 @@ fn named_item<'s>(
 ) -> Completion<Option<Local<'s>>> {
     let element = owner_of(agent, scope, map)?;
     let host = window_host(agent)?;
+    if has_ascii_upper(name) && hides_uppercase(&host.document.borrow(), element) {
+        return Ok(None);
+    }
     let index = find_named(agent, &host, element, &DomString::from_code_units(name))?;
     if index.is_none() {
         return Ok(None);
