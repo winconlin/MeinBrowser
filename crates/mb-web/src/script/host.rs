@@ -53,6 +53,10 @@ use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
+use crate::bindings::ui_events::{
+    BEFORE_UNLOAD_EVENT, COMPOSITION_EVENT, CUSTOM_EVENT, FOCUS_EVENT, HASH_CHANGE_EVENT,
+    KEYBOARD_EVENT, MOUSE_EVENT, TEXT_EVENT, UI_EVENT, WHEEL_EVENT,
+};
 use crate::bindings::window::WINDOW;
 use crate::page::BaseTracker;
 
@@ -935,6 +939,16 @@ impl Host for WindowHost {
             &EVENT,
             &ERROR_EVENT,
             &PROMISE_REJECTION_EVENT,
+            &CUSTOM_EVENT,
+            &UI_EVENT,
+            &FOCUS_EVENT,
+            &MOUSE_EVENT,
+            &WHEEL_EVENT,
+            &KEYBOARD_EVENT,
+            &COMPOSITION_EVENT,
+            &TEXT_EVENT,
+            &HASH_CHANGE_EVENT,
+            &BEFORE_UNLOAD_EVENT,
             &NODE,
             &NODE_LIST,
             &HTML_COLLECTION,

@@ -26,6 +26,8 @@
 //!   [NewObject] ProcessingInstruction createProcessingInstruction(DOMString target, DOMString data);
 //!   [NewObject] Attr createAttribute(DOMString localName);
 //!   [NewObject] Attr createAttributeNS(DOMString? namespace, DOMString qualifiedName);
+//!
+//!   [NewObject] Event createEvent(DOMString interface); // legacy
 //!   [CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options = false);
 //!   [CEReactions] Node adoptNode(Node node);
 //! };
@@ -109,12 +111,14 @@ use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_erro
 
 use super::collections::{Members, collection};
 use super::event_handlers;
+use super::event_target::realm_of;
 use super::html_element;
 use super::node::{
     NODE, charge_mutation, clone, finish_mutation, node_argument, nullable_node_argument,
     this_node, wrap_option,
 };
 use super::parent_node::{self, IN_DOCUMENT};
+use super::ui_events;
 use super::{
     entry, interface_object, measure, require_arguments, str_value, throw_dom_error, to_dom_string,
     to_nullable_dom_string,
@@ -182,7 +186,7 @@ static ATTRIBUTES: [Attribute; 27] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 25] = [
+static OPERATIONS: [Builtin; 26] = [
     entry(
         "getElementById",
         1,
@@ -234,6 +238,7 @@ static OPERATIONS: [Builtin; 25] = [
     entry("getElementsByName", 1, get_elements_by_name),
     entry("createAttribute", 1, create_attribute),
     entry("createAttributeNS", 2, create_attribute_ns),
+    entry("createEvent", 1, create_event),
     entry("importNode", 1, import_node),
     entry("adoptNode", 1, adopt_node),
     entry("open", 0, open),
@@ -746,6 +751,31 @@ fn get_elements_by_name<'s>(
 /// `createAttribute(localName)`: Ein Name, der kein *valid attribute local
 /// name* ist, wirft `InvalidCharacterError`; in einem HTML-Dokument wird
 /// er klein.
+/// `createEvent(interface)` (DOM, Abschnitt 4.5): ein nicht
+/// initialisiertes Ereignis der Schnittstelle aus der Tabelle in
+/// [`ui_events`]; ein anderer Name wirft `NotSupportedError`.
+fn create_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let name = call.argument(agent, scope, 0);
+    let name = idl::to_dom_string(agent, scope, name)?;
+    let name = idl::string_units_charged(agent, name)?;
+    let Some(interface) = ui_events::create_event_interface(&name) else {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::NotSupported,
+        ));
+    };
+    let realm = realm_of(agent, &host)?;
+    ui_events::create_blank_event(agent, scope, realm, interface)
+}
+
 fn create_attribute<'s>(
     agent: &mut Agent,
     scope: &'s Scope,

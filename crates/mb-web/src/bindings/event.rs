@@ -109,7 +109,9 @@ const ERROR: usize = 10;
 // `PromiseRejectionEvent`
 const PROMISE: usize = 6;
 const REASON: usize = 7;
-const FIELDS: usize = 11;
+/// So viele Felder hat die Zelle; die ab 6 gehören den Unterklassen, auch
+/// denen in [`super::ui_events`].
+pub(crate) const FIELDS: usize = 21;
 
 // Die Flags (DOM, Abschnitt 2.2), dazu `bubbles`, `cancelable` und
 // `isTrusted`.
@@ -117,12 +119,12 @@ pub(crate) const STOP_PROPAGATION: i32 = 1;
 pub(crate) const STOP_IMMEDIATE_PROPAGATION: i32 = 1 << 1;
 pub(crate) const CANCELED: i32 = 1 << 2;
 pub(crate) const IN_PASSIVE_LISTENER: i32 = 1 << 3;
-const COMPOSED: i32 = 1 << 4;
-const INITIALIZED: i32 = 1 << 5;
+pub(crate) const COMPOSED: i32 = 1 << 4;
+pub(crate) const INITIALIZED: i32 = 1 << 5;
 pub(crate) const DISPATCH: i32 = 1 << 6;
 pub(crate) const BUBBLES: i32 = 1 << 7;
-const CANCELABLE: i32 = 1 << 8;
-const TRUSTED: i32 = 1 << 9;
+pub(crate) const CANCELABLE: i32 = 1 << 8;
+pub(crate) const TRUSTED: i32 = 1 << 9;
 /// Die Phase steht in den Bits ab hier.
 const PHASE_SHIFT: i32 = 10;
 const PHASE_MASK: i32 = 3 << PHASE_SHIFT;
@@ -349,7 +351,7 @@ pub(crate) fn set_rejection_fields(
 
 /// Eine neue Zelle mit `type`, Zielen *null*, dem Zeitstempel von jetzt
 /// und den Vorgaben der Unterklassen.
-fn new_record<'s>(
+pub(crate) fn new_record<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     event_type: Local<'_>,
@@ -374,7 +376,7 @@ fn new_record<'s>(
 }
 
 /// `this` als Ereignis von `interface` und seine Zelle.
-fn this_record<'s>(
+pub(crate) fn this_record<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
@@ -396,7 +398,7 @@ fn flag<'s>(
 }
 
 /// Ein Feld von `this`.
-fn field<'s>(
+pub(crate) fn field<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
@@ -411,7 +413,7 @@ fn field<'s>(
 
 /// Die Mitglieder von `EventInit` in lexikographischer Reihenfolge, als
 /// Flags.
-fn event_init(agent: &mut Agent, scope: &Scope, init: Local<'_>) -> Completion<i32> {
+pub(crate) fn event_init(agent: &mut Agent, scope: &Scope, init: Local<'_>) -> Completion<i32> {
     let mut flags = INITIALIZED;
     for (name, mask) in [
         ("bubbles", BUBBLES),
@@ -429,7 +431,7 @@ fn event_init(agent: &mut Agent, scope: &Scope, init: Local<'_>) -> Completion<i
 
 /// Die Schritte von *constructing events* nach dem Umwandeln der
 /// Argumente: das Objekt für new.target, Zeitstempel, `type` und Flags.
-fn construct<'s>(
+pub(crate) fn construct<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
@@ -731,12 +733,26 @@ fn init_event<'s>(
     let event_type = idl::to_dom_string(agent, scope, event_type)?;
     let bubbles = optional_boolean(agent, call, 1);
     let cancelable = optional_boolean(agent, call, 2);
+    initialize(agent, scope, record, event_type, bubbles, cancelable);
+    Ok(idl::undefined(agent, scope))
+}
+
+/// Die Schritte von `initEvent` und der anderen `init…Event` nach dem
+/// Umwandeln der Argumente: Während des Versands geschieht nichts, und es
+/// kommt `false`; sonst *initialize*: Flags zurück, `isTrusted` aus, Ziel
+/// *null*, `composed` bleibt; dann `true`.
+pub(crate) fn initialize(
+    agent: &Agent,
+    scope: &Scope,
+    record: Local<'_>,
+    event_type: Local<'_>,
+    bubbles: bool,
+    cancelable: bool,
+) -> bool {
     let old = flags(agent, record);
     if old & DISPATCH != 0 {
-        return Ok(idl::undefined(agent, scope));
+        return false;
     }
-    // *initialize*: Flags zurück, `isTrusted` aus, Ziel *null*; `composed`
-    // bleibt.
     let mut flags = INITIALIZED | (old & COMPOSED);
     if bubbles {
         flags |= BUBBLES;
@@ -748,7 +764,7 @@ fn init_event<'s>(
     cell_set(agent, record, TYPE, event_type);
     let null = null(agent, scope);
     cell_set(agent, record, TARGET, null);
-    Ok(idl::undefined(agent, scope))
+    true
 }
 
 /// Ob das Ereignis initialisiert ist und nicht gerade versandt wird, wie

@@ -64,7 +64,7 @@ use mb_js::value::Kind;
 use super::event::{self, EVENT, Phase};
 use super::event_handlers;
 use super::node::{node_of, wrap};
-use super::window::WINDOW;
+use super::window::{CURRENT_EVENT, WINDOW};
 use super::{
     boolean, cell_get, cell_int, cell_len, cell_set, cell_set_int, entry, interface_object,
     is_object, measure, new_cell, require_arguments, spend_nodes, spend_units,
@@ -729,6 +729,14 @@ fn invoke(
         if flags & ONCE != 0 {
             remove_listener(agent, scope, current, listener)?;
         }
+        // *inner invoke*, Schritte 8 bis 10: Das Fenster merkt sich das
+        // Ereignis für `window.event`. Ohne Frames gehört jeder Listener
+        // zum Realm des Hosts.
+        let global = host.realm().map(|realm| agent.global_object(scope, realm));
+        let previous_event = global.map(|global| slot(agent, scope, global, CURRENT_EVENT));
+        if let Some(global) = global {
+            set_slot(agent, global, CURRENT_EVENT, event);
+        }
         let passive = flags & PASSIVE != 0;
         if passive {
             event::update_flags(agent, record, event::IN_PASSIVE_LISTENER, 0);
@@ -747,6 +755,10 @@ fn invoke(
         };
         if passive {
             event::update_flags(agent, record, 0, event::IN_PASSIVE_LISTENER);
+        }
+        // Schritt 15, auch wenn der Listener warf.
+        if let (Some(global), Some(previous)) = (global, previous_event) {
+            set_slot(agent, global, CURRENT_EVENT, previous);
         }
         match result {
             Ok(()) => {}
