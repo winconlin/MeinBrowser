@@ -363,6 +363,8 @@ HKDF ergänzt den Anbieter mit Extract und Expand über HMAC-SHA-256, HMAC-SHA-3
 
 AES-128 und AES-256 ergänzen den Anbieter als Blockchiffren. Die Byte-Ersetzung und ihre Umkehr nutzen Feldarithmetik mit festen Rechenfolgen. AES-GCM authentifiziert die Zusatzdaten und das Chiffrat mit einem vollständigen 128-Bit-Tag. Beim Öffnen wird der Tag vor der Entschlüsselung geprüft. [FIPS 197-upd1, Mai 2023](https://doi.org/10.6028/NIST.FIPS.197-upd1) [NIST SP 800-38D, November 2007](https://doi.org/10.6028/NIST.SP.800-38D)
 
+X25519 ergänzt den Anbieter um die Schlüsselvereinbarung mit der Montgomery-Leiter. Die Leiter tauscht Feldglieder mit Bitmasken. Sie verarbeitet auch nichtkanonische Koordinaten und lehnt ein gemeinsames Geheimnis aus lauter Nullbytes ab. [RFC 7748, Januar 2016](https://www.rfc-editor.org/rfc/rfc7748)
+
 ### 4.12 Speicherung
 
 Ein eigener, absturzsicherer Speicherkern (Schreib-Log plus B-Baum) trägt alles, was dauerhaft gespeichert wird: Cookies, `localStorage`, IndexedDB, Cache API, das Origin Private File System, Verlauf, Lesezeichen, Einstellungen und Erweiterungsspeicher. Passwörter werden zusätzlich mit dem Schlüsselbund des Systems verschlüsselt.
@@ -555,6 +557,8 @@ HMAC wird mit RFC-4231- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hmac` geprü
 HKDF wird mit RFC-5869- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hkdf` geprüft.
 
 AES und AES-GCM werden mit NIST-CAVP- und ACVP-Vektoren sowie mit den Fuzz-Zielen `aes` und `aes-gcm` geprüft.
+
+X25519 wird mit RFC-7748- und NIST-ACVP-Vektoren sowie mit dem Fuzz-Ziel `x25519` gegen ein unabhängiges Feldmodell geprüft.
 
 ### 8.4 Restrisiken, ehrlich benannt
 

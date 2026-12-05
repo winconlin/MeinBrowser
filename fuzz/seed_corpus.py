@@ -706,6 +706,9 @@ def main():
     write("aes-gcm", "leer", bytes(3 + 16 + 12))
     write("aes-gcm", "zusatzdaten", bytes([1, 0, 21]) + bytes(range(32 + 12 + 21 + 47)))
     write("aes-gcm", "anderer-iv", bytes([2, 14, 17]) + bytes(range(16 + 15 + 17 + 65)))
+    write("x25519", "basispunkt", bytes(range(32)) + bytes([9]) + bytes(31))
+    write("x25519", "nichtkanonisch", bytes(range(32)) + bytes([246]) + bytes([255]) * 31)
+    write("x25519", "nullkoordinate", bytes(64))
 
 
 if __name__ == "__main__":

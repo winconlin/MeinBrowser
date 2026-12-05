@@ -254,6 +254,9 @@ pub const SOURCES: [Source; 11] = [
             "/gen-val/json-files/KDA-HKDF-Sp800-56Cr1/internalProjection.json",
             "/gen-val/json-files/ACVP-AES-ECB-1.0/internalProjection.json",
             "/gen-val/json-files/ACVP-AES-GCM-1.0/internalProjection.json",
+            "/gen-val/json-files/XECDH-SSC-RFC7748/internalProjection.json",
+            "/gen-val/json-files/XECDH-keyGen-RFC7748/internalProjection.json",
+            "/gen-val/json-files/XECDH-keyVer-RFC7748/internalProjection.json",
         ],
     },
     Source {
@@ -283,6 +286,7 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmEncryptExtIV256.rsp",
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt128.rsp",
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt256.rsp",
+            "/vectors/cryptography_vectors/asymmetric/X25519/rfc7748.txt",
         ],
     },
 ];

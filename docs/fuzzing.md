@@ -204,3 +204,14 @@ geprüfte AES-Blockoperation. Es führt den Zähler als Bytes und rechnet
 GHASH mit niederwertig beginnenden Polynomkoeffizienten. Zusätzlich zu
 Chiffrat und Tag prüft das Ziel das Öffnen mit richtigem und verändertem
 Tag. Bei der Ablehnung muss das Chiffrat im Ausgabepuffer stehen bleiben.
+
+## X25519
+
+Das Ziel `x25519` liest einen Skalar und eine u-Koordinate mit je 32 Bytes.
+Das Modell multipliziert Feldwerte durch binäres Addieren und Verdoppeln
+mit sofortiger modularer Reduktion. Es verwendet eine äquivalente
+Verdopplungsformel der Montgomery-Leiter und berechnet die Inverse mit
+der binären Darstellung von p − 2. Die Startdateien enthalten den
+Basispunkt, seine nichtkanonische Kodierung mit gesetztem oberstem Bit
+und die Nullkoordinate. Bei einem Nullergebnis muss der Anbieter den
+Vorgang ablehnen und den Ausgabepuffer unverändert lassen.

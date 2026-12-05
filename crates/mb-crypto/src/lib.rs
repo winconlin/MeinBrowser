@@ -7,7 +7,7 @@
 //! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
 //! HMAC verwendet diese Verfahren nach FIPS 198-1. HKDF baut nach
 //! RFC 5869 darauf auf. AES-128 und AES-256 folgen FIPS 197.
-//! AES-GCM folgt NIST SP 800-38D.
+//! AES-GCM folgt NIST SP 800-38D. X25519 folgt RFC 7748.
 //!
 //! # Konstante Laufzeit
 //!
@@ -47,6 +47,14 @@
 //! Tagvergleich erfasst alle 16 Bytes. Die Authentifizierung muss
 //! erfolgreich sein, bevor sich der Eingabepuffer beim Öffnen ändert.
 //!
+//! X25519 durchläuft 255 Schritte der Montgomery-Leiter. Die Bits des
+//! Skalars steuern Bitmasken für den Austausch der Koordinaten. Die
+//! Feldarithmetik und die Inversion haben feste Rechenfolgen. Erst nach
+//! einem Vergleich aller Ergebnisbytes wird eine Nullausgabe abgelehnt.
+//! Die eigene Skalarkopie, der Leiterzustand und die Puffer für das
+//! gemeinsame Geheimnis werden mit der oben beschriebenen Schranke
+//! überschrieben. Der Ausgabepuffer gehört dem Aufrufer.
+//!
 //! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
@@ -58,6 +66,7 @@ mod hkdf;
 mod hmac;
 mod sha256;
 mod sha512;
+mod x25519;
 
 #[cfg(test)]
 mod tests;
@@ -67,6 +76,7 @@ use std::fmt;
 pub use aes::AesError;
 pub use hkdf::{HkdfError, HkdfPrk};
 pub use hmac::{HmacContext, HmacTag};
+pub use x25519::{X25519_BASEPOINT, X25519Error};
 
 /// Ein Hashverfahren.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -271,6 +281,21 @@ pub trait Provider: Send + Sync {
     ) -> Result<(), AesError> {
         Err(AesError::Unsupported)
     }
+
+    /// Multipliziert `peer` mit dem geheimen Skalar nach RFC 7748 §5.
+    /// Mit [`X25519_BASEPOINT`] wird daraus der eigene öffentliche Schlüssel.
+    /// Das oberste Bit von `peer` wird verworfen. Nichtkanonische Koordinaten
+    /// werden modulo 2²⁵⁵ − 19 verarbeitet. Eine Nullausgabe wird gemäß der
+    /// Prüfung in §6.1 abgelehnt. Bei Fehlern bleibt `output` unverändert.
+    /// Für geheime Ausgaben verwaltet und überschreibt der Aufrufer `output`.
+    fn x25519(
+        &self,
+        _private: &[u8; 32],
+        _peer: &[u8; 32],
+        _output: &mut [u8; 32],
+    ) -> Result<(), X25519Error> {
+        Err(X25519Error::Unsupported)
+    }
 }
 
 /// Der eigene Anbieter mit den Verfahren dieses Crates.
@@ -335,5 +360,14 @@ impl Provider for Builtin {
         data: &mut [u8],
     ) -> Result<(), AesError> {
         gcm::open(key, iv, aad, tag, data)
+    }
+
+    fn x25519(
+        &self,
+        private: &[u8; 32],
+        peer: &[u8; 32],
+        output: &mut [u8; 32],
+    ) -> Result<(), X25519Error> {
+        x25519::exchange(private, peer, output)
     }
 }
