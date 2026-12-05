@@ -15,7 +15,8 @@ pub struct Source {
     pub name: &'static str,
     pub repository: &'static str,
     pub commit: &'static str,
-    /// Muster für `git sparse-checkout` ohne Kegelmodus, mit `/` am Anfang.
+    /// Muster für `git sparse-checkout` ohne Kegelmodus, mit `/` am Anfang;
+    /// ein `*` steht höchstens einmal und nur im letzten Teil.
     pub paths: &'static [&'static str],
 }
 
