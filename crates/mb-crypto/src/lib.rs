@@ -5,6 +5,7 @@
 //! ein anderer lässt sich einsetzen, ohne die Aufrufer zu ändern.
 //!
 //! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
+//! HMAC verwendet diese Verfahren nach FIPS 198-1.
 //!
 //! # Konstante Laufzeit
 //!
@@ -19,11 +20,20 @@
 //! Verfahren, der Datenlänge, der Aufteilung der Eingabe und den
 //! Schleifenindizes ab. Das ist eine Eigenschaft des Quelltexts.
 //!
+//! Bei HMAC sind das gewählte Hashverfahren sowie Schlüssel-, Nachrichten-
+//! und Taglänge öffentlich. Die Schlüsselbytes werden nur kopiert, mit
+//! festen Padbytes verknüpft und gehasht. [`HmacTag::verify`] verarbeitet
+//! bei passender Länge jedes Byte. Eigene Puffer mit Schlüsselmaterial
+//! werden vor der Freigabe mit Nullen überschrieben. Die Schranke durch
+//! `black_box` erschwert das Entfernen dieser Schreibvorgänge durch den
+//! Compiler. Compilerkopien und Register sind davon nicht erfasst.
+//!
 //! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
 #![forbid(unsafe_code)]
 
+mod hmac;
 mod sha256;
 mod sha512;
 
@@ -31,6 +41,8 @@ mod sha512;
 mod tests;
 
 use std::fmt;
+
+pub use hmac::{HmacContext, HmacTag};
 
 /// Ein Hashverfahren.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -126,6 +138,14 @@ pub trait HashContext: Send {
     fn finish(self: Box<Self>) -> Digest;
 }
 
+/// Überschreibt einen eigenen Puffer und gibt dem Compiler einen
+/// beobachtbaren Zugriff darauf. `black_box` ist eine Optimierungsschranke
+/// nach bestem Bemühen und erfasst keine Kopien des Puffers.
+fn wipe<T: Copy + Default>(buffer: &mut [T]) {
+    buffer.fill(T::default());
+    std::hint::black_box(buffer);
+}
+
 /// Die Schnittstelle zu einem Anbieter der Kryptografie.
 pub trait Provider: Send + Sync {
     /// Beginnt einen Hash mit dem Verfahren `algorithm`.
@@ -136,6 +156,19 @@ pub trait Provider: Send + Sync {
         let mut context = self.hash(algorithm);
         context.update(data);
         context.finish()
+    }
+
+    /// Beginnt HMAC mit dem gewählten Hashverfahren und Schlüssel.
+    /// `None` bedeutet, dass der Anbieter dieses Verfahren nicht anbietet.
+    fn hmac_begin(&self, _algorithm: HashAlgorithm, _key: &[u8]) -> Option<Box<dyn HmacContext>> {
+        None
+    }
+
+    /// Berechnet einen vollständigen HMAC-Tag für `data`.
+    fn hmac(&self, algorithm: HashAlgorithm, key: &[u8], data: &[u8]) -> Option<HmacTag> {
+        let mut context = self.hmac_begin(algorithm, key)?;
+        context.update(data);
+        Some(context.finish())
     }
 }
 
@@ -162,5 +195,13 @@ impl Provider for Builtin {
             HashAlgorithm::Sha384 => sha512::Sha512::new_384().digest(data),
             HashAlgorithm::Sha512 => sha512::Sha512::new_512().digest(data),
         }
+    }
+
+    fn hmac_begin(&self, algorithm: HashAlgorithm, key: &[u8]) -> Option<Box<dyn HmacContext>> {
+        Some(hmac::Hmac::begin(algorithm, key))
+    }
+
+    fn hmac(&self, algorithm: HashAlgorithm, key: &[u8], data: &[u8]) -> Option<HmacTag> {
+        Some(hmac::Hmac::digest(algorithm, key, data))
     }
 }

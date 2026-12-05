@@ -63,6 +63,7 @@ Das Fuzzing-Lockfile legt die vollständigen Entwicklungsabhängigkeiten fest, d
 | `js-pre-check` | Vorgeprüfte Funktionsrümpfe in `mb-js`: das erste Byte wählt Script oder Modul, UTF-8 oder UTF-16LE und die Regeln für vorgeprüfte Rümpfe; nach dem Nachlesen gleichen Fehler, Funktionen, die Analyse für den Übersetzer und der Bytecode denen des ganz gelesenen Quelltexts |
 | `sha384` | SHA-384 über den Anbieter, mit ganzer und stückweiser Eingabe gegen ein unabhängiges 64-Bit-Modell |
 | `sha512` | SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen dasselbe Modell mit dem Anfangswert und der Ausgabelänge von SHA-512 |
+| `hmac` | HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen die direkte Gleichung und mit veränderten Tags |
 
 Die eingecheckten Startkorpora liegen unter `fuzz/seeds/ZIEL/`. Der Läufer kopiert sie in das veränderliche, ignorierte Arbeitskorpus `fuzz/corpus/ZIEL/`. Nach dem Einrichten der Werkzeuge und Abhängigkeiten brauchen die Testläufe keine externen Testsammlungen oder Netzverbindungen. Generierte Korpora, Rohprotokolle, Buildausgaben und Fehlerdateien bleiben in ignorierten lokalen Verzeichnissen.
 
@@ -159,3 +160,16 @@ nach FIPS 180-4, Abschnitte 4.2.3, 5.3.4 und 5.3.5. Ein Test prüft das
 Modell für beide Varianten gegen veröffentlichte CAVP-Vektoren.
 Die Startdateien decken die leere Nachricht, die Auffüllgrenze bei 111
 und 112 Bytes, die Blockgrenze bei 128 Bytes und mehrere Blöcke ab.
+
+## HMAC
+
+Das Ziel `hmac` verarbeitet höchstens 4 KiB. Das erste Byte wählt eines
+der drei SHA-2-Verfahren. Die nächsten zwei Bytes ergeben eine
+Big-Endian-Zahl für die Schlüssellänge, reduziert modulo der Nutzlastlänge
+plus eins. Das vierte Byte plus eins bestimmt die Stücklänge der
+Nachricht. Das Modell baut die Eingaben für inneren und äußeren SHA-2-Hash
+getrennt nach FIPS 198-1 §4 auf. Es nutzt dafür nur die einzeln geprüften
+Hashverfahren. Der Anbieter muss bei einem Aufruf und bei stückweiser
+Verarbeitung denselben Tag liefern und gekürzte oder veränderte Tags
+ablehnen. Die Startdateien decken unter anderem leere Eingaben sowie
+Schlüssel an und über den SHA-2-Blockgrenzen ab.
