@@ -6,15 +6,15 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1369 Dateien, Harness OK in 1027; bestanden 63826 von 71355 Untertests
-# dom/events	178	121	235	744
-# dom/nodes	360	298	1347	5634
+# 1369 Dateien, Harness OK in 1028; bestanden 65526 von 71355 Untertests
+# dom/events	178	122	235	744
+# dom/nodes	360	298	3030	5634
 # html/dom/reflection	11	11	60728	61302
 # html/semantics/scripting-1	493	377	1183	2804
 # html/webappapis/dynamic-markup-insertion	155	97	66	315
 # html/webappapis/scripting	112	76	102	267
 # html/webappapis/timers	16	13	21	23
-# webidl/ecmascript-binding	44	34	144	266
+# webidl/ecmascript-binding	44	34	161	266
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
 dom/events/AddEventListenerOptions-passive.any.js	OK	5	5
 dom/events/AddEventListenerOptions-signal.any.js	OK	2	11
@@ -78,7 +78,7 @@ dom/events/EventTarget-this-of-listener.html	OK	0	6
 dom/events/EventTarget-window-constructor.html	OK	1	1
 dom/events/KeyEvent-initKeyEvent.html	OK	0	3
 dom/events/click-on-absolute-pseudo.html	OK	0	1
-dom/events/element-click.html	ERROR	0	3
+dom/events/element-click.html	OK	0	3
 dom/events/event-disabled-dynamic.html	OK	0	1
 dom/events/event-global-event-targets.html	OK	0	5
 dom/events/event-global-extra.window.js	TIMEOUT	0	6
@@ -193,7 +193,7 @@ dom/events/webkit-animation-start-event.html	ERROR	0	0
 dom/events/webkit-transition-end-event.html	ERROR	0	0
 dom/events/window-composed-path.html	OK	1	1
 dom/events/window-event-restored-after-throwing-onerror.html	OK	0	1
-dom/nodes/Attr-prefix.html	OK	0	6
+dom/nodes/Attr-prefix.html	OK	6	6
 dom/nodes/CharacterData-appendChild.html	OK	9	9
 dom/nodes/CharacterData-appendData.html	OK	14	14
 dom/nodes/CharacterData-data.html	OK	16	16
@@ -252,7 +252,7 @@ dom/nodes/Document-createProcessingInstruction.html	OK	12	12
 dom/nodes/Document-createTextNode.html	OK	6	6
 dom/nodes/Document-createTreeWalker.html	OK	1	5
 dom/nodes/Document-doctype.html	OK	1	2
-dom/nodes/Document-getElementById.html	OK	13	18
+dom/nodes/Document-getElementById.html	OK	14	18
 dom/nodes/Document-getElementsByClassName.html	OK	1	1
 dom/nodes/Document-getElementsByTagName.html	OK	18	18
 dom/nodes/Document-getElementsByTagNameNS.html	OK	14	14
@@ -269,7 +269,7 @@ dom/nodes/Element-childElementCount-dynamic-remove.html	OK	1	1
 dom/nodes/Element-childElementCount-nochild.html	OK	1	1
 dom/nodes/Element-childElementCount.html	OK	1	1
 dom/nodes/Element-children.html	OK	2	2
-dom/nodes/Element-classlist.html	OK	20	1420
+dom/nodes/Element-classlist.html	OK	1420	1420
 dom/nodes/Element-closest-null-selectors.html	OK	2	2
 dom/nodes/Element-closest.html	OK	28	29
 dom/nodes/Element-firstElementChild-namespace.html	OK	1	1
@@ -292,11 +292,11 @@ dom/nodes/Element-nextElementSibling.html	OK	1	1
 dom/nodes/Element-previousElementSibling.html	OK	1	1
 dom/nodes/Element-querySelectorAll-context-element.html	OK	3	3
 dom/nodes/Element-remove.html	OK	4	4
-dom/nodes/Element-removeAttribute.html	OK	0	2
-dom/nodes/Element-removeAttributeNS.html	OK	0	1
+dom/nodes/Element-removeAttribute.html	OK	2	2
+dom/nodes/Element-removeAttributeNS.html	OK	1	1
 dom/nodes/Element-setAttribute-crbug-1138487.html	OK	1	1
-dom/nodes/Element-setAttribute.html	OK	1	2
-dom/nodes/Element-setAttributeNodeNS.html	OK	0	3
+dom/nodes/Element-setAttribute.html	OK	2	2
+dom/nodes/Element-setAttributeNodeNS.html	OK	3	3
 dom/nodes/Element-siblingElement-null.html	OK	1	1
 dom/nodes/Element-tagName-adopt.html	OK	0	1
 dom/nodes/Element-tagName.html	OK	4	6
@@ -318,7 +318,7 @@ dom/nodes/MutationObserver-textContent.html	ERROR	0	1
 dom/nodes/MutationObserver-transient-registered-observers.window.js	OK	0	15
 dom/nodes/Node-appendChild-cereactions-vs-script.window.js	OK	0	1
 dom/nodes/Node-appendChild.html	OK	8	11
-dom/nodes/Node-baseURI.html	OK	4	9
+dom/nodes/Node-baseURI.html	OK	9	9
 dom/nodes/Node-childNodes-cache-2.html	OK	1	1
 dom/nodes/Node-childNodes-cache.html	OK	1	1
 dom/nodes/Node-childNodes.html	OK	5	6
@@ -326,8 +326,8 @@ dom/nodes/Node-cloneNode-XMLDocument.html	OK	0	1
 dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js	OK	0	1
 dom/nodes/Node-cloneNode-document-with-doctype.html	OK	0	3
 dom/nodes/Node-cloneNode-parser-created-names.html	OK	2	2
-dom/nodes/Node-cloneNode-svg.html	OK	2	4
-dom/nodes/Node-cloneNode.html	OK	5	135
+dom/nodes/Node-cloneNode-svg.html	OK	4	4
+dom/nodes/Node-cloneNode.html	OK	132	135
 dom/nodes/Node-compareDocumentPosition.html	ERROR	0	0
 dom/nodes/Node-constants.html	OK	8	8
 dom/nodes/Node-contains.html	ERROR	0	0
@@ -335,7 +335,7 @@ dom/nodes/Node-insertBefore.html	OK	14	40
 dom/nodes/Node-isConnected-shadow-dom.html	OK	0	2
 dom/nodes/Node-isConnected.html	OK	1	2
 dom/nodes/Node-isEqualNode.html	OK	6	9
-dom/nodes/Node-isSameNode.html	OK	6	9
+dom/nodes/Node-isSameNode.html	OK	7	9
 dom/nodes/Node-lookupNamespaceURI.html	ERROR	0	68
 dom/nodes/Node-mutation-adoptNode.html	OK	0	2
 dom/nodes/Node-nodeName.html	OK	6	6
@@ -413,9 +413,9 @@ dom/nodes/adoption.window.js	OK	0	6
 dom/nodes/append-on-Document.html	ERROR	0	0
 dom/nodes/attach-shadow-realm-after-adoption.html	ERROR	0	0
 dom/nodes/attributes-namednodemap-cross-document.window.js	OK	0	2
-dom/nodes/attributes-namednodemap.html	OK	0	8
-dom/nodes/attributes.html	OK	27	67
-dom/nodes/case.html	OK	200	285
+dom/nodes/attributes-namednodemap.html	OK	8	8
+dom/nodes/attributes.html	OK	65	67
+dom/nodes/case.html	OK	285	285
 dom/nodes/create-element-realm-after-adoption.html	ERROR	0	0
 dom/nodes/getElementById-namespaced-id.html	OK	0	4
 dom/nodes/getElementsByClassName-01.htm	OK	1	1
@@ -534,8 +534,8 @@ dom/nodes/moveBefore/style-applies.html	OK	0	1
 dom/nodes/moveBefore/stylesheet-cascade-order.html	TIMEOUT	0	1
 dom/nodes/moveBefore/stylesheet-no-refetch.html	TIMEOUT	0	1
 dom/nodes/moveBefore/throws-exception.html	OK	0	1
-dom/nodes/name-validation.html	OK	1	5
-dom/nodes/namespaced-attribute-mutations.html	OK	9	24
+dom/nodes/name-validation.html	OK	3	5
+dom/nodes/namespaced-attribute-mutations.html	OK	10	24
 dom/nodes/node-creation-realm.html	OK	0	13
 dom/nodes/node-realm-adoption-after-frame-removal.html	OK	0	3
 dom/nodes/node-realm-mixed-across-adoption.html	OK	0	4
@@ -1361,7 +1361,7 @@ webidl/ecmascript-binding/es-exceptions/exceptions.html	TIMEOUT	6	6
 webidl/ecmascript-binding/global-immutable-prototype.any.js	OK	2	2
 webidl/ecmascript-binding/global-object-implicit-this-value-cross-realm.html	TIMEOUT	0	6
 webidl/ecmascript-binding/global-object-implicit-this-value.any.js	ERROR	1	6
-webidl/ecmascript-binding/has-instance.html	OK	1	3
+webidl/ecmascript-binding/has-instance.html	OK	2	3
 webidl/ecmascript-binding/interface-object-set-receiver.html	OK	1	2
 webidl/ecmascript-binding/interface-object.html	OK	3	4
 webidl/ecmascript-binding/interface-prototype-constructor-set-receiver.html	OK	0	2
@@ -1372,14 +1372,14 @@ webidl/ecmascript-binding/iterator-prototype-object.html	OK	0	4
 webidl/ecmascript-binding/legacy-callback-interface-object.html	OK	0	8
 webidl/ecmascript-binding/legacy-factor-function-subclass.window.js	OK	0	1
 webidl/ecmascript-binding/legacy-factory-function-builtin-properties.window.js	OK	0	1
-webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html	OK	0	4
-webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html	OK	0	3
-webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html	OK	1	5
-webidl/ecmascript-binding/legacy-platform-object/Set.html	OK	4	11
+webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html	OK	2	4
+webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html	OK	2	3
+webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html	OK	5	5
+webidl/ecmascript-binding/legacy-platform-object/Set.html	OK	8	11
 webidl/ecmascript-binding/no-regexp-special-casing.any.js	OK	2	4
 webidl/ecmascript-binding/observable-array-no-leak-of-internals.window.js	OK	0	1
 webidl/ecmascript-binding/observable-array-ownkeys.window.js	OK	0	1
-webidl/ecmascript-binding/put-forwards.html	OK	0	11
+webidl/ecmascript-binding/put-forwards.html	OK	4	11
 webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html	OK	3	8
 webidl/ecmascript-binding/sequence-conversion.html	ERROR	0	0
 webidl/ecmascript-binding/setter-argument.html	ERROR	0	0

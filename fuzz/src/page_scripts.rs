@@ -206,6 +206,15 @@ mod tests {
              until-found,2,rtl,lief,true,HTMLElement,HTMLUnknownElement,red"
         );
 
+        // Attr und NamedNodeMap, DOMTokenList, dataset und die Sammlungen
+        // des Dokuments (Schritt 19b).
+        let mut page = seed("tokens");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "z c,2,true,SyntaxError,2,neuWert,5,los,true,36,1,true,true,1"
+        );
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");

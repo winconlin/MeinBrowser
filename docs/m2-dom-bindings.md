@@ -6,10 +6,12 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `event.rs`, `node.rs`, `document.rs`, `element.rs`, `character_data.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
 `parent_node.rs`, `attributes.rs`, seit 18a `event_handlers.rs`, seit
-19a `reflect.rs` und `html_element.rs`), die
+19a `reflect.rs` und `html_element.rs`, seit 19b `attr.rs`,
+`associated.rs`, `token_list.rs` und `dataset.rs`), die
 Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
-und `crates/mb-dom/src/attributes.rs`.
+und `crates/mb-dom/src/attributes.rs`, seit 19b auch
+`crates/mb-dom/src/token_list.rs` und `crates/mb-dom/src/dataset.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -24,12 +26,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex` |
-| 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)) |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex`, seit 19b `dataset` |
+| 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); seit 19b `relList` an `a`, `area`, `form` und `link`, `sizes` an `link`, `blocking` an `link`, `script` und `style`, `sandbox` an `iframe` und `htmlFor` an `output` |
+| `Attr`, `NamedNodeMap` | seit 19b alle Mitglieder ([Attr, DOMTokenList und dataset](#attr-domtokenlist-und-dataset-19b)) |
+| `DOMTokenList`, `DOMStringMap` | seit 19b alle Mitglieder |
 | `HTMLTemplateElement` | `content`, seit 19a die Attribute für deklarative Shadow Roots |
 | `HTMLBodyElement`, `HTMLFrameSetElement` | seit 18a die Handler aus WindowEventHandlers, seit 19a die veralteten Attribute |
 | `Window`, `Document`, `HTMLElement` | seit 18a die Handler aus GlobalEventHandlers, am Fenster auch WindowEventHandlers, am Dokument `onreadystatechange` und `onvisibilitychange` ([Ereignishandler](#ereignishandler-18a)) |
@@ -49,6 +53,12 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   des Knotens, die Liste der Listener und die Generation (§4.5 in
   [architektur.md](architektur.md)). Bis auf Weiteres lebt ein Wrapper so
   lange wie der Realm (Entscheidung vom 1.12.2026).
+- Objekte, die zu einem Element gehören und immer dieselben sind
+  ([SameObject]: `attributes`, jede `DOMTokenList`, `dataset`), hält das
+  Fenster seit 19b je Element und Art einmal (`bindings/associated.rs`),
+  wie die Wrapper der Knoten so lange wie den Realm. Ihr erster Platz ist
+  der Wrapper des Elements. Jedes neue zählt mit 128 Bytes gegen
+  `Scripting::dom_bytes`.
 - Die Schnittstelle folgt der Art des Knotens. Seit 19a hat jedes Element
   im HTML-Namensraum die Schnittstelle aus dem Index der Elemente in HTML
   (*element interface*, `html_element::html_interface`): `h1` bis `h6`
@@ -342,6 +352,50 @@ Medien, Maße aus dem Layout (`width` an `img` und `input`), `meter` und
 `autocomplete`, `loading` an Medien und `type` und `hreflang` an `area`,
 die WPT prüft, HTML aber nicht kennt.
 
+### Attr, DOMTokenList und dataset (19b)
+
+- **`Attr`** ist ein Knoten (`NodeKind::Attribute`), aber die Attribute
+  eines Elements bleiben in dessen Liste. Ein `Attr` entsteht erst, wenn
+  ein Skript es verlangt (`attributes`, `getAttributeNode`), und hängt
+  über eine Tabelle (Element, Namensraum, lokaler Name) an seinem
+  Attribut; danach ist es immer dasselbe. Angehängt liest es den Wert des
+  Elements, und `value`, `nodeValue` und `textContent` ändern das Attribut
+  wie `setAttribute`. Beim Entfernen oder Ersetzen löst es sich und
+  behält den letzten Wert. `setAttributeNode` wirft
+  `InUseAttributeError` für ein `Attr` an einem anderen Element und tritt
+  bei gleichem Namen an die Stelle des alten. `compareDocumentPosition`
+  ordnet `Attr` am selben Element nach der Liste und eines am Vorfahren
+  vor dessen Nachkommen; Kopie und *equals* vergleichen Namensraum, Namen
+  und Wert. `createAttribute` schreibt in HTML-Dokumenten klein.
+- **`NamedNodeMap`** rechnet bei jedem Zugriff mit der Liste, wie sie
+  gerade ist. Ihre Namen sind die *qualified names* ohne doppelte, an
+  einem HTML-Element ohne die mit großen ASCII-Buchstaben, die
+  `getNamedItem` nie fände; sie sind nicht aufzählbar.
+- **`DOMTokenList`** hat keine eigene Kopie der Wörter: Jeder Zugriff
+  zerlegt den Wert des Attributs neu (*ordered set parser*), und jede
+  Änderung schreibt ihn mit Leerzeichen verbunden zurück (*update
+  steps*), außer ohne Attribut und ohne Wörter. `add`, `remove`,
+  `toggle` und `replace` wandeln erst alle Argumente um und prüfen dann
+  (`SyntaxError` für leer, `InvalidCharacterError` für Leerraum; bei
+  `replace` erst beide auf leer). `supports()` kennt an `a`, `area` und
+  `form` `noopener`, `noreferrer` und `opener` (dieser Browser öffnet
+  keine weiteren Fenster), an `link` nur `alternate` und `stylesheet`,
+  die die Seite verarbeitet, bei `blocking` `render` und bei `sandbox`
+  die Schlüsselwörter aus HTML; `classList`, `sizes` und `htmlFor` haben
+  keine und werfen einen TypeError. Die Setter mit [PutForwards=value]
+  lesen die Liste mit [[Get]] und setzen `value` mit [[Set]], so dass
+  überschriebene Eigenschaften wirken (WebIDL §3.7.6).
+- **`dataset`** steht an `HTMLElement` (SVG- und MathML-Elemente haben
+  hier noch keine eigene Schnittstelle). Seine Namen sind die Attribute
+  ohne Namensraum, die mit `data-` beginnen und keine großen
+  ASCII-Buchstaben haben; `-x` wird `X`. `DOMStringMap` hat dafür den
+  benannten Setter und Löscher, den die Laufzeit seit 19b kennt
+  ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)), und
+  [LegacyOverrideBuiltIns]: Ein Attribut `data-to-string` verdeckt
+  `toString`. Der Setter wandelt den Wert um und wirft dann `SyntaxError`
+  für `-` vor einem kleinen Buchstaben und `InvalidCharacterError` für
+  einen ungültigen Namen.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -375,6 +429,12 @@ die WPT prüft, HTML aber nicht kennt.
   die letzten acht Listen vor, solange sich weder Baum noch Attribute
   ändern (`Document::tree_version` in `mb-dom`). Eine Schleife über
   `length` und Indizes geht so nur einmal durch den Baum.
+- Seit 19b gibt es die Sammlungen des Dokuments als `HTMLCollection` mit
+  dem Dokument als Wurzel: `images`, `embeds` (dieselbe wie `plugins`),
+  `links` (`a` und `area` mit `href`), `forms`, `scripts`, `anchors` (`a`
+  mit `name`) und das immer leere `applets`, alle nur im HTML-Namensraum.
+  `getElementsByName` gibt ein lebendes `NodeList` der HTML-Elemente,
+  deren Attribut `name` genau der Text ist, für denselben Namen dasselbe.
 - Was eine Sammlung enthält, rechnet `mb-dom` aus (`filter_elements`,
   `named_items` in `node_api.rs`), auch den Vergleich der Namen im
   HTML-Dokument und die Klassen ohne Groß- und Kleinschreibung im
@@ -418,6 +478,15 @@ festhalten oder den Speicher füllen.
   seiner Länge, bevor sie ihn als Zahl, Schlüsselwort oder URL lesen;
   eine Schleife, die ein langes Attribut immer wieder liest, erschöpft
   also die Quote.
+- Eine `DOMTokenList` bezahlt bei jedem Zugriff den Wert nach seiner
+  Länge und jedes Wort wie einen Knoten, denn jedes geht durch die Menge
+  der schon gesehenen; die Wörter sind dabei Ausschnitte des Werts, keine
+  Kopien. Argumente bezahlen nach ihrer Länge, der neue Wert ebenso.
+  `NamedNodeMap` und `dataset` bezahlen ihre Namen nach der Zahl der
+  Attribute und der Länge der Namen. Neue `Attr` zählen wie andere Knoten
+  gegen `Scripting::dom_bytes`. Die Sammlungen des Dokuments und
+  `getElementsByName` bezahlen je Element seine Attribute wie Knoten,
+  denn sie suchen darin nach `href` und `name`.
 - Teile der Daten zu ändern kopiert die Daten, also kostet jede Änderung
   nach alter und neuer Länge; eine Schleife mit `appendData` an einem
   wachsenden Text erschöpft die Quote. `substringData` kostet nach der
@@ -466,9 +535,8 @@ festhalten oder den Speicher füllen.
 
 Später oder auf anderen Spuren:
 
-- `Attr`, `NamedNodeMap` und was sie braucht (`attributes`,
-  `getAttributeNode` und Verwandte), `classList`, `relList` und andere mit
-  `DOMTokenList`, `dataset` (Schritt 19b, seit 5.12.2026 bei Claude)
+- `dataset` an SVG- und MathML-Elementen, `part` mit `DOMTokenList`
+  (Shadow DOM), `document.all`
 - `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
   entfernen und wieder einzufügen
 - `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`, die
@@ -558,7 +626,19 @@ Später oder auf anderen Spuren:
   Zeichenketten, URLs, Wahrheitswerten, Zahlen mit allen Grenzen und
   aufgezählten Werten, `hidden`, `translate`, `tabIndex`, `text`,
   `async`, `supports()`, `href` an `base`, die Teile der URL an `a` und
-  `area` und `dir` und die Farben am Dokument.
+  `area` und `dir` und die Farben am Dokument. Seit 19b
+  (`dom_tests/attr_nodes.rs`, `token_lists.rs`, `dataset.rs`,
+  `document_collections.rs`) `attributes` als lebende `NamedNodeMap` mit
+  Indizes und Namen, `Attr` mit Wert in beide Richtungen, Anlegen,
+  Umhängen und Entfernen mit allen Fehlern, Namensräume, Position,
+  Kopie und Gleichheit, versteckte Namen mit Großbuchstaben und dass
+  `Attr` Speicher kosten; `classList` mit allen Methoden, Fehlern und
+  Reihenfolge der Umwandlung, [PutForwards] mit überschriebenem Getter,
+  die Listen an den HTML-Elementen mit `supports()` und dass lange
+  Listen Quote kosten; `dataset` mit Namen, Lesen, Setzen, Löschen,
+  [LegacyOverrideBuiltIns] und Fehlern und dass viele Attribute Quote
+  kosten; die Sammlungen des Dokuments und `getElementsByName`, lebend
+  und mit Quote.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -568,11 +648,15 @@ Später oder auf anderen Spuren:
   `ParentNode` und `ChildNode`, die Teile der Daten, `splitText`,
   `wholeText`, `normalize`, *equals*, `compareDocumentPosition`, *adopt*,
   *validate and extract* und die Tabelle der Namensräume.
+  `cargo test -p mb-dom token_list` und `cargo test -p mb-dom dataset`
+  prüfen seit 19b die Wörter einer `DOMTokenList` und die Namen von
+  `dataset`.
   `cargo test -p mb-dom attributes` prüft die Suche nach Namen und nach
   Namensraum, Ändern und Entfernen mit Journal und Version und dass die
-  Suche ihre Arbeit meldet.
+  Suche ihre Arbeit meldet, seit 19b auch die `Attr`-Knoten zu ihren
+  Attributen und ihre Position.
 - `cargo test -p mb-dom html` prüft dazu die Merkmale von `script` und
   welche Skripte das Dokument zum Vorbereiten meldet, `cargo test -p
   mb-xml`, dass der XML-Parser seine Skripte markiert.
-- `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit
-  mit einer Testschnittstelle ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).
+- `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit,
+  seit 19b auch benannte Setter und Löscher, mit Testschnittstellen ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).
