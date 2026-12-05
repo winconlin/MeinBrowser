@@ -372,6 +372,11 @@ fn document_tests_are_chosen_like_the_manifest() {
         document_area("html/webappapis/timers/a.html"),
         "html/webappapis/timers"
     );
+    assert_eq!(
+        document_area("html/dom/reflection-forms.html"),
+        "html/dom/reflection"
+    );
+    assert_eq!(document_area("html/dom/documents/a.html"), "html");
     assert_eq!(document_area("css/a.html"), "css");
 }
 

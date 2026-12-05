@@ -292,7 +292,9 @@ nennt.
 
 ### Auswahl
 
-Sieben Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+Acht Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`html/dom/reflection-` (seit Schritt 19a; nur die Dateien
+`html/dom/reflection-*.html`, ohne Unterverzeichnisse),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
 `html/webappapis/timers/` und `webidl/ecmascript-binding/`. Darin zählt
@@ -302,9 +304,11 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.358 Dateien. Die
-Testdaten enthalten die sieben Bereiche und die 22 Dateien außerhalb, die
-ihre Seiten laden (`tools/testdata/src/lib.rs`).
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.369 Dateien. Die
+Testdaten enthalten die acht Bereiche und die 33 Dateien außerhalb, die
+ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
+`html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
+prüfen.
 
 ### Seite und Abrufe
 
@@ -359,20 +363,27 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 4.12.2026
+### Stand am 5.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 119 | 235 von 744 | 31,5 % |
-| `dom/nodes` | 360 | 298 | 1.329 von 5.634 | 23,5 % |
-| `html/semantics/scripting-1` | 493 | 363 | 796 von 2.804 | 28,3 % |
+| `dom/events` | 178 | 121 | 235 von 744 | 31,5 % |
+| `dom/nodes` | 360 | 298 | 1.347 von 5.634 | 23,9 % |
+| `html/dom/reflection` | 11 | 11 | 60.728 von 61.302 | 99,0 % |
+| `html/semantics/scripting-1` | 493 | 377 | 1.183 von 2.804 | 42,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 66 von 315 | 20,9 % |
-| `html/webappapis/scripting` | 112 | 75 | 99 von 267 | 37,0 % |
+| `html/webappapis/scripting` | 112 | 76 | 102 von 267 | 38,2 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
-| **alle** | 1.358 | 999 | 2.690 von 10.053 | 26,7 % |
+| **alle** | 1.369 | 1.027 | 63.826 von 71.355 | 89,4 % |
 
-Der Release-Build braucht für alle 1.358 Dateien gut zwei Minuten auf einer
+Die elf Reflexionstests bringen 61.302 Untertests mit, sechsmal so viele
+wie die übrigen sieben Bereiche zusammen; ihr Anteil sagt also wenig über
+den Rest. Ohne sie bestehen 3.098 von 10.053 Untertests (30,8 %), Harness
+OK in 1.016 von 1.358 Dateien; am 4.12.2026 waren es 2.690 (26,7 %) und
+999.
+
+Der Release-Build braucht für alle 1.369 Dateien gut zwei Minuten auf einer
 Maschine mit vier Kernen. Von den Dateien ist die Harness in 214 TIMEOUT
 und in 145 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
@@ -414,6 +425,24 @@ und die drei `invalid-uncompiled-raw-handler-*`; in `dom/events`
 `Body-FrameSet-Event-Handlers.html` ganz (48 statt 24), in `dom/nodes`
 `remove-unscopable.html` (Bereich wie `with`). Die Tests mit `click()`
 oder `location` scheitern weiter an diesen Schnittstellen.
+
+Mit den Schnittstellen der HTML-Elemente und den spiegelnden Attributen
+(19a) bestehen in den Reflexionstests 60.728 von 61.302 Untertests; sieben
+der elf Dateien ganz. Was fehlt, ist Verhalten über das Spiegeln hinaus
+([m2-dom-bindings.md](m2-dom-bindings.md#spiegelnde-attribute-19a)):
+`progress.max` und `meter` mit `double`, `loading` an Medien,
+`autocomplete`, `value` und `label` an `option`, `nonce`, die Maße von
+`img` und `input` und `type` und `hreflang` an `area`, die HTML nicht
+kennt. In den übrigen Bereichen bestehen 408 Untertests mehr, keine Datei
+weniger; 17 Dateien wechseln zu OK, vor allem in
+`html/semantics/scripting-1/the-script-element/`, weil
+`script.type = "module"`, `noModule`, `text` und `crossOrigin` jetzt das
+Attribut setzen. `the-template-element/reflect-html-for.html` besteht 365
+statt 41 von 403. Drei Dateien enden mit ERROR statt TIMEOUT, ohne einen
+Untertest zu verlieren: In `module/errorhandling.html` lädt das Modul mit
+falschem MIME-Typ jetzt wirklich als Modul, weil `type` spiegelt; der
+Läufer kennt `?pipe=header(…)` nicht und liefert es als Skript, das
+dann mit SyntaxError scheitert.
 
 ## Befunde
 

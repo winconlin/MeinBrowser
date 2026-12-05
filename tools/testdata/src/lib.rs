@@ -71,6 +71,7 @@ pub const SOURCES: [Source; 11] = [
             // Dateien außerhalb dieser Bereiche, die sie laden.
             "/dom/events/",
             "/dom/nodes/",
+            "/html/dom/reflection-*.html",
             "/html/semantics/scripting-1/",
             "/html/webappapis/dynamic-markup-insertion/",
             "/html/webappapis/scripting/",
@@ -87,6 +88,7 @@ pub const SOURCES: [Source; 11] = [
             "/dom/common.js",
             "/dom/constants.js",
             "/fullscreen/trusted-click.js",
+            "/html/dom/elements-*.js",
             "/html/dom/new-harness.js",
             "/html/dom/original-harness.js",
             "/html/dom/reflection.js",
