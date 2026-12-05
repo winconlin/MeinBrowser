@@ -1571,8 +1571,11 @@ fn get_url_part<'s, const AREA: bool, const PART: u8>(
 }
 
 /// Der Setter eines Teils der URL: `href` setzt das Attribut. Für die
-/// übrigen Teile geschieht ohne URL nichts; sonst ändert der Setter die URL
-/// wie der von `URL` und schreibt sie zurück (*update href*).
+/// übrigen Teile geschieht ohne URL nichts, ebenso für `username`,
+/// `password` und `port`, wenn die URL sie nicht haben kann, und für
+/// `host`, `hostname` und `pathname` bei undurchsichtigem Pfad; das
+/// Attribut bleibt dann, wie es ist, auch relativ. Sonst ändert der Setter
+/// die URL wie der von `URL` und schreibt sie zurück (*update href*).
 fn set_url_part<'s, const AREA: bool, const PART: u8>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -1592,6 +1595,14 @@ fn set_url_part<'s, const AREA: bool, const PART: u8>(
     let Some(mut url) = current.as_ref().and_then(|current| resolve(&host, current)) else {
         return Ok(idl::undefined(agent, scope));
     };
+    let unchanged = match PART {
+        USERNAME | PASSWORD | PORT => url.cannot_have_username_password_port(),
+        HOST | HOSTNAME | PATHNAME => url.has_opaque_path(),
+        _ => false,
+    };
+    if unchanged {
+        return Ok(idl::undefined(agent, scope));
+    }
     let text = value.to_string_lossy();
     match PART {
         PROTOCOL => url.set_protocol(&text),

@@ -1,7 +1,7 @@
 //! Die Schnittstellen der HTML-Elemente und ihre spiegelnden Attribute
 //! (Schritt 19a).
 
-use super::{check, loaded};
+use super::{ReportKind, Scripting, VIRTUAL, check, load_files, loaded, log, report, reports};
 
 #[test]
 fn every_html_element_gets_the_interface_from_the_index() {
@@ -367,6 +367,19 @@ fn base_href_and_hyperlink_parts() {
                 "a.setAttribute('href', 'http://['); [a.href, a.protocol, a.pathname].join()",
                 "http://[,:,",
             ),
+            // Kann die URL den Teil nicht haben, bleibt das Attribut, wie es
+            // ist, auch relativ (Datei-URL, undurchsichtiger Pfad).
+            (
+                "a.setAttribute('href', 'seite'); a.username = 'u'; a.password = 'p'; \
+                 a.port = '1'; var file = a.getAttribute('href'); \
+                 a.setAttribute('href', 'mailto:x '); a.host = 'h'; a.hostname = 'h'; \
+                 a.pathname = 'p'; [file, a.getAttribute('href')].join()",
+                "seite,mailto:x ",
+            ),
+            (
+                "a.setAttribute('href', 'seite'); a.search = 'q'; a.getAttribute('href')",
+                "file:///t/unter/seite?q",
+            ),
             (
                 "var area = document.createElement('area'); area.href = 'https://a.test/'; \
                  area.protocol = 'http'; \
@@ -405,5 +418,37 @@ fn the_document_reflects_dir_and_the_colors_of_body() {
                 "[\"\",\"\"]",
             ),
         ],
+    );
+}
+
+#[test]
+fn long_attribute_values_cost_work_on_every_read() {
+    let small = Scripting {
+        task_steps: 1_000_000,
+        ..VIRTUAL
+    };
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = [];\
+              var i = document.createElement('input');\
+              i.setAttribute('maxlength', '1'.repeat(400000));\
+              i.setAttribute('type', 'x'.repeat(400000));\
+              i.setAttribute('disabled', 'x'.repeat(400000));\
+              log.push(i.maxLength, i.type, i.disabled);</script>\
+              <script>for (let k = 0; k < 1000; k++) i.maxLength; log.push('nie');</script>\
+              <script>for (let k = 0; k < 1000; k++) i.type; log.push('nie');</script>\
+              <script>for (let k = 0; k < 1000; k++) i.disabled; log.push('nie');</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Einmal lesen geht; tausendmal 400.000 Codeeinheiten sind zu viel,
+    // ob als Zahl, Schlüsselwort oder Wahrheitswert.
+    assert_eq!(log(&mut page), "-1,text,true");
+    let exhausted = report(ReportKind::Exhausted, "Arbeitsschritte der Task verbraucht");
+    assert_eq!(
+        reports(&page),
+        [exhausted.clone(), exhausted.clone(), exhausted]
     );
 }

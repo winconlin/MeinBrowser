@@ -327,7 +327,10 @@ mit *force async*, die statische Operation `HTMLScriptElement.supports()`
 (`classic`, `module`, `importmap`), `href` an `base` (gegen die URL des
 Dokuments) und HTMLHyperlinkElementUtils an `a` und `area`: Die Teile
 der URL ändern sie mit den Settern aus `mb-url` und schreiben sie nach
-`href` zurück; `toString()` gibt `href`. Am Dokument spiegeln `dir` das
+`href` zurück, außer wenn HTML vorher abbricht (`username`, `password`
+und `port`, wenn die URL sie nicht haben kann, etwa bei `file:`; `host`,
+`hostname` und `pathname` bei undurchsichtigem Pfad): Dann bleibt das
+Attribut, wie es ist, auch relativ. `toString()` gibt `href`. Am Dokument spiegeln `dir` das
 `html`-Element und `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`
 und `bgColor` das `body`-Element; ohne sie ist der Wert leer, und Setzen
 tut nichts.
@@ -411,6 +414,10 @@ festhalten oder den Speicher füllen.
   `appendChild` je eingefügten Knoten; `replaceChildren` zählt dazu den
   Teilbaum des Knotens, `replaceWith` und `remove` den des Knotens, der
   geht.
+- Die Getter spiegelnder Attribute bezahlen die Kopie des Werts nach
+  seiner Länge, bevor sie ihn als Zahl, Schlüsselwort oder URL lesen;
+  eine Schleife, die ein langes Attribut immer wieder liest, erschöpft
+  also die Quote.
 - Teile der Daten zu ändern kopiert die Daten, also kostet jede Änderung
   nach alter und neuer Länge; eine Schleife mit `appendData` an einem
   wachsenden Text erschöpft die Quote. `substringData` kostet nach der

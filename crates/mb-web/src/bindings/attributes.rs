@@ -49,7 +49,7 @@ use super::event_handlers;
 use super::node::{charge_data_change, finish_mutation, this_node};
 use super::{
     boolean, dom_string_value, entry, measure, nullable_string, require_arguments, spend_nodes,
-    throw_dom_error, to_dom_string, to_nullable_dom_string,
+    spend_units, throw_dom_error, to_dom_string, to_nullable_dom_string,
 };
 use crate::script::host::WindowHost;
 
@@ -206,7 +206,11 @@ fn remove(
 
 /// *get an attribute value* (DOM §4.9.2) ohne Namensraum, aus der Quote
 /// bezahlt; `None` ohne ein solches Attribut. Für die Getter der
-/// spiegelnden Attribute ([`super::reflect`]).
+/// spiegelnden Attribute ([`super::reflect`]). Bezahlt sind die Suche und
+/// die Kopie des Werts, vor dem Kopieren; das deckt auch einen Durchgang
+/// über den Wert danach (Zahl lesen, Schlüsselwort vergleichen, URL
+/// parsen), so dass ein langer Wert nicht bei jedem Lesen umsonst Arbeit
+/// macht.
 pub(crate) fn attribute_value(
     agent: &Agent,
     host: &WindowHost,
@@ -214,6 +218,13 @@ pub(crate) fn attribute_value(
     local_name: &str,
 ) -> Completion<Option<DomString>> {
     let index = find_by_namespace(agent, host, node, None, &DomString::from(local_name))?;
+    let units = {
+        let document = host.document.borrow();
+        index
+            .and_then(|index| document.attributes(node).get(index))
+            .map_or(0, |attribute| attribute.value.len())
+    };
+    spend_units(agent, units)?;
     Ok(value_at(host, node, index))
 }
 

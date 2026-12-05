@@ -231,8 +231,9 @@ pub(crate) fn get<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, interface)?;
     let value = attribute_value(agent, &host, node, entry.attribute)?;
-    let integer = value.as_ref().and_then(parse_integer);
-    let non_negative = integer.filter(|&value| value >= 0);
+    // Nur die Arten mit Zahlen lesen den Wert als Zahl.
+    let integer = || value.as_ref().and_then(parse_integer);
+    let non_negative = || integer().filter(|&value| value >= 0);
     Ok(match entry.kind {
         Kind::Str | Kind::NullToEmpty => {
             return dom_string_value(agent, scope, &value.unwrap_or_default());
@@ -247,33 +248,33 @@ pub(crate) fn get<'s>(
         },
         Kind::Boolean => boolean(agent, scope, value.is_some()),
         Kind::Long(default) => {
-            let value = integer
+            let value = integer()
                 .and_then(|value| i32::try_from(value).ok())
                 .unwrap_or(default);
             number(agent, scope, f64::from(value))
         }
         Kind::NonNegative(default) => {
-            let value = non_negative
+            let value = non_negative()
                 .and_then(|value| i32::try_from(value).ok())
                 .unwrap_or(default);
             number(agent, scope, f64::from(value))
         }
         Kind::Unsigned(default) => {
-            let value = non_negative
+            let value = non_negative()
                 .filter(|&value| value <= MAX)
                 .and_then(|value| u32::try_from(value).ok())
                 .unwrap_or(default);
             number(agent, scope, f64::from(value))
         }
         Kind::Positive(default) | Kind::PositiveWithFallback(default) => {
-            let value = non_negative
+            let value = non_negative()
                 .filter(|&value| value > 0 && value <= MAX)
                 .and_then(|value| u32::try_from(value).ok())
                 .unwrap_or(default);
             number(agent, scope, f64::from(value))
         }
         Kind::Clamped { min, max, default } => {
-            let value = non_negative.map_or(default, |value| {
+            let value = non_negative().map_or(default, |value| {
                 let clamped = value.clamp(i64::from(min), i64::from(max));
                 u32::try_from(clamped).unwrap_or(default)
             });
