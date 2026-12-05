@@ -65,6 +65,8 @@ Das Fuzzing-Lockfile legt die vollständigen Entwicklungsabhängigkeiten fest, d
 | `sha512` | SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen dasselbe Modell mit dem Anfangswert und der Ausgabelänge von SHA-512 |
 | `hmac` | HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen die direkte Gleichung und mit veränderten Tags |
 | `hkdf` | HKDF-Extract und HKDF-Expand über HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 gegen ein Modell der beiden RFC-5869-Gleichungen |
+| `aes` | AES-128 und AES-256 gegen ein skalares Modell nach FIPS 197, mit Verschlüsselung und Umkehrung |
+| `aes-gcm` | AES-GCM gegen ein Modell mit separat geprüfter AES-Blockchiffre, einschließlich Authentifizierung und unverändertem Puffer bei falschem Tag |
 
 Die eingecheckten Startkorpora liegen unter `fuzz/seeds/ZIEL/`. Der Läufer kopiert sie in das veränderliche, ignorierte Arbeitskorpus `fuzz/corpus/ZIEL/`. Nach dem Einrichten der Werkzeuge und Abhängigkeiten brauchen die Testläufe keine externen Testsammlungen oder Netzverbindungen. Generierte Korpora, Rohprotokolle, Buildausgaben und Fehlerdateien bleiben in ignorierten lokalen Verzeichnissen.
 
@@ -186,3 +188,19 @@ HMAC-Gleichung aus RFC 5869. In seinem Expand-Schritt baut es jeden
 HMAC-Eingabeblock vollständig auf. Eine kürzere Ausgabe muss das Präfix
 der längeren ergeben. Die Startdateien enthalten leere Eingaben,
 ausgelassenes Salz, Ausgaben über mehrere Blöcke und Teilblöcke.
+
+## AES und AES-GCM
+
+Beide Ziele verarbeiten höchstens 4 KiB. Bei `aes` wählt das erste Byte die
+Schlüssellänge. Danach folgen Schlüssel und ein Block. Das Modell
+berechnet die Byte-Ersetzung mit Polynomdivision und einer Suche nach
+Feldinversen. Es verarbeitet Rundenschlüssel und Zustand byteweise. Das
+Ergebnis muss dem Anbieter entsprechen und sich wieder entschlüsseln
+lassen.
+
+Bei `aes-gcm` wählen die ersten drei Bytes Schlüssellänge, IV-Länge und
+die Teilung in Zusatzdaten und Nachricht. Das Modell nutzt die separat
+geprüfte AES-Blockoperation. Es führt den Zähler als Bytes und rechnet
+GHASH mit niederwertig beginnenden Polynomkoeffizienten. Zusätzlich zu
+Chiffrat und Tag prüft das Ziel das Öffnen mit richtigem und verändertem
+Tag. Bei der Ablehnung muss das Chiffrat im Ausgabepuffer stehen bleiben.

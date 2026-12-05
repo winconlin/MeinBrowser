@@ -4,13 +4,11 @@
 //! in Stücken hineingegeben werden. Die Puffer sind durch die Block- und
 //! Ausgabelänge des Hashverfahrens begrenzt.
 
-use std::hint::black_box;
-
 use crate::{
     Digest, HashAlgorithm,
     sha256::{self, Sha256},
     sha512::{self, Sha512},
-    wipe,
+    tags_equal, wipe,
 };
 
 /// Die Padbytes aus FIPS 198-1, Abschnitt 3.
@@ -69,15 +67,7 @@ impl HmacTag {
     /// Vergleicht den vollständigen Tag. Die Länge der Eingabe ist
     /// öffentlich. Bei passender Länge fließt jedes Byte in das Ergebnis ein.
     pub fn verify(&self, received: &[u8]) -> bool {
-        let expected = self.as_bytes();
-        if received.len() != expected.len() {
-            return false;
-        }
-        let mut difference = 0;
-        for (&a, &b) in expected.iter().zip(received) {
-            difference = black_box(difference | (a ^ b));
-        }
-        difference == 0
+        tags_equal(self.as_bytes(), received)
     }
 }
 
