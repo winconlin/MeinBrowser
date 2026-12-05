@@ -64,6 +64,7 @@ Das Fuzzing-Lockfile legt die vollständigen Entwicklungsabhängigkeiten fest, d
 | `sha384` | SHA-384 über den Anbieter, mit ganzer und stückweiser Eingabe gegen ein unabhängiges 64-Bit-Modell |
 | `sha512` | SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen dasselbe Modell mit dem Anfangswert und der Ausgabelänge von SHA-512 |
 | `hmac` | HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 über den Anbieter, mit ganzer und stückweiser Eingabe gegen die direkte Gleichung und mit veränderten Tags |
+| `hkdf` | HKDF-Extract und HKDF-Expand über HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 gegen ein Modell der beiden RFC-5869-Gleichungen |
 
 Die eingecheckten Startkorpora liegen unter `fuzz/seeds/ZIEL/`. Der Läufer kopiert sie in das veränderliche, ignorierte Arbeitskorpus `fuzz/corpus/ZIEL/`. Nach dem Einrichten der Werkzeuge und Abhängigkeiten brauchen die Testläufe keine externen Testsammlungen oder Netzverbindungen. Generierte Korpora, Rohprotokolle, Buildausgaben und Fehlerdateien bleiben in ignorierten lokalen Verzeichnissen.
 
@@ -173,3 +174,15 @@ Hashverfahren. Der Anbieter muss bei einem Aufruf und bei stückweiser
 Verarbeitung denselben Tag liefern und gekürzte oder veränderte Tags
 ablehnen. Die Startdateien decken unter anderem leere Eingaben sowie
 Schlüssel an und über den SHA-2-Blockgrenzen ab.
+
+## HKDF
+
+Das Ziel `hkdf` verarbeitet höchstens 4 KiB. Das erste Byte wählt das
+Hashverfahren und entscheidet, ob das Salz übergeben wird. Die nächsten
+zwei Bytes teilen die Nutzlast in Salz, Eingabeschlüsselmaterial und
+Kontext. Das vierte Byte wählt bis zu 255 Ausgabebytes. Das Modell
+vergleicht den Pseudoschlüssel und die abgeleiteten Bytes mit der direkten
+HMAC-Gleichung aus RFC 5869. In seinem Expand-Schritt baut es jeden
+HMAC-Eingabeblock vollständig auf. Eine kürzere Ausgabe muss das Präfix
+der längeren ergeben. Die Startdateien enthalten leere Eingaben,
+ausgelassenes Salz, Ausgaben über mehrere Blöcke und Teilblöcke.

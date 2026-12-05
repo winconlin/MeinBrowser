@@ -5,7 +5,8 @@
 //! ein anderer lässt sich einsetzen, ohne die Aufrufer zu ändern.
 //!
 //! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
-//! HMAC verwendet diese Verfahren nach FIPS 198-1.
+//! HMAC verwendet diese Verfahren nach FIPS 198-1. HKDF baut nach
+//! RFC 5869 darauf auf.
 //!
 //! # Konstante Laufzeit
 //!
@@ -28,11 +29,18 @@
 //! `black_box` erschwert das Entfernen dieser Schreibvorgänge durch den
 //! Compiler. Compilerkopien und Register sind davon nicht erfasst.
 //!
+//! Bei HKDF hängen Verzweigungen und Zugriffe des eigenen Anbieters
+//! nur vom Hashverfahren sowie den Längen der Eingaben und Ausgabe ab.
+//! Die Zahl der HMAC-Aufrufe und die Blockzähler folgen der Ausgabelänge.
+//! Der Pseudoschlüssel und die Zwischenblöcke sind HMAC-Tags, deren
+//! eigene Puffer beim Freigeben überschrieben werden.
+//!
 //! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
 #![forbid(unsafe_code)]
 
+mod hkdf;
 mod hmac;
 mod sha256;
 mod sha512;
@@ -42,6 +50,7 @@ mod tests;
 
 use std::fmt;
 
+pub use hkdf::{HkdfError, HkdfPrk};
 pub use hmac::{HmacContext, HmacTag};
 
 /// Ein Hashverfahren.
@@ -169,6 +178,32 @@ pub trait Provider: Send + Sync {
         let mut context = self.hmac_begin(algorithm, key)?;
         context.update(data);
         Some(context.finish())
+    }
+
+    /// Erzeugt einen Pseudoschlüssel nach RFC 5869 §2.2. Bei
+    /// ausgelassenem Salz verwendet der Anbieter HashLen Nullbytes.
+    fn hkdf_extract(
+        &self,
+        algorithm: HashAlgorithm,
+        salt: Option<&[u8]>,
+        ikm: &[u8],
+    ) -> Result<HkdfPrk, HkdfError> {
+        hkdf::extract(self, algorithm, salt, ikm)
+    }
+
+    /// Leitet nach RFC 5869 §2.3 `output.len()` Bytes in `output` ab.
+    /// `prk` muss mindestens HashLen Bytes umfassen. `output` kann bis zu
+    /// 255 × HashLen Bytes lang sein. Bei ungültigen Längen bleibt
+    /// `output` unverändert. Kann der Anbieter HMAC während der
+    /// Ableitung nicht liefern, wird der Ausgabepuffer auf null gesetzt.
+    fn hkdf_expand(
+        &self,
+        algorithm: HashAlgorithm,
+        prk: &[u8],
+        info: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), HkdfError> {
+        hkdf::expand(self, algorithm, prk, info, output)
     }
 }
 

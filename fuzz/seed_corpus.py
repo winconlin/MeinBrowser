@@ -661,6 +661,17 @@ def main():
         payload = bytes(index % 256 for index in range(key_len + message_len))
         write("hmac", name, header + payload)
 
+    for name, flags, salt_len, ikm_len, info_len, output_len in (
+        ("leer", 0, 0, 0, 0, 0),
+        ("sha256-ohne-salz", 6, 0, 22, 0, 42),
+        ("sha256-mehrere-bloecke", 0, 64, 80, 80, 130),
+        ("sha384-teilblock", 1, 128, 22, 7, 49),
+        ("sha512-zwei-bloecke", 2, 129, 128, 37, 128),
+    ):
+        header = bytes([flags, salt_len, ikm_len, output_len])
+        payload = bytes(index % 256 for index in range(salt_len + ikm_len + info_len))
+        write("hkdf", name, header + payload)
+
 
 if __name__ == "__main__":
     main()
