@@ -1231,10 +1231,16 @@ pub fn set(
                 Step::Forward => holder = ordinary_set_walk(agent.heap(), scope, proxy, key),
             },
             // [[Set]] eines Plattformobjekts mit eigenen internen Methoden
-            // ohne Setter (WebIDL, Abschnitt 3.9.2): OrdinarySetWithOwnDescriptor
-            // mit LegacyPlatformObjectGetOwnProperty ohne benannte
-            // Eigenschaften.
+            // (WebIDL, Abschnitt 3.9.2): erst der Setter benannter
+            // Eigenschaften, wenn das Objekt selbst der Empfänger ist, sonst
+            // OrdinarySetWithOwnDescriptor mit
+            // LegacyPlatformObjectGetOwnProperty ohne benannte Eigenschaften.
             Holder::Legacy(object) => {
+                if let Some(done) =
+                    legacy_platform::set_named(agent, scope, object, key, value, receiver)?
+                {
+                    return Ok(done);
+                }
                 holder = match legacy_platform::get_own_property(agent, scope, object, key, true)? {
                     Some(own) if own.is_accessor() => {
                         let undefined = agent.heap().local(scope, Value::UNDEFINED);

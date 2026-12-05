@@ -30,10 +30,12 @@
 //!
 //! Was es noch nicht gibt: [LegacyNoInterfaceObject], Operationen mit
 //! [LegacyUnforgeable], Overloads (eine Operation wählt selbst nach ihren
-//! Argumenten), Deklarationen mit iterable, maplike und setlike,
-//! Plattformobjekte mit eigenen internen Methoden (*legacy platform
-//! objects*, etwa mit Indizes), das Objekt der benannten Eigenschaften
-//! eines globalen Objekts und Callback-Schnittstellen.
+//! Argumenten), Deklarationen mit iterable (außer *value iterators*),
+//! maplike und setlike, Setter indizierter Eigenschaften, das Objekt der
+//! benannten Eigenschaften eines globalen Objekts und
+//! Callback-Schnittstellen. Plattformobjekte mit indizierten und benannten
+//! Eigenschaften (*legacy platform objects*) stehen in
+//! `object/legacy_platform.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -130,15 +132,31 @@ pub type SupportedNames = fn(&mut Agent, &Scope, Local<'_>) -> Completion<Vec<Ve
 pub type NamedGetter =
     for<'s> fn(&mut Agent, &'s Scope, Local<'_>, &[u16]) -> Completion<Option<Local<'s>>>;
 
+/// Der Setter benannter Eigenschaften ([`Named::setter`]): Name und Wert,
+/// wie JavaScript ihn übergab.
+pub type NamedSetter = fn(&mut Agent, &Scope, Local<'_>, &[u16], Local<'_>) -> Completion<()>;
+
+/// Der Deleter benannter Eigenschaften ([`Named::deleter`]).
+pub type NamedDeleter = fn(&mut Agent, &Scope, Local<'_>, &[u16]) -> Completion<()>;
+
 /// Benannte Eigenschaften einer Schnittstelle (*supports named
-/// properties*) mit Getter, ohne Setter und Deleter. Die Funktionen dürfen
-/// kein JavaScript ausführen.
+/// properties*) mit Getter, auf Wunsch mit Setter und Deleter. Die
+/// Funktionen für Namen und Getter dürfen kein JavaScript ausführen; der
+/// Setter wandelt seinen Wert selbst in den Typ der IDL um und darf dabei
+/// JavaScript ausführen, ebenso beide beim Ändern des Dokuments.
 pub struct Named {
     /// Die unterstützten Namen in ihrer Reihenfolge (*supported property
     /// names*), ohne doppelte.
     pub names: SupportedNames,
     /// Der Wert zu einem Namen, `None`, wenn er nicht unterstützt ist.
     pub getter: NamedGetter,
+    /// Der Setter (*named property setter*, ohne Bezeichner: *set the
+    /// value of a new named property* und *of an existing named
+    /// property*); ohne ihn sind benannte Eigenschaften nicht beschreibbar.
+    pub setter: Option<NamedSetter>,
+    /// Der Deleter (*named property deleter*, ohne Bezeichner: *delete an
+    /// existing named property*).
+    pub deleter: Option<NamedDeleter>,
     /// [LegacyUnenumerableNamedProperties]
     pub unenumerable: bool,
     /// [LegacyOverrideBuiltIns]

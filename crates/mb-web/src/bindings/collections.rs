@@ -164,6 +164,8 @@ static COLLECTION_OPERATIONS: [Builtin; 2] = [
 static NAMED: Named = Named {
     names: supported_names,
     getter: named_getter,
+    setter: None,
+    deleter: None,
     unenumerable: true,
     override_builtins: false,
 };
