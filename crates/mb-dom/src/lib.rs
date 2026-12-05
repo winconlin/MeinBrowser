@@ -22,8 +22,10 @@ use std::collections::{BTreeMap, VecDeque};
 use mb_base::DomString;
 
 mod attributes;
+pub mod dataset;
 mod html;
 mod node_api;
+pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use html::ScriptFlags;
@@ -58,6 +60,9 @@ pub enum NodeKind {
     CdataSection,
     Comment,
     ProcessingInstruction,
+    /// Ein `Attr`: ein Attribut als Knoten, ohne Elternknoten und Kinder
+    /// ([`Attr`]).
+    Attribute,
 }
 
 /// Ein Namensraum: die aus Infra („Namespaces“) mit eigenem Namen, alle
@@ -152,6 +157,30 @@ impl Element {
     }
 }
 
+/// Ein Attribut als Knoten (`Attr`, DOM §4.9.2). Am Element steht das
+/// Attribut weiter als [`Attribute`] in dessen Liste; der Knoten entsteht
+/// erst, wenn ein Skript nach ihm fragt ([`Document::attribute_node`]),
+/// und gehört dann zu diesem Eintrag, bis das Attribut das Element
+/// verlässt. Solange es an einem Element hängt, gilt dessen Wert; danach
+/// behält der Knoten den letzten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attr {
+    pub namespace: Option<Namespace>,
+    pub prefix: Option<DomString>,
+    pub local_name: DomString,
+    /// Der Wert ohne Element.
+    value: DomString,
+    /// Das Element (DOM: *element*).
+    element: Option<NodeId>,
+}
+
+impl Attr {
+    /// Das Element, an dem das Attribut hängt.
+    pub fn element(&self) -> Option<NodeId> {
+        self.element
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doctype {
     pub name: DomString,
@@ -175,6 +204,7 @@ enum Payload {
         target: DomString,
         data: DomString,
     },
+    Attr(Attr),
 }
 
 /// Der Modus eines Dokuments (DOM: *mode*).
@@ -243,6 +273,10 @@ pub struct Document {
     /// Die `script`, die vorzubereiten sind
     /// ([`Document::take_scripts_to_prepare`]).
     scripts_to_prepare: Vec<NodeId>,
+    /// Die Attr-Knoten der Attribute an Elementen, nach Element,
+    /// Namensraum und lokalem Namen; diese drei bestimmen ein Attribut in
+    /// der Liste eines Elements.
+    attr_nodes: BTreeMap<(NodeId, Option<Namespace>, DomString), NodeId>,
 }
 
 impl Default for Document {
@@ -270,6 +304,7 @@ impl Document {
             tree_version: 0,
             microtasks: VecDeque::new(),
             scripts_to_prepare: Vec::new(),
+            attr_nodes: BTreeMap::new(),
         };
         document.push(Payload::Document);
         document
@@ -480,6 +515,7 @@ impl Document {
             Payload::CdataSection(_) => NodeKind::CdataSection,
             Payload::Comment(_) => NodeKind::Comment,
             Payload::ProcessingInstruction { .. } => NodeKind::ProcessingInstruction,
+            Payload::Attr(_) => NodeKind::Attribute,
         })
     }
 
@@ -657,7 +693,10 @@ impl Document {
             self.kind(parent),
             Some(NodeKind::Document | NodeKind::DocumentFragment | NodeKind::Element)
         );
-        let node_fits = !matches!(self.kind(node), None | Some(NodeKind::Document));
+        let node_fits = !matches!(
+            self.kind(node),
+            None | Some(NodeKind::Document | NodeKind::Attribute)
+        );
         if !parent_fits || !node_fits || self.is_host_including_inclusive_ancestor(node, parent) {
             return Err(HierarchyError);
         }
@@ -893,8 +932,15 @@ impl Document {
     }
 
     /// *clone a single node*, mit den *cloning steps* eines `script`: Die
-    /// Kopie übernimmt *already started*.
+    /// Kopie übernimmt *already started*. Die Kopie eines Attr hängt an
+    /// keinem Element und hat dessen Wert.
     fn clone_single_node(&mut self, node: NodeId) -> Option<NodeId> {
+        if let Some(attr) = self.attr(node) {
+            let value = self.attr_value(node).cloned().unwrap_or_default();
+            let (namespace, prefix, local_name) =
+                (attr.namespace, attr.prefix.clone(), attr.local_name.clone());
+            return Some(self.create_attr(namespace, prefix, local_name, value));
+        }
         let payload = self.payload(node)?.clone();
         if let Some(flags) = self.script_flags(node) {
             let copy = self.clone_single_payload(payload)?;
@@ -929,6 +975,10 @@ impl Document {
             Payload::ProcessingInstruction { target, data } => {
                 self.create_processing_instruction(target, data)
             }
+            Payload::Attr(attr) => self.push(Payload::Attr(Attr {
+                element: None,
+                ..attr
+            })),
         })
     }
 

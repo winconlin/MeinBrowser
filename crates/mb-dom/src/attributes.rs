@@ -14,7 +14,7 @@
 use mb_base::DomString;
 
 use crate::node_api::{Tally, UNITS_PER_NODE};
-use crate::{Attribute, Change, Document, Namespace, NodeId, Payload};
+use crate::{Attr, Attribute, Change, Document, Namespace, NodeId, Payload};
 
 /// Die Länge des *qualified name* eines Attributs.
 fn qualified_len(attribute: &Attribute) -> usize {
@@ -165,7 +165,8 @@ impl Document {
     }
 
     /// *remove an attribute* (DOM §4.9.2): Das Attribut an der Stelle
-    /// `index` fällt weg und kommt zurück.
+    /// `index` fällt weg und kommt zurück. Sein Attr-Knoten, wenn es einen
+    /// gibt, hängt danach an keinem Element und behält den Wert.
     pub fn remove_attribute_at(&mut self, node: NodeId, index: usize) -> Option<Attribute> {
         let slot = self.slot(node)?;
         let Some(Payload::Element(element)) = self.payload.get_mut(slot) else {
@@ -175,6 +176,7 @@ impl Document {
             return None;
         }
         let attribute = element.attributes.remove(index);
+        self.detach_attr_node(node, &attribute);
         self.handle_attribute_changes(
             node,
             attribute.namespace,
@@ -183,6 +185,171 @@ impl Document {
             false,
         );
         Some(attribute)
+    }
+
+    // Attr-Knoten
+
+    /// Ein Attr ohne Element (`createAttribute`, `createAttributeNS`).
+    pub fn create_attr(
+        &mut self,
+        namespace: Option<Namespace>,
+        prefix: Option<DomString>,
+        local_name: DomString,
+        value: DomString,
+    ) -> NodeId {
+        self.push(Payload::Attr(Attr {
+            namespace,
+            prefix,
+            local_name,
+            value,
+            element: None,
+        }))
+    }
+
+    /// Der Attr-Knoten, wenn `node` einer ist.
+    pub fn attr(&self, node: NodeId) -> Option<&Attr> {
+        match self.payload(node)? {
+            Payload::Attr(attr) => Some(attr),
+            _ => None,
+        }
+    }
+
+    /// Der Wert eines Attr: an einem Element der dortige, sonst sein
+    /// eigener.
+    pub fn attr_value(&self, node: NodeId) -> Option<&DomString> {
+        let attr = self.attr(node)?;
+        match self.attr_index(node) {
+            Some((element, index)) => self
+                .attributes(element)
+                .get(index)
+                .map(|attribute| &attribute.value),
+            None => Some(&attr.value),
+        }
+    }
+
+    /// Element und Stelle des Attributs, zu dem ein Attr gehört; `None`
+    /// ohne Element.
+    pub fn attr_index(&self, node: NodeId) -> Option<(NodeId, usize)> {
+        let attr = self.attr(node)?;
+        let element = attr.element?;
+        let index = self.attributes(element).iter().position(|attribute| {
+            attribute.namespace == attr.namespace && attribute.local_name == attr.local_name
+        })?;
+        Some((element, index))
+    }
+
+    /// Der Attr-Knoten des Attributs an der Stelle `index`. Beim ersten
+    /// Mal entsteht er; danach ist es immer derselbe, bis das Attribut das
+    /// Element verlässt. Hat ein Element zwei Attribute mit gleichem
+    /// Namensraum und Namen (das legt nur ein Parser an, der Duplikate
+    /// nicht verwirft), teilen sie sich den Knoten des ersten.
+    pub fn attribute_node(&mut self, element: NodeId, index: usize) -> Option<NodeId> {
+        let attribute = self.attributes(element).get(index)?;
+        let key = (element, attribute.namespace, attribute.local_name.clone());
+        if let Some(&node) = self.attr_nodes.get(&key) {
+            return Some(node);
+        }
+        let node = self.push(Payload::Attr(Attr {
+            namespace: attribute.namespace,
+            prefix: attribute.prefix.clone(),
+            local_name: attribute.local_name.clone(),
+            value: DomString::new(),
+            element: Some(element),
+        }));
+        self.attr_nodes.insert(key, node);
+        Some(node)
+    }
+
+    /// Setzt den Wert eines Attr ohne Element (*set an existing attribute
+    /// value*, Schritt 1). An einem Element ändert sich der Wert über
+    /// [`Document::change_attribute`].
+    pub fn set_detached_attr_value(&mut self, node: NodeId, value: DomString) {
+        if let Some(slot) = self.slot(node)
+            && let Some(Payload::Attr(attr)) = self.payload.get_mut(slot)
+            && attr.element.is_none()
+        {
+            attr.value = value;
+        }
+    }
+
+    /// *append an attribute* (DOM §4.9.2) mit einem Attr ohne Element: Er
+    /// gehört danach zum Element. `false`, wenn er schon an einem hängt.
+    pub fn append_attr(&mut self, element: NodeId, node: NodeId) -> bool {
+        let Some(attribute) = self.detached_attribute(node) else {
+            return false;
+        };
+        self.link_attr(element, node, &attribute);
+        self.append_attribute(element, attribute);
+        true
+    }
+
+    /// *replace an attribute* (DOM §4.9.2): Ein Attr ohne Element tritt an
+    /// die Stelle `index`; der Knoten des alten Attributs, wenn es einen
+    /// gibt, hängt danach an keinem Element und behält den alten Wert.
+    /// `false`, wenn der neue Attr schon an einem Element hängt.
+    pub fn replace_attribute_at(&mut self, element: NodeId, index: usize, node: NodeId) -> bool {
+        let Some(attribute) = self.detached_attribute(node) else {
+            return false;
+        };
+        let Some(slot) = self.slot(element) else {
+            return false;
+        };
+        let Some(Payload::Element(data)) = self.payload.get_mut(slot) else {
+            return false;
+        };
+        let Some(old) = data.attributes.get_mut(index) else {
+            return false;
+        };
+        let old = std::mem::replace(old, attribute.clone());
+        self.detach_attr_node(element, &old);
+        self.link_attr(element, node, &attribute);
+        self.handle_attribute_changes(
+            element,
+            attribute.namespace,
+            &attribute.local_name,
+            true,
+            true,
+        );
+        true
+    }
+
+    /// Das Attribut, das ein Attr ohne Element darstellt.
+    fn detached_attribute(&self, node: NodeId) -> Option<Attribute> {
+        let attr = self.attr(node).filter(|attr| attr.element.is_none())?;
+        Some(Attribute {
+            namespace: attr.namespace,
+            prefix: attr.prefix.clone(),
+            local_name: attr.local_name.clone(),
+            value: attr.value.clone(),
+        })
+    }
+
+    /// Hängt einen Attr an `element`; sein eigener Wert gilt dann nicht
+    /// mehr.
+    fn link_attr(&mut self, element: NodeId, node: NodeId, attribute: &Attribute) {
+        if let Some(slot) = self.slot(node)
+            && let Some(Payload::Attr(attr)) = self.payload.get_mut(slot)
+        {
+            attr.element = Some(element);
+            attr.value = DomString::new();
+        }
+        let key = (element, attribute.namespace, attribute.local_name.clone());
+        self.attr_nodes.insert(key, node);
+    }
+
+    /// Löst den Attr-Knoten eines Attributs, das `element` verlässt: Er
+    /// behält den Wert und hängt an keinem Element mehr.
+    fn detach_attr_node(&mut self, element: NodeId, attribute: &Attribute) {
+        let key = (element, attribute.namespace, attribute.local_name.clone());
+        let Some(node) = self.attr_nodes.remove(&key) else {
+            return;
+        };
+        if let Some(slot) = self.slot(node)
+            && let Some(Payload::Attr(attr)) = self.payload.get_mut(slot)
+        {
+            attr.element = None;
+            attr.value = attribute.value.clone();
+        }
     }
 
     /// *handle attribute changes* (DOM §4.9.2), soweit es ihn hier gibt:
@@ -302,6 +469,112 @@ mod tests {
             vec![Change::Attributes(div), Change::Attributes(path)]
         );
         assert_ne!(document.tree_version(), version);
+    }
+
+    #[test]
+    fn attr_nodes_follow_their_attributes() {
+        let mut document = Document::new();
+        let div = document.create_element(
+            Some(Namespace::Html),
+            string("div"),
+            vec![
+                Attribute::new(string("a"), string("1")),
+                Attribute::new(string("b"), string("2")),
+            ],
+        );
+        // Derselbe Knoten bei jeder Frage; er liest den Wert am Element.
+        let a = document.attribute_node(div, 0).expect("Attr");
+        assert_eq!(document.attribute_node(div, 0), Some(a));
+        assert_eq!(document.kind(a), Some(crate::NodeKind::Attribute));
+        assert_eq!(document.attr_index(a), Some((div, 0)));
+        document.change_attribute(div, 0, string("neu"));
+        assert_eq!(document.attr_value(a), Some(&string("neu")));
+        assert_eq!(document.text_content(a), Some(string("neu")));
+        assert_eq!(document.attribute_node(div, 5), None);
+        // Entfernt behält er den Wert, ohne Element; ein neues Attribut
+        // gleichen Namens bekommt einen neuen Knoten.
+        let b = document.attribute_node(div, 1).expect("Attr");
+        document.remove_attribute_at(div, 0);
+        assert_eq!(document.attr(a).and_then(Attr::element), None);
+        assert_eq!(document.attr_value(a), Some(&string("neu")));
+        assert_eq!(document.attr_index(b), Some((div, 0)));
+        document.append_attribute(div, Attribute::new(string("a"), string("3")));
+        assert_ne!(document.attribute_node(div, 1), Some(a));
+        // Ein Attr ohne Element ändert seinen eigenen Wert und ersetzt ein
+        // Attribut; der ersetzte Knoten behält den alten Wert.
+        let c = document.create_attr(None, None, string("b"), string("x"));
+        document.set_detached_attr_value(c, string("y"));
+        assert!(document.replace_attribute_at(div, 0, c));
+        assert_eq!(document.attr_index(c), Some((div, 0)));
+        assert_eq!(
+            document.element(div).and_then(|e| e.attribute("b")),
+            Some(&string("y"))
+        );
+        assert_eq!(document.attr(b).and_then(Attr::element), None);
+        assert_eq!(document.attr_value(b), Some(&string("2")));
+        assert!(!document.replace_attribute_at(div, 0, c));
+        // Anhängen geht nur ohne Element.
+        let span = document.create_element(Some(Namespace::Html), string("span"), Vec::new());
+        assert!(document.append_attr(span, b));
+        assert_eq!(document.attr_index(b), Some((span, 0)));
+        assert_eq!(document.attribute_node(span, 0), Some(b));
+        assert_eq!(
+            document.element(span).and_then(|e| e.attribute("b")),
+            Some(&string("2"))
+        );
+        assert!(!document.append_attr(span, c));
+        // Eine Kopie hängt an keinem Element und hat den Wert.
+        let copy = document.clone_node(c, false).expect("Kopie");
+        assert_eq!(document.attr(copy).and_then(Attr::element), None);
+        assert_eq!(document.attr_value(copy), Some(&string("y")));
+        assert_eq!(document.is_equal_node(copy, c, &mut free), Some(true));
+        document.set_detached_attr_value(copy, string("z"));
+        assert_eq!(document.is_equal_node(copy, c, &mut free), Some(false));
+        // Einfügen lässt sich ein Attr nirgends.
+        assert!(document.append(div, copy).is_err());
+    }
+
+    #[test]
+    fn attr_nodes_have_a_position() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = document.create_element(Some(Namespace::Html), string("html"), Vec::new());
+        let p = document.create_element(
+            Some(Namespace::Html),
+            string("p"),
+            vec![
+                Attribute::new(string("x"), string("1")),
+                Attribute::new(string("y"), string("2")),
+            ],
+        );
+        document.append(root, html).expect("einfügen");
+        document.append(html, p).expect("einfügen");
+        let x = document.attribute_node(p, 0).expect("Attr");
+        let y = document.attribute_node(p, 1).expect("Attr");
+        let position = |document: &Document, a, b| {
+            document
+                .compare_document_position(a, b, &mut free)
+                .expect("Position")
+        };
+        // Zwei Attr desselben Elements nach ihrer Liste.
+        assert_eq!(position(&document, x, y), 0x20 | 0x04);
+        assert_eq!(position(&document, y, x), 0x20 | 0x02);
+        // Element und sein Attr.
+        assert_eq!(position(&document, p, x), 0x10 | 0x04);
+        assert_eq!(position(&document, x, p), 0x08 | 0x02);
+        // Ein Attr am Vorfahren steht davor, enthält aber nichts.
+        let z = {
+            document.append_attribute(html, Attribute::new(string("z"), string("3")));
+            document.attribute_node(html, 0).expect("Attr")
+        };
+        assert_eq!(position(&document, p, z), 0x02);
+        assert_eq!(position(&document, z, p), 0x04);
+        assert_eq!(position(&document, x, z), 0x02);
+        // Ohne Element getrennt, aber immer gleich herum.
+        let loose = document.create_attr(None, None, string("w"), DomString::new());
+        let there = position(&document, loose, x);
+        assert_eq!(there & 0x21, 0x21);
+        assert_eq!(position(&document, x, loose) & 0x06, 0x06 - (there & 0x06));
     }
 
     #[test]

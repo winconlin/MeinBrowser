@@ -290,7 +290,8 @@ hat.
 - Overloads in der Tabelle (siehe oben)
 - `iterable` mit Paaren, `async iterable`, `maplike`, `setlike` und die
   Iteratorprototypen; es gibt nur den *value iterator*
-- Setter und Deleter für Indizes und Namen, das Objekt der benannten
+- Setter und Deleter für Indizes (für Namen gibt es sie seit 19b, siehe
+  `Named::setter` und `Named::deleter`), das Objekt der benannten
   Eigenschaften des globalen Objekts und `document.all`
 - Callback-Schnittstellen in der Laufzeit: `EventListener` mit
   `handleEvent` behandelt das Binding von `EventTarget` bisher selbst

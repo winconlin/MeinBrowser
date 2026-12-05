@@ -16,9 +16,12 @@
 //! seinen Attributen tut, kommt später: `HTMLInputElement` hat noch kein
 //! `value`, `HTMLImageElement` lädt nichts.
 //!
-//! Noch nicht da sind die Attribute aus `DOMTokenList` (`relList`,
-//! `sandbox`, `blocking`, `htmlFor` an `output`) und `dataset` (19b), die
-//! mit eigenem Verhalten an Formularen (`value`, `checked`, `labels`,
+//! Die Attribute aus `DOMTokenList` (`relList`, `sizes`, `sandbox`,
+//! `blocking`, `htmlFor` an `output`) kommen aus [`super::token_list`].
+//!
+//! `dataset` kommt aus [`super::dataset`].
+//!
+//! Noch nicht da sind die Attribute mit eigenem Verhalten an Formularen (`value`, `checked`, `labels`,
 //! `autocomplete`; 19d), an Medien, Bildern, `meter`, `progress`, `dialog`
 //! und `marquee`, die Layout oder Laden brauchen, `nonce` mit seinem
 //! internen Feld, dazu `draggable`, `spellcheck`, `autocapitalize`,
@@ -38,6 +41,7 @@ use mb_js::value::Kind as ValueKind;
 use mb_url::Url;
 
 use super::attributes::{attribute_value, remove_attribute_value, set_attribute_value};
+use super::dataset;
 use super::document::{DOCUMENT, charge_top_level};
 use super::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
@@ -45,6 +49,7 @@ use super::element::{
 use super::event_handlers::{BODY_WINDOW, FRAME_SET_WINDOW, HTML_ELEMENT_GLOBAL};
 use super::node::{charge_mutation, finish_mutation, this_node};
 use super::reflect::{Keywords, Kind, parse_integer, reflect, resolve};
+use super::token_list;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, number, require_arguments,
     str_value, to_dom_string, to_dom_string_null_empty,
@@ -380,9 +385,10 @@ static TRANSLATE_SETTER: Builtin = entry("set translate", 1, set_translate);
 static TAB_INDEX_GETTER: Builtin = entry("get tabIndex", 0, get_tab_index);
 static TAB_INDEX_SETTER: Builtin = entry("set tabIndex", 1, set_tab_index);
 
-static HTML_ELEMENT_OWN: [Attribute; 3] = [
+static HTML_ELEMENT_OWN: [Attribute; 4] = [
     Attribute::writable("hidden", &HIDDEN_GETTER, &HIDDEN_SETTER),
     Attribute::writable("translate", &TRANSLATE_GETTER, &TRANSLATE_SETTER),
+    Attribute::readonly("dataset", &dataset::DATASET_GETTER),
     Attribute::writable("tabIndex", &TAB_INDEX_GETTER, &TAB_INDEX_SETTER),
 ];
 
@@ -403,7 +409,11 @@ element!(HTML_HTML_ELEMENT = "HTMLHtmlElement": HTML_ELEMENT, html_html { "versi
 element!(HTML_HEAD_ELEMENT = "HTMLHeadElement": HTML_ELEMENT);
 element!(HTML_BASE_ELEMENT = "HTMLBaseElement": HTML_ELEMENT, mixins [&BASE_OWN, &html_base::ATTRIBUTES]);
 reflect!(html_base for HTML_BASE_ELEMENT { "target" = "target": Str });
-element!(HTML_LINK_ELEMENT = "HTMLLinkElement": HTML_ELEMENT, html_link {
+element!(HTML_LINK_ELEMENT = "HTMLLinkElement": HTML_ELEMENT, mixins [
+    &html_link::ATTRIBUTES,
+    &token_list::LINK_TOKEN_LISTS,
+]);
+reflect!(html_link for HTML_LINK_ELEMENT {
     "href" = "href": UrlKind,
     "crossOrigin" = "crossorigin": Enumerated(&CORS),
     "rel" = "rel": Str,
@@ -428,7 +438,11 @@ element!(HTML_META_ELEMENT = "HTMLMetaElement": HTML_ELEMENT, html_meta {
     "media" = "media": Str,
     "scheme" = "scheme": Str,
 });
-element!(HTML_STYLE_ELEMENT = "HTMLStyleElement": HTML_ELEMENT, html_style {
+element!(HTML_STYLE_ELEMENT = "HTMLStyleElement": HTML_ELEMENT, mixins [
+    &html_style::ATTRIBUTES,
+    &token_list::STYLE_TOKEN_LISTS,
+]);
+reflect!(html_style for HTML_STYLE_ELEMENT {
     "media" = "media": Str,
     "type" = "type": Str,
 });
@@ -480,6 +494,7 @@ pub(crate) static HTML_ANCHOR_ELEMENT: Interface = Interface {
     mixin_attributes: &[
         &html_anchor::ATTRIBUTES,
         &ANCHOR_OWN,
+        &token_list::ANCHOR_TOKEN_LISTS,
         &anchor_url::ATTRIBUTES,
     ],
     operations: &anchor_url::OPERATIONS,
@@ -537,7 +552,11 @@ element!(HTML_IMAGE_ELEMENT = "HTMLImageElement": HTML_ELEMENT, html_image {
     "longDesc" = "longdesc": UrlKind,
     "border" = "border": NullToEmpty,
 });
-element!(HTML_I_FRAME_ELEMENT = "HTMLIFrameElement": HTML_ELEMENT, html_iframe {
+element!(HTML_I_FRAME_ELEMENT = "HTMLIFrameElement": HTML_ELEMENT, mixins [
+    &html_iframe::ATTRIBUTES,
+    &token_list::IFRAME_TOKEN_LISTS,
+]);
+reflect!(html_iframe for HTML_I_FRAME_ELEMENT {
     "src" = "src": UrlKind,
     "srcdoc" = "srcdoc": Str,
     "name" = "name": Str,
@@ -609,7 +628,11 @@ static AREA_OBJECT: Builtin = interface_object("HTMLAreaElement", 0, illegal_con
 /// `HTMLAreaElement` mit HTMLHyperlinkElementUtils.
 pub(crate) static HTML_AREA_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &[&html_area::ATTRIBUTES, &area_url::ATTRIBUTES],
+    mixin_attributes: &[
+        &html_area::ATTRIBUTES,
+        &token_list::AREA_TOKEN_LISTS,
+        &area_url::ATTRIBUTES,
+    ],
     operations: &area_url::OPERATIONS,
     ..Interface::new("HTMLAreaElement", &AREA_OBJECT)
 };
@@ -673,7 +696,11 @@ element!(HTML_TABLE_CELL_ELEMENT = "HTMLTableCellElement": HTML_ELEMENT, html_ce
     "vAlign" = "valign": Str,
     "bgColor" = "bgcolor": NullToEmpty,
 });
-element!(HTML_FORM_ELEMENT = "HTMLFormElement": HTML_ELEMENT, html_form {
+element!(HTML_FORM_ELEMENT = "HTMLFormElement": HTML_ELEMENT, mixins [
+    &html_form::ATTRIBUTES,
+    &token_list::FORM_TOKEN_LISTS,
+]);
+reflect!(html_form for HTML_FORM_ELEMENT {
     "acceptCharset" = "accept-charset": Str,
     "action" = "action": FormAction,
     "autocomplete" = "autocomplete": Enumerated(&FORM_AUTOCOMPLETE),
@@ -757,7 +784,11 @@ element!(HTML_TEXT_AREA_ELEMENT = "HTMLTextAreaElement": HTML_ELEMENT, html_text
     "rows" = "rows": PositiveWithFallback(2),
     "wrap" = "wrap": Str,
 });
-element!(HTML_OUTPUT_ELEMENT = "HTMLOutputElement": HTML_ELEMENT, html_output { "name" = "name": Str });
+element!(HTML_OUTPUT_ELEMENT = "HTMLOutputElement": HTML_ELEMENT, mixins [
+    &html_output::ATTRIBUTES,
+    &token_list::OUTPUT_TOKEN_LISTS,
+]);
+reflect!(html_output for HTML_OUTPUT_ELEMENT { "name" = "name": Str });
 element!(HTML_PROGRESS_ELEMENT = "HTMLProgressElement": HTML_ELEMENT);
 element!(HTML_METER_ELEMENT = "HTMLMeterElement": HTML_ELEMENT);
 element!(HTML_FIELD_SET_ELEMENT = "HTMLFieldSetElement": HTML_ELEMENT, html_fieldset {
@@ -775,7 +806,11 @@ static SCRIPT_OBJECT: Builtin = interface_object("HTMLScriptElement", 0, illegal
 /// `HTMLScriptElement`, mit der statischen Operation `supports()`.
 pub(crate) static HTML_SCRIPT_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &[&html_script::ATTRIBUTES, &SCRIPT_OWN],
+    mixin_attributes: &[
+        &html_script::ATTRIBUTES,
+        &SCRIPT_OWN,
+        &token_list::SCRIPT_TOKEN_LISTS,
+    ],
     static_operations: &SCRIPT_STATIC_OPERATIONS,
     ..Interface::new("HTMLScriptElement", &SCRIPT_OBJECT)
 };

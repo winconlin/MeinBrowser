@@ -79,6 +79,7 @@ use mb_js::platform::{
 use mb_js::realm::RealmId;
 use mb_js::value::Value;
 
+use super::attr::{ATTR, attr_name, set_existing_value};
 use super::character_data::{CDATA_SECTION, COMMENT, PROCESSING_INSTRUCTION, TEXT};
 use super::collections::{Members, collection};
 use super::document::DOCUMENT;
@@ -208,6 +209,7 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
         NodeKind::CdataSection => &CDATA_SECTION,
         NodeKind::Comment => &COMMENT,
         NodeKind::ProcessingInstruction => &PROCESSING_INSTRUCTION,
+        NodeKind::Attribute => &ATTR,
     })
 }
 
@@ -490,6 +492,7 @@ fn get_node_type<'s>(
     let kind = host.document.borrow().kind(node);
     let value = match kind {
         Some(NodeKind::Element) => 1,
+        Some(NodeKind::Attribute) => 2,
         Some(NodeKind::Text) => 3,
         Some(NodeKind::CdataSection) => 4,
         Some(NodeKind::ProcessingInstruction) => 7,
@@ -524,6 +527,7 @@ fn get_node_name<'s>(
                 .map(|doctype| doctype.name.clone())
                 .unwrap_or_default(),
             Some(NodeKind::DocumentFragment) => DomString::from("#document-fragment"),
+            Some(NodeKind::Attribute) => attr_name(&document, node).unwrap_or_default(),
             None => DomString::default(),
         }
     };
@@ -658,19 +662,27 @@ fn get_next_sibling<'s>(
     related(agent, scope, call, Document::next_sibling)
 }
 
-/// `nodeValue`: die Daten eines Zeichenknotens, sonst *null*.
+/// `nodeValue`: die Daten eines Zeichenknotens, der Wert eines Attr,
+/// sonst *null*.
 fn get_node_value<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &NODE)?;
-    let value = host.document.borrow().data(node).cloned();
+    let value = {
+        let document = host.document.borrow();
+        document
+            .data(node)
+            .or_else(|| document.attr_value(node))
+            .cloned()
+    };
     nullable_string(agent, scope, value.as_ref())
 }
 
-/// `nodeValue = value`: ändert die Daten eines Zeichenknotens; *null* gilt
-/// als leere Zeichenkette.
+/// `nodeValue = value`: ändert die Daten eines Zeichenknotens oder den
+/// Wert eines Attr (*set an existing attribute value*); *null* gilt als
+/// leere Zeichenkette.
 fn set_node_value<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -680,7 +692,10 @@ fn set_node_value<'s>(
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = to_nullable_dom_string(agent, scope, value)?.unwrap_or_default();
-    if host.document.borrow().data(node).is_some() {
+    let kind = host.document.borrow().kind(node);
+    if kind == Some(NodeKind::Attribute) {
+        set_existing_value(agent, scope, &host, node, value)?;
+    } else if host.document.borrow().data(node).is_some() {
         replace_data(agent, scope, &host, node, value)?;
     }
     Ok(idl::undefined(agent, scope))
@@ -722,6 +737,7 @@ fn set_text_content<'s>(
             | NodeKind::Comment
             | NodeKind::ProcessingInstruction,
         ) => replace_data(agent, scope, &host, node, value)?,
+        Some(NodeKind::Attribute) => set_existing_value(agent, scope, &host, node, value)?,
         _ => {}
     }
     Ok(idl::undefined(agent, scope))

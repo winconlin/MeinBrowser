@@ -367,21 +367,21 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 121 | 235 von 744 | 31,5 % |
-| `dom/nodes` | 360 | 298 | 1.347 von 5.634 | 23,9 % |
+| `dom/events` | 178 | 122 | 235 von 744 | 31,5 % |
+| `dom/nodes` | 360 | 298 | 3.030 von 5.634 | 53,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.728 von 61.302 | 99,0 % |
 | `html/semantics/scripting-1` | 493 | 377 | 1.183 von 2.804 | 42,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 66 von 315 | 20,9 % |
 | `html/webappapis/scripting` | 112 | 76 | 102 von 267 | 38,2 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 34 | 144 von 266 | 54,1 % |
-| **alle** | 1.369 | 1.027 | 63.826 von 71.355 | 89,4 % |
+| `webidl/ecmascript-binding` | 44 | 34 | 161 von 266 | 60,5 % |
+| **alle** | 1.369 | 1.028 | 65.526 von 71.355 | 91,8 % |
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, sechsmal so viele
 wie die übrigen sieben Bereiche zusammen; ihr Anteil sagt also wenig über
-den Rest. Ohne sie bestehen 3.098 von 10.053 Untertests (30,8 %), Harness
-OK in 1.016 von 1.358 Dateien; am 4.12.2026 waren es 2.690 (26,7 %) und
-999.
+den Rest. Ohne sie bestehen 4.798 von 10.053 Untertests (47,7 %), Harness
+OK in 1.017 von 1.358 Dateien; vor Schritt 19b waren es 3.098 (30,8 %)
+und 1.016, am 4.12.2026 2.690 (26,7 %) und 999.
 
 Der Release-Build braucht für alle 1.369 Dateien gut zwei Minuten auf einer
 Maschine mit vier Kernen. Von den Dateien ist die Harness in 214 TIMEOUT
@@ -443,6 +443,24 @@ Untertest zu verlieren: In `module/errorhandling.html` lädt das Modul mit
 falschem MIME-Typ jetzt wirklich als Modul, weil `type` spiegelt; der
 Läufer kennt `?pipe=header(…)` nicht und liefert es als Skript, das
 dann mit SyntaxError scheitert.
+
+Mit `Attr` und `NamedNodeMap`, `DOMTokenList`, `dataset` und den
+Sammlungen des Dokuments (19b, [m2-dom-bindings.md](m2-dom-bindings.md#attr-domtokenlist-und-dataset-19b))
+bestehen in den übrigen Bereichen 1.700 Untertests mehr, keine Datei
+weniger. `dom/nodes/Element-classlist.html` besteht ganz (1.420 statt
+20), ebenso `case.html` (285 statt 200), `attributes-namednodemap.html`,
+`Attr-prefix.html` und `Element-setAttributeNodeNS.html`;
+`Node-cloneNode.html` besteht 132 statt 5 von 135 und `attributes.html`
+65 statt 27 von 67. In `webidl/ecmascript-binding/legacy-platform-object/`
+bestehen 17 statt 5 von 23 Untertests, denn sie prüfen ihre Regeln an
+`dataset` (mit benanntem Setter und Löscher) und `attributes`, und in
+`put-forwards.html` 4 von 11; die übrigen dort brauchen `style`.
+`dom/events/element-click.html` lädt jetzt (OK statt ERROR), besteht aber
+noch nichts, denn `click()` fehlt (19c). Weiter scheitern Tests, die ein
+zweites Dokument anlegen (`document.implementation`, `DOMParser`,
+`new Document()`), und Mutation Records. Die eigenen Tests von `dataset`
+unter `html/dom/elements/global-attributes/` liegen außerhalb der
+gemessenen Bereiche.
 
 ## Befunde
 

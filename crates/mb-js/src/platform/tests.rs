@@ -335,6 +335,8 @@ static LIST_INDEXED: Indexed = Indexed {
 static LIST_NAMED: Named = Named {
     names: list_names,
     getter: list_named_value,
+    setter: None,
+    deleter: None,
     unenumerable: true,
     override_builtins: false,
 };
@@ -433,6 +435,92 @@ fn make_list<'s>(
     create_platform_object(agent, scope, call.realm, &LIST, &[length])
 }
 
+static MAP_OBJECT: Builtin = Builtin {
+    name: "TestMap",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static MAP_STATIC: [Builtin; 1] = [entry("make", 0, make_map)];
+static MAP_NAMED: Named = Named {
+    names: map_names,
+    getter: map_value,
+    setter: Some(map_set),
+    deleter: Some(map_delete),
+    unenumerable: false,
+    override_builtins: true,
+};
+
+/// `TestMap`: benannte Eigenschaften mit Setter und Deleter wie
+/// `DOMStringMap`, aus einem gewöhnlichen Objekt im Platz 0. Der Setter
+/// wandelt mit ToString um und weist den Namen `bad` mit TypeError ab.
+static MAP: Interface = Interface {
+    static_operations: &MAP_STATIC,
+    named: Some(&MAP_NAMED),
+    ..Interface::new("TestMap", &MAP_OBJECT)
+};
+
+/// `static TestMap make()`.
+fn make_map<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let store = ordinary_object_create(agent, scope, None)?;
+    create_platform_object(agent, scope, call.realm, &MAP, &[store])
+}
+
+fn map_names(agent: &mut Agent, scope: &Scope, map: Local<'_>) -> Completion<Vec<Vec<u16>>> {
+    let store = slot(agent, scope, map, 0);
+    let keys = own_property_keys(agent, scope, store)?;
+    let mut names = Vec::new();
+    for key in keys {
+        if matches!(key, crate::key::PropertyKey::Symbol(_)) {
+            continue;
+        }
+        let key = agent.key_as_value(scope, key)?;
+        let name = crate::conversion::to_string(agent, scope, key)?;
+        let heap = agent.heap();
+        if let Kind::String(string) = heap.get(name).kind() {
+            names.push(heap.string_units(string));
+        }
+    }
+    Ok(names)
+}
+
+fn map_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    map: Local<'_>,
+    name: &[u16],
+) -> Completion<Option<Local<'s>>> {
+    let store = slot(agent, scope, map, 0);
+    let key = agent.key_from_units(scope, name)?;
+    Ok(get_own_property(agent, scope, store, key)?.and_then(|own| own.value))
+}
+
+fn map_set(
+    agent: &mut Agent,
+    scope: &Scope,
+    map: Local<'_>,
+    name: &[u16],
+    value: Local<'_>,
+) -> Completion<()> {
+    if name == units("bad").as_slice() {
+        return Err(throw_type_error(agent));
+    }
+    let value = idl::to_dom_string(agent, scope, value)?;
+    let store = slot(agent, scope, map, 0);
+    let key = agent.key_from_units(scope, name)?;
+    crate::operations::create_data_property_or_throw(agent, scope, store, key, value)
+}
+
+fn map_delete(agent: &mut Agent, scope: &Scope, map: Local<'_>, name: &[u16]) -> Completion<()> {
+    let store = slot(agent, scope, map, 0);
+    let key = agent.key_from_units(scope, name)?;
+    crate::operations::delete_property_or_throw(agent, scope, store, key)
+}
+
 /// Der Host der Testplattform: ein globales `TestGlobal` und alle
 /// Schnittstellen als globale Eigenschaften.
 struct Platform;
@@ -454,7 +542,15 @@ impl Host for Platform {
         scope: &Scope,
         realm: RealmId,
     ) -> Completion<()> {
-        for interface in [&BASE, &DERIVED, &TARGET, &GLOBAL, &LIST, &DOM_EXCEPTION] {
+        for interface in [
+            &BASE,
+            &DERIVED,
+            &TARGET,
+            &GLOBAL,
+            &LIST,
+            &MAP,
+            &DOM_EXCEPTION,
+        ] {
             define_interface(agent, scope, realm, interface)?;
         }
         Ok(())
@@ -964,6 +1060,44 @@ fn indexed_and_named_properties_follow_webidl() {
             "JSON.stringify([...TestList.make(2).entries()]) === '[[0,0],[1,10]]'",
             // Ein anderes Objekt ist nicht betroffen.
             "var o = {}; o[0] = 1; Reflect.preventExtensions(o) && o[0] === 1",
+        ],
+    );
+}
+
+#[test]
+fn named_setters_and_deleters_follow_webidl() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            // [[Set]] geht an den Setter, der umwandelt; der Wert ist
+            // danach eine beschreibbare, aufzählbare Eigenschaft.
+            "var m = TestMap.make(); m.a = 1; m['b-c'] = { toString() { return 'x' } }; \
+             m.a === '1' && m['b-c'] === 'x' && Object.keys(m).join() === 'a,b-c'",
+            "var d = Object.getOwnPropertyDescriptor(m, 'a'); \
+             d.value === '1' && d.writable && d.enumerable && d.configurable",
+            // [LegacyOverrideBuiltIns]: auch Namen aus dem Prototyp, auch
+            // Indizes als Namen; Symbole nicht.
+            "m.toString = 'z'; m[0] = 5; m.toString === 'z' && m[0] === '5' && '0' in m",
+            "var s = Symbol(); m[s] = 1; m[s] === 1 && Object.getOwnPropertySymbols(m).length === 1",
+            // [[DefineOwnProperty]]: Daten an den Setter, Accessoren nicht.
+            "Reflect.defineProperty(m, 'e', { value: 2 }) && m.e === '2' \
+             && !Reflect.defineProperty(m, 'f', { get() { return 1 } }) && !('f' in m)",
+            "Object.defineProperty(m, 'g', { value: 3, writable: false }); m.g === '3' \
+             && Object.getOwnPropertyDescriptor(m, 'g').writable",
+            // Fehler aus dem Setter und aus der Umwandlung kommen an.
+            "try { m.bad = 1; false } catch (e) { e instanceof TypeError && !('bad' in m) }",
+            "try { m.h = { toString() { throw new RangeError() } }; false } \
+             catch (e) { e instanceof RangeError && !('h' in m) }",
+            // Ein anderer Empfänger bekommt eine eigene Eigenschaft.
+            "var o = Object.create(TestMap.make()); o.i = 1; o.i === 1 \
+             && Object.getPrototypeOf(o).i === undefined",
+            "var r = {}; Reflect.set(m, 'j', 4, r) && r.j === 4 && !('j' in m)",
+            // [[Delete]] geht an den Deleter; ein unbekannter Name ist
+            // einfach weg.
+            "delete m.a && !('a' in m) && delete m.nie && Object.keys(m).indexOf('a') < 0",
+            "(function () { 'use strict'; delete m['b-c']; return !('b-c' in m); })()",
         ],
     );
 }

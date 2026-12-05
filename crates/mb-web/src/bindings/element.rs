@@ -41,10 +41,10 @@
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
 //! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente bindet `attributes.rs`, die
-//! spiegelnden Attribute (`slot` und die von `HTMLElement`) und die
-//! Schnittstellen der übrigen HTML-Elemente `html_element.rs`; `Attr`,
-//! `NamedNodeMap` und `classList` fehlen noch.
+//! hat. Die Attribute der Elemente bindet `attributes.rs`, `Attr` und
+//! `NamedNodeMap` `attr.rs`, die spiegelnden Attribute (`slot` und die von
+//! `HTMLElement`) und die Schnittstellen der übrigen HTML-Elemente
+//! `html_element.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -55,10 +55,12 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
+use super::attr;
 use super::attributes;
 use super::html_element;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
+use super::token_list;
 use super::{
     boolean, dom_string_value, entry, interface_object, null, nullable_string, require_arguments,
     selectors, str_value, to_dom_string,
@@ -71,7 +73,7 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 12] = [
+static ATTRIBUTES: [Attribute; 14] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
@@ -82,6 +84,12 @@ static ATTRIBUTES: [Attribute; 12] = [
         &attributes::CLASS_NAME_GETTER,
         &attributes::CLASS_NAME_SETTER,
     ),
+    Attribute::writable(
+        "classList",
+        &token_list::CLASS_LIST_GETTER,
+        &token_list::CLASS_LIST_SETTER,
+    ),
+    Attribute::readonly("attributes", &attr::ATTRIBUTES_GETTER),
     Attribute::readonly("children", &parent_node::ELEMENT_CHILDREN),
     Attribute::readonly(
         "firstElementChild",
@@ -102,7 +110,7 @@ static ATTRIBUTES: [Attribute; 12] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 26] = [
+static OPERATIONS: [Builtin; 31] = [
     entry("hasAttributes", 0, attributes::has_attributes),
     entry("getAttributeNames", 0, attributes::get_attribute_names),
     entry("getAttribute", 1, attributes::get_attribute),
@@ -114,6 +122,19 @@ static OPERATIONS: [Builtin; 26] = [
     entry("toggleAttribute", 1, attributes::toggle_attribute),
     entry("hasAttribute", 1, attributes::has_attribute),
     entry("hasAttributeNS", 2, attributes::has_attribute_ns),
+    entry("getAttributeNode", 1, attributes::get_attribute_node),
+    entry("getAttributeNodeNS", 2, attributes::get_attribute_node_ns),
+    entry("setAttributeNode", 1, attributes::set_attribute_node_method),
+    entry(
+        "setAttributeNodeNS",
+        1,
+        attributes::set_attribute_node_method,
+    ),
+    entry(
+        "removeAttributeNode",
+        1,
+        attributes::remove_attribute_node_method,
+    ),
     entry(
         "getElementsByTagName",
         1,

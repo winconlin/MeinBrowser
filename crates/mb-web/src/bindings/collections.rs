@@ -18,7 +18,9 @@
 //! };
 //! ```
 //!
-//! Eine Sammlung ist eine Wurzel und ein Filter ([`Members`]). Der Host
+//! Eine Sammlung ist eine Wurzel und ein Filter ([`Members`]); dazu
+//! gehören auch `document.images`, `forms` und die anderen Sammlungen des
+//! Dokuments und `getElementsByName`. Der Host
 //! hält zu jedem Paar genau einen Wrapper ([`collection`]), so lange wie
 //! die Wrapper der Knoten; also gilt `a.childNodes === a.childNodes`, und
 //! `getElementsByTagName` mit demselben Namen gibt dieselbe Sammlung.
@@ -80,20 +82,25 @@ pub(crate) enum Members {
     ChildNodes,
     /// Elemente nach einem Filter (eine `HTMLCollection`).
     Elements(ElementFilter),
+    /// Elemente nach einem Filter als `NodeList` (`getElementsByName`).
+    ElementNodes(ElementFilter),
 }
 
 impl Members {
     /// Die Codeeinheiten im Filter.
     fn units(&self) -> usize {
-        match self {
-            Members::ChildNodes | Members::Elements(ElementFilter::Children) => 0,
-            Members::Elements(
-                ElementFilter::QualifiedName(text) | ElementFilter::ClassNames(text),
-            ) => text.len(),
-            Members::Elements(ElementFilter::NamespaceAndLocalName {
+        let (Members::Elements(filter) | Members::ElementNodes(filter)) = self else {
+            return 0;
+        };
+        match filter {
+            ElementFilter::Children | ElementFilter::Html { .. } => 0,
+            ElementFilter::QualifiedName(text)
+            | ElementFilter::ClassNames(text)
+            | ElementFilter::Name(text) => text.len(),
+            ElementFilter::NamespaceAndLocalName {
                 namespace,
                 local_name,
-            }) => namespace
+            } => namespace
                 .as_ref()
                 .map_or(0, DomString::len)
                 .saturating_add(local_name.len()),
@@ -164,6 +171,8 @@ static COLLECTION_OPERATIONS: [Builtin; 2] = [
 static NAMED: Named = Named {
     names: supported_names,
     getter: named_getter,
+    setter: None,
+    deleter: None,
     unenumerable: true,
     override_builtins: false,
 };
@@ -201,7 +210,7 @@ pub(crate) fn collection<'s>(
     let number_id = u32::try_from(id).map_err(|_| Abrupt::OutOfMemory)?;
     let realm = realm_of(agent, host)?;
     let interface = match key.1 {
-        Members::ChildNodes => &NODE_LIST,
+        Members::ChildNodes | Members::ElementNodes(_) => &NODE_LIST,
         Members::Elements(_) => &HTML_COLLECTION,
     };
     let id_value = agent
@@ -287,7 +296,7 @@ fn nodes(agent: &Agent, host: &WindowHost, id: usize) -> Completion<Rc<[NodeId]>
             measure(agent, |work| document.measure_children(entry.root, work))?;
             document.children(entry.root).collect()
         }
-        Members::Elements(filter) => measure(agent, |work| {
+        Members::Elements(filter) | Members::ElementNodes(filter) => measure(agent, |work| {
             document.filter_elements(entry.root, filter, work)
         })?,
     };

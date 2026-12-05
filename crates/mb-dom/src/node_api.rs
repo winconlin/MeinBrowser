@@ -46,6 +46,11 @@ pub enum DomError {
     IndexSize,
     /// „NamespaceError“: Präfix und Namensraum passen nicht zusammen.
     Namespace,
+    /// „InUseAttributeError“: Das Attribut hängt schon an einem anderen
+    /// Element.
+    InUseAttribute,
+    /// „SyntaxError“: Ein Wort oder Name ist leer oder hat die falsche Form.
+    Syntax,
 }
 
 impl DomError {
@@ -58,6 +63,8 @@ impl DomError {
             DomError::NotSupported => "NotSupportedError",
             DomError::IndexSize => "IndexSizeError",
             DomError::Namespace => "NamespaceError",
+            DomError::InUseAttribute => "InUseAttributeError",
+            DomError::Syntax => "SyntaxError",
         }
     }
 }
@@ -193,6 +200,56 @@ pub enum ElementFilter {
     /// Die Nachkommen mit allen Klassen aus dem Text (*list of elements
     /// with class names*, `getElementsByClassName`).
     ClassNames(DomString),
+    /// Die Sammlungen des Dokuments (HTML §3.1.3, *DOM tree accessors*):
+    /// HTML-Elemente mit einem dieser lokalen Namen, auf Wunsch nur mit
+    /// einem Attribut ohne Namensraum. `images`, `embeds` (und `plugins`),
+    /// `forms`, `scripts`, `links` (`a` und `area` mit `href`) und
+    /// `anchors` (`a` mit `name`); `applets` hat keine Namen und bleibt leer.
+    Html {
+        local_names: &'static [&'static str],
+        attribute: Option<&'static str>,
+    },
+    /// Die HTML-Elemente, deren Attribut `name` genau der Text ist
+    /// (`getElementsByName`).
+    Name(DomString),
+}
+
+impl ElementFilter {
+    /// `document.images`
+    pub const IMAGES: ElementFilter = ElementFilter::Html {
+        local_names: &["img"],
+        attribute: None,
+    };
+    /// `document.embeds` und `document.plugins`
+    pub const EMBEDS: ElementFilter = ElementFilter::Html {
+        local_names: &["embed"],
+        attribute: None,
+    };
+    /// `document.forms`
+    pub const FORMS: ElementFilter = ElementFilter::Html {
+        local_names: &["form"],
+        attribute: None,
+    };
+    /// `document.scripts`
+    pub const SCRIPTS: ElementFilter = ElementFilter::Html {
+        local_names: &["script"],
+        attribute: None,
+    };
+    /// `document.links`
+    pub const LINKS: ElementFilter = ElementFilter::Html {
+        local_names: &["a", "area"],
+        attribute: Some("href"),
+    };
+    /// `document.anchors`
+    pub const ANCHORS: ElementFilter = ElementFilter::Html {
+        local_names: &["a"],
+        attribute: Some("name"),
+    };
+    /// `document.applets`: immer leer.
+    pub const APPLETS: ElementFilter = ElementFilter::Html {
+        local_names: &[],
+        attribute: None,
+    };
 }
 
 /// Ein [`ElementFilter`], vorbereitet für die Suche.
@@ -213,12 +270,21 @@ enum Matcher {
         classes: BTreeSet<DomString>,
         quirks: bool,
     },
+    Html {
+        local_names: &'static [&'static str],
+        attribute: Option<&'static str>,
+    },
+    Name(DomString),
 }
 
 /// So viele verglichene Codeeinheiten zählen beim Suchen wie ein besuchter
 /// Knoten, wie bei den Bindings (256 Codeeinheiten oder 16 Knoten je
 /// Arbeitsschritt).
 pub(crate) const UNITS_PER_NODE: usize = 16;
+
+/// Ein Attribut, an dem die Suche nach `href` oder `name` vorbeigeht, zählt
+/// wie ein besuchter Knoten.
+const UNITS_PER_ATTRIBUTE: usize = UNITS_PER_NODE;
 
 impl Document {
     // Lesen
@@ -396,12 +462,13 @@ impl Document {
 
     /// `textContent` (Getter, *get text content*): für ein Fragment und
     /// ein Element der *descendant text content*, für einen Zeichenknoten
-    /// seine Daten, sonst nichts (*null*).
+    /// seine Daten, für einen Attr sein Wert, sonst nichts (*null*).
     pub fn text_content(&self, node: NodeId) -> Option<DomString> {
         match self.kind(node)? {
             NodeKind::DocumentFragment | NodeKind::Element => {
                 Some(self.descendant_text_content(node))
             }
+            NodeKind::Attribute => self.attr_value(node).cloned(),
             kind if is_character_data(kind) => self.data(node).cloned(),
             _ => None,
         }
@@ -811,6 +878,12 @@ impl Document {
                 .len()
                 .saturating_add(doctype.public_id.len())
                 .saturating_add(doctype.system_id.len()),
+            Some(Payload::Attr(attr)) => attr
+                .prefix
+                .as_ref()
+                .map_or(0, DomString::len)
+                .saturating_add(attr.local_name.len())
+                .saturating_add(attr.value.len()),
             Some(Payload::Document | Payload::Fragment { .. }) => 0,
             None => {
                 size.nodes = 0;
@@ -937,6 +1010,17 @@ impl Document {
                     Matcher::ClassNames { classes, quirks }
                 }
             }
+            ElementFilter::Html {
+                local_names: [], ..
+            } => Matcher::None,
+            ElementFilter::Html {
+                local_names,
+                attribute,
+            } => Matcher::Html {
+                local_names,
+                attribute: *attribute,
+            },
+            ElementFilter::Name(name) => Matcher::Name(name.clone()),
         }
     }
 
@@ -1027,6 +1111,32 @@ impl Document {
                     }
                 });
                 (found.len() == classes.len(), class.len())
+            }
+            Matcher::Html {
+                local_names,
+                attribute,
+            } => {
+                let matched = element.namespace == Some(Namespace::Html)
+                    && local_names
+                        .iter()
+                        .any(|local_name| element.local_name == **local_name)
+                    && attribute.is_none_or(|name| element.attribute(name).is_some());
+                (
+                    matched,
+                    element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE),
+                )
+            }
+            Matcher::Name(name) => {
+                if element.namespace != Some(Namespace::Html) {
+                    return (false, 0);
+                }
+                let scanned = element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE);
+                match element.attribute("name") {
+                    Some(value) if value.len() == name.len() => {
+                        (value == name, scanned.saturating_add(name.len()))
+                    }
+                    _ => (false, scanned),
+                }
             }
         }
     }
@@ -1587,6 +1697,17 @@ impl Document {
             (Payload::Text(x), Payload::Text(y))
             | (Payload::CdataSection(x), Payload::CdataSection(y))
             | (Payload::Comment(x), Payload::Comment(y)) => (same(x, y), x.len()),
+            (Payload::Attr(x), Payload::Attr(y)) => {
+                let (Some(x_value), Some(y_value)) = (self.attr_value(a), self.attr_value(b))
+                else {
+                    return (false, 0);
+                };
+                let units = x.local_name.len().saturating_add(x_value.len());
+                let equal = x.namespace == y.namespace
+                    && same(&x.local_name, &y.local_name)
+                    && same(x_value, y_value);
+                (equal, units)
+            }
             (Payload::Document, Payload::Document)
             | (Payload::Fragment { .. }, Payload::Fragment { .. }) => (true, 0),
             _ => (false, 0),
@@ -1635,10 +1756,12 @@ impl Document {
         Some(true)
     }
 
-    /// `compareDocumentPosition(other)` (DOM §4.4) an `node`, ohne
-    /// Attribute, die keine Knoten sind. In verschiedenen Bäumen entscheidet
-    /// die Nummer der Knoten, wer vorn steht; das bleibt sich gleich.
-    /// Meldet die Vorfahren und die verglichenen Geschwister an `work`.
+    /// `compareDocumentPosition(other)` (DOM §4.4) an `node`. Ein Attr
+    /// steht für sein Element, kommt aber nach ihm; zwei Attr desselben
+    /// Elements stehen in der Reihenfolge seiner Liste. In verschiedenen
+    /// Bäumen, auch für einen Attr ohne Element, entscheidet die Nummer der
+    /// Knoten, wer vorn steht; das bleibt sich gleich. Meldet die
+    /// Vorfahren, die Attribute und die verglichenen Geschwister an `work`.
     pub fn compare_document_position(
         &self,
         node: NodeId,
@@ -1655,6 +1778,56 @@ impl Document {
             return Some(0);
         }
         let mut tally = Tally::new(work);
+        let disconnected = || {
+            let order = if other.index < node.index {
+                PRECEDING
+            } else {
+                FOLLOWING
+            };
+            DISCONNECTED | IMPLEMENTATION_SPECIFIC | order
+        };
+        // Schritte 4 und 5: Ein Attr steht für sein Element.
+        let attr1 = self.attr(other);
+        let attr2 = self.attr(node);
+        let node1 = match attr1 {
+            Some(attr) => attr.element,
+            None => Some(other),
+        };
+        let node2 = match attr2 {
+            Some(attr) => attr.element,
+            None => Some(node),
+        };
+        let (Some(node1), Some(node2)) = (node1, node2) else {
+            tally.flush()?;
+            return Some(disconnected());
+        };
+        if node1 == node2 {
+            match (attr1, attr2) {
+                (Some(first), Some(second)) => {
+                    for attribute in self.attributes(node1) {
+                        tally.visit()?;
+                        let is = |attr: &crate::Attr| {
+                            attribute.namespace == attr.namespace
+                                && attribute.local_name == attr.local_name
+                        };
+                        if is(first) {
+                            tally.flush()?;
+                            return Some(IMPLEMENTATION_SPECIFIC | PRECEDING);
+                        }
+                        if is(second) {
+                            tally.flush()?;
+                            return Some(IMPLEMENTATION_SPECIFIC | FOLLOWING);
+                        }
+                    }
+                    tally.flush()?;
+                    return Some(disconnected());
+                }
+                (None, Some(_)) => return Some(CONTAINS | PRECEDING),
+                (Some(_), None) => return Some(CONTAINED_BY | FOLLOWING),
+                (None, None) => return Some(0),
+            }
+        }
+        let (other, node) = (node1, node2);
         // Die Vorfahren beider, von der Wurzel an.
         let mut chains = [Vec::new(), Vec::new()];
         for (chain, start) in chains.iter_mut().zip([other, node]) {
@@ -1669,12 +1842,7 @@ impl Document {
         let [other_chain, node_chain] = chains;
         if other_chain.first() != node_chain.first() {
             tally.flush()?;
-            let order = if other.index < node.index {
-                PRECEDING
-            } else {
-                FOLLOWING
-            };
-            return Some(DISCONNECTED | IMPLEMENTATION_SPECIFIC | order);
+            return Some(disconnected());
         }
         // Die Länge des gemeinsamen Anfangs.
         let common = other_chain
@@ -1682,13 +1850,23 @@ impl Document {
             .zip(&node_chain)
             .take_while(|(x, y)| x == y)
             .count();
+        // Ein Attr am Vorfahren enthält nichts, er steht nur davor
+        // (Schritte 7 und 8).
         if common == other_chain.len() {
             tally.flush()?;
-            return Some(CONTAINS | PRECEDING);
+            return Some(if attr1.is_none() {
+                CONTAINS | PRECEDING
+            } else {
+                PRECEDING
+            });
         }
         if common == node_chain.len() {
             tally.flush()?;
-            return Some(CONTAINED_BY | FOLLOWING);
+            return Some(if attr2.is_none() {
+                CONTAINED_BY | FOLLOWING
+            } else {
+                FOLLOWING
+            });
         }
         // Die Kinder des letzten gemeinsamen Vorfahren, unter denen die
         // beiden stehen: Steht das von `other` vorn, geht `other` voraus.

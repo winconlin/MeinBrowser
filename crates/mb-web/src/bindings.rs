@@ -23,9 +23,12 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod associated;
+pub(crate) mod attr;
 pub(crate) mod attributes;
 pub(crate) mod character_data;
 pub(crate) mod collections;
+pub(crate) mod dataset;
 pub(crate) mod document;
 pub(crate) mod document_fragment;
 pub(crate) mod document_type;
@@ -38,6 +41,7 @@ pub(crate) mod node;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;
 pub(crate) mod selectors;
+pub(crate) mod token_list;
 pub(crate) mod window;
 
 use mb_base::DomString;
@@ -258,6 +262,8 @@ pub(crate) fn throw_dom_error(
         DomError::NotSupported => "Das wird nicht unterstützt.",
         DomError::IndexSize => "Die Stelle liegt hinter dem Ende der Daten.",
         DomError::Namespace => "Präfix und Namensraum passen nicht zusammen.",
+        DomError::InUseAttribute => "Das Attribut gehört schon zu einem anderen Element.",
+        DomError::Syntax => "Das Wort ist leer oder hat die falsche Form.",
     };
     throw_dom_exception(agent, scope, realm, error.name(), message)
 }
