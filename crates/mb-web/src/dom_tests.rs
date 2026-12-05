@@ -10,6 +10,7 @@ mod document_collections;
 mod handler_attributes;
 mod handlers;
 mod html_elements;
+mod markup;
 mod token_lists;
 mod ui_events;
 

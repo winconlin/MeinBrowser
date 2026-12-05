@@ -37,6 +37,7 @@ pub(crate) mod event;
 pub(crate) mod event_handlers;
 pub(crate) mod event_target;
 pub(crate) mod html_element;
+pub(crate) mod markup;
 pub(crate) mod node;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;

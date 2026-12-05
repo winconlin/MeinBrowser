@@ -445,7 +445,11 @@ fn the_end(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completio
 /// Speicher und einen Schritt je 16, und die `grown` Codeeinheiten, um die
 /// ältere Knoten gewachsen sind (Text an einem Textknoten, Attribute an
 /// `html` und `body`).
-fn charge_written_nodes(agent: &Agent, host: &WindowHost, grown: usize) -> Completion<()> {
+pub(crate) fn charge_written_nodes(
+    agent: &Agent,
+    host: &WindowHost,
+    grown: usize,
+) -> Completion<()> {
     let created = host.uncounted_nodes();
     host.charge_growth()?;
     let grown = u64::try_from(grown).unwrap_or(u64::MAX);

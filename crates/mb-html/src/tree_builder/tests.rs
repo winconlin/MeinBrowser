@@ -15,13 +15,14 @@
 //! des Tokenizers prüfen dessen Tests mit Code und Stelle; für die Fehler
 //! des Baumaufbaus gibt es unten eigene Fälle, nachgerechnet am Standard.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
 use mb_dom::{Document, Namespace, NodeId, NodeKind};
 
 use super::{
-    DocumentParser, Options, Pause, ScriptingMode, Written, parse_document, parse_fragment,
+    DocumentParser, FragmentParser, Options, Pause, ScriptingMode, Written, parse_document,
+    parse_fragment,
 };
 use crate::error::ErrorCode;
 
@@ -370,6 +371,123 @@ fn wpt_tree_construction() {
         failures.len(),
         shown.join("\n")
     );
+}
+
+/// [`FragmentParser`] in kleinen Stücken baut denselben Baum wie
+/// [`parse_fragment`] am Stück. Die Eingabe sind die Daten aller Tests der
+/// WPT hintereinander, gekürzt auf [`PIECES_INPUT`] Zeichen, in jedem
+/// Kontext der Fragment-Tests: So fallen die Grenzen der Stücke in Tags,
+/// Zeichenreferenzen, Tabellen und fremden Inhalt. Ohne die Tests mit
+/// `plaintext`, nach dem alles Übrige nur noch Text wäre.
+#[test]
+fn fragment_parser_in_pieces_builds_the_same_tree() {
+    const PIECES_INPUT: usize = 24_000;
+    let mut contexts: BTreeSet<String> = BTreeSet::new();
+    let mut data = String::new();
+    for file in testdata::files("wpt", "html/syntax/parsing/resources", "dat") {
+        if SKIPPED_FILES.contains(&file.as_str()) {
+            continue;
+        }
+        let source = testdata::read("wpt", &format!("html/syntax/parsing/resources/{file}"));
+        for case in parse_dat(&source) {
+            if let Some(context) = case.get("document-fragment") {
+                contexts.insert(context.clone());
+            }
+            let text = case.get("data").map_or("", String::as_str);
+            if !text.to_ascii_lowercase().contains("plaintext") {
+                data.push_str(text);
+            }
+        }
+    }
+    let data: String = data.chars().take(PIECES_INPUT).collect();
+    assert_eq!(data.chars().count(), PIECES_INPUT);
+    assert!(
+        contexts.len() > 20,
+        "zu wenige Kontexte: {}",
+        contexts.len()
+    );
+    let options = Options {
+        scripting: ScriptingMode::Inert,
+        collect_errors: true,
+    };
+    for context in &contexts {
+        let mut whole = Document::new();
+        let element = context_element(&mut whole, context);
+        let input = data.chars().map(CodePoint::from);
+        let (fragment, errors) =
+            parse_fragment(&mut whole, element, input, options).expect("Kontextelement");
+        let expected = serialize(&whole, fragment);
+
+        let mut document = Document::new();
+        let element = context_element(&mut document, context);
+        let input = data.chars().map(CodePoint::from);
+        let mut parser =
+            FragmentParser::new(&mut document, element, input, options).expect("Kontextelement");
+        let mut pieces = 0usize;
+        while !parser.resume(&mut document, 1) {
+            pieces += 1;
+        }
+        // Fertig bleibt fertig.
+        assert!(parser.resume(&mut document, 1));
+        assert_eq!(
+            serialize(&document, parser.fragment()),
+            expected,
+            "{context}"
+        );
+        assert_eq!(parser.take_errors(), errors, "{context}");
+        assert!(pieces >= PIECES_INPUT / 128, "{context}: {pieces} Stücke");
+    }
+}
+
+/// Legt jedes Zeichen viele Knoten an, weil die Formatierungselemente
+/// immer wieder hergestellt werden, hält [`FragmentParser::resume`] nach
+/// `max` neuen Knoten an: Ein Aufruf legt dann höchstens `max` Knoten und
+/// die eines Tokens an, nicht die von Tausenden Zeichen.
+#[test]
+fn fragment_parser_stops_after_max_nodes() {
+    const SPANS: usize = 200;
+    const FORMATTING: usize = 300;
+    let mut input = "<span>".repeat(SPANS);
+    for index in 0..FORMATTING {
+        input.push_str(&format!("<b id={index}>"));
+    }
+    // Jedes `</span>` schließt auch alle `b`; das Zeichen danach stellt sie
+    // wieder her.
+    input.push_str(&"</span>x".repeat(SPANS));
+    let options = Options {
+        scripting: ScriptingMode::Inert,
+        collect_errors: false,
+    };
+    let mut document = Document::new();
+    let context = context_element(&mut document, "div");
+    let mut parser = FragmentParser::new(
+        &mut document,
+        context,
+        input.chars().map(CodePoint::from),
+        options,
+    )
+    .expect("Kontextelement");
+    let mut calls = 0usize;
+    loop {
+        let before = document.len();
+        let done = parser.resume(&mut document, 64);
+        calls += 1;
+        let created = document.len() - before;
+        assert!(
+            created <= 64 + FORMATTING + 1,
+            "Aufruf {calls}: {created} neue Knoten"
+        );
+        if done {
+            break;
+        }
+    }
+    // Das Wiederherstellen legt mit jedem `x` alle `b` neu an.
+    assert!(
+        document.len() > SPANS * FORMATTING,
+        "{} Knoten",
+        document.len()
+    );
+    assert!(calls > SPANS * FORMATTING / (64 + FORMATTING + 1));
 }
 
 /// Die Pausen von [`DocumentParser`] für `input`, je mit dem Namen des

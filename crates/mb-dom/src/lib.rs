@@ -25,6 +25,7 @@ mod attributes;
 pub mod dataset;
 mod html;
 mod node_api;
+mod serialize;
 pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
