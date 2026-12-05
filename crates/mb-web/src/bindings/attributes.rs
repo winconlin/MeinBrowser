@@ -18,10 +18,23 @@
 //! };
 //! ```
 //!
+//! Dazu seit 19b die Methoden mit `Attr`:
+//!
+//! ```webidl
+//! partial interface Element {
+//!   [SameObject] readonly attribute NamedNodeMap attributes; // siehe `attr.rs`
+//!   Attr? getAttributeNode(DOMString qualifiedName);
+//!   Attr? getAttributeNodeNS(DOMString? namespace, DOMString localName);
+//!   [CEReactions] Attr? setAttributeNode(Attr attr);
+//!   [CEReactions] Attr? setAttributeNodeNS(Attr attr);
+//!   [CEReactions] Attr removeAttributeNode(Attr attr);
+//! };
+//! ```
+//!
 //! Die Algorithmen liegen in mb-dom (`attributes.rs`), die Prüfung von
-//! Namen dort in `node_api.rs`. Ohne `Attr` und `NamedNodeMap` gibt es
-//! `attributes`, `getAttributeNode` und Verwandte noch nicht; ohne Trusted
-//! Types gilt jeder Wert, wie er kommt.
+//! Namen dort in `node_api.rs`. Ohne Trusted Types gilt jeder Wert, wie er
+//! kommt. Ein Attr-Knoten entsteht erst, wenn ein Skript nach ihm fragt,
+//! und zählt dann wie jeder neue Knoten gegen `DOM_BYTES`.
 //!
 //! Suchen kostet aus der Quote wie ein Durchlauf über so viele Knoten, wie
 //! das Element Attribute hat; ein neues Attribut zählt gegen `DOM_BYTES`
@@ -46,10 +59,10 @@ use mb_js::platform::idl;
 use super::document::intern_namespace;
 use super::element::ELEMENT;
 use super::event_handlers;
-use super::node::{charge_data_change, finish_mutation, this_node};
+use super::node::{charge_data_change, finish_mutation, node_argument, this_node, wrap_option};
 use super::{
     boolean, dom_string_value, entry, measure, nullable_string, require_arguments, spend_nodes,
-    spend_units, throw_dom_error, to_dom_string, to_nullable_dom_string,
+    spend_units, throw_dom_error, throw_type_error, to_dom_string, to_nullable_dom_string,
 };
 use crate::script::host::WindowHost;
 
@@ -107,11 +120,33 @@ fn value_at(host: &WindowHost, node: NodeId, index: Option<usize>) -> Option<Dom
     })
 }
 
+/// *get an attribute by name* für `getNamedItem` und `removeNamedItem`.
+pub(crate) fn find_named(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    qualified_name: &DomString,
+) -> Completion<Option<usize>> {
+    find_by_name(agent, host, node, qualified_name).map(|(_, index)| index)
+}
+
+/// *get an attribute by namespace and local name* für `getNamedItemNS`
+/// und `removeNamedItemNS`.
+pub(crate) fn find_namespaced(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    namespace: Option<&DomString>,
+    local_name: &DomString,
+) -> Completion<Option<usize>> {
+    find_by_namespace(agent, host, node, namespace, local_name)
+}
+
 /// *change an attribute*: zählt den Unterschied der Werte und ändert dann.
 /// Danach die Schritte für Handler aus Attributen
 /// ([`event_handlers::attribute_changed`]), wie auch beim Anhängen und
 /// Entfernen.
-fn change(
+pub(crate) fn change(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
@@ -174,7 +209,7 @@ fn append(
 /// Attribute dahinter rücken auf, damit die Reihenfolge bleibt; das kostet
 /// wie ein Durchlauf über sie, sonst wäre Entfernen von vorn bei vielen
 /// Attributen quadratisch und fast umsonst.
-fn remove(
+pub(crate) fn remove(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
@@ -551,6 +586,198 @@ pub(crate) fn has_attribute_ns<'s>(
     let local_name = to_dom_string(agent, scope, call.arguments[1])?;
     let index = find_by_namespace(agent, &host, node, namespace.as_ref(), &local_name)?;
     Ok(boolean(agent, scope, index.is_some()))
+}
+
+// Attr-Knoten
+
+/// Der Attr-Knoten des Attributs an der Stelle `index`; ein neuer zählt
+/// gegen `DOM_BYTES`.
+pub(crate) fn attr_node(
+    host: &WindowHost,
+    node: NodeId,
+    index: Option<usize>,
+) -> Completion<Option<NodeId>> {
+    let Some(index) = index else {
+        return Ok(None);
+    };
+    let attr = host.document.borrow_mut().attribute_node(node, index);
+    host.charge_growth()?;
+    Ok(attr)
+}
+
+/// Ein Argument vom Typ `Attr`.
+pub(crate) fn attr_argument(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    value: Local<'_>,
+) -> Completion<NodeId> {
+    let node = node_argument(agent, scope, value)?;
+    if host.document.borrow().attr(node).is_none() {
+        return Err(throw_type_error(agent));
+    }
+    Ok(node)
+}
+
+/// *set an attribute* (DOM §4.9.2) für `setAttributeNode(NS)` und
+/// `setNamedItem(NS)`: Ein Attr an einem anderen Element wirft
+/// `InUseAttributeError`; einer an diesem Element bleibt; sonst ersetzt er
+/// das Attribut mit Namensraum und lokalem Namen oder kommt dazu. Das
+/// Ergebnis ist der Attr des ersetzten Attributs oder *null*.
+pub(crate) fn set_attribute_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    attr: NodeId,
+) -> Completion<Local<'s>> {
+    let (owner, namespace, local_name, units) = {
+        let document = host.document.borrow();
+        let Some(data) = document.attr(attr) else {
+            return Err(throw_type_error(agent));
+        };
+        let namespace = data
+            .namespace
+            .and_then(|namespace| document.namespace_url(namespace))
+            .map(DomString::from);
+        let units = data
+            .prefix
+            .as_ref()
+            .map_or(0, DomString::len)
+            .saturating_add(data.local_name.len())
+            .saturating_add(document.attr_value(attr).map_or(0, DomString::len));
+        (data.element(), namespace, data.local_name.clone(), units)
+    };
+    if owner.is_some_and(|owner| owner != element) {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::InUseAttribute,
+        ));
+    }
+    let index = find_by_namespace(agent, host, element, namespace.as_ref(), &local_name)?;
+    let old = attr_node(host, element, index)?;
+    if old == Some(attr) {
+        return wrap_option(agent, scope, host, Some(attr));
+    }
+    match index {
+        Some(index) => {
+            let old_units = host
+                .document
+                .borrow()
+                .attributes(element)
+                .get(index)
+                .map_or(0, attribute_units);
+            charge_data_change(host, old_units, units)?;
+            host.document
+                .borrow_mut()
+                .replace_attribute_at(element, index, attr);
+        }
+        None => {
+            host.charge_dom_bytes(attribute_bytes(units))?;
+            host.document.borrow_mut().append_attr(element, attr);
+        }
+    }
+    let (namespace, value) = {
+        let document = host.document.borrow();
+        let namespace = document.attr(attr).and_then(|data| data.namespace);
+        (namespace, document.attr_value(attr).cloned())
+    };
+    event_handlers::attribute_changed(
+        agent,
+        scope,
+        host,
+        element,
+        namespace,
+        &local_name,
+        value.as_ref(),
+    )?;
+    finish_mutation(agent, scope, host)?;
+    wrap_option(agent, scope, host, old)
+}
+
+/// *remove an attribute* mit einem Attr und gibt ihn zurück; einer, der
+/// nicht an `element` hängt, wirft `NotFoundError`
+/// (`removeAttributeNode`).
+pub(crate) fn remove_attribute_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    attr: NodeId,
+) -> Completion<Local<'s>> {
+    let index = host
+        .document
+        .borrow()
+        .attr_index(attr)
+        .filter(|&(owner, _)| owner == element)
+        .map(|(_, index)| index);
+    let Some(index) = index else {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::NotFound,
+        ));
+    };
+    remove(agent, scope, host, element, index)?;
+    wrap_option(agent, scope, host, Some(attr))
+}
+
+/// `getAttributeNode(qualifiedName)`
+pub(crate) fn get_attribute_node<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let qualified_name = to_dom_string(agent, scope, call.arguments[0])?;
+    let (_, index) = find_by_name(agent, &host, node, &qualified_name)?;
+    let attr = attr_node(&host, node, index)?;
+    wrap_option(agent, scope, &host, attr)
+}
+
+/// `getAttributeNodeNS(namespace, localName)`
+pub(crate) fn get_attribute_node_ns<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 2)?;
+    let namespace = to_nullable_dom_string(agent, scope, call.arguments[0])?;
+    let local_name = to_dom_string(agent, scope, call.arguments[1])?;
+    let index = find_by_namespace(agent, &host, node, namespace.as_ref(), &local_name)?;
+    let attr = attr_node(&host, node, index)?;
+    wrap_option(agent, scope, &host, attr)
+}
+
+/// `setAttributeNode(attr)` und `setAttributeNodeNS(attr)`: dasselbe.
+pub(crate) fn set_attribute_node_method<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let attr = attr_argument(agent, scope, &host, call.arguments[0])?;
+    set_attribute_node(agent, scope, call, &host, node, attr)
+}
+
+/// `removeAttributeNode(attr)`
+pub(crate) fn remove_attribute_node_method<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let attr = attr_argument(agent, scope, &host, call.arguments[0])?;
+    remove_attribute_node(agent, scope, call, &host, node, attr)
 }
 
 /// Wirft `InvalidCharacterError`, wenn `name` kein *valid attribute local

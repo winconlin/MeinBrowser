@@ -35,6 +35,8 @@ use mb_url::Url;
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
 use super::parser::ParserSlot;
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
+use crate::bindings::associated::Associated;
+use crate::bindings::attr::{ATTR, NAMED_NODE_MAP};
 use crate::bindings::character_data::{
     CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
 };
@@ -200,6 +202,10 @@ pub(crate) struct WindowHost {
     /// Die lebenden Sammlungen (`childNodes`, `children`, `getElementsBy…`)
     /// mit ihren Wrappern, die ebenso bleiben.
     pub(crate) collections: RefCell<Collections>,
+    /// Die Objekte, die zu einem Element gehören und immer dieselben sind
+    /// (`attributes`, `classList`, `dataset`), mit ihren Wrappern, die
+    /// ebenso bleiben ([`crate::bindings::associated`]).
+    pub(crate) associated: RefCell<BTreeMap<(NodeId, Associated), Persistent>>,
     /// Die Handler aus Attributen von `html`, `body` und `frameset`, die
     /// schon gelten: Elementknoten und Name des Handlers
     /// ([`crate::bindings::event_handlers::apply_parsed`]).
@@ -272,6 +278,7 @@ impl WindowHost {
             base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
             collections: RefCell::new(Collections::default()),
+            associated: RefCell::new(BTreeMap::new()),
             handler_attributes: RefCell::new(BTreeSet::new()),
             erased_handlers: RefCell::new(BTreeSet::new()),
             readiness: Cell::new(DocumentReadiness::Loading),
@@ -946,6 +953,8 @@ impl Host for WindowHost {
             &CDATA_SECTION,
             &COMMENT,
             &PROCESSING_INSTRUCTION,
+            &ATTR,
+            &NAMED_NODE_MAP,
             &WINDOW,
             &DOM_EXCEPTION,
         ]) {

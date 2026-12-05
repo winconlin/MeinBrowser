@@ -24,6 +24,8 @@
 //!   [NewObject] CDATASection createCDATASection(DOMString data);
 //!   [NewObject] Comment createComment(DOMString data);
 //!   [NewObject] ProcessingInstruction createProcessingInstruction(DOMString target, DOMString data);
+//!   [NewObject] Attr createAttribute(DOMString localName);
+//!   [NewObject] Attr createAttributeNS(DOMString? namespace, DOMString qualifiedName);
 //!   [CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options = false);
 //!   [CEReactions] Node adoptNode(Node node);
 //! };
@@ -82,8 +84,8 @@
 
 use mb_base::DomString;
 use mb_dom::{
-    Document, DomError, NameContext, Namespace, NodeId, NodeKind, is_valid_element_local_name,
-    validate_and_extract,
+    Document, DomError, NameContext, Namespace, NodeId, NodeKind, is_valid_attribute_local_name,
+    is_valid_element_local_name, validate_and_extract,
 };
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
@@ -157,7 +159,7 @@ static ATTRIBUTES: [Attribute; 19] = [
     ),
 ];
 
-static OPERATIONS: [Builtin; 22] = [
+static OPERATIONS: [Builtin; 24] = [
     entry(
         "getElementById",
         1,
@@ -206,6 +208,8 @@ static OPERATIONS: [Builtin; 22] = [
         2,
         create_processing_instruction,
     ),
+    entry("createAttribute", 1, create_attribute),
+    entry("createAttributeNS", 2, create_attribute_ns),
     entry("importNode", 1, import_node),
     entry("adoptNode", 1, adopt_node),
     entry("open", 0, open),
@@ -669,6 +673,72 @@ fn create_comment<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     create_character_data(agent, scope, call, Document::create_comment)
+}
+
+/// `createAttribute(localName)`: Ein Name, der kein *valid attribute local
+/// name* ist, wirft `InvalidCharacterError`; in einem HTML-Dokument wird
+/// er klein.
+fn create_attribute<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let local_name = call.argument(agent, scope, 0);
+    let local_name = to_dom_string(agent, scope, local_name)?;
+    let units: Vec<u16> = local_name.code_units().collect();
+    if !is_valid_attribute_local_name(&units) {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::InvalidCharacter,
+        ));
+    }
+    let node = {
+        let mut document = host.document.borrow_mut();
+        let local_name = if document.is_html_document() {
+            local_name.to_ascii_lowercase()
+        } else {
+            local_name
+        };
+        document.create_attr(None, None, local_name, DomString::new())
+    };
+    host.charge_growth()?;
+    wrap_option(agent, scope, &host, Some(node))
+}
+
+/// `createAttributeNS(namespace, qualifiedName)` mit *validate and
+/// extract*.
+fn create_attribute_ns<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let host = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 2)?;
+    let namespace = call.argument(agent, scope, 0);
+    let namespace = to_nullable_dom_string(agent, scope, namespace)?;
+    let qualified_name = call.argument(agent, scope, 1);
+    let qualified_name = to_dom_string(agent, scope, qualified_name)?;
+    let name =
+        match validate_and_extract(namespace.as_ref(), &qualified_name, NameContext::Attribute) {
+            Ok(name) => name,
+            Err(error) => return Err(throw_dom_error(agent, scope, call.realm, error)),
+        };
+    let namespace = match &name.namespace {
+        Some(url) => Some(intern_namespace(&host, url)?),
+        None => None,
+    };
+    let node = host.document.borrow_mut().create_attr(
+        namespace,
+        name.prefix,
+        name.local_name,
+        DomString::new(),
+    );
+    host.charge_growth()?;
+    wrap_option(agent, scope, &host, Some(node))
 }
 
 /// Ob `data` die Folge `needle` enthält.

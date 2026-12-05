@@ -46,6 +46,11 @@ pub enum DomError {
     IndexSize,
     /// „NamespaceError“: Präfix und Namensraum passen nicht zusammen.
     Namespace,
+    /// „InUseAttributeError“: Das Attribut hängt schon an einem anderen
+    /// Element.
+    InUseAttribute,
+    /// „SyntaxError“: Ein Wort oder Name ist leer oder hat die falsche Form.
+    Syntax,
 }
 
 impl DomError {
@@ -58,6 +63,8 @@ impl DomError {
             DomError::NotSupported => "NotSupportedError",
             DomError::IndexSize => "IndexSizeError",
             DomError::Namespace => "NamespaceError",
+            DomError::InUseAttribute => "InUseAttributeError",
+            DomError::Syntax => "SyntaxError",
         }
     }
 }
@@ -396,12 +403,13 @@ impl Document {
 
     /// `textContent` (Getter, *get text content*): für ein Fragment und
     /// ein Element der *descendant text content*, für einen Zeichenknoten
-    /// seine Daten, sonst nichts (*null*).
+    /// seine Daten, für einen Attr sein Wert, sonst nichts (*null*).
     pub fn text_content(&self, node: NodeId) -> Option<DomString> {
         match self.kind(node)? {
             NodeKind::DocumentFragment | NodeKind::Element => {
                 Some(self.descendant_text_content(node))
             }
+            NodeKind::Attribute => self.attr_value(node).cloned(),
             kind if is_character_data(kind) => self.data(node).cloned(),
             _ => None,
         }
@@ -811,6 +819,12 @@ impl Document {
                 .len()
                 .saturating_add(doctype.public_id.len())
                 .saturating_add(doctype.system_id.len()),
+            Some(Payload::Attr(attr)) => attr
+                .prefix
+                .as_ref()
+                .map_or(0, DomString::len)
+                .saturating_add(attr.local_name.len())
+                .saturating_add(attr.value.len()),
             Some(Payload::Document | Payload::Fragment { .. }) => 0,
             None => {
                 size.nodes = 0;
@@ -1587,6 +1601,17 @@ impl Document {
             (Payload::Text(x), Payload::Text(y))
             | (Payload::CdataSection(x), Payload::CdataSection(y))
             | (Payload::Comment(x), Payload::Comment(y)) => (same(x, y), x.len()),
+            (Payload::Attr(x), Payload::Attr(y)) => {
+                let (Some(x_value), Some(y_value)) = (self.attr_value(a), self.attr_value(b))
+                else {
+                    return (false, 0);
+                };
+                let units = x.local_name.len().saturating_add(x_value.len());
+                let equal = x.namespace == y.namespace
+                    && same(&x.local_name, &y.local_name)
+                    && same(x_value, y_value);
+                (equal, units)
+            }
             (Payload::Document, Payload::Document)
             | (Payload::Fragment { .. }, Payload::Fragment { .. }) => (true, 0),
             _ => (false, 0),
@@ -1635,10 +1660,12 @@ impl Document {
         Some(true)
     }
 
-    /// `compareDocumentPosition(other)` (DOM §4.4) an `node`, ohne
-    /// Attribute, die keine Knoten sind. In verschiedenen Bäumen entscheidet
-    /// die Nummer der Knoten, wer vorn steht; das bleibt sich gleich.
-    /// Meldet die Vorfahren und die verglichenen Geschwister an `work`.
+    /// `compareDocumentPosition(other)` (DOM §4.4) an `node`. Ein Attr
+    /// steht für sein Element, kommt aber nach ihm; zwei Attr desselben
+    /// Elements stehen in der Reihenfolge seiner Liste. In verschiedenen
+    /// Bäumen, auch für einen Attr ohne Element, entscheidet die Nummer der
+    /// Knoten, wer vorn steht; das bleibt sich gleich. Meldet die
+    /// Vorfahren, die Attribute und die verglichenen Geschwister an `work`.
     pub fn compare_document_position(
         &self,
         node: NodeId,
@@ -1655,6 +1682,56 @@ impl Document {
             return Some(0);
         }
         let mut tally = Tally::new(work);
+        let disconnected = || {
+            let order = if other.index < node.index {
+                PRECEDING
+            } else {
+                FOLLOWING
+            };
+            DISCONNECTED | IMPLEMENTATION_SPECIFIC | order
+        };
+        // Schritte 4 und 5: Ein Attr steht für sein Element.
+        let attr1 = self.attr(other);
+        let attr2 = self.attr(node);
+        let node1 = match attr1 {
+            Some(attr) => attr.element,
+            None => Some(other),
+        };
+        let node2 = match attr2 {
+            Some(attr) => attr.element,
+            None => Some(node),
+        };
+        let (Some(node1), Some(node2)) = (node1, node2) else {
+            tally.flush()?;
+            return Some(disconnected());
+        };
+        if node1 == node2 {
+            match (attr1, attr2) {
+                (Some(first), Some(second)) => {
+                    for attribute in self.attributes(node1) {
+                        tally.visit()?;
+                        let is = |attr: &crate::Attr| {
+                            attribute.namespace == attr.namespace
+                                && attribute.local_name == attr.local_name
+                        };
+                        if is(first) {
+                            tally.flush()?;
+                            return Some(IMPLEMENTATION_SPECIFIC | PRECEDING);
+                        }
+                        if is(second) {
+                            tally.flush()?;
+                            return Some(IMPLEMENTATION_SPECIFIC | FOLLOWING);
+                        }
+                    }
+                    tally.flush()?;
+                    return Some(disconnected());
+                }
+                (None, Some(_)) => return Some(CONTAINS | PRECEDING),
+                (Some(_), None) => return Some(CONTAINED_BY | FOLLOWING),
+                (None, None) => return Some(0),
+            }
+        }
+        let (other, node) = (node1, node2);
         // Die Vorfahren beider, von der Wurzel an.
         let mut chains = [Vec::new(), Vec::new()];
         for (chain, start) in chains.iter_mut().zip([other, node]) {
@@ -1669,12 +1746,7 @@ impl Document {
         let [other_chain, node_chain] = chains;
         if other_chain.first() != node_chain.first() {
             tally.flush()?;
-            let order = if other.index < node.index {
-                PRECEDING
-            } else {
-                FOLLOWING
-            };
-            return Some(DISCONNECTED | IMPLEMENTATION_SPECIFIC | order);
+            return Some(disconnected());
         }
         // Die Länge des gemeinsamen Anfangs.
         let common = other_chain
@@ -1682,13 +1754,23 @@ impl Document {
             .zip(&node_chain)
             .take_while(|(x, y)| x == y)
             .count();
+        // Ein Attr am Vorfahren enthält nichts, er steht nur davor
+        // (Schritte 7 und 8).
         if common == other_chain.len() {
             tally.flush()?;
-            return Some(CONTAINS | PRECEDING);
+            return Some(if attr1.is_none() {
+                CONTAINS | PRECEDING
+            } else {
+                PRECEDING
+            });
         }
         if common == node_chain.len() {
             tally.flush()?;
-            return Some(CONTAINED_BY | FOLLOWING);
+            return Some(if attr2.is_none() {
+                CONTAINED_BY | FOLLOWING
+            } else {
+                FOLLOWING
+            });
         }
         // Die Kinder des letzten gemeinsamen Vorfahren, unter denen die
         // beiden stehen: Steht das von `other` vorn, geht `other` voraus.
