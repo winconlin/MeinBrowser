@@ -40,6 +40,7 @@ use mb_js::platform::{Attribute, Interface, idl, illegal_constructor};
 use mb_js::value::Kind as ValueKind;
 use mb_url::Url;
 
+use super::activation;
 use super::attributes::{attribute_value, remove_attribute_value, set_attribute_value};
 use super::dataset;
 use super::document::{DOCUMENT, charge_top_level};
@@ -713,7 +714,20 @@ reflect!(html_form for HTML_FORM_ELEMENT {
     "rel" = "rel": Str,
 });
 element!(HTML_LABEL_ELEMENT = "HTMLLabelElement": HTML_ELEMENT, html_label { "htmlFor" = "for": Str });
-element!(HTML_INPUT_ELEMENT = "HTMLInputElement": HTML_ELEMENT, html_input {
+static CHECKED_GETTER: Builtin = entry("get checked", 0, activation::get_checked);
+static CHECKED_SETTER: Builtin = entry("set checked", 1, activation::set_checked);
+static INDETERMINATE_GETTER: Builtin = entry("get indeterminate", 0, activation::get_indeterminate);
+static INDETERMINATE_SETTER: Builtin = entry("set indeterminate", 1, activation::set_indeterminate);
+static INPUT_OWN: [Attribute; 2] = [
+    Attribute::writable("checked", &CHECKED_GETTER, &CHECKED_SETTER),
+    Attribute::writable(
+        "indeterminate",
+        &INDETERMINATE_GETTER,
+        &INDETERMINATE_SETTER,
+    ),
+];
+element!(HTML_INPUT_ELEMENT = "HTMLInputElement": HTML_ELEMENT, mixins [&html_input::ATTRIBUTES, &INPUT_OWN]);
+reflect!(html_input for HTML_INPUT_ELEMENT {
     "accept" = "accept": Str,
     "alt" = "alt": Str,
     "defaultChecked" = "checked": Boolean,
@@ -1516,7 +1530,8 @@ fn get_base_href<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &HTML_BASE_ELEMENT)?;
     let value = attribute_value(agent, &host, node, "href")?.unwrap_or_default();
-    let url = Url::parse_with_encoding(&value.to_string_lossy(), Some(host.url()), host.encoding());
+    let url =
+        Url::parse_with_encoding(&value.to_string_lossy(), Some(&host.url()), host.encoding());
     match url {
         Ok(url) => str_value(agent, scope, &url.serialize(false)),
         Err(_) => dom_string_value(agent, scope, &value),

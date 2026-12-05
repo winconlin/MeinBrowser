@@ -112,7 +112,9 @@ use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_erro
 use super::collections::{Members, collection};
 use super::event_handlers;
 use super::event_target::realm_of;
+use super::focus;
 use super::html_element;
+use super::location;
 use super::node::{
     NODE, charge_mutation, clone, finish_mutation, node_argument, nullable_node_argument,
     this_node, wrap_option,
@@ -147,7 +149,7 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 27] = [
+static ATTRIBUTES: [Attribute; 29] = [
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
     Attribute::readonly("compatMode", &COMPAT_MODE_GETTER),
@@ -184,9 +186,18 @@ static ATTRIBUTES: [Attribute; 27] = [
         "childElementCount",
         &parent_node::DOCUMENT_CHILD_ELEMENT_COUNT,
     ),
+    Attribute {
+        name: "location",
+        getter: &location::LOCATION_GETTER,
+        setter: Some(&location::LOCATION_SETTER),
+        unforgeable: true,
+    },
+    Attribute::readonly("activeElement", &ACTIVE_ELEMENT_GETTER),
 ];
 
-static OPERATIONS: [Builtin; 26] = [
+static ACTIVE_ELEMENT_GETTER: Builtin = entry("get activeElement", 0, focus::get_active_element);
+
+static OPERATIONS: [Builtin; 27] = [
     entry(
         "getElementById",
         1,
@@ -245,6 +256,7 @@ static OPERATIONS: [Builtin; 26] = [
     entry("close", 0, close),
     entry("write", 0, write),
     entry("writeln", 0, writeln),
+    entry("hasFocus", 0, focus::has_focus),
 ];
 
 /// Die Schnittstelle `Document`.

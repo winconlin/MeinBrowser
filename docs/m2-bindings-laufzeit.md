@@ -286,7 +286,8 @@ hat.
 
 - [LegacyNoInterfaceObject], [LegacyFactoryFunction] (etwa `Image`),
   [LegacyWindowAlias]
-- Operationen mit [LegacyUnforgeable] (nur Attribute gehen)
+- Operationen mit [LegacyUnforgeable] (nur Attribute gehen; `Location`
+  hat ihre Operationen deshalb seit 19c am Prototyp)
 - Overloads in der Tabelle (siehe oben)
 - `iterable` mit Paaren, `async iterable`, `maplike`, `setlike` und die
   Iteratorprototypen; es gibt nur den *value iterator*

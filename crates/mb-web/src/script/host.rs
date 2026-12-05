@@ -51,6 +51,7 @@ use crate::bindings::element::{
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
+use crate::bindings::location::LOCATION;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
@@ -125,6 +126,9 @@ pub(super) enum Task {
     /// Dateiende verarbeitet hat und das Dokument `interactive` ist: die
     /// `defer`-Skripte, dann `DOMContentLoaded` und `load` von Neuem.
     Reopened,
+    /// Das Ereignis `hashchange` nach dem Sprung zu einem anderen Fragment
+    /// (*DOM manipulation task source*).
+    HashChange { old_url: String, new_url: String },
 }
 
 /// Was der Host zwischen den Läufen hält.
@@ -196,8 +200,9 @@ pub(crate) struct WindowHost {
     pub(super) modules: RefCell<Modules>,
     /// Das Dokument der Seite.
     pub(crate) document: Rc<RefCell<Document>>,
-    /// Die URL des Dokuments (DOM, *URL*).
-    url: Url,
+    /// Die URL des Dokuments (DOM, *URL*); sie ändert sich beim Sprung zu
+    /// einem Fragment ([`crate::bindings::location`]).
+    url: RefCell<Url>,
     /// Die Kodierung des Dokuments (DOM, *encoding*).
     encoding: Encoding,
     /// Hält die Basis-URL mit dem Journal des Dokuments auf dem Stand.
@@ -246,6 +251,11 @@ pub(crate) struct WindowHost {
     /// oder ein Modul läuft, öffnet `document.write()` das Dokument nicht
     /// neu.
     pub(crate) ignore_destructive_writes: Cell<u32>,
+    /// Die Elemente, deren `click()` gerade läuft (*click in progress
+    /// flag*).
+    pub(crate) clicking: RefCell<BTreeSet<NodeId>>,
+    /// Die Elemente, deren `focus()` gerade läuft (*locked for focus*).
+    pub(crate) focus_locked: RefCell<BTreeSet<NodeId>>,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -279,7 +289,7 @@ impl WindowHost {
             }),
             modules: RefCell::new(modules),
             document: info.document,
-            url: info.url,
+            url: RefCell::new(info.url),
             encoding: info.encoding,
             base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
@@ -297,6 +307,8 @@ impl WindowHost {
             dom_counted: Cell::new(counted),
             parser: RefCell::new(ParserSlot::default()),
             ignore_destructive_writes: Cell::new(0),
+            clicking: RefCell::new(BTreeSet::new()),
+            focus_locked: RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -314,8 +326,23 @@ impl WindowHost {
     }
 
     /// Die URL des Dokuments.
-    pub(crate) fn url(&self) -> &Url {
-        &self.url
+    pub(crate) fn url(&self) -> std::cell::Ref<'_, Url> {
+        self.url.borrow()
+    }
+
+    /// Setzt die URL des Dokuments (*navigate to a fragment*); ohne `base`
+    /// folgt ihr die Basis-URL.
+    pub(crate) fn set_url(&self, url: Url) {
+        self.base_url.borrow_mut().set_document_url(&url);
+        *self.url.borrow_mut() = url;
+    }
+
+    /// Stellt das Ereignis `hashchange` mit alter und neuer URL in die
+    /// Warteschlange (*DOM manipulation task source*).
+    pub(crate) fn queue_hash_change(&self, old_url: String, new_url: String) {
+        self.state
+            .borrow_mut()
+            .queue(Task::HashChange { old_url, new_url });
     }
 
     /// Die Kodierung des Dokuments.
@@ -949,6 +976,7 @@ impl Host for WindowHost {
             &TEXT_EVENT,
             &HASH_CHANGE_EVENT,
             &BEFORE_UNLOAD_EVENT,
+            &LOCATION,
             &NODE,
             &NODE_LIST,
             &HTML_COLLECTION,

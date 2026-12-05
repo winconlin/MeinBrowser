@@ -19,6 +19,7 @@
 //!   readonly attribute Element? frameElement;
 //!
 //!   [Replaceable] readonly attribute (Event or undefined) event; // legacy
+//!   [PutForwards=href, LegacyUnforgeable] readonly attribute Location location; // siehe `location.rs`
 //! };
 //! Window includes WindowOrWorkerGlobalScope;
 //!
@@ -58,6 +59,7 @@ use mb_js::value::Value;
 
 use super::event_handlers;
 use super::event_target::EVENT_TARGET;
+use super::location;
 use super::node::wrap_option;
 use super::{entry, interface_object, require_arguments};
 use crate::script::host::{report_value, window_host};
@@ -84,7 +86,7 @@ static FRAME_ELEMENT_GETTER: Builtin = entry("get frameElement", 0, null);
 static EVENT_GETTER: Builtin = entry("get event", 0, current_event);
 static EVENT_SETTER: Builtin = entry("set event", 1, replace_event);
 
-static ATTRIBUTES: [Attribute; 10] = [
+static ATTRIBUTES: [Attribute; 11] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -110,6 +112,12 @@ static ATTRIBUTES: [Attribute; 10] = [
     Attribute::writable("parent", &PARENT_GETTER, &PARENT_SETTER),
     Attribute::readonly("frameElement", &FRAME_ELEMENT_GETTER),
     Attribute::writable("event", &EVENT_GETTER, &EVENT_SETTER),
+    Attribute {
+        name: "location",
+        getter: &location::LOCATION_GETTER,
+        setter: Some(&location::LOCATION_SETTER),
+        unforgeable: true,
+    },
 ];
 
 static OPERATIONS: [Builtin; 6] = [

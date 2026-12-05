@@ -1,0 +1,353 @@
+//! Aktivierung (DOM, Abschnitt 2.9, *activation behavior*) und `click()`
+//! (HTML, Abschnitt 6.4.3), dazu `checked` und `indeterminate` an
+//! `HTMLInputElement`:
+//!
+//! ```webidl
+//! partial interface HTMLElement {
+//!   undefined click();
+//! };
+//! partial interface HTMLInputElement {
+//!   attribute boolean checked;
+//!   attribute boolean indeterminate;
+//! };
+//! ```
+//!
+//! Ein `click` als `MouseEvent` aktiviert das Ziel oder, wenn es aufsteigt,
+//! den ersten Vorfahren mit Aktivierungsverhalten. Vor den Listenern läuft
+//! das *legacy-pre-activation behavior* (Checkbox umschalten, Radio
+//! wählen), danach das Aktivierungsverhalten (`input` und `change` an
+//! Checkbox und Radio, Links folgen) oder, wurde das Ereignis abgebrochen,
+//! das *legacy-canceled-activation behavior*, das den alten Zustand
+//! zurückholt. Ein Link springt bisher nur zu einem Fragment desselben
+//! Dokuments ([`super::location`]); ein anderes Ziel, ein anderes
+//! Browserfenster (`target`) oder `download` tun noch nichts. Absenden und
+//! Zurücksetzen von Formularen, `label` und `summary` kommen mit den
+//! Formularen; Schaltflächen haben schon ein Aktivierungsverhalten, das
+//! nichts tut, damit ein Link um sie herum nicht folgt.
+//!
+//! `click()` schickt ein `MouseEvent` statt eines `PointerEvent`, das es
+//! noch nicht gibt.
+
+#![forbid(unsafe_code)]
+
+use std::rc::Rc;
+
+use mb_dom::{Document, Namespace, NodeId};
+use mb_js::agent::{Agent, Completion};
+use mb_js::builtin::BuiltinCall;
+use mb_js::heap::{Local, Scope};
+use mb_js::platform::idl;
+use mb_url::Url;
+
+use super::element::HTML_ELEMENT;
+use super::event;
+use super::event_target::{dispatch, fire_event, realm_of};
+use super::html_element::HTML_INPUT_ELEMENT;
+use super::location;
+use super::node::{this_node, wrap_option};
+use super::ui_events;
+use super::{boolean, measure, require_arguments, spend_units};
+use crate::script::host::WindowHost;
+
+/// Was ein Element bei der Aktivierung tut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Behavior {
+    Checkbox,
+    Radio,
+    Link,
+    /// Ein Verhalten, das es noch nicht gibt (Absenden, Zurücksetzen,
+    /// Dateiauswahl); es hält die Suche nach einem Ziel trotzdem an.
+    Nothing,
+}
+
+/// Das Aktivierungsverhalten von `node`, wenn es eins hat.
+pub(crate) fn behavior(document: &Document, node: NodeId) -> Option<Behavior> {
+    let element = document.element(node)?;
+    match element.namespace {
+        Some(Namespace::Html) => match element.local_name.as_ascii()? {
+            "a" | "area" => Some(Behavior::Link),
+            "button" => Some(Behavior::Nothing),
+            "input" => {
+                if document.is_input_of_type(node, "checkbox") {
+                    Some(Behavior::Checkbox)
+                } else if document.is_input_of_type(node, "radio") {
+                    Some(Behavior::Radio)
+                } else {
+                    ["submit", "image", "reset", "button", "file", "color"]
+                        .iter()
+                        .any(|kind| document.is_input_of_type(node, kind))
+                        .then_some(Behavior::Nothing)
+                }
+            }
+            _ => None,
+        },
+        Some(Namespace::Svg) if element.local_name == *"a" => Some(Behavior::Link),
+        _ => None,
+    }
+}
+
+/// Ein aktiviertes Element mit dem Zustand vor der Aktivierung.
+pub(crate) struct Activation {
+    node: NodeId,
+    behavior: Behavior,
+    checked: bool,
+    indeterminate: bool,
+    /// Beim Radio: das Element der Gruppe, das vorher gewählt war.
+    previous: Option<NodeId>,
+}
+
+/// *legacy-pre-activation behavior*: Eine Checkbox schaltet um und ist
+/// nicht mehr `indeterminate`; ein Radio wird gewählt und merkt sich, wer
+/// es vorher war.
+pub(crate) fn pre_activation(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    behavior: Behavior,
+) -> Completion<Activation> {
+    let (checked, indeterminate) = {
+        let document = host.document.borrow();
+        (document.checkedness(node), document.indeterminate(node))
+    };
+    let mut previous = None;
+    match behavior {
+        Behavior::Checkbox => {
+            let mut document = host.document.borrow_mut();
+            document.set_checkedness(node, !checked);
+            document.set_indeterminate(node, false);
+        }
+        Behavior::Radio => previous = check_radio(agent, host, node)?,
+        Behavior::Link | Behavior::Nothing => {}
+    }
+    Ok(Activation {
+        node,
+        behavior,
+        checked,
+        indeterminate,
+        previous,
+    })
+}
+
+/// Nach dem Versand: Ohne Abbruch das Aktivierungsverhalten, sonst das
+/// *legacy-canceled-activation behavior*.
+pub(crate) fn finish(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    activation: &Activation,
+    canceled: bool,
+) -> Completion<()> {
+    let node = activation.node;
+    if canceled {
+        match activation.behavior {
+            Behavior::Checkbox => {
+                let mut document = host.document.borrow_mut();
+                document.set_checkedness(node, activation.checked);
+                document.set_indeterminate(node, activation.indeterminate);
+            }
+            Behavior::Radio => {
+                let group = radio_group(agent, host, node)?;
+                match activation
+                    .previous
+                    .filter(|previous| group.contains(previous))
+                {
+                    Some(previous) => {
+                        check_radio(agent, host, previous)?;
+                    }
+                    None => host.document.borrow_mut().set_checkedness(node, false),
+                }
+            }
+            Behavior::Link | Behavior::Nothing => {}
+        }
+        return Ok(());
+    }
+    match activation.behavior {
+        // *input activation behavior* von Checkbox und Radio.
+        Behavior::Checkbox | Behavior::Radio => {
+            if !host.document.borrow().is_connected(node) {
+                return Ok(());
+            }
+            let target = wrap_option(agent, scope, host, Some(node))?;
+            let realm = realm_of(agent, host)?;
+            let (input, record) =
+                event::create_event(agent, scope, realm, &event::EVENT, "input", true, false)?;
+            event::update_flags(agent, record, event::COMPOSED, 0);
+            event::set_trusted(agent, record);
+            dispatch(agent, scope, host, input, target, false)?;
+            fire_event(agent, scope, host, target, "change", true, false, false)?;
+            Ok(())
+        }
+        Behavior::Link => follow_hyperlink(agent, host, node),
+        Behavior::Nothing => Ok(()),
+    }
+}
+
+/// Die übrigen Radios der Gruppe von `radio`, bezahlt.
+fn radio_group(agent: &Agent, host: &WindowHost, radio: NodeId) -> Completion<Vec<NodeId>> {
+    let document = host.document.borrow();
+    measure(agent, |work| document.radio_group(radio, work))
+}
+
+/// Wählt `radio`; die übrigen Radios seiner Gruppe sind dann nicht mehr
+/// gewählt. Gibt zurück, welches von ihnen es vorher war.
+fn check_radio(agent: &Agent, host: &WindowHost, radio: NodeId) -> Completion<Option<NodeId>> {
+    let group = radio_group(agent, host, radio)?;
+    let mut document = host.document.borrow_mut();
+    let previous = group
+        .iter()
+        .copied()
+        .find(|&other| document.checkedness(other));
+    document.set_checkedness(radio, true);
+    for other in group {
+        document.clear_checkedness(other);
+    }
+    Ok(previous)
+}
+
+/// *follow the hyperlink* von `a`, `area` oder SVG-`a`, bisher nur zu einem
+/// Fragment desselben Dokuments und nur im eigenen Fenster.
+fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completion<()> {
+    let (href, target) = {
+        let document = host.document.borrow();
+        let Some(element) = document.element(node) else {
+            return Ok(());
+        };
+        let href = element.attribute("href").cloned().or_else(|| {
+            (element.namespace == Some(Namespace::Svg))
+                .then(|| {
+                    element
+                        .attributes
+                        .iter()
+                        .find(|attribute| {
+                            attribute.namespace == Some(Namespace::XLink)
+                                && attribute.local_name == *"href"
+                        })
+                        .map(|attribute| attribute.value.clone())
+                })
+                .flatten()
+        });
+        (href, element.attribute("target").cloned())
+    };
+    let Some(href) = href else {
+        return Ok(());
+    };
+    // Ein anderes Browserfenster gibt es nicht.
+    if let Some(target) = target {
+        let target = target.to_string_lossy().to_ascii_lowercase();
+        if !matches!(target.as_str(), "" | "_self" | "_parent" | "_top") {
+            return Ok(());
+        }
+    }
+    spend_units(agent, href.len())?;
+    let base = host.document_base();
+    let Ok(url) = Url::parse_with_encoding(&href.to_string_lossy(), Some(&base), host.encoding())
+    else {
+        return Ok(());
+    };
+    if location::is_fragment_navigation(host, &url) {
+        location::navigate_to_fragment(host, url);
+    }
+    Ok(())
+}
+
+/// `click()`: An einem deaktivierten Formularsteuerelement oder während
+/// eines laufenden `click()` am selben Element geschieht nichts; sonst ein
+/// synthetisches `click` (*fire a synthetic pointer event*), das nicht vom
+/// Browser stammt.
+pub(crate) fn click<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_ELEMENT)?;
+    let disabled = {
+        let document = host.document.borrow();
+        let control = document.element(node).is_some_and(|element| {
+            ["button", "input", "select", "textarea", "fieldset"]
+                .iter()
+                .any(|name| element.is_html(name))
+        });
+        if control {
+            measure(agent, |work| document.measure_ancestors(node, work))?;
+        }
+        control && document.is_actually_disabled(node)
+    };
+    if disabled || !host.clicking.borrow_mut().insert(node) {
+        return Ok(idl::undefined(agent, scope));
+    }
+    let result = fire_synthetic_click(agent, scope, &host, node);
+    host.clicking.borrow_mut().remove(&node);
+    result?;
+    Ok(idl::undefined(agent, scope))
+}
+
+fn fire_synthetic_click(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+) -> Completion<()> {
+    let realm = realm_of(agent, host)?;
+    let view = agent.global_object(scope, realm);
+    let (click, record) = ui_events::create_mouse_event(agent, scope, realm, "click", view)?;
+    event::update_flags(agent, record, event::COMPOSED, 0);
+    let target = wrap_option(agent, scope, host, Some(node))?;
+    dispatch(agent, scope, host, click, target, false)?;
+    Ok(())
+}
+
+// checked und indeterminate
+
+/// `checked`: die *checkedness*.
+pub(crate) fn get_checked<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    let checked = host.document.borrow().checkedness(node);
+    Ok(boolean(agent, scope, checked))
+}
+
+/// `checked = value`: setzt die *checkedness* und das *dirty checkedness
+/// flag*; ein gewähltes Radio nimmt den übrigen seiner Gruppe die Wahl.
+pub(crate) fn set_checked<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let value = idl::to_boolean(agent, value);
+    let radio = host.document.borrow().is_input_of_type(node, "radio");
+    if value && radio {
+        check_radio(agent, &host, node)?;
+    } else {
+        host.document.borrow_mut().set_checkedness(node, value);
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+pub(crate) fn get_indeterminate<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    let indeterminate = host.document.borrow().indeterminate(node);
+    Ok(boolean(agent, scope, indeterminate))
+}
+
+pub(crate) fn set_indeterminate<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let value = idl::to_boolean(agent, value);
+    host.document.borrow_mut().set_indeterminate(node, value);
+    Ok(idl::undefined(agent, scope))
+}

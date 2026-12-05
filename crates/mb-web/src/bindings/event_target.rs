@@ -61,9 +61,11 @@ use mb_js::platform::{
 use mb_js::realm::RealmId;
 use mb_js::value::Kind;
 
+use super::activation::{self, Activation};
 use super::event::{self, EVENT, Phase};
 use super::event_handlers;
 use super::node::{node_of, wrap};
+use super::ui_events::MOUSE_EVENT;
 use super::window::{CURRENT_EVENT, WINDOW};
 use super::{
     boolean, cell_get, cell_int, cell_len, cell_set, cell_set_int, entry, interface_object,
@@ -582,12 +584,13 @@ fn get_the_parent<'s>(
     }
 }
 
-/// *dispatch* (DOM, Abschnitt 2.9) ohne Shadow Trees, `relatedTarget`,
-/// Berührungsziele und Aktivierung: den Pfad bauen, erst von außen nach
-/// innen (Capture), dann von innen nach außen (Bubble) die Listener
-/// aufrufen, zuletzt aufräumen. Mit `legacy_target_override` ist `target`
-/// das Fenster und `event.target` sein Dokument (für `load`). Gibt zurück,
-/// ob das Ereignis nicht abgebrochen wurde.
+/// *dispatch* (DOM, Abschnitt 2.9) ohne Shadow Trees, `relatedTarget` und
+/// Berührungsziele: den Pfad bauen, erst von außen nach innen (Capture),
+/// dann von innen nach außen (Bubble) die Listener aufrufen, zuletzt
+/// aufräumen. Ein `click` als `MouseEvent` aktiviert dabei das Ziel oder
+/// einen Vorfahren ([`activation`]). Mit `legacy_target_override` ist
+/// `target` das Fenster und `event.target` sein Dokument (für `load`).
+/// Gibt zurück, ob das Ereignis nicht abgebrochen wurde.
 pub(crate) fn dispatch(
     agent: &mut Agent,
     scope: &Scope,
@@ -598,6 +601,7 @@ pub(crate) fn dispatch(
 ) -> Completion<bool> {
     let record = event::record(agent, scope, event);
     event::update_flags(agent, record, event::DISPATCH, 0);
+    let mut activated = None;
     let result = dispatch_steps(
         agent,
         scope,
@@ -606,6 +610,7 @@ pub(crate) fn dispatch(
         record,
         target,
         legacy_target_override,
+        &mut activated,
     );
     // Schritte 6 bis 9, auch wenn die Task abbricht.
     event::set_phase(agent, record, Phase::None);
@@ -620,9 +625,15 @@ pub(crate) fn dispatch(
         event::DISPATCH | event::STOP_PROPAGATION | event::STOP_IMMEDIATE_PROPAGATION,
     );
     result?;
-    Ok(event::flags(agent, record) & event::CANCELED == 0)
+    let canceled = event::flags(agent, record) & event::CANCELED != 0;
+    // Schritt 11: das Aktivierungsverhalten oder sein Rückgängigmachen.
+    if let Some(activated) = activated {
+        activation::finish(agent, scope, host, &activated, canceled)?;
+    }
+    Ok(!canceled)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_steps(
     agent: &mut Agent,
     scope: &Scope,
@@ -631,6 +642,7 @@ fn dispatch_steps(
     record: Local<'_>,
     target: Local<'_>,
     legacy_target_override: bool,
+    activated: &mut Option<Activation>,
 ) -> Completion<()> {
     let target_override = if legacy_target_override {
         let realm = host.realm().ok_or_else(|| throw_type_error(agent))?;
@@ -666,6 +678,24 @@ fn dispatch_steps(
         cell_set(agent, cell, index, item);
     }
     cell_set(agent, record, event::PATH, cell);
+    // Schritte 5.3, 5.4 und 5.9.3.1: das Ziel der Aktivierung, dann sein
+    // *legacy-pre-activation behavior*.
+    if is_activation_event(agent, event, event_type) {
+        let bubbles = event::flags(agent, record) & event::BUBBLES != 0;
+        for (index, &item) in path.iter().enumerate() {
+            if index > 0 && !bubbles {
+                break;
+            }
+            let Some(node) = node_of(agent, scope, item) else {
+                continue;
+            };
+            let found = activation::behavior(&host.document.borrow(), node);
+            if let Some(found) = found {
+                *activated = Some(activation::pre_activation(agent, host, node, found)?);
+                break;
+            }
+        }
+    }
     // *invoke*, Schritt 1: Ohne Shadow Trees ist das Ziel immer das des
     // ersten Eintrags.
     cell_set(agent, record, event::TARGET, target_override);
@@ -691,6 +721,20 @@ fn dispatch_steps(
         invoke(agent, scope, host, event, record, event_type, item, false)?;
     }
     Ok(())
+}
+
+/// *isActivationEvent*: ein `MouseEvent` der Art `click`.
+fn is_activation_event(agent: &Agent, event: Local<'_>, event_type: Local<'_>) -> bool {
+    if !implements(agent, event, &MOUSE_EVENT) {
+        return false;
+    }
+    let heap = agent.heap();
+    let five =
+        matches!(heap.get(event_type).kind(), Kind::String(string) if heap.string_len(string) == 5);
+    five && idl::string_units(agent, event_type)
+        .iter()
+        .copied()
+        .eq("click".encode_utf16())
 }
 
 /// *invoke* und *inner invoke* für einen Eintrag des Pfads.

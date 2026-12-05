@@ -741,6 +741,16 @@ impl BaseTracker {
         }
     }
 
+    /// Die neue URL des Dokuments; ohne `base` ist sie die Basis-URL.
+    pub(crate) fn set_document_url(&mut self, url: &Url) {
+        self.url = url.clone();
+        if self.seen {
+            self.dirty = true;
+        } else {
+            self.base = url.clone();
+        }
+    }
+
     /// Die Basis-URL nach dem letzten Aufruf von [`BaseTracker::base`].
     pub(crate) fn current(&self) -> &Url {
         &self.base

@@ -215,6 +215,16 @@ mod tests {
             "z c,2,true,SyntaxError,2,neuWert,5,los,true,36,1,true,true,1"
         );
 
+        // innerHTML und insertAdjacentHTML ohne Skripte, click() mit
+        // Aktivierung, Fokus, createEvent und ein Sprung zum Fragment
+        // (Schritt 19c).
+        let mut page = seed("interaction");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "2,1,<span>s</span><b>x</b><i>i</i>,change,true,false,b,change,false,false,a,3,#z"
+        );
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");

@@ -30,6 +30,9 @@
 //! interface HTMLElement : Element {
 //!   [HTMLConstructor] constructor();
 //!   // die Attribute siehe `html_element.rs`
+//!   undefined click();                                  // siehe `activation.rs`
+//!   undefined focus(optional FocusOptions options = {}); // siehe `focus.rs`
+//!   undefined blur();
 //! };
 //!
 //! [Exposed=Window]
@@ -56,8 +59,10 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
+use super::activation;
 use super::attr;
 use super::attributes;
+use super::focus;
 use super::html_element;
 use super::markup;
 use super::node::{NODE, this_node, wrap_option};
@@ -211,12 +216,20 @@ pub(crate) static ELEMENT: Interface = Interface {
 
 static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, illegal_constructor);
 
+/// `click()` ([`activation`]), `focus()` und `blur()` ([`focus`]).
+static HTML_ELEMENT_OPERATIONS: [Builtin; 3] = [
+    entry("click", 0, activation::click),
+    entry("focus", 0, focus::focus),
+    entry("blur", 0, focus::blur),
+];
+
 /// Die Schnittstelle `HTMLElement` mit ihren Attributen
 /// ([`html_element::HTML_ELEMENT_MIXINS`]) und den Ereignishandlern aus
 /// GlobalEventHandlers.
 pub(crate) static HTML_ELEMENT: Interface = Interface {
     parent: Some(&ELEMENT),
     mixin_attributes: &html_element::HTML_ELEMENT_MIXINS,
+    operations: &HTML_ELEMENT_OPERATIONS,
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
 
