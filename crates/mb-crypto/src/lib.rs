@@ -6,7 +6,8 @@
 //!
 //! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
 //! HMAC verwendet diese Verfahren nach FIPS 198-1. HKDF baut nach
-//! RFC 5869 darauf auf.
+//! RFC 5869 darauf auf. AES-128 und AES-256 folgen FIPS 197.
+//! AES-GCM folgt NIST SP 800-38D.
 //!
 //! # Konstante Laufzeit
 //!
@@ -35,11 +36,24 @@
 //! Der Pseudoschlüssel und die Zwischenblöcke sind HMAC-Tags, deren
 //! eigene Puffer beim Freigeben überschrieben werden.
 //!
+//! AES berechnet die Byte-Ersetzung und ihre Umkehr durch Feldarithmetik
+//! auf 16 parallelen Bytes. Es gibt keine nach Schlüssel oder Zustand
+//! indizierte Tabelle. Rundenzahl und Adressen im Schlüsselplan folgen
+//! der öffentlichen Schlüssellänge und dem Rundenzähler. Der eigene
+//! Schlüsselplan wird beim Freigeben überschrieben.
+//!
+//! Bei GCM bestimmt die öffentliche Eingabelänge die Zahl der Blöcke.
+//! In GHASH wird in jeder der 128 Runden mit Bitmasken gerechnet. Der
+//! Tagvergleich erfasst alle 16 Bytes. Die Authentifizierung muss
+//! erfolgreich sein, bevor sich der Eingabepuffer beim Öffnen ändert.
+//!
 //! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
 #![forbid(unsafe_code)]
 
+mod aes;
+mod gcm;
 mod hkdf;
 mod hmac;
 mod sha256;
@@ -50,6 +64,7 @@ mod tests;
 
 use std::fmt;
 
+pub use aes::AesError;
 pub use hkdf::{HkdfError, HkdfPrk};
 pub use hmac::{HmacContext, HmacTag};
 
@@ -155,6 +170,18 @@ fn wipe<T: Copy + Default>(buffer: &mut [T]) {
     std::hint::black_box(buffer);
 }
 
+/// Vergleicht vollständige Tags. Die Länge ist öffentlich.
+fn tags_equal(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0;
+    for (&a, &b) in left.iter().zip(right) {
+        difference = std::hint::black_box(difference | (a ^ b));
+    }
+    difference == 0
+}
+
 /// Die Schnittstelle zu einem Anbieter der Kryptografie.
 pub trait Provider: Send + Sync {
     /// Beginnt einen Hash mit dem Verfahren `algorithm`.
@@ -205,6 +232,42 @@ pub trait Provider: Send + Sync {
     ) -> Result<(), HkdfError> {
         hkdf::expand(self, algorithm, prk, info, output)
     }
+
+    /// Verschlüsselt einen einzelnen AES-128- oder AES-256-Block.
+    fn aes_encrypt_block(&self, _key: &[u8], _block: &mut [u8; 16]) -> Result<(), AesError> {
+        Err(AesError::Unsupported)
+    }
+
+    /// Entschlüsselt einen einzelnen AES-128- oder AES-256-Block.
+    fn aes_decrypt_block(&self, _key: &[u8], _block: &mut [u8; 16]) -> Result<(), AesError> {
+        Err(AesError::Unsupported)
+    }
+
+    /// Verschlüsselt den Puffer und liefert den vollständigen GCM-Tag.
+    /// Der Aufrufer muss pro Schlüssel eine einmalige, nicht leere
+    /// Initialisierungsfolge (IV) wählen.
+    fn aes_gcm_seal(
+        &self,
+        _key: &[u8],
+        _iv: &[u8],
+        _aad: &[u8],
+        _data: &mut [u8],
+    ) -> Result<[u8; 16], AesError> {
+        Err(AesError::Unsupported)
+    }
+
+    /// Prüft den vollständigen GCM-Tag, dann entschlüsselt es den Puffer.
+    /// Bei einem Fehler bleibt der Puffer unverändert.
+    fn aes_gcm_open(
+        &self,
+        _key: &[u8],
+        _iv: &[u8],
+        _aad: &[u8],
+        _tag: &[u8; 16],
+        _data: &mut [u8],
+    ) -> Result<(), AesError> {
+        Err(AesError::Unsupported)
+    }
 }
 
 /// Der eigene Anbieter mit den Verfahren dieses Crates.
@@ -238,5 +301,36 @@ impl Provider for Builtin {
 
     fn hmac(&self, algorithm: HashAlgorithm, key: &[u8], data: &[u8]) -> Option<HmacTag> {
         Some(hmac::Hmac::digest(algorithm, key, data))
+    }
+
+    fn aes_encrypt_block(&self, key: &[u8], block: &mut [u8; 16]) -> Result<(), AesError> {
+        *block = aes::Key::new(key)?.encrypt(*block);
+        Ok(())
+    }
+
+    fn aes_decrypt_block(&self, key: &[u8], block: &mut [u8; 16]) -> Result<(), AesError> {
+        *block = aes::Key::new(key)?.decrypt(*block);
+        Ok(())
+    }
+
+    fn aes_gcm_seal(
+        &self,
+        key: &[u8],
+        iv: &[u8],
+        aad: &[u8],
+        data: &mut [u8],
+    ) -> Result<[u8; 16], AesError> {
+        gcm::seal(key, iv, aad, data)
+    }
+
+    fn aes_gcm_open(
+        &self,
+        key: &[u8],
+        iv: &[u8],
+        aad: &[u8],
+        tag: &[u8; 16],
+        data: &mut [u8],
+    ) -> Result<(), AesError> {
+        gcm::open(key, iv, aad, tag, data)
     }
 }

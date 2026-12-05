@@ -51,6 +51,11 @@ pub use hmac::hmac;
 mod hkdf;
 pub use hkdf::hkdf;
 
+mod aes;
+mod aes_gcm;
+pub use aes::aes;
+pub use aes_gcm::aes_gcm;
+
 pub const MAX_INPUT: usize = 4096;
 pub const MAX_FONT_INPUT: usize = 65536;
 const MAX_PIXELS: u64 = 4096;
