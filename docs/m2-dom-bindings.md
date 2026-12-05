@@ -5,7 +5,8 @@ Baum, lebende Sammlungen und Ereignisse, die der Browser selbst feuert.
 Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `event.rs`, `node.rs`, `document.rs`, `element.rs`, `character_data.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
-`parent_node.rs`, `attributes.rs`, seit 18a `event_handlers.rs`), die
+`parent_node.rs`, `attributes.rs`, seit 18a `event_handlers.rs`, seit
+19a `reflect.rs` und `html_element.rs`), die
 Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`.
@@ -23,12 +24,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `HTMLTemplateElement` | `content` |
-| `HTMLBodyElement`, `HTMLFrameSetElement` | seit 18a die Handler aus WindowEventHandlers |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex` |
+| 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)) |
+| `HTMLTemplateElement` | `content`, seit 19a die Attribute für deklarative Shadow Roots |
+| `HTMLBodyElement`, `HTMLFrameSetElement` | seit 18a die Handler aus WindowEventHandlers, seit 19a die veralteten Attribute |
 | `Window`, `Document`, `HTMLElement` | seit 18a die Handler aus GlobalEventHandlers, am Fenster auch WindowEventHandlers, am Dokument `onreadystatechange` und `onvisibilitychange` ([Ereignishandler](#ereignishandler-18a)) |
 | `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
 | `Text` | Konstruktor, `splitText`, `wholeText` |
@@ -46,11 +49,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   des Knotens, die Liste der Listener und die Generation (§4.5 in
   [architektur.md](architektur.md)). Bis auf Weiteres lebt ein Wrapper so
   lange wie der Realm (Entscheidung vom 1.12.2026).
-- Die Schnittstelle folgt der Art des Knotens. Ein `template` ist ein
-  `HTMLTemplateElement`, seit 18a `body` ein `HTMLBodyElement` und
-  `frameset` ein `HTMLFrameSetElement`, jedes andere Element im
-  HTML-Namensraum ein `HTMLElement`, jedes übrige ein `Element`; die
-  einzelnen Schnittstellen wie `HTMLScriptElement` kommen später.
+- Die Schnittstelle folgt der Art des Knotens. Seit 19a hat jedes Element
+  im HTML-Namensraum die Schnittstelle aus dem Index der Elemente in HTML
+  (*element interface*, `html_element::html_interface`): `h1` bis `h6`
+  `HTMLHeadingElement`, `listing` und `xmp` `HTMLPreElement`, die
+  veralteten aus HTML §16.3 `HTMLElement` oder `HTMLUnknownElement`, ein
+  gültiger Name eines Custom Elements `HTMLElement` und jeder andere
+  unbekannte Name `HTMLUnknownElement`. Jedes übrige Element ist ein
+  `Element`.
 - Die Seite und das Fenster teilen sich das Dokument. Ein Binding leiht es
   nur kurz und nie, während JavaScript läuft (RS-10).
 
@@ -283,6 +289,59 @@ Algorithmen in `mb-dom/src/attributes.rs` zusammen, die Bindings stehen in
 - `toggleAttribute` mit `undefined` als `force` verhält sich wie ohne
   (WebIDL, fehlendes optionales Argument).
 
+### Spiegelnde Attribute (19a)
+
+Die meisten IDL-Attribute der HTML-Elemente spiegeln ein Inhaltsattribut
+ohne Namensraum (HTML §2.6.1, *reflect*). `bindings/reflect.rs` hat dafür
+eine Mechanik: Je Schnittstelle steht in `html_element.rs` eine Tabelle aus
+IDL-Name, Inhaltsattribut und Art, in der Reihenfolge der IDL. Das Makro
+`reflect!` macht daraus Getter und Setter, die erst die Marke der
+Schnittstelle prüfen und dann `reflect::get` und `reflect::set` rufen.
+Die Tabellen sind von Hand geschrieben (Entscheidung vom 5.12.2026); der
+Generator aus `mb-webidl` kann sie später aus `[Reflect]` erzeugen.
+
+- `DOMString` gibt den Wert oder die leere Zeichenkette,
+  `[LegacyNullToEmptyString]` schreibt für *null* die leere.
+- Ein `USVString`, der eine URL spiegelt (`src`, `href`, `cite` …), löst
+  gegen die Basis des Dokuments in seiner Kodierung auf; lässt sich der
+  Wert nicht lesen, kommt er selbst zurück. `action` und `formAction`
+  geben ohne Wert die URL des Dokuments.
+- `boolean` sagt, ob es das Attribut gibt.
+- `long` und `unsigned long` lesen nach den Regeln für ganze Zahlen (HTML
+  §2.3.4.1) mit Vorgabewert, auch *limited to only non-negative numbers*
+  (negativ wirft `IndexSizeError`, Vorgabe −1), *only positive numbers*
+  (0 wirft), *with fallback* und *clamped to the range* (`colSpan`,
+  `rowSpan`, `span`). Werte über 2^31 − 1 schreiben den Vorgabewert.
+- Aufgezählte Attribute geben das kanonische Schlüsselwort ihres
+  Zustands, mit Vorgaben für ein fehlendes, ungültiges und leeres Attribut
+  (*limited to only known values*); `crossOrigin` und `popover` sind
+  `DOMString?`, *null* entfernt dort das Attribut.
+
+Eigenes Verhalten haben `hidden` (`"until-found"`, sonst wie
+`(boolean or unrestricted double or DOMString)?`), `translate` (geerbt
+vom Elternelement), `tabIndex` (ohne Wert 0 für `a`, `area`, `button`,
+`frame`, `iframe`, `input`, `object`, `select`, `textarea` und das erste
+`summary` eines `details`, sonst −1), `text` an `title` und `script`
+(*child text content*) und an `a` (*descendant text content*), `async`
+mit *force async*, die statische Operation `HTMLScriptElement.supports()`
+(`classic`, `module`, `importmap`), `href` an `base` (gegen die URL des
+Dokuments) und HTMLHyperlinkElementUtils an `a` und `area`: Die Teile
+der URL ändern sie mit den Settern aus `mb-url` und schreiben sie nach
+`href` zurück, außer wenn HTML vorher abbricht (`username`, `password`
+und `port`, wenn die URL sie nicht haben kann, etwa bei `file:`; `host`,
+`hostname` und `pathname` bei undurchsichtigem Pfad): Dann bleibt das
+Attribut, wie es ist, auch relativ. `toString()` gibt `href`. Am Dokument spiegeln `dir` das
+`html`-Element und `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`
+und `bgColor` das `body`-Element; ohne sie ist der Wert leer, und Setzen
+tut nichts.
+
+Was die Elemente außer ihren Attributen tun, kommt mit späteren
+Teilen: `value`, `checked` und Formulare (19d), Laden von Bildern und
+Medien, Maße aus dem Layout (`width` an `img` und `input`), `meter` und
+`progress` mit Zahlen vom Typ `double`, `nonce` mit seinem internen Feld,
+`autocomplete`, `loading` an Medien und `type` und `hreflang` an `area`,
+die WPT prüft, HTML aber nicht kennt.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -355,6 +414,10 @@ festhalten oder den Speicher füllen.
   `appendChild` je eingefügten Knoten; `replaceChildren` zählt dazu den
   Teilbaum des Knotens, `replaceWith` und `remove` den des Knotens, der
   geht.
+- Die Getter spiegelnder Attribute bezahlen die Kopie des Werts nach
+  seiner Länge, bevor sie ihn als Zahl, Schlüsselwort oder URL lesen;
+  eine Schleife, die ein langes Attribut immer wieder liest, erschöpft
+  also die Quote.
 - Teile der Daten zu ändern kopiert die Daten, also kostet jede Änderung
   nach alter und neuer Länge; eine Schleife mit `appendData` an einem
   wachsenden Text erschöpft die Quote. `substringData` kostet nach der
@@ -404,8 +467,8 @@ festhalten oder den Speicher füllen.
 Später oder auf anderen Spuren:
 
 - `Attr`, `NamedNodeMap` und was sie braucht (`attributes`,
-  `getAttributeNode` und Verwandte), `classList` mit `DOMTokenList`
-  (Codex) und `slot`
+  `getAttributeNode` und Verwandte), `classList`, `relList` und andere mit
+  `DOMTokenList`, `dataset` (Schritt 19b, seit 5.12.2026 bei Claude)
 - `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
   entfernen und wieder einzufügen
 - `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`, die
@@ -425,9 +488,9 @@ Später oder auf anderen Spuren:
 - `BeforeUnloadEvent`, Handler aus Attributen an SVG- und
   MathML-Elementen, die Zeile eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
-- die einzelnen Schnittstellen der HTML-Elemente (von `HTMLTemplateElement`
-  gibt es nur `content`), Shadow Trees (also ändert `composed` noch
-  nichts) und Custom Elements
+- was die HTML-Elemente über ihre Attribute hinaus tun (siehe
+  [Spiegelnde Attribute](#spiegelnde-attribute-19a)), Shadow Trees (also
+  ändert `composed` noch nichts) und Custom Elements
 - Skripte in XML-Dokumenten und das `script` von SVG
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
@@ -489,7 +552,13 @@ Später oder auf anderen Spuren:
   sich nicht übersetzen lassen, `body` mit dem Fenster, eine Seite ohne
   `script`, Attribute aus einem zweiten `<body>`, `document.write()` und
   `document.open()`, auch für Elemente, die erst danach einen Wrapper
-  bekommen.
+  bekommen. Seit 19a (`dom_tests/html_elements.rs`) die Schnittstellen
+  der HTML-Elemente mit veralteten, unbekannten und Custom Elements,
+  Konstruktoren und Marken, die Arten spiegelnder Attribute mit
+  Zeichenketten, URLs, Wahrheitswerten, Zahlen mit allen Grenzen und
+  aufgezählten Werten, `hidden`, `translate`, `tabIndex`, `text`,
+  `async`, `supports()`, `href` an `base`, die Teile der URL an `a` und
+  `area` und `dir` und die Farben am Dokument.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

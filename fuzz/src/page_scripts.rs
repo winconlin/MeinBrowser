@@ -194,6 +194,18 @@ mod tests {
             ",load,undefined,p,undefined,f,click"
         );
 
+        // Die Schnittstellen der HTML-Elemente und spiegelnde Attribute:
+        // Teile der URL an `a`, aufgezählte und begrenzte Zahlen, `hidden`
+        // und `tabIndex`, `text` und `async` an einem eingefügten Skript,
+        // Custom Elements, unbekannte Elemente und die Farben am Dokument.
+        let mut page = seed("reflection");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "true,tu,/x,#h,http://example.test:8/x?q#h,range,3,IndexSizeError,1000,\
+             until-found,2,rtl,lief,true,HTMLElement,HTMLUnknownElement,red"
+        );
+
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen
         // Skripts läuft nicht noch einmal.
         let mut page = seed("inserted");
