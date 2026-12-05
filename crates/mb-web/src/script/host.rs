@@ -47,6 +47,7 @@ use crate::bindings::element::{
 };
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
+use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::window::WINDOW;
 use crate::page::BaseTracker;
@@ -936,6 +937,10 @@ impl Host for WindowHost {
             &HTML_TEMPLATE_ELEMENT,
             &HTML_BODY_ELEMENT,
             &HTML_FRAME_SET_ELEMENT,
+        ]
+        .into_iter()
+        .chain(HTML_INTERFACES)
+        .chain([
             &CHARACTER_DATA,
             &TEXT,
             &CDATA_SECTION,
@@ -943,7 +948,7 @@ impl Host for WindowHost {
             &PROCESSING_INSTRUCTION,
             &WINDOW,
             &DOM_EXCEPTION,
-        ] {
+        ]) {
             platform::define_interface(agent, scope, realm, interface)?;
         }
         let global = agent.global_object(scope, realm);

@@ -204,9 +204,39 @@ fn remove(
     finish_mutation(agent, scope, host)
 }
 
+/// *get an attribute value* (DOM §4.9.2) ohne Namensraum, aus der Quote
+/// bezahlt; `None` ohne ein solches Attribut. Für die Getter der
+/// spiegelnden Attribute ([`super::reflect`]).
+pub(crate) fn attribute_value(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    local_name: &str,
+) -> Completion<Option<DomString>> {
+    let index = find_by_namespace(agent, host, node, None, &DomString::from(local_name))?;
+    Ok(value_at(host, node, index))
+}
+
+/// *remove an attribute by namespace and local name* (DOM §4.9.2) ohne
+/// Namensraum, für die Setter der spiegelnden Attribute.
+pub(crate) fn remove_attribute_value(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+    local_name: &str,
+) -> Completion<()> {
+    let index = find_by_namespace(agent, host, node, None, &DomString::from(local_name))?;
+    match index {
+        Some(index) => remove(agent, scope, host, node, index),
+        None => Ok(()),
+    }
+}
+
 /// *set an attribute value* (DOM §4.9.2) mit Namensraum *null* und ohne
-/// Präfix, für die Setter von `id` und `className`.
-fn set_attribute_value(
+/// Präfix, für die Setter von `id`, `className` und der übrigen
+/// spiegelnden Attribute.
+pub(crate) fn set_attribute_value(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,

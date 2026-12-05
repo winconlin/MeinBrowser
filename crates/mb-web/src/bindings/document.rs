@@ -54,6 +54,14 @@
 //!   [CEReactions] undefined write((TrustedHTML or DOMString)... text);
 //!   [CEReactions] undefined writeln((TrustedHTML or DOMString)... text);
 //! };
+//! partial interface Document { // siehe `html_element.rs`
+//!   [CEReactions] attribute DOMString dir;
+//!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString fgColor;
+//!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString linkColor;
+//!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString vlinkColor;
+//!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString alinkColor;
+//!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString bgColor;
+//! };
 //! ```
 //!
 //! Abweichungen, bis es mehrere Dokumente je Seite gibt: Der Konstruktor
@@ -84,6 +92,7 @@ use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
 use super::event_handlers;
+use super::html_element;
 use super::node::{
     NODE, charge_mutation, clone, finish_mutation, node_argument, nullable_node_argument,
     this_node, wrap_option,
@@ -206,10 +215,18 @@ static OPERATIONS: [Builtin; 22] = [
 ];
 
 /// Die Schnittstelle `Document`.
+/// `dir` und die veralteten Farben ([`html_element::DOCUMENT_ATTRIBUTES`]),
+/// dann die Ereignishandler des Dokuments und aus GlobalEventHandlers.
+static MIXINS: [&[Attribute]; 3] = [
+    &html_element::DOCUMENT_ATTRIBUTES,
+    &event_handlers::DOCUMENT_OWN,
+    &event_handlers::DOCUMENT_GLOBAL,
+];
+
 pub(crate) static DOCUMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
-    mixin_attributes: &event_handlers::DOCUMENT_MIXINS,
+    mixin_attributes: &MIXINS,
     operations: &OPERATIONS,
     unscopables: &parent_node::PARENT_NODE_UNSCOPABLES,
     ..Interface::new("Document", &OBJECT)
@@ -242,7 +259,7 @@ fn this_document(
 /// Bezahlt die Kinder des Dokuments und, wenn es eins gibt, die des
 /// `html`-Elements, durch die `head`, `body` und das Dokumentelement
 /// gesucht werden.
-fn charge_top_level(agent: &Agent, document: &Document) -> Completion<()> {
+pub(crate) fn charge_top_level(agent: &Agent, document: &Document) -> Completion<()> {
     let root = document.root();
     measure(agent, |work| document.measure_children(root, work))?;
     if let Some(html) = document.html_element() {

@@ -10,6 +10,7 @@
 //!   readonly attribute DOMString tagName;
 //!   [CEReactions] attribute DOMString id;        // siehe `attributes.rs`
 //!   [CEReactions] attribute DOMString className;
+//!   [CEReactions] attribute DOMString slot;      // siehe `html_element.rs`
 //!   // hasAttributes() bis hasAttributeNS(), siehe `attributes.rs`
 //!   HTMLCollection getElementsByTagName(DOMString qualifiedName);
 //!   HTMLCollection getElementsByTagNameNS(DOMString? namespace, DOMString localName);
@@ -27,19 +28,23 @@
 //! [Exposed=Window]
 //! interface HTMLElement : Element {
 //!   [HTMLConstructor] constructor();
+//!   // die Attribute siehe `html_element.rs`
 //! };
 //!
 //! [Exposed=Window]
 //! interface HTMLTemplateElement : HTMLElement {
 //!   [HTMLConstructor] constructor();
 //!   readonly attribute DocumentFragment content;
+//!   // die spiegelnden Attribute siehe `html_element.rs`
 //! };
 //! ```
 //!
 //! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
 //! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente bindet `attributes.rs`; `Attr`,
-//! `NamedNodeMap`, `classList` und `slot` fehlen noch.
+//! hat. Die Attribute der Elemente bindet `attributes.rs`, die
+//! spiegelnden Attribute (`slot` und die von `HTMLElement`) und die
+//! Schnittstellen der übrigen HTML-Elemente `html_element.rs`; `Attr`,
+//! `NamedNodeMap` und `classList` fehlen noch.
 
 #![forbid(unsafe_code)]
 
@@ -51,7 +56,7 @@ use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
 use super::attributes;
-use super::event_handlers;
+use super::html_element;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
 use super::{
@@ -154,6 +159,7 @@ static OPERATIONS: [Builtin; 26] = [
 pub(crate) static ELEMENT: Interface = Interface {
     parent: Some(&NODE),
     attributes: &ATTRIBUTES,
+    mixin_attributes: &html_element::ELEMENT_MIXINS,
     operations: &OPERATIONS,
     unscopables: &[
         "prepend",
@@ -169,31 +175,33 @@ pub(crate) static ELEMENT: Interface = Interface {
 
 static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, illegal_constructor);
 
-/// Die Schnittstelle `HTMLElement`, bisher nur mit den Ereignishandlern
-/// aus GlobalEventHandlers ([`event_handlers`]).
+/// Die Schnittstelle `HTMLElement` mit ihren Attributen
+/// ([`html_element::HTML_ELEMENT_MIXINS`]) und den Ereignishandlern aus
+/// GlobalEventHandlers.
 pub(crate) static HTML_ELEMENT: Interface = Interface {
     parent: Some(&ELEMENT),
-    mixin_attributes: &event_handlers::HTML_ELEMENT_MIXINS,
+    mixin_attributes: &html_element::HTML_ELEMENT_MIXINS,
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
 
 static BODY_OBJECT: Builtin = interface_object("HTMLBodyElement", 0, illegal_constructor);
 
-/// Die Schnittstelle `HTMLBodyElement` (HTML, Abschnitt 4.3.1), bisher nur
-/// mit den Handlern aus WindowEventHandlers; sie gehören dem Fenster.
+/// Die Schnittstelle `HTMLBodyElement` (HTML, Abschnitt 4.3.1) mit ihren
+/// veralteten Attributen und den Handlern aus WindowEventHandlers; sie
+/// gehören dem Fenster.
 pub(crate) static HTML_BODY_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &event_handlers::BODY_MIXINS,
+    mixin_attributes: &html_element::BODY_MIXINS,
     ..Interface::new("HTMLBodyElement", &BODY_OBJECT)
 };
 
 static FRAME_SET_OBJECT: Builtin = interface_object("HTMLFrameSetElement", 0, illegal_constructor);
 
-/// Die Schnittstelle `HTMLFrameSetElement` (HTML, Abschnitt 16.1.2), bisher
-/// nur mit den Handlern aus WindowEventHandlers.
+/// Die Schnittstelle `HTMLFrameSetElement` (HTML, Abschnitt 16.1.2) mit
+/// `cols`, `rows` und den Handlern aus WindowEventHandlers.
 pub(crate) static HTML_FRAME_SET_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &event_handlers::FRAME_SET_MIXINS,
+    mixin_attributes: &html_element::FRAME_SET_MIXINS,
     ..Interface::new("HTMLFrameSetElement", &FRAME_SET_OBJECT)
 };
 
@@ -203,11 +211,13 @@ static CONTENT_GETTER: Builtin = entry("get content", 0, get_content);
 
 static TEMPLATE_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("content", &CONTENT_GETTER)];
 
-/// Die Schnittstelle `HTMLTemplateElement` (HTML, Abschnitt 4.12.3), bisher
-/// nur mit `content`; die Attribute für Shadow Roots fehlen noch.
+/// Die Schnittstelle `HTMLTemplateElement` (HTML, Abschnitt 4.12.3) mit
+/// `content` und den spiegelnden Attributen für deklarative Shadow Roots,
+/// die noch nichts bewirken.
 pub(crate) static HTML_TEMPLATE_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
     attributes: &TEMPLATE_ATTRIBUTES,
+    mixin_attributes: &html_element::TEMPLATE_MIXINS,
     ..Interface::new("HTMLTemplateElement", &TEMPLATE_OBJECT)
 };
 
