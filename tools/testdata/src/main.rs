@@ -89,8 +89,7 @@ fn fetch(root: &Path, source: &Source) -> Result<String, String> {
         ));
     }
     for path in source.paths {
-        let relative = path.trim_start_matches('/');
-        if !directory.join(relative).exists() {
+        if !present(&directory, path.trim_start_matches('/')) {
             return Err(format!("{path} fehlt im Commit {}", source.commit));
         }
     }
@@ -101,6 +100,29 @@ fn fetch(root: &Path, source: &Source) -> Result<String, String> {
         )
     })?;
     Ok(format!("geholt ({}).", source.commit))
+}
+
+/// Ob es den Pfad `relative` unter `directory` gibt. Ein Muster mit einem
+/// `*` im letzten Teil, etwa `html/dom/reflection-*.html`, muss mindestens
+/// eine Datei treffen.
+fn present(directory: &Path, relative: &str) -> bool {
+    let (parent, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+    let Some((prefix, suffix)) = name.split_once('*') else {
+        return directory.join(relative).exists();
+    };
+    if suffix.contains('*') {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(directory.join(parent)) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        entry.file_name().to_str().is_some_and(|file| {
+            file.len() >= prefix.len() + suffix.len()
+                && file.starts_with(prefix)
+                && file.ends_with(suffix)
+        })
+    })
 }
 
 /// Führt `git` im Ordner aus und liefert die Standardausgabe.

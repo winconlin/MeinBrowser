@@ -268,14 +268,9 @@ table!(
 
 /// Die Mixins von `Window`: GlobalEventHandlers und WindowEventHandlers.
 pub(crate) static WINDOW_MIXINS: [&[Attribute]; 2] = [&WINDOW_GLOBAL, &WINDOW_WINDOW];
-/// Die Handler von `Document`: die eigenen, dann GlobalEventHandlers.
-pub(crate) static DOCUMENT_MIXINS: [&[Attribute]; 2] = [&DOCUMENT_OWN, &DOCUMENT_GLOBAL];
-/// Die Mixins von `HTMLElement`.
-pub(crate) static HTML_ELEMENT_MIXINS: [&[Attribute]; 1] = [&HTML_ELEMENT_GLOBAL];
-/// Die Mixins von `HTMLBodyElement`.
-pub(crate) static BODY_MIXINS: [&[Attribute]; 1] = [&BODY_WINDOW];
-/// Die Mixins von `HTMLFrameSetElement`.
-pub(crate) static FRAME_SET_MIXINS: [&[Attribute]; 1] = [&FRAME_SET_WINDOW];
+// Die Handler von `Document`, `HTMLElement`, `HTMLBodyElement` und
+// `HTMLFrameSetElement` stehen mit deren übrigen Attributen in
+// `document.rs` und `html_element.rs`.
 
 /// Die Stelle von `name` in `names`; ein Name, den es nicht gibt, hält
 /// schon das Übersetzen an.

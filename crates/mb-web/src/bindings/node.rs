@@ -84,12 +84,10 @@ use super::collections::{Members, collection};
 use super::document::DOCUMENT;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
-use super::element::{
-    ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
-    html_uppercased_qualified_name,
-};
+use super::element::{ELEMENT, html_uppercased_qualified_name};
 use super::event_handlers;
 use super::event_target::{EVENT_TARGET, realm_of};
+use super::html_element::html_interface;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
     optional_boolean, require_arguments, spend_nodes, spend_units, str_value, throw_dom_error,
@@ -191,8 +189,8 @@ pub(crate) static NODE: Interface = Interface {
 // Wrapper
 
 /// Die Schnittstelle, die der Wrapper eines Knotens implementiert. Ein
-/// HTML-Element ist bisher ein `HTMLElement`, nur `template`, `body` und
-/// `frameset` haben ihre eigene; die der übrigen Elemente kommen später.
+/// Element im HTML-Namensraum hat die aus dem Index der Elemente
+/// ([`html_interface`]), jedes andere ist ein `Element`.
 fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface> {
     Some(match document.kind(node)? {
         NodeKind::Document => &DOCUMENT,
@@ -200,14 +198,8 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
         NodeKind::DocumentFragment => &DOCUMENT_FRAGMENT,
         NodeKind::Element => {
             let element = document.element(node)?;
-            if element.is_html("template") {
-                &HTML_TEMPLATE_ELEMENT
-            } else if element.is_html("body") {
-                &HTML_BODY_ELEMENT
-            } else if element.is_html("frameset") {
-                &HTML_FRAME_SET_ELEMENT
-            } else if element.namespace == Some(Namespace::Html) {
-                &HTML_ELEMENT
+            if element.namespace == Some(Namespace::Html) {
+                html_interface(&element.local_name)
             } else {
                 &ELEMENT
             }

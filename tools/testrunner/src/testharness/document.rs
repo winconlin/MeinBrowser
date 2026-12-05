@@ -44,11 +44,14 @@ const REPORT: &str = include_str!("report-document.js");
 /// findet.
 const MAX_ROUNDS: usize = 100_000;
 
-/// Die Verzeichnisse, deren Tests im Dokument laufen, relativ zur Wurzel
-/// der WPT.
-pub const DOCUMENT_AREAS: [&str; 7] = [
+/// Die Bereiche, deren Tests im Dokument laufen, relativ zur Wurzel der
+/// WPT: ein Verzeichnis mit `/` am Ende samt allen Unterverzeichnissen,
+/// sonst die Dateien eines Verzeichnisses, deren Namen so beginnen (die
+/// Tests für spiegelnde Attribute, `html/dom/reflection-*.html`).
+pub const DOCUMENT_AREAS: [&str; 8] = [
     "dom/events/",
     "dom/nodes/",
+    "html/dom/reflection-",
     "html/semantics/scripting-1/",
     "html/webappapis/dynamic-markup-insertion/",
     "html/webappapis/scripting/",
@@ -57,14 +60,14 @@ pub const DOCUMENT_AREAS: [&str; 7] = [
 ];
 
 /// Der Bereich einer Datei: der Eintrag aus [`DOCUMENT_AREAS`], unter dem
-/// sie liegt, ohne `/` am Ende, sonst das oberste Verzeichnis.
+/// sie liegt, ohne `/` oder `-` am Ende, sonst das oberste Verzeichnis.
 pub fn document_area(path: &str) -> &str {
     DOCUMENT_AREAS
         .iter()
         .find(|area| path.starts_with(**area))
         .map_or_else(
             || path.split_once('/').map_or(path, |(area, _)| area),
-            |area| area.trim_end_matches('/'),
+            |area| area.trim_end_matches(['/', '-']),
         )
 }
 
@@ -517,7 +520,17 @@ pub fn is_document_test(path: &str, source: &str) -> bool {
 pub fn select_documents(root: &Path) -> Vec<String> {
     let mut selected = Vec::new();
     for area in DOCUMENT_AREAS {
-        let mut pending = vec![area.trim_end_matches('/').to_owned()];
+        // Ein Bereich ohne `/` am Ende ist der Anfang von Dateinamen in
+        // einem Verzeichnis, ohne dessen Unterverzeichnisse.
+        let (start, prefix) = match area.strip_suffix('/') {
+            Some(directory) => (directory, None),
+            None => area
+                .rsplit_once('/')
+                .map_or((area, None), |(directory, prefix)| {
+                    (directory, Some(prefix))
+                }),
+        };
+        let mut pending = vec![start.to_owned()];
         while let Some(directory) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(root.join(&directory)) else {
                 continue;
@@ -526,9 +539,16 @@ pub fn select_documents(root: &Path) -> Vec<String> {
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
+                if prefix.is_some_and(|prefix| !name.starts_with(prefix)) {
+                    continue;
+                }
                 let path = format!("{directory}/{name}");
                 match entry.file_type() {
-                    Ok(file_type) if file_type.is_dir() => pending.push(path),
+                    Ok(file_type) if file_type.is_dir() => {
+                        if prefix.is_none() {
+                            pending.push(path);
+                        }
+                    }
                     Ok(file_type) if file_type.is_file() && kind(&path).is_some() => {
                         let source = std::fs::read(root.join(&path)).unwrap_or_default();
                         if is_document_test(&path, &String::from_utf8_lossy(&source)) {

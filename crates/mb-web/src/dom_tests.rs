@@ -6,6 +6,7 @@
 
 mod handler_attributes;
 mod handlers;
+mod html_elements;
 
 use std::collections::BTreeMap;
 
@@ -102,7 +103,8 @@ fn interfaces_and_their_prototypes() {
                 "true",
             ),
             (
-                "Object.getPrototypeOf(document.head) === HTMLElement.prototype \
+                "Object.getPrototypeOf(document.head) === HTMLHeadElement.prototype \
+                 && Object.getPrototypeOf(HTMLHeadElement.prototype) === HTMLElement.prototype \
                  && Object.getPrototypeOf(document.body) === HTMLBodyElement.prototype",
                 "true",
             ),
