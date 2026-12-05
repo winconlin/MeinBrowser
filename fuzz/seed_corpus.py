@@ -672,6 +672,12 @@ def main():
         payload = bytes(index % 256 for index in range(salt_len + ikm_len + info_len))
         write("hkdf", name, header + payload)
 
+    write("aes", "aes128", bytes([0]) + bytes(range(32)))
+    write("aes", "aes256", bytes([1]) + bytes(range(48)))
+    write("aes-gcm", "leer", bytes(3 + 16 + 12))
+    write("aes-gcm", "zusatzdaten", bytes([1, 0, 21]) + bytes(range(32 + 12 + 21 + 47)))
+    write("aes-gcm", "anderer-iv", bytes([2, 14, 17]) + bytes(range(16 + 15 + 17 + 65)))
+
 
 if __name__ == "__main__":
     main()

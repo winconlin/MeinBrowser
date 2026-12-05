@@ -361,6 +361,8 @@ HMAC ist für SHA-256, SHA-384 und SHA-512 hinter derselben Anbieter-Schnittstel
 
 HKDF ergänzt den Anbieter mit Extract und Expand über HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512. Expand schreibt direkt in den Ausgabepuffer und ist auf 255 Hashblöcke begrenzt. [RFC 5869, Mai 2010](https://www.rfc-editor.org/rfc/rfc5869)
 
+AES-128 und AES-256 ergänzen den Anbieter als Blockchiffren. Die Byte-Ersetzung und ihre Umkehr nutzen Feldarithmetik mit festen Rechenfolgen. AES-GCM authentifiziert die Zusatzdaten und das Chiffrat mit einem vollständigen 128-Bit-Tag. Beim Öffnen wird der Tag vor der Entschlüsselung geprüft. [FIPS 197-upd1, Mai 2023](https://doi.org/10.6028/NIST.FIPS.197-upd1) [NIST SP 800-38D, November 2007](https://doi.org/10.6028/NIST.SP.800-38D)
+
 ### 4.12 Speicherung
 
 Ein eigener, absturzsicherer Speicherkern (Schreib-Log plus B-Baum) trägt alles, was dauerhaft gespeichert wird: Cookies, `localStorage`, IndexedDB, Cache API, das Origin Private File System, Verlauf, Lesezeichen, Einstellungen und Erweiterungsspeicher. Passwörter werden zusätzlich mit dem Schlüsselbund des Systems verschlüsselt.
@@ -551,6 +553,8 @@ Für M3 prüfen je ein Fuzz-Ziel und NIST-Vektoren SHA-384 und SHA-512 hinter de
 HMAC wird mit RFC-4231- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hmac` geprüft.
 
 HKDF wird mit RFC-5869- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hkdf` geprüft.
+
+AES und AES-GCM werden mit NIST-CAVP- und ACVP-Vektoren sowie mit den Fuzz-Zielen `aes` und `aes-gcm` geprüft.
 
 ### 8.4 Restrisiken, ehrlich benannt
 
