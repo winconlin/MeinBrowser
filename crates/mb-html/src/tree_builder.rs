@@ -975,6 +975,18 @@ struct TreeBuilder {
     stop_at: Option<u64>,
     /// Der letzte Durchlauf hielt an `stop_at` an.
     full: bool,
+    /// Die Namen der Attribute an `html` und `body`, wie ein `<html>` oder
+    /// `<body>` im Modus „in body“ sie zuletzt sah (höchstens zwei Einträge).
+    present_names: Vec<PresentNames>,
+}
+
+/// Die qualifizierten Namen der Attribute eines Elements, solange sie
+/// gelten: bis sich seine Attribute ändern ([`Document::attribute_version`]).
+/// So muss nicht jedes `<body>` alle Attribute von `body` durchsuchen.
+struct PresentNames {
+    node: NodeId,
+    version: u64,
+    names: BTreeSet<DomString>,
 }
 
 impl TreeBuilder {
@@ -1011,6 +1023,7 @@ impl TreeBuilder {
             aborted: false,
             stop_at: None,
             full: false,
+            present_names: Vec::new(),
         }
     }
 

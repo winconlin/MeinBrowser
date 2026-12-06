@@ -6,7 +6,10 @@
 use mb_base::DomString;
 use mb_dom::{self as dom, Namespace, NodeId, QuirksMode, ScriptFlags};
 
-use super::{Flow, Formatting, Location, Mode, Scope, ScriptingMode, TreeBuilder, is_whitespace};
+use super::{
+    Flow, Formatting, Location, Mode, PresentNames, Scope, ScriptingMode, TreeBuilder,
+    is_whitespace,
+};
 use crate::encoding::{self, Confidence};
 use crate::tokenizer::{Doctype, Tag, Token, TokenizerState};
 
@@ -577,22 +580,58 @@ impl TreeBuilder {
     }
 
     /// Fügt die Attribute des Tokens hinzu, die `node` noch nicht hat (für
-    /// `html` und `body`).
+    /// `html` und `body`), verglichen nach dem qualifizierten Namen. Die
+    /// Namen der vorhandenen merkt sich der Parser, bis sich die Attribute
+    /// anders als durch ihn ändern; jedes Attribut des Tokens kostet dann
+    /// nur eine Suche in dieser Menge.
     fn add_missing_attributes(&mut self, node: NodeId, tag: &Tag) {
+        if tag.attributes.is_empty() {
+            return;
+        }
+        let mut present = self.present_names(node);
         for attribute in &tag.attributes {
-            let present = self.document.element(node).is_some_and(|element| {
-                element
-                    .attributes
-                    .iter()
-                    .any(|existing| qualified_name_is(existing, &attribute.name))
-            });
-            if !present {
-                let attribute =
-                    dom::Attribute::new(attribute.name.clone(), attribute.value.clone());
-                let units = dom::attribute_units(&attribute).saturating_add(dom::ATTRIBUTE_UNITS);
-                self.document.append_attribute(node, attribute);
-                self.count_growth(node, units);
+            if present.names.contains(&attribute.name) {
+                continue;
             }
+            present.names.insert(attribute.name.clone());
+            let attribute = dom::Attribute::new(attribute.name.clone(), attribute.value.clone());
+            let units = dom::attribute_units(&attribute).saturating_add(dom::ATTRIBUTE_UNITS);
+            // Ein Attribut mit demselben qualifizierten Namen gibt es nicht,
+            // also auch keines ohne Namensraum mit diesem lokalen Namen.
+            self.document.append_new_attribute(node, attribute);
+            self.count_growth(node, units);
+        }
+        present.version = self.document.attribute_version(node);
+        if self.present_names.len() >= 2 {
+            self.present_names.remove(0);
+        }
+        self.present_names.push(present);
+    }
+
+    /// Die gemerkten Namen der Attribute von `node`, aus der Liste genommen;
+    /// gelten sie nicht mehr, neu gelesen.
+    fn present_names(&mut self, node: NodeId) -> PresentNames {
+        let version = self.document.attribute_version(node);
+        if let Some(index) = self
+            .present_names
+            .iter()
+            .position(|entry| entry.node == node)
+        {
+            let entry = self.present_names.remove(index);
+            if entry.version == version {
+                return entry;
+            }
+        }
+        let names = self
+            .document
+            .attributes(node)
+            .iter()
+            .map(qualified_name)
+            .collect();
+        PresentNames {
+            node,
+            version,
+            names,
         }
     }
 
@@ -1742,14 +1781,15 @@ impl TreeBuilder {
 
 /// Ob ein Attribut diesen qualifizierten Namen hat (Präfix, Doppelpunkt,
 /// lokaler Name).
-fn qualified_name_is(attribute: &dom::Attribute, name: &DomString) -> bool {
+/// Der qualifizierte Name eines Attributs: Präfix, „:“ und lokaler Name.
+fn qualified_name(attribute: &dom::Attribute) -> DomString {
     match &attribute.prefix {
-        None => attribute.local_name == *name,
+        None => attribute.local_name.clone(),
         Some(prefix) => {
             let mut qualified = prefix.clone();
             qualified.push(':');
             qualified.push_dom_string(&attribute.local_name);
-            qualified == *name
+            qualified
         }
     }
 }

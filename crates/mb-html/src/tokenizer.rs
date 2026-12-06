@@ -8,7 +8,7 @@
 //! Tokenizer verarbeitet das Geschriebene bis dorthin ([`Tokenizer::poll`]
 //! mit einer Grenze).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use mb_base::{CodePoint, DomString};
 
@@ -294,6 +294,9 @@ pub struct Tokenizer {
     /// Das aktuelle Attribut hat denselben Namen wie ein früheres und wird
     /// verworfen.
     attribute_duplicate: bool,
+    /// Die Namen der Attribute im aktuellen Tag. Ein Tag kann sehr viele
+    /// haben; paarweise verglichen wüchse die Arbeit mit ihrem Quadrat.
+    attribute_names: BTreeSet<DomString>,
     comment: DomString,
     doctype: Doctype,
     processing_instruction: (DomString, DomString),
@@ -335,6 +338,7 @@ impl Tokenizer {
             end_tag: false,
             attribute: None,
             attribute_duplicate: false,
+            attribute_names: BTreeSet::new(),
             comment: DomString::new(),
             doctype: Doctype::default(),
             processing_instruction: (DomString::new(), DomString::new()),
@@ -680,6 +684,7 @@ impl Tokenizer {
         self.tag = Tag::default();
         self.end_tag = end_tag;
         self.attribute = None;
+        self.attribute_names.clear();
     }
 
     /// *Start a new attribute in the current tag token.*
@@ -695,12 +700,10 @@ impl Tokenizer {
     /// Beim Verlassen des Zustands „Attribute name state“: Ein Name, den der
     /// Tag schon hat, ist ein Fehler, und das Attribut wird verworfen.
     fn leave_attribute_name(&mut self) {
-        let duplicate = self.attribute.as_ref().is_some_and(|attribute| {
-            self.tag
-                .attributes
-                .iter()
-                .any(|earlier| earlier.name == attribute.name)
-        });
+        let duplicate = self
+            .attribute
+            .as_ref()
+            .is_some_and(|attribute| self.attribute_names.contains(&attribute.name));
         if duplicate {
             self.error(ErrorCode::DuplicateAttribute);
             self.attribute_duplicate = true;
@@ -711,6 +714,7 @@ impl Tokenizer {
         if let Some(attribute) = self.attribute.take()
             && !self.attribute_duplicate
         {
+            self.attribute_names.insert(attribute.name.clone());
             self.tag.attributes.push(attribute);
         }
         self.attribute_duplicate = false;

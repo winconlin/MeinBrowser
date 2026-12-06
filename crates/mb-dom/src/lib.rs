@@ -282,6 +282,9 @@ pub struct Document {
     /// Das fokussierte Element (*focused area*); `None` heißt der
     /// Viewport ([`Document::focused`]).
     focused: Option<NodeId>,
+    /// Wie oft sich die Attribute eines Elements geändert haben
+    /// ([`Document::attribute_version`]); Elemente ohne Änderung fehlen.
+    attribute_versions: BTreeMap<NodeId, u64>,
 }
 
 impl Default for Document {
@@ -311,6 +314,7 @@ impl Document {
             scripts_to_prepare: Vec::new(),
             attr_nodes: BTreeMap::new(),
             focused: None,
+            attribute_versions: BTreeMap::new(),
         };
         document.push(Payload::Document);
         document
@@ -677,6 +681,23 @@ impl Document {
     /// schon eines mit Namensraum und Namen, bleibt der alte Wert für diese
     /// Schritte bestehen; die Methoden von `Element` hängen so nie an.
     pub fn append_attribute(&mut self, node: NodeId, attribute: Attribute) {
+        let was_present = self.element(node).is_some_and(|element| {
+            element.attributes.iter().any(|existing| {
+                existing.namespace == attribute.namespace
+                    && existing.local_name == attribute.local_name
+            })
+        });
+        self.push_attribute(node, attribute, was_present);
+    }
+
+    /// Wie [`Document::append_attribute`] für ein Attribut, von dem der
+    /// Aufrufer weiß, dass das Element keines mit demselben Namensraum und
+    /// lokalen Namen hat. Das spart die Suche durch alle Attribute.
+    pub fn append_new_attribute(&mut self, node: NodeId, attribute: Attribute) {
+        self.push_attribute(node, attribute, false);
+    }
+
+    fn push_attribute(&mut self, node: NodeId, attribute: Attribute, was_present: bool) {
         let Some(slot) = self.slot(node) else {
             return;
         };
@@ -684,10 +705,6 @@ impl Document {
             return;
         };
         let (namespace, local_name) = (attribute.namespace, attribute.local_name.clone());
-        let was_present = element
-            .attributes
-            .iter()
-            .any(|existing| existing.namespace == namespace && existing.local_name == local_name);
         element.attributes.push(attribute);
         self.handle_attribute_changes(node, namespace, &local_name, was_present, true);
     }

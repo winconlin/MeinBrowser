@@ -400,7 +400,9 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   Skript nach `open`, eine alte Task für `load` und die Kosten. Seit der
   Grenze für den Parser: dass er an ihr endet, auch mitten im
   Geschriebenen oder nach `open`, und dass Geschriebenes, das viele
-  Knoten anlegt, an der Grenze für Skripte anhält.
+  Knoten anlegt, an der Grenze für Skripte anhält. Dazu, dass ein
+  geschriebenes `<body>` Attribute sieht, die ein Skript vorher an `body`
+  geändert hat.
 - `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
   Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen
