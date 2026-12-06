@@ -1,6 +1,6 @@
 //! `Attr` und `NamedNodeMap` (Schritt 19b).
 
-use super::{ReportKind, Scripting, VIRTUAL, check, load_files, loaded, report, reports};
+use super::{ReportKind, Scripting, VIRTUAL, check, load_files, loaded, log, report, reports};
 
 #[test]
 fn attributes_are_a_live_named_node_map() {
@@ -294,6 +294,15 @@ fn attribute_names_hide_uppercase_in_html() {
                 "0,viewBox",
             ),
             ("svg.attributes.viewBox.value", "0"),
+            // Nur die unterstützten Namen selbst sind Eigenschaften, auch
+            // wenn `getNamedItem` an HTML-Elementen klein schreibt.
+            (
+                "d.attributes.ID === undefined && !('ID' in d.attributes) \
+              && Object.getOwnPropertyDescriptor(d.attributes, 'BAR') === undefined \
+              && d.attributes.getNamedItem('ID').value",
+                "d",
+            ),
+            ("svg.attributes.viewbox === undefined", "true"),
             ("'bar' in d.attributes && !('Foo' in d.attributes)", "true"),
             // Benannte Eigenschaften lassen sich nicht setzen.
             ("d.attributes.bar = 5; d.attributes.bar.value", "2"),
@@ -335,4 +344,56 @@ fn attr_nodes_cost_memory() {
         );
         assert!(page.document().len() < 40_000, "{source}");
     }
+}
+
+#[test]
+fn detached_attr_values_stay_charged() {
+    let small = Scripting {
+        dom_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    // Ein Attr, der beim Entfernen oder Ersetzen des Attributs dessen Wert
+    // behält, bezahlt ihn weiter.
+    for source in [
+        "for (var i = 0; i < 50; i++) { d.setAttribute('a', v); d.getAttributeNode('a'); \
+         d.removeAttribute('a'); }",
+        "for (var i = 0; i < 50; i++) { d.setAttribute('a', v); \
+         d.setAttributeNode(document.createAttribute('a')); }",
+        "for (var i = 0; i < 50; i++) { d.dataset.x = v; d.getAttributeNode('data-x'); \
+         delete d.dataset.x; }",
+    ] {
+        let html = format!(
+            "<!DOCTYPE html><body><script>var log = ['an']; var d = document.body;\
+             var v = 'x'.repeat(100000);</script>\
+             <script>{source}</script><script>log.push('nie')</script>"
+        );
+        let mut page = load_files(&[("a.html", html.as_bytes())], small);
+        assert_eq!(page.run_until_idle(f64::INFINITY), None);
+        assert_eq!(log(&mut page), "an", "{source}");
+        assert_eq!(
+            reports(&page),
+            [report(
+                ReportKind::OutOfMemory,
+                "Speicher der Seite erschöpft"
+            )],
+            "{source}"
+        );
+    }
+    // Wandert derselbe Wert zwischen Attr und Element hin und her, kostet
+    // er nicht mehr.
+    let mut page = load_files(
+        &[(
+            "a.html",
+            b"<!DOCTYPE html><body><script>var log = []; var d = document.body;\
+              var a = document.createAttribute('a'); a.value = 'x'.repeat(100000);\
+              var b = a.cloneNode();\
+              for (var i = 0; i < 100; i++) { d.setAttributeNode(a); d.removeAttributeNode(a);\
+              d.setAttributeNode(a); d.setAttributeNode(b); d.attributes.removeNamedItem('a'); }\
+              log.push(a.value.length === b.value.length && d.attributes.length === 0)</script>",
+        )],
+        small,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "true");
+    assert_eq!(reports(&page), []);
 }
