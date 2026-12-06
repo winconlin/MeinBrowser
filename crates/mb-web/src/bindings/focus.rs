@@ -164,8 +164,10 @@ fn focusing_steps(
 }
 
 /// *focus update steps* ohne Frames: Beide Ketten enden am Dokument, das
-/// also wegfällt. Erst `blur` und `focusout` am alten Element, dann wird
-/// das neue fokussiert und bekommt `focus` und `focusin`.
+/// also wegfällt. Erst verliert das alte Element den Fokus und bekommt
+/// `blur` und `focusout`, dann wird das neue fokussiert und bekommt `focus`
+/// und `focusin`. Wie in den Browsern ist während `blur` und `focusout`
+/// schon der Viewport fokussiert; ein `blur()` dort tut also nichts.
 fn focus_update(
     agent: &mut Agent,
     scope: &Scope,
@@ -174,6 +176,7 @@ fn focus_update(
     new: Option<NodeId>,
 ) -> Completion<()> {
     if let Some(old) = old {
+        host.document.borrow_mut().set_focused(None);
         fire_focus_event(agent, scope, host, old, "blur", false, new)?;
         fire_focus_event(agent, scope, host, old, "focusout", true, new)?;
     }

@@ -99,6 +99,8 @@ fn radios_check_one_per_group() {
                 "0111",
             ),
             ("a.checked = true; state()", "1011"),
+            // Ein schon gewähltes Radio bleibt nach dem Abbruch gewählt.
+            ("a.click(); state()", "1011"),
             // Ohne Vorgänger nimmt der Abbruch die Wahl zurück.
             (
                 "var x = document.createElement('input'); x.type = 'radio'; \
@@ -168,6 +170,7 @@ fn focus_moves_between_elements() {
     let mut page = loaded(
         "<!DOCTYPE html><input id=a><button id=b>b</button><div id=d>d</div>\
          <div id=t tabindex=-1></div><button id=x disabled></button>\
+         <button id=y disabled tabindex=0></button><input type=hidden id=h tabindex=0>\
          <script>var log = []; var a = document.getElementById('a'), b = document.getElementById('b');\
          for (var type of ['focus', 'blur', 'focusin', 'focusout']) {\
            document.addEventListener(type, e => log.push(e.type + ':' + e.target.id + '>' + \
@@ -187,9 +190,10 @@ fn focus_moves_between_elements() {
                 "focus:a>truetrue focusin:a>truetrue blur:a>btruetrue focusout:a>btruetrue \
                  focus:b>atruetrue focusin:b>atruetrue|b",
             ),
-            // Nicht fokussierbar: `div` ohne `tabindex`, deaktiviert.
+            // Nicht fokussierbar: `div` ohne `tabindex`, deaktiviert, auch
+            // mit `tabindex`, und ein verstecktes `input` mit `tabindex`.
             (
-                "log = []; document.getElementById('d').focus(); document.getElementById('x').focus(); \
+                "log = []; for (var id of ['d', 'x', 'y', 'h']) document.getElementById(id).focus(); \
                  a.blur(); document.activeElement.id + log.length",
                 "b0",
             ),
@@ -210,6 +214,14 @@ fn focus_moves_between_elements() {
             (
                 "var n = 0; b.disabled = false; b.onfocus = () => { n++; b.focus() }; b.focus(); n",
                 "1",
+            ),
+            // Während `blur` ist schon der Viewport fokussiert; `blur()`
+            // dort tut nichts.
+            (
+                "var m = [], c = document.body.appendChild(document.createElement('input')); c.focus(); \
+                 c.onblur = () => { m.push(document.activeElement === document.body); c.blur() }; \
+                 c.blur(); [m.join(), document.activeElement === document.body].join()",
+                "true,true",
             ),
         ],
     );

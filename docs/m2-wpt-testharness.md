@@ -367,15 +367,15 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 125 | 486 von 761 | 63,9 % |
-| `dom/nodes` | 360 | 298 | 3.418 von 5.634 | 60,7 % |
+| `dom/events` | 178 | 125 | 486 von 761 | 63,8 % |
+| `dom/nodes` | 360 | 298 | 3.418 von 5.634 | 60,6 % |
 | `html/dom/reflection` | 11 | 11 | 60.728 von 61.302 | 99,0 % |
 | `html/semantics/scripting-1` | 493 | 382 | 1.204 von 2.812 | 42,8 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 126 von 267 | 47,2 % |
+| `html/webappapis/scripting` | 112 | 76 | 126 von 267 | 47,1 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 35 | 162 von 269 | 60,2 % |
-| **alle** | 1.369 | 1.037 | 66.214 von 71.383 | 92,8 % |
+| **alle** | 1.369 | 1.037 | 66.214 von 71.383 | 92,7 % |
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, sechsmal so viele
 wie die übrigen sieben Bereiche zusammen; ihr Anteil sagt also wenig über
