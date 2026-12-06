@@ -112,6 +112,10 @@ pub const HEAP_BYTES: usize = 256 << 20;
 /// belegen, etwa mit `cloneNode(true)` in einer Schleife.
 pub const DOM_BYTES: u64 = 256 << 20;
 
+/// So viele Bytes darf der Parser einer Seite vorgabemäßig anlegen
+/// ([`Scripting::parser_bytes`]), wie [`mb_html::MAX_PARSED_BYTES`].
+pub const PARSER_BYTES: u64 = mb_html::MAX_PARSED_BYTES;
+
 /// So viele Zeitgeber darf eine Seite zugleich haben; darüber wirft
 /// `setTimeout` einen RangeError. Festgelegt von diesem Browser: HTML
 /// nennt keine Grenze, aber jeder Zeitgeber belegt außerhalb des Heaps
@@ -137,6 +141,12 @@ pub struct Scripting {
     /// Die Grenze für das, was Skripte dem Dokument hinzufügen, siehe
     /// [`DOM_BYTES`].
     pub dom_bytes: u64,
+    /// Die Grenze für das, was der Parser der Seite anlegt, auch aus
+    /// Geschriebenem, und ebenso ein Parser von `document.open()`, siehe
+    /// [`PARSER_BYTES`]. Darüber verwirft er den Rest der
+    /// Eingabe und endet wie am Dateiende. Was ein Parser anlegt, zählt
+    /// nicht gegen `dom_bytes`, außer es kommt aus Geschriebenem.
+    pub parser_bytes: u64,
 }
 
 impl Default for Scripting {
@@ -147,6 +157,7 @@ impl Default for Scripting {
             page_steps: PAGE_STEPS,
             heap_bytes: HEAP_BYTES,
             dom_bytes: DOM_BYTES,
+            parser_bytes: PARSER_BYTES,
         }
     }
 }

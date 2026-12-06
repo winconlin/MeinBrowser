@@ -33,7 +33,7 @@ pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use html::ScriptFlags;
 
 pub use node_api::{
-    DomError, ElementFilter, ExtractedName, NameContext, NodeOrText, TreeSize,
+    DomError, ElementFilter, ExtractedName, NODE_BYTES, NameContext, NodeOrText, TreeSize,
     is_valid_attribute_local_name, is_valid_element_local_name, is_valid_namespace_prefix,
     ordered_set, strip_and_collapse_ascii_whitespace, validate_and_extract,
 };

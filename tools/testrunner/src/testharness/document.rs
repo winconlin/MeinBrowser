@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mb_url::Url;
-use mb_web::{Clock, DOM_BYTES, PAGE_BYTES, Page, ReportKind, Scripting};
+use mb_web::{Clock, DOM_BYTES, PAGE_BYTES, PARSER_BYTES, Page, ReportKind, Scripting};
 
 #[cfg(test)]
 mod tests;
@@ -474,6 +474,7 @@ pub fn run_document_limited(
         page_steps: mb_web::PAGE_STEPS,
         heap_bytes: HEAP_BYTES,
         dom_bytes: DOM_BYTES,
+        parser_bytes: PARSER_BYTES,
     };
     let Some(page) = Page::load_with_scripts(url, fetch, PAGE_BYTES, scripting) else {
         return FileResult::failed(HarnessStatus::Error, "Seite fehlt", Vec::new());

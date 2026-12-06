@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
-use mb_dom::{Document, Namespace, NodeId, NodeKind};
+use mb_dom::{ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind};
 
 use super::{
     DocumentParser, FragmentParser, Options, Pause, ScriptingMode, Written, parse_document,
@@ -917,4 +917,138 @@ fn parse_dat_like_test_js() {
     let second = cases.get(1).expect("zweiter Test");
     assert_eq!(second.get("errors").map(String::as_str), Some(""));
     assert_eq!(second.get("document").map(String::as_str), Some("| \"b\""));
+}
+
+/// Markup, bei dem jedes `x` mit dem Wiederherstellen der
+/// Formatierungselemente alle `formatting` Elemente `b` neu anlegt, jedes
+/// mit seinen Attributen, darunter `title` aus `title` Zeichen.
+fn reconstructing(spans: usize, formatting: usize, title: usize) -> String {
+    let mut input = "<span>".repeat(spans);
+    let value = "t".repeat(title);
+    for index in 0..formatting {
+        input.push_str(&format!("<b id={index} title=\"{value}\">"));
+    }
+    // Jedes `</span>` schließt auch alle `b`.
+    input.push_str(&"</span>x".repeat(spans));
+    input
+}
+
+/// Höchstens so viele Bytes belegt ein `b` aus [`reconstructing`], wie
+/// [`mb_dom::TreeSize::bytes`] zählt.
+fn formatting_bytes(title: usize) -> u64 {
+    let units = 2 * ATTRIBUTE_UNITS + 16 + title;
+    NODE_BYTES + 2 * u64::try_from(units).expect("klein")
+}
+
+#[test]
+fn the_document_parser_ends_at_its_limit() {
+    const LIMIT: u64 = 1 << 20;
+    const FORMATTING: usize = 300;
+    let input = reconstructing(200, FORMATTING, 0);
+    let parse = |limit: Option<u64>| {
+        let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), SCRIPTED);
+        if let Some(limit) = limit {
+            parser.limit_bytes(limit);
+        }
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished);
+        assert_eq!(parser.resume(&mut document), Pause::Finished);
+        let bytes = document.measure_created(0).bytes();
+        (document, parser.is_aborted(), bytes)
+    };
+    // Ohne eigene Grenze wird das Dokument viel größer als die Eingabe.
+    let (_, aborted, unlimited) = parse(None);
+    assert!(!aborted && unlimited > 8 * LIMIT, "{unlimited} Bytes");
+    // Mit ihr verwirft der Parser den Rest nach dem Token, das sie
+    // überschreitet, und endet wie am Dateiende.
+    let (document, aborted, bytes) = parse(Some(LIMIT));
+    let token = (FORMATTING as u64 + 2) * formatting_bytes(0);
+    assert!(
+        aborted && bytes > LIMIT && bytes <= LIMIT + token,
+        "{bytes} Bytes"
+    );
+    let body = document.body().expect("body");
+    assert!(document.first_child(body).is_some());
+    // Eine gewöhnliche Seite bleibt weit darunter.
+    let mut parser = DocumentParser::new(
+        "<!doctype html><p>a<b>b</b>c".chars().map(CodePoint::from),
+        SCRIPTED,
+    );
+    parser.limit_bytes(LIMIT);
+    let mut document = Document::new();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert!(!parser.is_aborted());
+}
+
+#[test]
+fn written_markup_comes_back_in_pieces_of_max_nodes() {
+    const FORMATTING: usize = 300;
+    let input = reconstructing(200, FORMATTING, 0);
+    let write = |max: usize| {
+        let mut document = Document::new();
+        let mut parser = DocumentParser::script_created(SCRIPTED);
+        parser.write(input.chars().map(CodePoint::from));
+        let token = (FORMATTING as u64 + 2) * formatting_bytes(0);
+        let bound = u64::try_from(max)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(NODE_BYTES)
+            .saturating_add(token);
+        let mut calls = 0usize;
+        loop {
+            let before = document.len();
+            let written = parser.resume_to_insertion_point(&mut document, max);
+            calls += 1;
+            let bytes = document.measure_created(before).bytes();
+            assert!(bytes <= bound, "Aufruf {calls}: {bytes} Bytes");
+            match written {
+                Written::More => {}
+                Written::InsertionPoint => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        (serialize(&document, document.root()), calls)
+    };
+    let (pieces, calls) = write(64);
+    let (whole, once) = write(usize::MAX);
+    assert_eq!(once, 1);
+    assert!(pieces == whole, "Stücke ergeben einen anderen Baum");
+    // Jedes `x` legt mehr an als 64 Knoten ohne Text; danach hält der
+    // Parser an, nicht erst nach 64 Zeichen.
+    assert!(calls > 200, "{calls} Aufrufe");
+}
+
+#[test]
+fn fragment_parser_counts_copied_attributes() {
+    const FORMATTING: usize = 10;
+    const TITLE: usize = 10_000;
+    let input = reconstructing(20, FORMATTING, TITLE);
+    let options = Options {
+        scripting: ScriptingMode::Inert,
+        collect_errors: false,
+    };
+    let mut document = Document::new();
+    let context = context_element(&mut document, "div");
+    let mut parser = FragmentParser::new(
+        &mut document,
+        context,
+        input.chars().map(CodePoint::from),
+        options,
+    )
+    .expect("Kontextelement");
+    // Ein Token legt höchstens alle `b` samt Attributen und einen Text an.
+    let token = (FORMATTING as u64 + 2) * formatting_bytes(TITLE);
+    let mut calls = 0usize;
+    loop {
+        let before = document.len();
+        let done = parser.resume(&mut document, 64);
+        calls += 1;
+        let bytes = document.measure_created(before).bytes();
+        assert!(
+            bytes <= 64 * NODE_BYTES + token,
+            "Aufruf {calls}: {bytes} Bytes"
+        );
+        if done {
+            break;
+        }
+    }
 }

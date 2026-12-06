@@ -33,5 +33,5 @@ pub use files::{MAX_FILE_BYTES, read_file, read_file_within};
 pub use page::{Fetch, MAX_IMPORTS, PAGE_BYTES, Page, RENDER_STEPS, Viewport, file_url};
 pub use script::{
     Clock, DOM_BYTES, DocumentReadiness, HEAP_BYTES, MAX_REPORTS, MAX_TIMERS, PAGE_STEPS,
-    ReportKind, ScriptReport, Scripting, TASK_COST, TASK_STEPS,
+    PARSER_BYTES, ReportKind, ScriptReport, Scripting, TASK_COST, TASK_STEPS,
 };

@@ -26,6 +26,9 @@ const PAGE_STEPS: u64 = 500_000;
 /// unter der Grenze von 512 MiB für den ganzen Prozess.
 const HEAP_BYTES: usize = 8 << 20;
 const DOM_BYTES: u64 = 1 << 20;
+/// Was der Parser anlegt, ebenso: So erreichen auch Eingaben, bei denen
+/// wenige Zeichen viele Knoten anlegen, die Grenze des Parsers.
+const PARSER_BYTES: u64 = 1 << 20;
 /// So viele Millisekunden der virtuellen Uhr darf eine Seite laufen, wie
 /// ein Test mit `long` im Läufer der WPT für das Dokument.
 const TIME_LIMIT: f64 = 60_000.0;
@@ -36,6 +39,7 @@ const SCRIPTING: mb_web::Scripting = mb_web::Scripting {
     page_steps: PAGE_STEPS,
     heap_bytes: HEAP_BYTES,
     dom_bytes: DOM_BYTES,
+    parser_bytes: PARSER_BYTES,
 };
 
 /// Lädt Teil 0 als `0.html`; seine Skripte laufen, während der Parser

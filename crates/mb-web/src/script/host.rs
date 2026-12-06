@@ -237,6 +237,9 @@ pub(crate) struct WindowHost {
     /// dürfen ([`super::Scripting::dom_bytes`]).
     dom_bytes: Cell<u64>,
     dom_limit: u64,
+    /// Die Grenze für einen Parser von `document.open()`
+    /// ([`super::Scripting::parser_bytes`]).
+    pub(crate) parser_limit: u64,
     /// Der Teil von `dom_bytes` für den Eingabestrom, in den
     /// `document.write()` schreibt. Der gibt nichts frei; Gutschriften
     /// gehen also nie darunter.
@@ -263,6 +266,8 @@ pub(crate) struct HostDocument {
     pub(crate) document: Rc<RefCell<Document>>,
     /// Die Grenze aus [`super::Scripting::dom_bytes`].
     pub(crate) dom_limit: u64,
+    /// Die Grenze aus [`super::Scripting::parser_bytes`].
+    pub(crate) parser_limit: u64,
     pub(crate) url: Url,
     pub(crate) encoding: Encoding,
     pub(crate) base: BaseTracker,
@@ -303,6 +308,7 @@ impl WindowHost {
             error_reporting: Cell::new(false),
             dom_bytes: Cell::new(0),
             dom_limit: info.dom_limit,
+            parser_limit: info.parser_limit,
             written_bytes: Cell::new(0),
             dom_counted: Cell::new(counted),
             parser: RefCell::new(ParserSlot::default()),

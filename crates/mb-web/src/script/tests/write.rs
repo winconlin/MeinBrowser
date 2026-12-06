@@ -300,3 +300,82 @@ fn written_text_stays_paid_for() {
     assert_eq!(reports(&page), oom);
     assert_eq!(log(&mut page), "2000");
 }
+
+/// Markup, bei dem jedes `x` mit dem Wiederherstellen der
+/// Formatierungselemente alle `formatting` Elemente `b` neu anlegt.
+pub(super) fn reconstructing(spans: usize, formatting: usize) -> String {
+    let mut markup = "<span>".repeat(spans);
+    for index in 0..formatting {
+        markup.push_str(&format!("<b id={index}>"));
+    }
+    markup.push_str(&"</span>x".repeat(spans));
+    markup
+}
+
+#[test]
+fn the_parser_ends_at_its_own_limit() {
+    let small = Scripting {
+        parser_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    // Der Parser verwirft den Rest und endet wie am Dateiende, ohne
+    // Bericht; Skripte danach laufen nicht mehr.
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = ['an'];\
+         addEventListener('DOMContentLoaded', () => log.push('geladen'));\
+         addEventListener('load', () => log.push('load'))</script>{}\
+         <script>log.push('nie')</script>",
+        reconstructing(200, 300)
+    );
+    let mut page = load_with(&html, small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(reports(&page), []);
+    assert_eq!(log(&mut page), "an,geladen,load");
+    let count: usize = eval(&mut page, "document.getElementsByTagName('b').length")
+        .parse()
+        .expect("Zahl");
+    assert!((1_000..8_192).contains(&count), "{count} b");
+    // Auch wenn der Parser die Grenze erst mit Geschriebenem erreicht: Das
+    // Skript läuft weiter, und das Dokument endet einmal.
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = [];\
+         addEventListener('DOMContentLoaded', () => log.push('geladen'));\
+         addEventListener('load', () => log.push('load'))</script>{}\
+         <script>document.write('<p>x</p>'.repeat(1000)); log.push('weiter')</script>\
+         <script>log.push('nie')</script>",
+        "<p>x</p>".repeat(3500)
+    );
+    let mut page = load_with(&html, small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(reports(&page), []);
+    assert_eq!(log(&mut page), "weiter,geladen,load");
+    let count: usize = eval(&mut page, "document.getElementsByTagName('p').length")
+        .parse()
+        .expect("Zahl");
+    assert!((3_501..4_500).contains(&count), "{count} p");
+}
+
+#[test]
+fn written_markup_is_paid_for_in_pieces() {
+    // Auch wenn wenige geschriebene Zeichen viele Knoten anlegen, endet das
+    // Schreiben an der Grenze für Skripte.
+    let small = Scripting {
+        dom_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = ['an']; document.write('{}');\
+         log.push('nie')</script><script>log.push('nie')</script>",
+        reconstructing(200, 300)
+    );
+    let mut page = load_with(&html, small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
+    assert_eq!(log(&mut page), "an");
+}

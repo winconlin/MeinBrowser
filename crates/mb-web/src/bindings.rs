@@ -67,11 +67,6 @@ pub(crate) const NODES_PER_STEP: usize = 16;
 /// berechnet.
 const UNITS_PER_STEP: usize = idl::UNITS_PER_HOST_STEP;
 
-/// So viele Bytes zählt ein neuer Knoten gegen [`crate::DOM_BYTES`], ohne
-/// seine Texte: die Spalten des Dokumentspeichers, der Inhalt und der
-/// Eintrag für einen Wrapper, großzügig gerundet.
-const NODE_BYTES: u64 = 128;
-
 /// Ein Eintrag für eine Tabelle: Getter, Setter oder Operation.
 pub(crate) const fn entry(name: &'static str, length: u32, behaviour: Behaviour) -> Builtin {
     Builtin {
@@ -148,13 +143,11 @@ pub(crate) fn measure<T>(
     }
 }
 
-/// Die Bytes, die neue Knoten mit `units` Codeeinheiten Text belegen.
+/// Die Bytes, die neue Knoten mit `units` Codeeinheiten Text gegen
+/// [`crate::DOM_BYTES`] zählen ([`TreeSize::bytes`], mit
+/// [`mb_dom::NODE_BYTES`] je Knoten).
 pub(crate) fn tree_bytes(size: TreeSize) -> u64 {
-    let nodes = u64::try_from(size.nodes).unwrap_or(u64::MAX);
-    let units = u64::try_from(size.units).unwrap_or(u64::MAX);
-    nodes
-        .saturating_mul(NODE_BYTES)
-        .saturating_add(units.saturating_mul(2))
+    size.bytes()
 }
 
 /// Ein String aus Codeeinheiten.
