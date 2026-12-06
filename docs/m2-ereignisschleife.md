@@ -133,13 +133,21 @@ in `mb_html::DocumentParser`.
   frei. Diese Bytes bekommt die Seite auch nicht zurück, wenn ein Skript
   später Daten freigibt (`charge_written_bytes`): Sonst ließe sich der
   Eingabestrom mit Schreiben und Leeren eines Textknotens ohne Grenze
-  füllen. Der Parser verarbeitet höchstens 4.096 Zeichen am Stück; danach
+  füllen. Der Parser verarbeitet höchstens 4.096 Zeichen am Stück und hält
+  auch nach dem Token an, mit dem die neuen Knoten so viel belegen wie
+  4.096 Knoten ohne Text (wie bei `innerHTML`, siehe
+  [m2-dom-bindings.md](m2-dom-bindings.md)); danach
   bezahlt das Schreiben die neuen Knoten aus `dom_bytes` und einen
   Schritt je 16 Knoten, dazu, was ältere Knoten dazubekamen: Text an einem
   Textknoten und Attribute an `html` und `body`
   (`DocumentParser::take_growth`). Bricht das Schreiben an einer Grenze ab
   oder wartet ein blockierendes Skript, bleibt der Rest im Eingabestrom,
   und die Seite parst ihn nach dem Skript wie das Dokument.
+- Was der Parser aus Geschriebenem anlegt, zählt auch gegen seine eigene
+  Grenze (`Scripting::parser_bytes`). Erreicht er sie, verwirft er den
+  Rest der Eingabe: Ein Parser von `document.open()` endet dann wie nach
+  `close()`, der Parser der Seite, sobald das Skript fertig ist, und
+  Skripte danach laufen nicht mehr.
 - Nach dem ersten Schreiben ist die Kodierung sicher: Ein `meta` mit einer
   anderen Kodierung lässt den Parser dann nicht mehr von vorn beginnen,
   wie Browser ein `meta` im Geschriebenen übergehen. Ein CR am Ende eines
@@ -286,6 +294,7 @@ endet `run_until_idle` erst dort.
 | `MAX_TIMERS` | 65.536 | `setTimeout` und `setInterval` werfen einen RangeError. |
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
 | `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten und Geschriebenes | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)), `document.write` einen Schritt je Codeeinheit. |
+| `Scripting::parser_bytes` | `PARSER_BYTES` = 256 MiB für alles, was der Parser der Seite oder von `document.open()` anlegt | Der Parser verwirft den Rest der Eingabe und endet wie am Dateiende, ohne Bericht. |
 
 Ein Bericht über einen Wert ruft ToString mit einer eigenen kleinen Quote
 auf; wirft das oder ist sie verbraucht, steht „Ausnahme ohne Text“ im
@@ -388,7 +397,10 @@ aus [m2-dom-bindings.md](m2-dom-bindings.md).
   neuen Parsers, das implizite `open` durch `write`, entfernte Listener
   und Kinder, `open` und `close` während eines Skripts des Parsers,
   `window.open`, externe Skripte, die nicht neu öffnen, ein blockierendes
-  Skript nach `open`, eine alte Task für `load` und die Kosten.
+  Skript nach `open`, eine alte Task für `load` und die Kosten. Seit der
+  Grenze für den Parser: dass er an ihr endet, auch mitten im
+  Geschriebenen oder nach `open`, und dass Geschriebenes, das viele
+  Knoten anlegt, an der Grenze für Skripte anhält.
 - `cargo test -p mb-web dom_tests` prüft die DOM-Bindings und die
   Ereignisse ([m2-dom-bindings.md](m2-dom-bindings.md)).
 - `cargo test -p mb-web import_map` prüft das Lesen und Auflösen mit allen

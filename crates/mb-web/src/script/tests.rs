@@ -19,6 +19,7 @@ const VIRTUAL: Scripting = Scripting {
     page_steps: crate::PAGE_STEPS,
     heap_bytes: crate::HEAP_BYTES,
     dom_bytes: crate::DOM_BYTES,
+    parser_bytes: crate::PARSER_BYTES,
 };
 
 /// Eine Seite aus `a.html` unter `file:///t/`, die Skripte ausführt; die

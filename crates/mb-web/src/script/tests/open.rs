@@ -178,3 +178,24 @@ fn writing_after_open_costs_like_writing_while_parsing() {
     );
     assert_eq!(log(&mut page), "");
 }
+
+#[test]
+fn the_parser_of_open_ends_at_its_limit() {
+    // Der Parser von `document.open()` endet an seiner Grenze wie nach
+    // `close`: Das Dokument ist danach `interactive`, und `load` kommt.
+    let small = Scripting {
+        parser_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = [];\
+         onload = () => setTimeout(() => {{ document.open();\
+         addEventListener('load', () => log.push('load'));\
+         document.write('{}'); log.push(document.readyState) }})</script>",
+        super::write::reconstructing(200, 300)
+    );
+    let mut page = load_with(&html, small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(reports(&page), []);
+    assert_eq!(log(&mut page), "interactive,load");
+}

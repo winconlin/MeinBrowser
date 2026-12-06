@@ -253,11 +253,14 @@ pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> C
         .borrow_mut()
         .set_quirks_mode(QuirksMode::NoQuirks);
     {
-        let mut slot = host.parser.borrow_mut();
-        slot.lend(DocumentParser::script_created(Options {
+        let mut parser = DocumentParser::script_created(Options {
             scripting: ScriptingMode::Normal,
             collect_errors: false,
-        }));
+        });
+        // Wie der Parser der Seite hat er seine eigene Grenze.
+        parser.limit_bytes(host.parser_limit);
+        let mut slot = host.parser.borrow_mut();
+        slot.lend(parser);
         slot.blocking = None;
     }
     update_readiness(agent, scope, host, DocumentReadiness::Loading)

@@ -411,6 +411,13 @@ impl Tokenizer {
         }
     }
 
+    /// Verwirft den Rest der Eingabe und was noch aussteht: Danach kommt
+    /// nur noch das Dateiende, auch wenn später Zeichen eingefügt werden.
+    pub(crate) fn abort(&mut self) {
+        self.pending.clear();
+        self.finished = true;
+    }
+
     /// Hält den Tokenizer vor dem Zeichen an `limit` an, ohne Grenze bei
     /// `None`.
     pub(crate) fn set_limit(&mut self, limit: Option<usize>) {

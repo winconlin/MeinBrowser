@@ -612,8 +612,10 @@ festhalten oder den Speicher füllen.
 - `innerHTML` und `outerHTML` zu lesen bezahlt den Weg durch den
   Teilbaum und die Ausgabe nach ihrer Länge. Markup zu schreiben bezahlt
   die Eingabe nach ihrer Länge; dann parst der Fragment-Parser in
-  Stücken zu 4.096 Zeichen und hält auch nach dem Token an, mit dem ein
-  Stück 4.096 neue Knoten erreicht. Nach jedem Stück bezahlt das Binding die neuen
+  Stücken zu 4.096 Zeichen und hält auch nach dem Token an, mit dem die
+  neuen Knoten eines Stücks so viel Speicher belegen wie 4.096 Knoten
+  ohne Text, nach derselben Rechnung wie unten (`mb_dom::NODE_BYTES`),
+  also samt kopierten Attributen. Nach jedem Stück bezahlt das Binding die neuen
   Knoten wie `document.write`, bevor das nächste beginnt. So kann ein
   kurzes Markup, das viele Knoten anlegt, etwa durch wieder aufgebaute
   Formatierungselemente, die Grenze für den Speicher nicht weit
@@ -626,8 +628,13 @@ festhalten oder den Speicher füllen.
   Knoten frei, also rechnet die Seite nach jedem Algorithmus, der Knoten
   anlegen kann, und nach den Mikroaufgaben des Dokuments ab, was seitdem
   neu ist (`WindowHost::charge_growth`), auch Kopien, die nebenbei
-  entstehen, etwa für `selectedcontent`. Was der Parser anlegt, zählt
-  nicht; er hat seine eigene Grenze. `cloneNode` prüft vorher, ob die
+  entstehen, etwa für `selectedcontent`. Was der Parser der Seite
+  anlegt, zählt nicht, außer es kommt aus Geschriebenem; er hat seine
+  eigene Grenze, `Scripting::parser_bytes` (`PARSER_BYTES` = 256 MiB,
+  dieselbe Rechnung). Darüber verwirft er den Rest der Eingabe und endet
+  wie am Dateiende, ohne Bericht; Skripte danach laufen nicht mehr.
+  Seiten ohne Skripte haben dieselbe Grenze (`mb_html::MAX_PARSED_BYTES`).
+  `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
   Unterschied zu den alten; `splitText` schreibt erst gut, was der alte
   Knoten abgibt, und bezahlt dann den neuen. Wird es mehr, gibt es `OutOfMemory`, und die
@@ -788,7 +795,10 @@ Später oder auf anderen Spuren:
   das Attribut, die Gruppen der Radios und was fokussierbar ist.
   `cargo test -p mb-html fragment_parser` prüft, dass der Fragment-Parser
   in Stücken denselben Baum baut wie am Stück und nach der verlangten
-  Zahl neuer Knoten anhält.
+  Menge neuer Knoten anhält, auch wenn sie lange Attribute tragen;
+  `cargo test -p mb-html tree_builder` prüft außerdem, dass Geschriebenes
+  ebenso in Stücken kommt und denselben Baum ergibt und dass der Parser
+  eines Dokuments an seiner Grenze endet.
   `cargo test -p mb-dom attributes` prüft die Suche nach Namen und nach
   Namensraum, Ändern und Entfernen mit Journal und Version und dass die
   Suche ihre Arbeit meldet, seit 19b auch die `Attr`-Knoten zu ihren

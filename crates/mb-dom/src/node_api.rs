@@ -768,6 +768,24 @@ pub struct TreeSize {
     pub units: usize,
 }
 
+/// So viele Bytes zählt ein Knoten ohne seine Texte, wenn Speicher für neue
+/// Knoten bezahlt oder begrenzt wird ([`TreeSize::bytes`]): die Spalten des
+/// Dokumentspeichers, der Inhalt und in mb-web der Eintrag für einen
+/// Wrapper, großzügig gerundet.
+pub const NODE_BYTES: u64 = 128;
+
+impl TreeSize {
+    /// Die Bytes, die diese Knoten ungefähr belegen: [`NODE_BYTES`] je
+    /// Knoten und zwei je Codeeinheit.
+    pub fn bytes(self) -> u64 {
+        let nodes = u64::try_from(self.nodes).unwrap_or(u64::MAX);
+        let units = u64::try_from(self.units).unwrap_or(u64::MAX);
+        nodes
+            .saturating_mul(NODE_BYTES)
+            .saturating_add(units.saturating_mul(2))
+    }
+}
+
 /// Meldet besuchte Knoten in Portionen an `work`; sagt es nein, ist die
 /// Zählung zu Ende.
 pub(crate) struct Tally<'w> {

@@ -13,11 +13,18 @@
 //! zur Einfügestelle. Wann Skripte laufen und warten (*pending
 //! parsing-blocking script*), entscheidet der Aufrufer.
 //!
+//! Jeder Parser zählt ungefähr, wie viel Speicher die Knoten belegen, die
+//! er anlegt ([`mb_dom::TreeSize::bytes`]). Über seiner Grenze
+//! ([`MAX_PARSED_BYTES`], bei [`DocumentParser::limit_bytes`] eine andere)
+//! verwirft er den Rest der Eingabe und endet wie am Dateiende. Das
+//! Wiederherstellen der Formatierungselemente (*reconstruct the active
+//! formatting elements*) kann mit einem Zeichen viele Knoten samt ihren
+//! Attributen anlegen; ohne Grenze wüchse das Dokument dann viel schneller
+//! als die Eingabe. Wer in Stücken parst, kann den Parser außerdem nach
+//! einer Menge neuer Knoten anhalten lassen und sie bezahlen.
+//!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
-//! - Ein Parser, den ein Skript anlegt (*script-created parser*, für
-//!   `document.open()`), und das ausdrückliche Dateiende von
-//!   `document.close()`.
 //! - Der Sanitizer (*parser sanitizer configuration* bleibt null) und
 //!   deklarative Shadow Roots (*allow declarative shadow roots* bleibt
 //!   false).
@@ -177,7 +184,9 @@ pub enum Written {
     /// steht noch mehr.
     More,
     /// Das explizite Dateiende ([`DocumentParser::close`]) ist verarbeitet
-    /// (*stop parsing*); jetzt kommt beim Aufrufer *the end*.
+    /// (*stop parsing*), oder ein Parser von `document.open()` endete
+    /// vorher an seiner Grenze ([`DocumentParser::limit_bytes`]); jetzt
+    /// kommt beim Aufrufer *the end*.
     Finished,
 }
 
@@ -185,6 +194,13 @@ pub enum Written {
 /// mindestens am Stück: mehr, als der Tokenizer vorausschaut, damit jedes
 /// Stück vorankommt.
 const MIN_CHUNK: usize = 64;
+
+/// So viele Bytes darf ein Parser ungefähr anlegen
+/// ([`mb_dom::TreeSize::bytes`]), wenn nichts anderes gesetzt ist; darüber
+/// verwirft er den Rest der Eingabe und endet wie am Dateiende. Festgelegt
+/// von diesem Browser, so groß wie die Grenze für Skripte in mb-web
+/// (`DOM_BYTES`); große echte Seiten bleiben weit darunter.
+pub const MAX_PARSED_BYTES: u64 = 256 << 20;
 
 /// Ein Parser für ein ganzes Dokument, der am Ende jedes HTML-`script`
 /// anhält (*parser pause flag*), damit der Aufrufer es ausführen kann,
@@ -256,6 +272,17 @@ impl DocumentParser {
     /// Ob `document.open()` den Parser angelegt hat.
     pub fn is_script_created(&self) -> bool {
         self.script_created
+    }
+
+    /// Setzt die Grenze für den Speicher, den der Parser anlegt, statt
+    /// [`MAX_PARSED_BYTES`]; darüber endet er wie am Dateiende.
+    pub fn limit_bytes(&mut self, bytes: u64) {
+        self.builder.limit = bytes;
+    }
+
+    /// Ob der Parser an seiner Grenze den Rest der Eingabe verworfen hat.
+    pub fn is_aborted(&self) -> bool {
+        self.builder.aborted
     }
 
     /// `document.close()`, Schritt 4: ein explizites Dateiende am Ende des
@@ -385,8 +412,10 @@ impl DocumentParser {
 
     /// Verarbeitet die Eingabe, bis der Tokenizer die Einfügestelle
     /// erreicht oder ein `script` endet (`document.write()`, Schritt 6),
-    /// höchstens `max` Zeichen am Stück (mindestens 64); so kann der
-    /// Aufrufer zwischendurch die neuen Knoten bezahlen, und mit
+    /// höchstens `max` Zeichen am Stück (mindestens 64). Nach dem Token, mit
+    /// dem die neuen Knoten so viel belegen wie `max` Knoten ohne Text
+    /// ([`mb_dom::NODE_BYTES`]), hält er ebenfalls an ([`Written::More`]).
+    /// So kann der Aufrufer zwischendurch die neuen Knoten bezahlen, und mit
     /// [`DocumentParser::take_growth`], was ältere Knoten dazubekamen.
     ///
     /// Ohne Einfügestelle verarbeitet ein Parser von `document.open()` bis
@@ -427,20 +456,28 @@ impl DocumentParser {
             .tokenizer
             .set_limit(if to_end { None } else { Some(limit) });
         self.builder.counted = Some(document.len());
+        self.builder.stop_after(max.max(MIN_CHUNK));
         std::mem::swap(&mut self.builder.document, document);
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
         self.builder.counted = None;
+        self.builder.stop_at = None;
         self.builder.tokenizer.set_limit(None);
         if let Some(script) = self.builder.paused.take() {
             return Written::Script(script);
         }
         if self.builder.ended {
+            // Der Parser einer geladenen Seite kommt hier nur an seiner
+            // Grenze zum Dateiende; fertig ist er erst in
+            // [`DocumentParser::resume`], wo die Seite ihr Ende bekommt.
+            if !self.script_created {
+                return Written::InsertionPoint;
+            }
             self.finished = true;
             self.insertion_point = None;
             return Written::Finished;
         }
-        if limit < target {
+        if self.builder.full || limit < target {
             Written::More
         } else {
             Written::InsertionPoint
@@ -598,13 +635,14 @@ impl FragmentParser {
     }
 
     /// Verarbeitet höchstens `max` weitere Zeichen der Eingabe (wenigstens
-    /// so viele, dass es vorangeht), am Ende samt Dateiende. Hat das
-    /// Dokument danach `max` Knoten mehr, hält der Parser nach dem Token an,
-    /// das sie anlegte. Ein Token legt höchstens so viele Knoten an, wie die
-    /// Liste aktiver Formatierungselemente Einträge hat, und noch einige
-    /// dazu; jeder Eintrag steht für ein Element, das ein früherer Aufruf
-    /// angelegt hat. Was ein Aufruf anlegt, ist also durch `max` und das
-    /// schon Angelegte begrenzt, auch wo das Wiederherstellen der
+    /// so viele, dass es vorangeht), am Ende samt Dateiende. Belegen die
+    /// neuen Knoten so viel wie `max` Knoten ohne Text
+    /// ([`mb_dom::NODE_BYTES`]), hält der Parser nach dem Token an, das sie
+    /// anlegte. Ein Token legt höchstens so viele Knoten an, wie die Liste
+    /// aktiver Formatierungselemente Einträge hat, und noch einige dazu;
+    /// jeder Eintrag steht für ein Element samt Attributen, das ein früherer
+    /// Aufruf angelegt hat. Was ein Aufruf anlegt, ist also durch `max` und
+    /// das schon Angelegte begrenzt, auch wo das Wiederherstellen der
     /// Formatierungselemente (*reconstruct the active formatting elements*)
     /// mit jedem Zeichen viele Knoten anlegt.
     ///
@@ -621,7 +659,7 @@ impl FragmentParser {
             .tokenizer
             .set_limit(if to_end { None } else { Some(limit) });
         self.builder.counted = Some(document.len());
-        self.builder.stop_at = Some(document.len().saturating_add(max.max(MIN_CHUNK)));
+        self.builder.stop_after(max.max(MIN_CHUNK));
         std::mem::swap(&mut self.builder.document, document);
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
@@ -921,9 +959,22 @@ struct TreeBuilder {
     /// Knoten dabei wachsen, zählt `grown`.
     counted: Option<usize>,
     grown: usize,
-    /// Der Durchlauf hält nach dem Token an, mit dem das Dokument so viele
-    /// Knoten hat ([`FragmentParser::resume`]).
-    stop_at: Option<usize>,
+    /// Wie viele Bytes die Knoten ungefähr belegen, die dieser Parser
+    /// angelegt hat ([`mb_dom::TreeSize::bytes`]), samt dem, um das ältere
+    /// Knoten dabei wuchsen.
+    created: u64,
+    /// Ab dieser Nummer sind Knoten neu und noch nicht in `created`.
+    measured: usize,
+    /// Ist `created` größer, verwirft der Parser den Rest der Eingabe
+    /// ([`MAX_PARSED_BYTES`]).
+    limit: u64,
+    /// Der Parser hat den Rest der Eingabe an `limit` verworfen.
+    aborted: bool,
+    /// Der Durchlauf hält nach dem Token an, mit dem `created` so groß ist
+    /// ([`FragmentParser::resume`], [`DocumentParser::resume_to_insertion_point`]).
+    stop_at: Option<u64>,
+    /// Der letzte Durchlauf hielt an `stop_at` an.
+    full: bool,
 }
 
 impl TreeBuilder {
@@ -954,17 +1005,53 @@ impl TreeBuilder {
             ended: false,
             counted: None,
             grown: 0,
+            created: 0,
+            measured: 0,
+            limit: MAX_PARSED_BYTES,
+            aborted: false,
             stop_at: None,
+            full: false,
         }
     }
 
-    /// Zählt `units` Codeeinheiten, um die `node` wächst, wenn der Knoten
-    /// beim Schreiben schon vor diesem Durchlauf da war.
+    /// Zählt `units` Codeeinheiten, um die `node` wächst: in `created`, wenn
+    /// der Knoten nicht erst seit der letzten Messung da ist, und in
+    /// `grown`, wenn er beim Schreiben schon vor diesem Durchlauf da war.
     fn count_growth(&mut self, node: NodeId, units: usize) {
+        if !self.document.is_created_since(node, self.measured) {
+            let bytes = u64::try_from(units).unwrap_or(u64::MAX).saturating_mul(2);
+            self.created = self.created.saturating_add(bytes);
+        }
         if let Some(since) = self.counted
             && !self.document.is_created_since(node, since)
         {
             self.grown = self.grown.saturating_add(units);
+        }
+    }
+
+    /// Der nächste Durchlauf hält an, sobald neue Knoten so viel belegen
+    /// wie `nodes` Knoten ohne Text.
+    fn stop_after(&mut self, nodes: usize) {
+        let nodes = u64::try_from(nodes).unwrap_or(u64::MAX);
+        self.stop_at = Some(
+            self.created
+                .saturating_add(nodes.saturating_mul(dom::NODE_BYTES)),
+        );
+    }
+
+    /// Misst die Knoten, die seit der letzten Messung dazukamen, und
+    /// verwirft über der Grenze den Rest der Eingabe; dann kommt als
+    /// Nächstes das Dateiende.
+    fn account(&mut self) {
+        let len = self.document.len();
+        if len > self.measured {
+            let size = self.document.measure_created(self.measured);
+            self.measured = len;
+            self.created = self.created.saturating_add(size.bytes());
+        }
+        if self.created > self.limit && !self.aborted {
+            self.aborted = true;
+            self.tokenizer.abort();
         }
     }
 
@@ -974,9 +1061,17 @@ impl TreeBuilder {
     /// `script` an und geht beim nächsten Aufruf mit dem nächsten Token
     /// weiter, ebenso an der Grenze des Tokenizers.
     fn run(&mut self) {
+        // Nach dem Dateiende kommt nichts mehr, auch kein zweites.
+        if self.ended {
+            return;
+        }
         // Beim Fragment-Parsen ist der Kontext schon vor dem ersten Token der
         // angepasste aktuelle Knoten; ein `<![CDATA[` am Anfang braucht das.
         self.update_foreign_content();
+        // Was vor diesem Durchlauf ins Dokument kam, etwa von Skripten,
+        // hat nicht dieser Parser angelegt.
+        self.measured = self.document.len();
+        self.full = false;
         // Mit einer Grenze (der Einfügestelle) wartet der Tokenizer an ihr;
         // ohne liefert er immer ein Token.
         while let Some(token) = self.tokenizer.poll() {
@@ -985,8 +1080,9 @@ impl TreeBuilder {
             if end {
                 self.ended = true;
             }
-            let full = self.stop_at.is_some_and(|stop| self.document.len() >= stop);
-            if end || self.restart.is_some() || self.paused.is_some() || full {
+            self.account();
+            self.full = self.stop_at.is_some_and(|stop| self.created >= stop);
+            if end || self.restart.is_some() || self.paused.is_some() || self.full {
                 break;
             }
         }

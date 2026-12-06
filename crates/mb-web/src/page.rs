@@ -642,7 +642,10 @@ fn parse_with_scripts(
         scripting: ScriptingMode::Normal,
         collect_errors: false,
     };
+    // Der Parser hat seine eigene Grenze; was er anlegt, zählt nicht gegen
+    // die für Skripte.
     let mut parser = DocumentParser::from_bytes(bytes, Encoding::Utf8, options);
+    parser.limit_bytes(scripting.parser_bytes);
     loop {
         let encoding = parser.encoding();
         let document = Rc::new(RefCell::new(Document::new()));
@@ -673,6 +676,7 @@ fn parse_with_scripts(
                 Pause::ChangeEncoding(new) => {
                     parser =
                         DocumentParser::with_encoding(bytes, new, Confidence::Certain, options);
+                    parser.limit_bytes(scripting.parser_bytes);
                     break;
                 }
                 Pause::Finished => return finish_document(scripts, document, encoding),
@@ -837,6 +841,7 @@ impl ScriptsOnDemand {
             let info = HostDocument {
                 document: Rc::clone(&self.document),
                 dom_limit: self.scripting.dom_bytes,
+                parser_limit: self.scripting.parser_bytes,
                 url: self.url.clone(),
                 encoding: self.encoding,
                 base: self.base.clone(),
