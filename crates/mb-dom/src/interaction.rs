@@ -225,12 +225,13 @@ impl Document {
     }
 
     /// Ob `node` ohne Layout als *focusable area* gilt: ein Element im
-    /// Dokument, nicht unter `inert` oder `hidden`, das ein gültiges
-    /// `tabindex` hat oder von sich aus fokussierbar ist: `a` und `area`
-    /// mit `href`, nicht deaktivierte `button`, `select`, `textarea` und
-    /// `input` außer „hidden“, `iframe`, das `summary` für sein `details`,
-    /// `audio` und `video` mit `controls`, ein *editing host* und SVG-`a`
-    /// mit `href`. Der Aufrufer bezahlt den Weg zu den Vorfahren.
+    /// Dokument, nicht unter `inert` oder `hidden`, nicht deaktiviert
+    /// (*actually disabled*) und kein `input` „hidden“, das nicht gerendert
+    /// wird, das ein gültiges `tabindex` hat oder von sich aus fokussierbar
+    /// ist: `a` und `area` mit `href`, `button`, `select`, `textarea` und
+    /// `input`, `iframe`, das `summary` für sein `details`, `audio` und
+    /// `video` mit `controls`, ein *editing host* und SVG-`a` mit `href`.
+    /// Der Aufrufer bezahlt den Weg zu den Vorfahren.
     pub fn is_focusable_area(&self, node: NodeId) -> bool {
         let Some(element) = self.element(node) else {
             return false;
@@ -250,6 +251,11 @@ impl Document {
         if root != self.root() {
             return false;
         }
+        // Auch ein `tabindex` macht ein deaktiviertes Element oder ein
+        // verstecktes `input` nicht fokussierbar.
+        if self.is_actually_disabled(node) || self.is_input_of_type(node, "hidden") {
+            return false;
+        }
         if element
             .attribute("tabindex")
             .is_some_and(|value| parse_integer(value).is_some())
@@ -260,10 +266,7 @@ impl Document {
         match element.namespace {
             Some(Namespace::Html) => match element.local_name.as_ascii() {
                 Some("a" | "area") => has("href"),
-                Some("button" | "select" | "textarea") => !self.is_actually_disabled(node),
-                Some("input") => {
-                    !self.is_input_of_type(node, "hidden") && !self.is_actually_disabled(node)
-                }
+                Some("button" | "select" | "textarea" | "input") => true,
                 Some("iframe") => true,
                 Some("summary") => self.is_summary_for_details(node),
                 Some("audio" | "video") => has("controls"),
@@ -435,6 +438,16 @@ mod tests {
         let bad_tab = element(&mut document, "span", &[("tabindex", "x")]);
         let hidden_input = element(&mut document, "input", &[("type", "HIDDEN")]);
         let disabled = element(&mut document, "button", &[("disabled", "")]);
+        let disabled_tab = element(
+            &mut document,
+            "button",
+            &[("disabled", ""), ("tabindex", "0")],
+        );
+        let hidden_tab = element(
+            &mut document,
+            "input",
+            &[("type", "hidden"), ("tabindex", "0")],
+        );
         let editable = element(&mut document, "div", &[("contenteditable", "")]);
         let wrapper = element(&mut document, "div", &[("hidden", "")]);
         let inside_hidden = element(&mut document, "button", &[]);
@@ -445,6 +458,8 @@ mod tests {
             bad_tab,
             hidden_input,
             disabled,
+            disabled_tab,
+            hidden_tab,
             editable,
             wrapper,
         ] {
@@ -458,6 +473,8 @@ mod tests {
             bad_tab,
             hidden_input,
             disabled,
+            disabled_tab,
+            hidden_tab,
             editable,
             inside_hidden,
         ]
@@ -466,7 +483,9 @@ mod tests {
         .collect();
         assert_eq!(
             focusable,
-            [true, false, true, false, false, false, true, false]
+            [
+                true, false, true, false, false, false, false, false, true, false
+            ]
         );
         let detached = element(&mut document, "button", &[]);
         assert!(!document.is_focusable_area(detached));

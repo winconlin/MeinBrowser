@@ -460,14 +460,15 @@ die WPT prüft, HTML aber nicht kennt.
   wenn das Element im Dokument ist, sonst das nächste `form` darüber.
 - **Fokus.** `focus()` wechselt zu einem fokussierbaren Element
   (`mb_dom::Document::is_focusable_area`): im Dokument, nicht unter einem
-  Vorfahren mit `inert` oder `hidden`, mit gültigem `tabindex` oder von
-  seiner Art her (`a` und `area` mit `href`, Formularelemente, die nicht
-  deaktiviert und kein verstecktes `input` sind, `iframe`, das `summary`
+  Vorfahren mit `inert` oder `hidden`, nicht deaktiviert und kein
+  verstecktes `input`, mit gültigem `tabindex` oder von seiner Art her
+  (`a` und `area` mit `href`, Formularelemente, `iframe`, das `summary`
   seines `details`, `audio` und `video` mit `controls`, bearbeitbare
   Wurzeln, SVG-`a` mit `href`). Der Wechsel schickt `blur` und
   `focusout` an das alte Element und `focus` und `focusin` an das neue,
   jeweils mit dem anderen als `relatedTarget` und dem Fenster als
-  `view`. Während der Wechsel zu einem Element läuft, tut ein weiteres
+  `view`. Während `blur` und `focusout` ist wie in den Browsern schon der
+  Viewport fokussiert, ein `blur()` dort tut also nichts. Während der Wechsel zu einem Element läuft, tut ein weiteres
   `focus()` daran nichts. `blur()` gibt den Fokus an den Viewport.
   Wird das fokussierte Element entfernt, deaktiviert oder versteckt, ist
   ohne Ereignisse wieder der Viewport fokussiert. `activeElement` ist das

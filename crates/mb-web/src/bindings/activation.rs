@@ -116,7 +116,12 @@ pub(crate) fn pre_activation(
             document.set_checkedness(node, !checked);
             document.set_indeterminate(node, false);
         }
-        Behavior::Radio => previous = check_radio(agent, host, node)?,
+        // War das Radio selbst schon gewählt, ist es das vorher gewählte
+        // Element seiner Gruppe.
+        Behavior::Radio => {
+            let other = check_radio(agent, host, node)?;
+            previous = if checked { Some(node) } else { other };
+        }
         Behavior::Link | Behavior::Nothing => {}
     }
     Ok(Activation {
@@ -149,7 +154,7 @@ pub(crate) fn finish(
                 let group = radio_group(agent, host, node)?;
                 match activation
                     .previous
-                    .filter(|previous| group.contains(previous))
+                    .filter(|&previous| previous == node || group.contains(&previous))
                 {
                     Some(previous) => {
                         check_radio(agent, host, previous)?;
