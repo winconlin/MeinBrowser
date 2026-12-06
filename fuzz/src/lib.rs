@@ -56,6 +56,9 @@ mod aes_gcm;
 pub use aes::aes;
 pub use aes_gcm::aes_gcm;
 
+mod x25519;
+pub use x25519::x25519;
+
 pub const MAX_INPUT: usize = 4096;
 pub const MAX_FONT_INPUT: usize = 65536;
 const MAX_PIXELS: u64 = 4096;
