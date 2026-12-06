@@ -24,7 +24,9 @@ use mb_base::DomString;
 mod attributes;
 pub mod dataset;
 mod html;
+mod interaction;
 mod node_api;
+mod serialize;
 pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
@@ -277,6 +279,9 @@ pub struct Document {
     /// Namensraum und lokalem Namen; diese drei bestimmen ein Attribut in
     /// der Liste eines Elements.
     attr_nodes: BTreeMap<(NodeId, Option<Namespace>, DomString), NodeId>,
+    /// Das fokussierte Element (*focused area*); `None` heißt der
+    /// Viewport ([`Document::focused`]).
+    focused: Option<NodeId>,
 }
 
 impl Default for Document {
@@ -305,6 +310,7 @@ impl Document {
             microtasks: VecDeque::new(),
             scripts_to_prepare: Vec::new(),
             attr_nodes: BTreeMap::new(),
+            focused: None,
         };
         document.push(Payload::Document);
         document
@@ -942,6 +948,21 @@ impl Document {
             return Some(self.create_attr(namespace, prefix, local_name, value));
         }
         let payload = self.payload(node)?.clone();
+        // Die *cloning steps* eines `input` übernehmen *checkedness* und
+        // *dirty checkedness flag*.
+        if let Some(html::State::Input { checked, dirty, .. }) = self.state(node).cloned() {
+            let copy = self.clone_single_payload(payload)?;
+            if let Some(html::State::Input {
+                checked: copied_checked,
+                dirty: copied_dirty,
+                ..
+            }) = self.state_mut(copy)
+            {
+                *copied_checked = checked;
+                *copied_dirty = dirty;
+            }
+            return Some(copy);
+        }
         if let Some(flags) = self.script_flags(node) {
             let copy = self.clone_single_payload(payload)?;
             if let Some(copied) = self.script_flags(copy) {

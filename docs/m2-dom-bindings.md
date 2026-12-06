@@ -7,11 +7,14 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `document_fragment.rs`, `document_type.rs`, `collections.rs`,
 `parent_node.rs`, `attributes.rs`, seit 18a `event_handlers.rs`, seit
 19a `reflect.rs` und `html_element.rs`, seit 19b `attr.rs`,
-`associated.rs`, `token_list.rs` und `dataset.rs`), die
-Algorithmen des DOM
+`associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
+`ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
+`location.rs`), die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
-`crates/mb-dom/src/token_list.rs` und `crates/mb-dom/src/dataset.rs`.
+`crates/mb-dom/src/token_list.rs` und `crates/mb-dom/src/dataset.rs`,
+seit 19c `crates/mb-dom/src/serialize.rs` und
+`crates/mb-dom/src/interaction.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -25,13 +28,15 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `EventTarget` | Konstruktor, `addEventListener` (mit `capture`, `once`, `passive`), `removeEventListener`, `dispatchEvent` |
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
+| `CustomEvent`, `UIEvent`, `FocusEvent`, `MouseEvent`, `WheelEvent`, `KeyboardEvent`, `CompositionEvent`, `TextEvent`, `HashChangeEvent`, `BeforeUnloadEvent` | seit 19c alle Mitglieder mit den alten `init…Event`, Konstruktoren außer bei `TextEvent` und `BeforeUnloadEvent` ([Markup, Ereignisse und Interaktion](#markup-ereignisse-und-interaktion-19c)) |
+| `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`; navigiert wird nur zu einem Fragment |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex`, seit 19b `dataset` |
-| 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); seit 19b `relList` an `a`, `area`, `form` und `link`, `sizes` an `link`, `blocking` an `link`, `script` und `style`, `sandbox` an `iframe` und `htmlFor` an `output` |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex`, seit 19b `dataset`, seit 19c `click`, `focus` und `blur` |
+| 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); seit 19b `relList` an `a`, `area`, `form` und `link`, `sizes` an `link`, `blocking` an `link`, `script` und `style`, `sandbox` an `iframe` und `htmlFor` an `output`; seit 19c `checked` und `indeterminate` an `input` |
 | `Attr`, `NamedNodeMap` | seit 19b alle Mitglieder ([Attr, DOMTokenList und dataset](#attr-domtokenlist-und-dataset-19b)) |
 | `DOMTokenList`, `DOMStringMap` | seit 19b alle Mitglieder |
 | `HTMLTemplateElement` | `content`, seit 19a die Attribute für deklarative Shadow Roots |
@@ -43,7 +48,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
-| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable] |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location` |
 
 ## Wrapper
 
@@ -88,6 +93,9 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   | `error` | `script` | wenn es sich nicht laden lässt, `src` leer oder keine URL ist, eine Importmap `src` hat oder der Modulgraph nicht lädt |
   | `error` (`ErrorEvent`) | Fenster | für jede Ausnahme, die kein Skript fing, und für `reportError` |
   | `unhandledrejection` (`PromiseRejectionEvent`) | Fenster | für ein abgelehntes Promise ohne Handler |
+  | `input`, `change` | Checkbox oder Radio, steigen auf | seit 19c nach einem `click`, das sie umschaltet, wenn das Element im Dokument ist |
+  | `blur`, `focusout`, `focus`, `focusin` (`FocusEvent`) | altes und neues Element; `focusout` und `focusin` steigen auf | seit 19c, wenn `focus()` oder `blur()` den Fokus wechselt |
+  | `hashchange` (`HashChangeEvent`) | Fenster | seit 19c in einer Task nach dem Sprung zu einem anderen Fragment |
 
 - `error` und `unhandledrejection` am Fenster sind abbrechbar. Bricht ein
   Listener sie ab, kommt nichts in den Bericht der Seite. Wirft ein
@@ -396,6 +404,85 @@ die WPT prüft, HTML aber nicht kennt.
   für `-` vor einem kleinen Buchstaben und `InvalidCharacterError` für
   einen ungültigen Namen.
 
+### Markup, Ereignisse und Interaktion (19c)
+
+- **Markup lesen.** `innerHTML` und `outerHTML` serialisieren mit dem
+  *HTML fragment serialization algorithm* (`mb_dom::serialize`) ohne
+  Rekursion. Skripte gelten als aktiviert, der Text in `noscript` kommt
+  also roh heraus.
+- **Markup schreiben.** Die Setter und `insertAdjacentHTML` parsen mit
+  dem Fragment-Parser aus `mb-html` (`FragmentParser`) im Kontext des
+  Elements, bei `outerHTML`, `beforebegin` und `afterend` im Kontext des
+  Elternknotens; ist der kein Element oder `html` in einem HTML-Dokument,
+  ist der Kontext ein neues `body`. Skripte im geparsten Markup gelten als
+  schon gestartet und laufen nie. `innerHTML` an einem `template` ersetzt
+  die Kinder seines Inhalts. `outerHTML` tut ohne Elternknoten nichts und
+  wirft unter dem Dokument `NoModificationAllowedError`;
+  `insertAdjacentHTML` wirft das für eine Stelle außerhalb, wenn der
+  Elternknoten fehlt oder das Dokument ist. Eine unbekannte Stelle wirft
+  `SyntaxError`, auch bei `insertAdjacentElement` und
+  `insertAdjacentText`, die ohne Elternknoten nichts einfügen. In
+  XML-Dokumenten werfen die Getter und Setter `NotSupportedError`, denn es
+  fehlen *XML serialization* und der Fragment-Parser für XML.
+- **Ereignisse aus Skripten.** `CustomEvent`, die Ereignisse aus UI Events
+  und CSSOM View und `HashChangeEvent` haben Konstruktoren mit ihren
+  Wörterbüchern und die alten `init…Event`, die während des Versands
+  nichts ändern. Ihre Felder liegen in derselben Zelle wie die von `Event`.
+  Ohne Layout ist `pageX` gleich `clientX`, `offsetX` ebenso.
+  `document.createEvent()` kennt die Namen aus dem DOM Standard ohne
+  Rücksicht auf Groß- und Kleinschreibung bis auf die Schnittstellen, die
+  es noch nicht gibt (`DeviceMotionEvent`, `DeviceOrientationEvent`,
+  `DragEvent`, `MessageEvent`, `StorageEvent`, `TouchEvent`); für sie
+  wirft es `NotSupportedError` wie für unbekannte Namen. `window.event`
+  ist das Ereignis, das gerade ein Listener bekommt (*current event*),
+  sonst *undefined*.
+- **`click()` und Aktivierung.** `click()` schickt ein `MouseEvent`
+  `click` mit `detail` 1, das aufsteigt, abbrechbar und *composed* ist,
+  aber nicht *trusted*; an einem deaktivierten Formularelement tut es
+  nichts, und während es läuft, tut ein weiteres `click()` am selben
+  Element nichts. Jedes `click` als `MouseEvent`, auch aus
+  `dispatchEvent`, aktiviert das Ziel oder, wenn es aufsteigt, den
+  ersten Vorfahren mit Aktivierungsverhalten (DOM §2.9). Vor den
+  Listenern schaltet eine Checkbox um und verliert `indeterminate`, ein
+  Radio wird gewählt und die anderen seiner Gruppe abgewählt. Danach
+  kommen `input` und `change`; wurde das Ereignis abgebrochen, kommt der
+  alte Zustand zurück. Ein Link `a` oder `area` springt zu einem Fragment
+  desselben Dokuments, wenn sein `target` leer, `_self`, `_parent` oder
+  `_top` ist; jedes andere Ziel tut noch nichts. Schaltflächen haben ein
+  Aktivierungsverhalten, das nichts tut, damit ein Link um sie herum
+  nicht folgt.
+- **`checked`.** Ein `input` merkt sich `checked`, ob es *dirty* ist und
+  `indeterminate` (`mb_dom::html::State::Input`). Solange ein Skript oder
+  ein Klick `checked` nicht gesetzt hat, folgt es dem Attribut; eine
+  Kopie übernimmt beides. Die Gruppe eines Radios sind die anderen Radios
+  mit demselben nicht leeren `name` im selben Baum und mit demselben
+  Formular, das hier ungefähr bestimmt wird: über das Attribut `form`,
+  wenn das Element im Dokument ist, sonst das nächste `form` darüber.
+- **Fokus.** `focus()` wechselt zu einem fokussierbaren Element
+  (`mb_dom::Document::is_focusable_area`): im Dokument, nicht unter einem
+  Vorfahren mit `inert` oder `hidden`, mit gültigem `tabindex` oder von
+  seiner Art her (`a` und `area` mit `href`, Formularelemente, die nicht
+  deaktiviert und kein verstecktes `input` sind, `iframe`, das `summary`
+  seines `details`, `audio` und `video` mit `controls`, bearbeitbare
+  Wurzeln, SVG-`a` mit `href`). Der Wechsel schickt `blur` und
+  `focusout` an das alte Element und `focus` und `focusin` an das neue,
+  jeweils mit dem anderen als `relatedTarget` und dem Fenster als
+  `view`. Während der Wechsel zu einem Element läuft, tut ein weiteres
+  `focus()` daran nichts. `blur()` gibt den Fokus an den Viewport.
+  Wird das fokussierte Element entfernt, deaktiviert oder versteckt, ist
+  ohne Ereignisse wieder der Viewport fokussiert. `activeElement` ist das
+  fokussierte Element, sonst `body` oder das Wurzelelement. `FocusOptions`
+  werden gelesen, wirken aber ohne Layout nicht.
+- **`location`.** Fenster und Dokument geben dasselbe `Location`, das
+  jedes Mal die URL des Dokuments liest. Setzen von `location`, `href`,
+  `assign()`, `replace()` und den Teilen navigiert, aber bisher nur zu
+  einem Fragment desselben Dokuments: Die URL des Dokuments ändert sich,
+  `document.URL` und `baseURI` folgen, und hat sich das Fragment
+  geändert, kommt in einer eigenen Task `hashchange` mit alter und neuer
+  URL. Jede andere Navigation, auch `reload()`, wirft
+  `NotSupportedError` bis Schritt 20; eine URL, die sich nicht lesen
+  lässt, und ein ungültiges Schema werfen `SyntaxError`.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -521,6 +608,17 @@ festhalten oder den Speicher füllen.
   für den Stapel von `mb-js` auf (`STACK_BUDGET`): Das innerste wirft einen
   RangeError, die äußeren laufen zu Ende. Externe Dateien zahlen aus dem
   Budget der Seite für Dateien wie Stylesheets und Bilder.
+- `innerHTML` und `outerHTML` zu lesen bezahlt den Weg durch den
+  Teilbaum und die Ausgabe nach ihrer Länge. Markup zu schreiben bezahlt
+  die Eingabe nach ihrer Länge; dann parst der Fragment-Parser in
+  Stücken zu 4.096 Zeichen und hält auch nach dem Token an, mit dem ein
+  Stück 4.096 neue Knoten erreicht. Nach jedem Stück bezahlt das Binding die neuen
+  Knoten wie `document.write`, bevor das nächste beginnt. So kann ein
+  kurzes Markup, das viele Knoten anlegt, etwa durch wieder aufgebaute
+  Formatierungselemente, die Grenze für den Speicher nicht weit
+  überschreiten.
+- Ein Wechsel des Fokus und die Gruppe eines Radios bezahlen die Vorfahren
+  und den Baum, den sie durchsuchen.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
   128 Bytes je Knoten und 2 Bytes je Codeeinheit, bei Elementen und
   Attributen auch der Präfixe. Das Dokument gibt keinen
@@ -556,8 +654,9 @@ Später oder auf anderen Spuren:
   Seite gibt; von `ElementCreationOptions` lesen `createElement` und
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
-- `BeforeUnloadEvent`, Handler aus Attributen an SVG- und
-  MathML-Elementen, die Zeile eines Attributs in Fehlerberichten
+- `beforeunload` (die Schnittstelle `BeforeUnloadEvent` gibt es seit
+  19c), Handler aus Attributen an SVG- und MathML-Elementen, die Zeile
+  eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
 - was die HTML-Elemente über ihre Attribute hinaus tun (siehe
   [Spiegelnde Attribute](#spiegelnde-attribute-19a)), Shadow Trees (also
@@ -566,6 +665,20 @@ Später oder auf anderen Spuren:
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
 - Die Seite zeichnet nach einer Änderung am Baum noch nicht neu
+- Aus 19c: `PointerEvent` (`click()` schickt ein `MouseEvent`),
+  `popstate` und Session History, jede Navigation außer zu einem
+  Fragment (Schritt 20), `javascript:`-URLs an Links, `target` für
+  andere Fenster und `download`; `valueOf`, `@@toPrimitive` und die
+  Operationen von `Location` als [LegacyUnforgeable] am Objekt (die
+  Laufzeit kennt das nur für Attribute) und `ancestorOrigins` (es gibt
+  noch kein `DOMStringList`); *XML serialization* und der Fragment-Parser
+  für XML; Absenden und Zurücksetzen von Formularen, `label` und
+  `summary` als Aktivierung und das genaue Formular eines Radios (19d),
+  dazu abwählen, wenn sich `name`, `form` oder die Stelle eines gewählten
+  Radios ändert; Fokus nach CSS über `hidden` hinaus, Reihenfolge mit
+  `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
+  `hasFocus()` ist immer wahr, denn das Fenster hat immer den
+  Systemfokus
 
 ## Prüfung
 
@@ -641,7 +754,22 @@ Später oder auf anderen Spuren:
   Listen Quote kosten; `dataset` mit Namen, Lesen, Setzen, Löschen,
   [LegacyOverrideBuiltIns] und Fehlern und dass viele Attribute Quote
   kosten; die Sammlungen des Dokuments und `getElementsByName`, lebend
-  und mit Quote.
+  und mit Quote. Seit 19c (`dom_tests/ui_events.rs`, `markup.rs`,
+  `interaction.rs`) die Unterklassen von `Event` mit ihren
+  Wörterbüchern, Vorgaben und Umwandlungen, `createEvent` mit allen
+  Namen und die alten `init…Event` auch während des Versands,
+  `window.event` in verschachtelten Listenern und nach Ausnahmen;
+  `innerHTML` und `outerHTML` lesen und schreiben mit Kontext,
+  `template`, Tabellen, Skripten, die nicht laufen, und allen Fehlern, die
+  `insertAdjacent…()` mit allen Stellen und Fehlern und dass langes
+  Markup mit vielen Knoten in Stücken bezahlt wird und an der Grenze für
+  den Speicher anhält; `click()` an Checkboxen und Radios mit `input`,
+  `change`, Abbruch, Gruppen und Formularen, deaktiviert, ohne Dokument
+  und an einem Kind, `checked` gegen das Attribut, Links zu Fragmenten
+  mit `hashchange`, `location` mit allen Teilen, Sprüngen und Fehlern
+  und `focus()`, `blur()` und `activeElement` mit den vier Ereignissen,
+  nicht fokussierbaren Elementen und dem Fokus nach Entfernen und
+  Deaktivieren.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -653,7 +781,13 @@ Später oder auf anderen Spuren:
   *validate and extract* und die Tabelle der Namensräume.
   `cargo test -p mb-dom token_list` und `cargo test -p mb-dom dataset`
   prüfen seit 19b die Wörter einer `DOMTokenList` und die Namen von
-  `dataset`.
+  `dataset`, `cargo test -p mb-dom serialize` seit 19c das Serialisieren
+  mit Maskieren, Namensräumen, `template` und tiefen Bäumen und
+  `cargo test -p mb-dom interaction` Zahlen nach HTML, `checked` gegen
+  das Attribut, die Gruppen der Radios und was fokussierbar ist.
+  `cargo test -p mb-html fragment_parser` prüft, dass der Fragment-Parser
+  in Stücken denselben Baum baut wie am Stück und nach der verlangten
+  Zahl neuer Knoten anhält.
   `cargo test -p mb-dom attributes` prüft die Suche nach Namen und nach
   Namensraum, Ändern und Entfernen mit Journal und Version und dass die
   Suche ihre Arbeit meldet, seit 19b auch die `Attr`-Knoten zu ihren

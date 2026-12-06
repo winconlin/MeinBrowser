@@ -6,63 +6,63 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1369 Dateien, Harness OK in 1028; bestanden 65526 von 71355 Untertests
-# dom/events	178	122	235	744
-# dom/nodes	360	298	3030	5634
+# 1369 Dateien, Harness OK in 1037; bestanden 66214 von 71383 Untertests
+# dom/events	178	125	486	761
+# dom/nodes	360	298	3418	5634
 # html/dom/reflection	11	11	60728	61302
-# html/semantics/scripting-1	493	377	1183	2804
-# html/webappapis/dynamic-markup-insertion	155	97	66	315
-# html/webappapis/scripting	112	76	102	267
+# html/semantics/scripting-1	493	382	1204	2812
+# html/webappapis/dynamic-markup-insertion	155	97	69	315
+# html/webappapis/scripting	112	76	126	267
 # html/webappapis/timers	16	13	21	23
-# webidl/ecmascript-binding	44	34	161	266
+# webidl/ecmascript-binding	44	35	162	269
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
 dom/events/AddEventListenerOptions-passive.any.js	OK	5	5
 dom/events/AddEventListenerOptions-signal.any.js	OK	2	11
 dom/events/Body-FrameSet-Event-Handlers.html	OK	48	48
-dom/events/CustomEvent.html	OK	0	3
-dom/events/Event-cancelBubble.html	OK	0	8
-dom/events/Event-constants.html	ERROR	0	0
-dom/events/Event-constructors.any.js	OK	11	14
-dom/events/Event-defaultPrevented-after-dispatch.html	OK	0	2
-dom/events/Event-defaultPrevented.html	OK	0	8
-dom/events/Event-dispatch-bubble-canceled.html	OK	0	1
-dom/events/Event-dispatch-bubbles-false.html	OK	0	5
-dom/events/Event-dispatch-bubbles-true.html	OK	0	5
-dom/events/Event-dispatch-click.html	OK	0	33
-dom/events/Event-dispatch-click.tentative.html	OK	0	6
-dom/events/Event-dispatch-detached-click.html	TIMEOUT	0	2
-dom/events/Event-dispatch-detached-input-and-change.html	OK	0	12
-dom/events/Event-dispatch-handlers-changed.html	OK	0	1
+dom/events/CustomEvent.html	OK	3	3
+dom/events/Event-cancelBubble.html	OK	8	8
+dom/events/Event-constants.html	OK	4	4
+dom/events/Event-constructors.any.js	OK	12	14
+dom/events/Event-defaultPrevented-after-dispatch.html	OK	2	2
+dom/events/Event-defaultPrevented.html	OK	8	8
+dom/events/Event-dispatch-bubble-canceled.html	OK	1	1
+dom/events/Event-dispatch-bubbles-false.html	OK	2	5
+dom/events/Event-dispatch-bubbles-true.html	OK	2	5
+dom/events/Event-dispatch-click.html	TIMEOUT	30	33
+dom/events/Event-dispatch-click.tentative.html	OK	5	6
+dom/events/Event-dispatch-detached-click.html	OK	2	2
+dom/events/Event-dispatch-detached-input-and-change.html	OK	8	12
+dom/events/Event-dispatch-handlers-changed.html	OK	1	1
 dom/events/Event-dispatch-listener-order.window.js	OK	0	1
-dom/events/Event-dispatch-multiple-cancelBubble.html	OK	0	1
-dom/events/Event-dispatch-multiple-stopPropagation.html	OK	0	1
-dom/events/Event-dispatch-omitted-capture.html	OK	0	1
-dom/events/Event-dispatch-on-disabled-elements.html	OK	2	9
+dom/events/Event-dispatch-multiple-cancelBubble.html	OK	1	1
+dom/events/Event-dispatch-multiple-stopPropagation.html	OK	1	1
+dom/events/Event-dispatch-omitted-capture.html	OK	1	1
+dom/events/Event-dispatch-on-disabled-elements.html	OK	4	9
 dom/events/Event-dispatch-order-at-target.html	OK	1	1
 dom/events/Event-dispatch-order.html	OK	1	1
 dom/events/Event-dispatch-other-document.html	OK	0	1
-dom/events/Event-dispatch-propagation-stopped.html	OK	0	1
+dom/events/Event-dispatch-propagation-stopped.html	OK	1	1
 dom/events/Event-dispatch-redispatch.html	ERROR	1	3
-dom/events/Event-dispatch-reenter.html	OK	0	1
-dom/events/Event-dispatch-single-activation-behavior.html	OK	0	132
-dom/events/Event-dispatch-target-moved.html	OK	0	1
-dom/events/Event-dispatch-target-removed.html	OK	0	1
+dom/events/Event-dispatch-reenter.html	OK	1	1
+dom/events/Event-dispatch-single-activation-behavior.html	OK	55	132
+dom/events/Event-dispatch-target-moved.html	OK	1	1
+dom/events/Event-dispatch-target-removed.html	OK	1	1
 dom/events/Event-dispatch-throwing-multiple-globals.html	TIMEOUT	0	2
 dom/events/Event-dispatch-throwing.html	OK	2	2
-dom/events/Event-init-while-dispatching.html	OK	1	5
-dom/events/Event-initEvent.html	OK	0	12
+dom/events/Event-init-while-dispatching.html	OK	5	5
+dom/events/Event-initEvent.html	OK	12	12
 dom/events/Event-isTrusted.any.js	OK	1	1
-dom/events/Event-propagation.html	ERROR	0	0
-dom/events/Event-returnValue.html	OK	6	7
+dom/events/Event-propagation.html	OK	7	7
+dom/events/Event-returnValue.html	OK	7	7
 dom/events/Event-stopImmediatePropagation.html	OK	1	1
-dom/events/Event-stopPropagation-cancel-bubbling.html	OK	0	1
-dom/events/Event-subclasses-constructors.html	OK	12	49
+dom/events/Event-stopPropagation-cancel-bubbling.html	OK	1	1
+dom/events/Event-subclasses-constructors.html	OK	49	49
 dom/events/Event-timestamp-cross-realm-getter.html	TIMEOUT	0	1
 dom/events/Event-timestamp-high-resolution.html	OK	0	4
 dom/events/Event-timestamp-high-resolution.https.html	OK	0	1
-dom/events/Event-timestamp-safe-resolution.html	OK	0	1
-dom/events/Event-type-empty.html	OK	1	2
-dom/events/Event-type.html	OK	1	3
+dom/events/Event-timestamp-safe-resolution.html	TIMEOUT	0	1
+dom/events/Event-type-empty.html	OK	2	2
+dom/events/Event-type.html	OK	3	3
 dom/events/EventListener-handleEvent-cross-realm.html	OK	0	5
 dom/events/EventListener-handleEvent.html	OK	6	6
 dom/events/EventListener-invoke-legacy.html	OK	0	6
@@ -70,23 +70,23 @@ dom/events/EventListenerOptions-capture.html	OK	4	4
 dom/events/EventTarget-add-listener-platform-object.html	OK	0	1
 dom/events/EventTarget-add-remove-listener.any.js	OK	1	1
 dom/events/EventTarget-addEventListener.any.js	OK	1	1
-dom/events/EventTarget-constructible.any.js	OK	2	3
-dom/events/EventTarget-dispatchEvent-returnvalue.html	OK	0	2
-dom/events/EventTarget-dispatchEvent.html	OK	3	25
+dom/events/EventTarget-constructible.any.js	OK	3	3
+dom/events/EventTarget-dispatchEvent-returnvalue.html	OK	2	2
+dom/events/EventTarget-dispatchEvent.html	OK	20	25
 dom/events/EventTarget-removeEventListener.any.js	OK	1	1
-dom/events/EventTarget-this-of-listener.html	OK	0	6
+dom/events/EventTarget-this-of-listener.html	OK	6	6
 dom/events/EventTarget-window-constructor.html	OK	1	1
-dom/events/KeyEvent-initKeyEvent.html	OK	0	3
+dom/events/KeyEvent-initKeyEvent.html	OK	3	3
 dom/events/click-on-absolute-pseudo.html	OK	0	1
-dom/events/element-click.html	OK	0	3
-dom/events/event-disabled-dynamic.html	OK	0	1
-dom/events/event-global-event-targets.html	OK	0	5
+dom/events/element-click.html	OK	3	3
+dom/events/event-disabled-dynamic.html	OK	1	1
+dom/events/event-global-event-targets.html	OK	2	5
 dom/events/event-global-extra.window.js	TIMEOUT	0	6
 dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html	OK	0	1
 dom/events/event-global-is-still-set-when-reporting-exception-onerror.html	OK	0	1
 dom/events/event-global-replaceable.html	OK	2	2
-dom/events/event-global-set-before-handleEvent-lookup.window.js	OK	0	1
-dom/events/event-global.html	OK	0	8
+dom/events/event-global-set-before-handleEvent-lookup.window.js	OK	1	1
+dom/events/event-global.html	OK	4	8
 dom/events/event-handler-attribute-replace-preserves-passive.html	OK	2	2
 dom/events/event-listener-not-fully-active-adopted-node.html	TIMEOUT	0	5
 dom/events/event-listener-not-fully-active-callback.html	TIMEOUT	0	4
@@ -94,9 +94,9 @@ dom/events/event-listener-not-fully-active-navigated.html	TIMEOUT	0	3
 dom/events/event-listener-not-fully-active-target.html	TIMEOUT	0	16
 dom/events/event-src-element-nullable.html	OK	1	1
 dom/events/focus-event-document-move.html	TIMEOUT	0	1
-dom/events/handler-count.html	ERROR	0	0
-dom/events/label-default-action.html	OK	0	1
-dom/events/legacy-pre-activation-behavior.window.js	OK	0	1
+dom/events/handler-count.html	ERROR	0	2
+dom/events/label-default-action.html	OK	1	1
+dom/events/legacy-pre-activation-behavior.window.js	OK	1	1
 dom/events/mouse-event-retarget.html	OK	0	1
 dom/events/no-focus-events-at-clicking-editable-content-in-link.html	OK	0	2
 dom/events/non-cancelable-when-passive/generic-events-stay-cancelable.html	OK	1	1
@@ -140,7 +140,7 @@ dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-div.html	
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-document.html	ERROR	0	0
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-root.html	ERROR	0	0
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-window.html	ERROR	0	0
-dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	OK	6	12
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	OK	8	12
 dom/events/passive-by-default-non-node.html	OK	1	2
 dom/events/passive-by-default.html	OK	100	100
 dom/events/pointer-event-document-move.html	OK	0	1
@@ -150,7 +150,7 @@ dom/events/remove-all-listeners.html	OK	2	2
 dom/events/scrolling/iframe-chains.html	OK	0	1
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	TIMEOUT	0	2
 dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	TIMEOUT	0	2
-dom/events/scrolling/scroll-cross-origin-iframes.html	ERROR	0	1
+dom/events/scrolling/scroll-cross-origin-iframes.html	TIMEOUT	0	1
 dom/events/scrolling/scroll-event-fired-to-element.html	OK	0	4
 dom/events/scrolling/scroll-event-fired-to-iframe.html	TIMEOUT	0	4
 dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	OK	0	1
@@ -181,18 +181,18 @@ dom/events/scrolling/wheel-event-composed.html	ERROR	0	1
 dom/events/scrolling/wheel-event-no-scroll-after-prevent-default.html	OK	0	1
 dom/events/scrolling/wheel-event-transactions-basic.html	ERROR	0	0
 dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html	OK	0	1
-dom/events/scrolling/wheel-event-transactions-target-display-change.html	ERROR	0	0
+dom/events/scrolling/wheel-event-transactions-target-display-change.html	OK	0	2
 dom/events/scrolling/wheel-event-transactions-target-elements.html	OK	0	1
 dom/events/scrolling/wheel-event-transactions-target-move.html	OK	0	1
 dom/events/scrolling/wheel-event-transactions-target-removal.html	OK	0	1
-dom/events/scrolling/wheel-event-transactions-target-resize.html	ERROR	0	0
+dom/events/scrolling/wheel-event-transactions-target-resize.html	OK	0	2
 dom/events/shadow-relatedTarget.html	ERROR	0	0
 dom/events/webkit-animation-end-event.html	ERROR	0	0
 dom/events/webkit-animation-iteration-event.html	ERROR	0	0
 dom/events/webkit-animation-start-event.html	ERROR	0	0
 dom/events/webkit-transition-end-event.html	ERROR	0	0
 dom/events/window-composed-path.html	OK	1	1
-dom/events/window-event-restored-after-throwing-onerror.html	OK	0	1
+dom/events/window-event-restored-after-throwing-onerror.html	OK	1	1
 dom/nodes/Attr-prefix.html	OK	6	6
 dom/nodes/CharacterData-appendChild.html	OK	9	9
 dom/nodes/CharacterData-appendData.html	OK	14	14
@@ -203,9 +203,9 @@ dom/nodes/CharacterData-remove.html	OK	12	12
 dom/nodes/CharacterData-replaceData.html	OK	34	34
 dom/nodes/CharacterData-substringData.html	OK	28	28
 dom/nodes/CharacterData-surrogates.html	OK	8	8
-dom/nodes/ChildNode-after.html	OK	6	45
-dom/nodes/ChildNode-before.html	OK	6	45
-dom/nodes/ChildNode-replaceWith.html	OK	0	33
+dom/nodes/ChildNode-after.html	OK	45	45
+dom/nodes/ChildNode-before.html	OK	45	45
+dom/nodes/ChildNode-replaceWith.html	OK	33	33
 dom/nodes/Comment-constructor.html	TIMEOUT	15	16
 dom/nodes/DOMImplementation-createDocument-no-browsing-context.html	OK	0	5
 dom/nodes/DOMImplementation-createDocument.html	OK	1	2
@@ -246,13 +246,13 @@ dom/nodes/Document-createComment.html	OK	6	6
 dom/nodes/Document-createElement-namespace.html	TIMEOUT	1	51
 dom/nodes/Document-createElement.html	OK	49	147
 dom/nodes/Document-createElementNS.html	OK	206	596
-dom/nodes/Document-createEvent-touchevent.window.js	OK	0	3
-dom/nodes/Document-createEvent.https.html	OK	0	279
+dom/nodes/Document-createEvent-touchevent.window.js	OK	3	3
+dom/nodes/Document-createEvent.https.html	OK	243	279
 dom/nodes/Document-createProcessingInstruction.html	OK	12	12
 dom/nodes/Document-createTextNode.html	OK	6	6
 dom/nodes/Document-createTreeWalker.html	OK	1	5
 dom/nodes/Document-doctype.html	OK	1	2
-dom/nodes/Document-getElementById.html	OK	14	18
+dom/nodes/Document-getElementById.html	OK	18	18
 dom/nodes/Document-getElementsByClassName.html	OK	1	1
 dom/nodes/Document-getElementsByTagName.html	OK	18	18
 dom/nodes/Document-getElementsByTagNameNS.html	OK	14	14
@@ -280,11 +280,11 @@ dom/nodes/Element-getElementsByTagName.html	OK	19	19
 dom/nodes/Element-getElementsByTagNameNS.html	OK	16	16
 dom/nodes/Element-hasAttribute.html	OK	2	2
 dom/nodes/Element-hasAttributes.html	OK	2	2
-dom/nodes/Element-insertAdjacentElement.html	OK	0	6
-dom/nodes/Element-insertAdjacentText.html	OK	0	6
+dom/nodes/Element-insertAdjacentElement.html	OK	5	6
+dom/nodes/Element-insertAdjacentText.html	OK	5	6
 dom/nodes/Element-lastElementChild.html	OK	1	1
 dom/nodes/Element-matches-active-pseudo-class.html	OK	4	4
-dom/nodes/Element-matches-complex-nth-last-of-type.html	OK	0	1
+dom/nodes/Element-matches-complex-nth-last-of-type.html	OK	1	1
 dom/nodes/Element-matches-disabled-pseudo-class.html	OK	11	11
 dom/nodes/Element-matches-namespaced-elements.html	OK	6	6
 dom/nodes/Element-matches.html	TIMEOUT	0	1
@@ -375,7 +375,7 @@ dom/nodes/ParentNode-querySelector-empty-attribute-value.html	OK	2	2
 dom/nodes/ParentNode-querySelector-escapes.html	OK	66	68
 dom/nodes/ParentNode-querySelector-host-pseudo-class.html	OK	0	1
 dom/nodes/ParentNode-querySelector-hyphen-prefix.html	OK	4	4
-dom/nodes/ParentNode-querySelector-innerHTML.html	OK	0	1
+dom/nodes/ParentNode-querySelector-innerHTML.html	OK	1	1
 dom/nodes/ParentNode-querySelector-invalid-comment-like.html	OK	3	3
 dom/nodes/ParentNode-querySelector-is-nested-pseudo-class.html	OK	2	2
 dom/nodes/ParentNode-querySelector-is-not.html	OK	1	1
@@ -386,7 +386,7 @@ dom/nodes/ParentNode-querySelector-nested-nth-child.html	OK	1	1
 dom/nodes/ParentNode-querySelector-nested.html	OK	1	1
 dom/nodes/ParentNode-querySelector-nth-of-type-complex.html	OK	1	1
 dom/nodes/ParentNode-querySelector-orphan-scope.html	OK	2	2
-dom/nodes/ParentNode-querySelector-parent-context.html	OK	0	1
+dom/nodes/ParentNode-querySelector-parent-context.html	OK	1	1
 dom/nodes/ParentNode-querySelector-scope-in-not.html	OK	1	1
 dom/nodes/ParentNode-querySelector-scope.html	OK	4	4
 dom/nodes/ParentNode-querySelector-shadowroot-nth-child.html	OK	0	1
@@ -397,7 +397,7 @@ dom/nodes/ParentNode-querySelectorAll-case-insensitive-attribute-flag.html	OK	2	
 dom/nodes/ParentNode-querySelectorAll-namespace.html	ERROR	0	0
 dom/nodes/ParentNode-querySelectorAll-nested-not-has.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-not-descendant.html	OK	1	1
-dom/nodes/ParentNode-querySelectorAll-removed-elements.html	OK	0	1
+dom/nodes/ParentNode-querySelectorAll-removed-elements.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-scope-change.html	OK	0	1
 dom/nodes/ParentNode-querySelectorAll-scope-colon-id-class.html	OK	2	2
 dom/nodes/ParentNode-querySelectorAll-svg-append.html	OK	2	2
@@ -450,7 +450,7 @@ dom/nodes/getElementsByClassName-31.htm	TIMEOUT	0	1
 dom/nodes/getElementsByClassName-32.html	OK	4	4
 dom/nodes/getElementsByClassName-empty-set.html	OK	3	3
 dom/nodes/getElementsByClassName-whitespace-class-names.html	OK	26	26
-dom/nodes/insert-adjacent.html	OK	1	14
+dom/nodes/insert-adjacent.html	OK	12	14
 dom/nodes/insertion-removing-steps/Node-append-form-and-script-from-fragment.html	OK	0	1
 dom/nodes/insertion-removing-steps/Node-append-meta-referrer-and-script-from-fragment.html	ERROR	0	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-button-from-div.html	OK	0	1
@@ -466,7 +466,7 @@ dom/nodes/insertion-removing-steps/Node-appendChild-text-and-script-in-style.htm
 dom/nodes/insertion-removing-steps/Node-appendChild-text-in-script.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-three-scripts-from-fragment.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-three-scripts.html	OK	1	1
-dom/nodes/insertion-removing-steps/blur-event.window.js	OK	0	2
+dom/nodes/insertion-removing-steps/blur-event.window.js	OK	2	2
 dom/nodes/insertion-removing-steps/change-event.window.js	OK	0	2
 dom/nodes/insertion-removing-steps/frame-post-connection-steps.html	OK	0	4
 dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js	OK	0	4
@@ -524,7 +524,7 @@ dom/nodes/moveBefore/pointer-events.html	OK	0	1
 dom/nodes/moveBefore/popover-preserve.html	OK	0	1
 dom/nodes/moveBefore/preserve-render-blocking-script.html	ERROR	0	0
 dom/nodes/moveBefore/preserve-render-blocking-style.html	ERROR	0	0
-dom/nodes/moveBefore/relevant-mutations.html	ERROR	0	2
+dom/nodes/moveBefore/relevant-mutations.html	TIMEOUT	0	2
 dom/nodes/moveBefore/role-updates-after-move.html	OK	0	1
 dom/nodes/moveBefore/script-move-before.html	OK	0	2
 dom/nodes/moveBefore/select-option-optgroup.html	OK	0	2
@@ -626,10 +626,10 @@ html/semantics/scripting-1/the-script-element/execution-timing/025.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/026.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/027.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/028.html	ERROR	0	0
-html/semantics/scripting-1/the-script-element/execution-timing/030.html	ERROR	0	0
+html/semantics/scripting-1/the-script-element/execution-timing/030.html	OK	0	1
 html/semantics/scripting-1/the-script-element/execution-timing/031.html	ERROR	0	0
 html/semantics/scripting-1/the-script-element/execution-timing/032.html	OK	1	1
-html/semantics/scripting-1/the-script-element/execution-timing/033.html	OK	0	1
+html/semantics/scripting-1/the-script-element/execution-timing/033.html	OK	1	1
 html/semantics/scripting-1/the-script-element/execution-timing/034.html	OK	0	1
 html/semantics/scripting-1/the-script-element/execution-timing/035.html	OK	0	1
 html/semantics/scripting-1/the-script-element/execution-timing/036.html	OK	1	1
@@ -812,7 +812,7 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/cyclic-tla-d
 html/semantics/scripting-1/the-script-element/module/dynamic-import/delay-load-event.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports-script-error.html	OK	9	11
 html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-imports.html	OK	1	1
-html/semantics/scripting-1/the-script-element/module/dynamic-import/inline-event-handler.html	OK	0	1
+html/semantics/scripting-1/the-script-element/module/dynamic-import/inline-event-handler.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.js	OK	2	3
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/with-import-assertions.any.js	OK	1	1
 html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-external-classic.html	OK	1	1
@@ -821,12 +821,12 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-no
 html/semantics/scripting-1/the-script-element/module/dynamic-import/propagate-nonce-inline-module.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/dynamic-import/repeated-imports.any.js	OK	0	4
 html/semantics/scripting-1/the-script-element/module/dynamic-import/shared-dependency-repeated-import.https.html	ERROR	0	0
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html	ERROR	1	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html	ERROR	1	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	OK	1	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	OK	1	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-classic.html	OK	4	5
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-module.html	OK	4	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html	OK	2	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html	OK	2	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html	OK	2	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html	OK	2	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-classic.html	OK	5	5
+html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-module.html	OK	5	5
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html	OK	4	6
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html	OK	4	6
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html	OK	2	4
@@ -848,7 +848,7 @@ html/semantics/scripting-1/the-script-element/module/fetch-error-1.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/fetch-error-2.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-importmap.html	OK	4	4
 html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-resolve-multiple-scripts.html	OK	0	3
-html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html	ERROR	0	0
+html/semantics/scripting-1/the-script-element/module/import-meta/import-meta-url.html	OK	4	6
 html/semantics/scripting-1/the-script-element/module/import-subgraph-404.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/imports.html	OK	5	5
 html/semantics/scripting-1/the-script-element/module/inactive-context-import.html	OK	0	1
@@ -874,7 +874,7 @@ html/semantics/scripting-1/the-script-element/module/module-import-referrer-base
 html/semantics/scripting-1/the-script-element/module/module-import-referrer.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/module/module-vs-script-1.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/module-vs-script-2.html	OK	1	1
-html/semantics/scripting-1/the-script-element/module/modulepreload-inline-referrerpolicy.html	ERROR	0	0
+html/semantics/scripting-1/the-script-element/module/modulepreload-inline-referrerpolicy.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/modulepreload-referrer-check.html	OK	0	1
 html/semantics/scripting-1/the-script-element/module/modulepreload-referrerpolicy.html	TIMEOUT	0	7
 html/semantics/scripting-1/the-script-element/module/nested-imports.html	OK	0	1
@@ -976,7 +976,7 @@ html/semantics/scripting-1/the-script-element/script-type-and-language-with-para
 html/semantics/scripting-1/the-script-element/script-type-whitespace.html	OK	5	5
 html/semantics/scripting-1/the-script-element/scripting-enabled.html	OK	0	1
 html/semantics/scripting-1/the-script-element/src-empty-or-invalid-error-event-queued.html	OK	4	4
-html/semantics/scripting-1/the-script-element/svg-script-fragment-parsed-not-executed-on-clone.html	OK	0	4
+html/semantics/scripting-1/the-script-element/svg-script-fragment-parsed-not-executed-on-clone.html	OK	3	4
 html/semantics/scripting-1/the-script-element/text-module/charset-2.html	TIMEOUT	0	0
 html/semantics/scripting-1/the-script-element/text-module/charset-bom.any.js	OK	0	3
 html/semantics/scripting-1/the-script-element/text-module/charset.html	ERROR	0	0
@@ -1004,7 +1004,7 @@ html/semantics/scripting-1/the-template-element/serializing-html-templates/outer
 html/semantics/scripting-1/the-template-element/template-element/content-attribute.html	OK	0	7
 html/semantics/scripting-1/the-template-element/template-element/node-document-changes.html	OK	0	6
 html/semantics/scripting-1/the-template-element/template-element/template-as-a-descendant.html	ERROR	0	0
-html/semantics/scripting-1/the-template-element/template-element/template-content-hierarcy.html	OK	1	3
+html/semantics/scripting-1/the-template-element/template-element/template-content-hierarcy.html	OK	2	3
 html/semantics/scripting-1/the-template-element/template-element/template-content-node-document.html	OK	0	3
 html/semantics/scripting-1/the-template-element/template-element/template-content.html	OK	0	216
 html/semantics/scripting-1/the-template-element/template-element/template-descendant-body.html	OK	0	1
@@ -1018,9 +1018,9 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-case-s
 html/semantics/scripting-1/the-template-element/template-for/template-for-empty-hash.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-foster-parenting.html	OK	0	6
 html/semantics/scripting-1/the-template-element/template-for/template-for-gradual-append.html	OK	0	1
-html/semantics/scripting-1/the-template-element/template-for/template-for-html-setters.html	OK	0	28
+html/semantics/scripting-1/the-template-element/template-for/template-for-html-setters.html	OK	2	28
 html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-ambiguous.html	OK	0	1
-html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-outside.html	OK	0	1
+html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-outside.html	OK	1	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-within.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-invalid.html	OK	1	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-invokes-pagehide-with-end.html	ERROR	0	0
@@ -1036,7 +1036,7 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-mutati
 html/semantics/scripting-1/the-template-element/template-for/template-for-nested-patch.html	OK	0	3
 html/semantics/scripting-1/the-template-element/template-for/template-for-only-html-001.html	TIMEOUT	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-pagehide-dynamic-markup-insertion.html	OK	0	8
-html/semantics/scripting-1/the-template-element/template-for/template-for-parsing-only.html	OK	2	4
+html/semantics/scripting-1/the-template-element/template-for/template-for-parsing-only.html	OK	4	4
 html/semantics/scripting-1/the-template-element/template-for/template-for-prepend-element.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-prepend-text.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-replace-children-with-element.html	OK	0	1
@@ -1209,8 +1209,8 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/url-entry-docu
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/url-entry-document.window.js	OK	0	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/url-fragment.window.js	TIMEOUT	0	2
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/url.window.js	TIMEOUT	0	5
-html/webappapis/dynamic-markup-insertion/the-innerhtml-property/annotation-xml-fragment-parsing.html	OK	0	2
-html/webappapis/dynamic-markup-insertion/the-outerhtml-property/outerhtml-documentfragment.html	OK	0	1
+html/webappapis/dynamic-markup-insertion/the-innerhtml-property/annotation-xml-fragment-parsing.html	OK	2	2
+html/webappapis/dynamic-markup-insertion/the-outerhtml-property/outerhtml-documentfragment.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/the-outerhtml-property/outerhtml-no-parent.html	OK	1	1
 html/webappapis/scripting/event-loops/microtask_after_raf.html	ERROR	0	1
 html/webappapis/scripting/event-loops/microtask_after_script.html	ERROR	1	1
@@ -1223,7 +1223,7 @@ html/webappapis/scripting/events/body-onload.html	OK	1	1
 html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	OK	0	4
 html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	OK	0	3
 html/webappapis/scripting/events/compile-event-handler-settings-objects.html	TIMEOUT	0	3
-html/webappapis/scripting/events/compile-event-handler-symbol-unscopables.html	OK	0	3
+html/webappapis/scripting/events/compile-event-handler-symbol-unscopables.html	OK	3	3
 html/webappapis/scripting/events/event-handler-all-global-events.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-attributes-body-alt.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-attributes-body-window.html	ERROR	0	0
@@ -1233,10 +1233,10 @@ html/webappapis/scripting/events/event-handler-attributes-no-bc.html	OK	0	3
 html/webappapis/scripting/events/event-handler-attributes-window-frameset.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-attributes-window.html	ERROR	0	0
 html/webappapis/scripting/events/event-handler-attributes-windowless-body.html	ERROR	0	0
-html/webappapis/scripting/events/event-handler-handleEvent-ignored.html	OK	0	2
+html/webappapis/scripting/events/event-handler-handleEvent-ignored.html	OK	1	2
 html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js	OK	0	2
 html/webappapis/scripting/events/event-handler-javascript.html	OK	1	1
-html/webappapis/scripting/events/event-handler-no-browsing-context.html	OK	0	12
+html/webappapis/scripting/events/event-handler-no-browsing-context.html	OK	1	12
 html/webappapis/scripting/events/event-handler-non-content-document-idl-attributes.html	OK	6	6
 html/webappapis/scripting/events/event-handler-onmove-01.tentative.html	OK	0	1
 html/webappapis/scripting/events/event-handler-onmove-02.tentative.html	OK	0	1
@@ -1253,10 +1253,10 @@ html/webappapis/scripting/events/event-handler-processing-algorithm-error/window
 html/webappapis/scripting/events/event-handler-processing-algorithm-error/window-synthetic-errorevent.html	OK	2	2
 html/webappapis/scripting/events/event-handler-processing-algorithm-error/window-synthetic-event.html	OK	1	1
 html/webappapis/scripting/events/event-handler-processing-algorithm-error/worker.html	OK	0	3
-html/webappapis/scripting/events/event-handler-processing-algorithm.html	OK	5	7
-html/webappapis/scripting/events/event-handler-removal.window.js	OK	0	5
+html/webappapis/scripting/events/event-handler-processing-algorithm.html	OK	7	7
+html/webappapis/scripting/events/event-handler-removal.window.js	OK	5	5
 html/webappapis/scripting/events/event-handler-sourcetext.html	OK	5	5
-html/webappapis/scripting/events/event-handler-spec-example.window.js	OK	0	9
+html/webappapis/scripting/events/event-handler-spec-example.window.js	OK	9	9
 html/webappapis/scripting/events/event-listener-sandboxed-scripts.html	TIMEOUT	0	4
 html/webappapis/scripting/events/eventhandler-cancellation.html	OK	0	1
 html/webappapis/scripting/events/inline-event-handler-ordering.html	OK	3	3
@@ -1270,11 +1270,11 @@ html/webappapis/scripting/processing-model-2/addEventListener.html	OK	1	1
 html/webappapis/scripting/processing-model-2/body-onerror-compile-error-data-url.html	OK	1	2
 html/webappapis/scripting/processing-model-2/body-onerror-compile-error.html	OK	1	2
 html/webappapis/scripting/processing-model-2/body-onerror-runtime-error.html	OK	1	2
-html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setInterval.html	OK	0	1
-html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setTimeout.html	OK	0	1
-html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	TIMEOUT	0	2
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setInterval.html	TIMEOUT	0	1
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin-setTimeout.html	TIMEOUT	0	1
+html/webappapis/scripting/processing-model-2/compile-error-cross-origin.html	OK	0	2
 html/webappapis/scripting/processing-model-2/compile-error-data-url.html	OK	0	2
-html/webappapis/scripting/processing-model-2/compile-error-in-attribute.html	OK	0	2
+html/webappapis/scripting/processing-model-2/compile-error-in-attribute.html	OK	2	2
 html/webappapis/scripting/processing-model-2/compile-error-in-body-onerror.html	OK	1	1
 html/webappapis/scripting/processing-model-2/compile-error-in-setInterval.html	OK	1	2
 html/webappapis/scripting/processing-model-2/compile-error-in-setTimeout.html	OK	1	2
@@ -1289,9 +1289,9 @@ html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job
 html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/promise-job-incumbent.html	ERROR	0	0
 html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setInterval.html	TIMEOUT	0	1
 html/webappapis/scripting/processing-model-2/runtime-error-cross-origin-setTimeout.html	TIMEOUT	0	1
-html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	TIMEOUT	0	2
+html/webappapis/scripting/processing-model-2/runtime-error-cross-origin.html	OK	0	2
 html/webappapis/scripting/processing-model-2/runtime-error-data-url.html	OK	0	2
-html/webappapis/scripting/processing-model-2/runtime-error-in-attribute.html	OK	0	2
+html/webappapis/scripting/processing-model-2/runtime-error-in-attribute.html	OK	1	2
 html/webappapis/scripting/processing-model-2/runtime-error-in-body-onerror.html	OK	1	1
 html/webappapis/scripting/processing-model-2/runtime-error-in-setInterval.html	OK	1	2
 html/webappapis/scripting/processing-model-2/runtime-error-in-setTimeout.html	OK	1	2
@@ -1360,7 +1360,7 @@ webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js	OK	2	
 webidl/ecmascript-binding/es-exceptions/exceptions.html	TIMEOUT	6	6
 webidl/ecmascript-binding/global-immutable-prototype.any.js	OK	2	2
 webidl/ecmascript-binding/global-object-implicit-this-value-cross-realm.html	TIMEOUT	0	6
-webidl/ecmascript-binding/global-object-implicit-this-value.any.js	ERROR	1	6
+webidl/ecmascript-binding/global-object-implicit-this-value.any.js	OK	1	9
 webidl/ecmascript-binding/has-instance.html	OK	2	3
 webidl/ecmascript-binding/interface-object-set-receiver.html	OK	1	2
 webidl/ecmascript-binding/interface-object.html	OK	3	4
@@ -1380,7 +1380,7 @@ webidl/ecmascript-binding/no-regexp-special-casing.any.js	OK	2	4
 webidl/ecmascript-binding/observable-array-no-leak-of-internals.window.js	OK	0	1
 webidl/ecmascript-binding/observable-array-ownkeys.window.js	OK	0	1
 webidl/ecmascript-binding/put-forwards.html	OK	4	11
-webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html	OK	3	8
+webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html	OK	4	8
 webidl/ecmascript-binding/sequence-conversion.html	ERROR	0	0
 webidl/ecmascript-binding/setter-argument.html	ERROR	0	0
 webidl/ecmascript-binding/window-named-properties-object.html	OK	0	13

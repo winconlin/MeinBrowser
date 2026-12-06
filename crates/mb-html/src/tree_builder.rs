@@ -478,77 +478,175 @@ impl DocumentParser {
 /// Fragment danach (*adopt*). Hier liegt alles gleich in `document`; der
 /// Modus des neuen Dokuments wäre ohnehin der von `document`. Das Wurzel-
 /// element `html`, das der Algorithmus anlegt, bleibt ohne Elternknoten.
+/// In Stücken parst [`FragmentParser`].
 pub fn parse_fragment(
     document: &mut Document,
     context: NodeId,
     input: impl IntoIterator<Item = CodePoint>,
     options: Options,
 ) -> Option<(NodeId, Vec<ParseError>)> {
-    let context_element = document.element(context)?;
-    let html_context = |name: &str| context_element.is_html(name);
-    let state = if html_context("title") || html_context("textarea") {
-        Some(TokenizerState::Rcdata)
-    } else if ["style", "xmp", "iframe", "noembed", "noframes"]
-        .iter()
-        .any(|name| html_context(name))
-        || (html_context("noscript") && options.scripting != ScriptingMode::Disabled)
-    {
-        Some(TokenizerState::Rawtext)
-    } else if html_context("script") {
-        Some(TokenizerState::ScriptData)
-    } else if html_context("plaintext") {
-        Some(TokenizerState::Plaintext)
-    } else {
-        None
-    };
-    // Das „falsche“ Start-Tag des Kontexts entscheidet, ob er ein
-    // HTML-Integrationspunkt ist.
-    let integration_point = context_element.is(Namespace::MathMl, "annotation-xml")
-        && context_element
-            .attribute("encoding")
-            .is_some_and(is_html_encoding);
-    let is_template = context_element.is_html("template");
+    let mut parser = FragmentParser::new(document, context, input, options)?;
+    parser.resume(document, usize::MAX);
+    Some((parser.fragment(), parser.take_errors()))
+}
 
-    let mut tokenizer = Tokenizer::from_code_points(input);
-    if options.collect_errors {
-        tokenizer.collect_errors();
+/// Das „HTML fragment parsing algorithm“ wie [`parse_fragment`], aber in
+/// Stücken: Jeder Aufruf von [`FragmentParser::resume`] verarbeitet nur
+/// einen Teil der Eingabe, damit der Aufrufer dazwischen bezahlen kann,
+/// was entstanden ist (`innerHTML` und Verwandte). Das Dokument gehört dem
+/// Aufrufer; der Parser leiht es sich für jeden Schritt.
+pub struct FragmentParser {
+    builder: TreeBuilder,
+    fragment: NodeId,
+    finished: bool,
+}
+
+impl std::fmt::Debug for FragmentParser {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FragmentParser")
+            .field("fragment", &self.fragment)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
     }
-    if let Some(state) = state {
-        tokenizer.set_state(state);
-    }
-    let root = document.create_element(Some(Namespace::Html), DomString::from("html"), Vec::new());
-    let fragment = document.create_fragment();
-    let mut builder = TreeBuilder::new(std::mem::take(document), tokenizer, options.scripting);
-    builder.context = Some(context);
-    if integration_point {
-        builder.integration_points.insert(context);
-    }
-    builder.open.push(root);
-    builder.redirects.insert(
-        root,
-        Location {
-            parent: fragment,
-            before: None,
-        },
-    );
-    if is_template {
-        builder.template_modes.push(Mode::InTemplate);
-    }
-    builder.reset_insertion_mode();
-    // Das nächste `form` auf dem Weg vom Kontext nach oben, er selbst
-    // eingeschlossen.
-    let mut node = Some(context);
-    while let Some(current) = node {
-        if builder.is_html(current, "form") {
-            builder.form = Some(current);
-            break;
+}
+
+impl FragmentParser {
+    /// Bereitet das Parsen vor: legt das Fragment und das Wurzelelement
+    /// `html` in `document` an und stellt Tokenizer und Einfügemodus nach
+    /// dem Kontext ein. Ist `context` kein Element, gibt es keinen Parser.
+    pub fn new(
+        document: &mut Document,
+        context: NodeId,
+        input: impl IntoIterator<Item = CodePoint>,
+        options: Options,
+    ) -> Option<FragmentParser> {
+        let context_element = document.element(context)?;
+        let html_context = |name: &str| context_element.is_html(name);
+        let state = if html_context("title") || html_context("textarea") {
+            Some(TokenizerState::Rcdata)
+        } else if ["style", "xmp", "iframe", "noembed", "noframes"]
+            .iter()
+            .any(|name| html_context(name))
+            || (html_context("noscript") && options.scripting != ScriptingMode::Disabled)
+        {
+            Some(TokenizerState::Rawtext)
+        } else if html_context("script") {
+            Some(TokenizerState::ScriptData)
+        } else if html_context("plaintext") {
+            Some(TokenizerState::Plaintext)
+        } else {
+            None
+        };
+        // Das „falsche“ Start-Tag des Kontexts entscheidet, ob er ein
+        // HTML-Integrationspunkt ist.
+        let integration_point = context_element.is(Namespace::MathMl, "annotation-xml")
+            && context_element
+                .attribute("encoding")
+                .is_some_and(is_html_encoding);
+        let is_template = context_element.is_html("template");
+
+        let mut tokenizer = Tokenizer::from_code_points(input);
+        if options.collect_errors {
+            tokenizer.collect_errors();
         }
-        node = builder.document.parent(current);
+        if let Some(state) = state {
+            tokenizer.set_state(state);
+        }
+        let root =
+            document.create_element(Some(Namespace::Html), DomString::from("html"), Vec::new());
+        let fragment = document.create_fragment();
+        let mut builder = TreeBuilder::new(std::mem::take(document), tokenizer, options.scripting);
+        builder.context = Some(context);
+        if integration_point {
+            builder.integration_points.insert(context);
+        }
+        builder.open.push(root);
+        builder.redirects.insert(
+            root,
+            Location {
+                parent: fragment,
+                before: None,
+            },
+        );
+        if is_template {
+            builder.template_modes.push(Mode::InTemplate);
+        }
+        builder.reset_insertion_mode();
+        // Das nächste `form` auf dem Weg vom Kontext nach oben, er selbst
+        // eingeschlossen.
+        let mut node = Some(context);
+        while let Some(current) = node {
+            if builder.is_html(current, "form") {
+                builder.form = Some(current);
+                break;
+            }
+            node = builder.document.parent(current);
+        }
+        std::mem::swap(&mut builder.document, document);
+        Some(FragmentParser {
+            builder,
+            fragment,
+            finished: false,
+        })
     }
-    builder.run();
-    let errors = builder.tokenizer.take_errors();
-    *document = builder.document;
-    Some((fragment, errors))
+
+    /// Das `DocumentFragment` mit den Knoten, die bis jetzt entstanden
+    /// sind.
+    pub fn fragment(&self) -> NodeId {
+        self.fragment
+    }
+
+    /// Verarbeitet höchstens `max` weitere Zeichen der Eingabe (wenigstens
+    /// so viele, dass es vorangeht), am Ende samt Dateiende. Hat das
+    /// Dokument danach `max` Knoten mehr, hält der Parser nach dem Token an,
+    /// das sie anlegte. Ein Token legt höchstens so viele Knoten an, wie die
+    /// Liste aktiver Formatierungselemente Einträge hat, und noch einige
+    /// dazu; jeder Eintrag steht für ein Element, das ein früherer Aufruf
+    /// angelegt hat. Was ein Aufruf anlegt, ist also durch `max` und das
+    /// schon Angelegte begrenzt, auch wo das Wiederherstellen der
+    /// Formatierungselemente (*reconstruct the active formatting elements*)
+    /// mit jedem Zeichen viele Knoten anlegt.
+    ///
+    /// Gibt zurück, ob das Parsen fertig ist; danach tut der Aufruf nichts
+    /// mehr.
+    pub fn resume(&mut self, document: &mut Document, max: usize) -> bool {
+        if self.finished {
+            return true;
+        }
+        let start = self.builder.tokenizer.position();
+        let limit = start.saturating_add(max.max(MIN_CHUNK));
+        let to_end = limit >= self.builder.tokenizer.input_len();
+        self.builder
+            .tokenizer
+            .set_limit(if to_end { None } else { Some(limit) });
+        self.builder.counted = Some(document.len());
+        self.builder.stop_at = Some(document.len().saturating_add(max.max(MIN_CHUNK)));
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.run();
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.counted = None;
+        self.builder.stop_at = None;
+        self.builder.tokenizer.set_limit(None);
+        if self.builder.ended {
+            self.finished = true;
+        }
+        self.finished
+    }
+
+    /// Um wie viele Codeeinheiten Knoten, die es vor dem jeweiligen
+    /// Durchlauf schon gab, seit dem letzten Aufruf gewachsen sind, wie
+    /// bei [`DocumentParser::take_growth`]; neue Knoten misst
+    /// [`Document::measure_created`].
+    pub fn take_growth(&mut self) -> usize {
+        std::mem::take(&mut self.builder.grown)
+    }
+
+    /// Die Parse-Fehler bis jetzt, falls [`Options::collect_errors`]
+    /// gesetzt ist.
+    pub fn take_errors(&mut self) -> Vec<ParseError> {
+        self.builder.tokenizer.take_errors()
+    }
 }
 
 /// Die Einfügemodi (*insertion mode*).
@@ -823,6 +921,9 @@ struct TreeBuilder {
     /// Knoten dabei wachsen, zählt `grown`.
     counted: Option<usize>,
     grown: usize,
+    /// Der Durchlauf hält nach dem Token an, mit dem das Dokument so viele
+    /// Knoten hat ([`FragmentParser::resume`]).
+    stop_at: Option<usize>,
 }
 
 impl TreeBuilder {
@@ -853,6 +954,7 @@ impl TreeBuilder {
             ended: false,
             counted: None,
             grown: 0,
+            stop_at: None,
         }
     }
 
@@ -883,7 +985,8 @@ impl TreeBuilder {
             if end {
                 self.ended = true;
             }
-            if end || self.restart.is_some() || self.paused.is_some() {
+            let full = self.stop_at.is_some_and(|stop| self.document.len() >= stop);
+            if end || self.restart.is_some() || self.paused.is_some() || full {
                 break;
             }
         }

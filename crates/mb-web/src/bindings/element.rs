@@ -21,6 +21,7 @@
 //!   boolean webkitMatchesSelector(DOMString selectors); // legacy alias of .matches
 //!   Element? closest(DOMString selectors);
 //! };
+//! // innerHTML, outerHTML und die insertAdjacent…()-Methoden siehe `markup.rs`
 //! Element includes ParentNode; // siehe `parent_node.rs`
 //! Element includes NonDocumentTypeChildNode;
 //! Element includes ChildNode;
@@ -29,6 +30,9 @@
 //! interface HTMLElement : Element {
 //!   [HTMLConstructor] constructor();
 //!   // die Attribute siehe `html_element.rs`
+//!   undefined click();                                  // siehe `activation.rs`
+//!   undefined focus(optional FocusOptions options = {}); // siehe `focus.rs`
+//!   undefined blur();
 //! };
 //!
 //! [Exposed=Window]
@@ -55,9 +59,12 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, illegal_constructor};
 
+use super::activation;
 use super::attr;
 use super::attributes;
+use super::focus;
 use super::html_element;
+use super::markup;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
 use super::token_list;
@@ -73,7 +80,7 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 14] = [
+static ATTRIBUTES: [Attribute; 16] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
@@ -108,9 +115,19 @@ static ATTRIBUTES: [Attribute; 14] = [
         "nextElementSibling",
         &parent_node::ELEMENT_NEXT_ELEMENT_SIBLING,
     ),
+    Attribute::writable(
+        "innerHTML",
+        &markup::INNER_HTML_GETTER,
+        &markup::INNER_HTML_SETTER,
+    ),
+    Attribute::writable(
+        "outerHTML",
+        &markup::OUTER_HTML_GETTER,
+        &markup::OUTER_HTML_SETTER,
+    ),
 ];
 
-static OPERATIONS: [Builtin; 31] = [
+static OPERATIONS: [Builtin; 34] = [
     entry("hasAttributes", 0, attributes::has_attributes),
     entry("getAttributeNames", 0, attributes::get_attribute_names),
     entry("getAttribute", 1, attributes::get_attribute),
@@ -174,6 +191,9 @@ static OPERATIONS: [Builtin; 31] = [
     entry("matches", 1, matches),
     entry("webkitMatchesSelector", 1, matches),
     entry("closest", 1, closest),
+    entry("insertAdjacentElement", 2, markup::insert_adjacent_element),
+    entry("insertAdjacentText", 2, markup::insert_adjacent_text),
+    entry("insertAdjacentHTML", 2, markup::insert_adjacent_html),
 ];
 
 /// Die Schnittstelle `Element`.
@@ -196,12 +216,20 @@ pub(crate) static ELEMENT: Interface = Interface {
 
 static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, illegal_constructor);
 
+/// `click()` ([`activation`]), `focus()` und `blur()` ([`focus`]).
+static HTML_ELEMENT_OPERATIONS: [Builtin; 3] = [
+    entry("click", 0, activation::click),
+    entry("focus", 0, focus::focus),
+    entry("blur", 0, focus::blur),
+];
+
 /// Die Schnittstelle `HTMLElement` mit ihren Attributen
 /// ([`html_element::HTML_ELEMENT_MIXINS`]) und den Ereignishandlern aus
 /// GlobalEventHandlers.
 pub(crate) static HTML_ELEMENT: Interface = Interface {
     parent: Some(&ELEMENT),
     mixin_attributes: &html_element::HTML_ELEMENT_MIXINS,
+    operations: &HTML_ELEMENT_OPERATIONS,
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
 

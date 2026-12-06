@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod activation;
 pub(crate) mod associated;
 pub(crate) mod attr;
 pub(crate) mod attributes;
@@ -36,12 +37,16 @@ pub(crate) mod element;
 pub(crate) mod event;
 pub(crate) mod event_handlers;
 pub(crate) mod event_target;
+pub(crate) mod focus;
 pub(crate) mod html_element;
+pub(crate) mod location;
+pub(crate) mod markup;
 pub(crate) mod node;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;
 pub(crate) mod selectors;
 pub(crate) mod token_list;
+pub(crate) mod ui_events;
 pub(crate) mod window;
 
 use mb_base::DomString;

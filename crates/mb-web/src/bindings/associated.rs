@@ -35,6 +35,8 @@ pub(crate) enum Associated {
     TokenList(u8),
     /// `dataset`
     Dataset,
+    /// Das `Location`-Objekt des Fensters, am Dokumentknoten.
+    Location,
 }
 
 /// Das Objekt `kind` von `element` mit der Schnittstelle `interface`:

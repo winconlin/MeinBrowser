@@ -770,6 +770,13 @@ impl Scripts {
                 update_readiness(agent, scope, host, DocumentReadiness::Complete)?;
                 fire_load(agent, scope, host)
             }),
+            Task::HashChange { old_url, new_url } => {
+                self.run_host_steps(|agent, scope, host| {
+                    crate::bindings::location::fire_hash_change(
+                        agent, scope, host, &old_url, &new_url,
+                    )
+                });
+            }
             Task::Reopened => {
                 // Das Dokument lädt von Neuem: `DOMContentLoaded` und
                 // `load` kommen noch einmal.

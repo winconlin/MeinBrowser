@@ -17,6 +17,9 @@
 //!   attribute any opener;
 //!   [Replaceable] readonly attribute WindowProxy? parent;
 //!   readonly attribute Element? frameElement;
+//!
+//!   [Replaceable] readonly attribute (Event or undefined) event; // legacy
+//!   [PutForwards=href, LegacyUnforgeable] readonly attribute Location location; // siehe `location.rs`
 //! };
 //! Window includes WindowOrWorkerGlobalScope;
 //!
@@ -37,7 +40,9 @@
 //! `opener` und `frameElement` sind *null*. testharness.js geht so die
 //! Kette der Fenster bis oben (`while (w != w.parent)`). Die Listener des
 //! Fensters liegen wie bei jedem `EventTarget` an seinem Platz
-//! [`super::event_target::LISTENERS`].
+//! [`super::event_target::LISTENERS`], das Ereignis, das gerade ein
+//! Listener bekommt (*current event*, für `window.event`), an
+//! [`CURRENT_EVENT`].
 
 #![forbid(unsafe_code)]
 
@@ -47,14 +52,20 @@ use mb_js::heap::{Local, Scope};
 use mb_js::key::PropertyKey;
 use mb_js::operations::{create_data_property_or_throw, is_callable};
 use mb_js::platform::idl::{self, Integer};
-use mb_js::platform::{Attribute, Interface, illegal_constructor, this_object, throw_type_error};
+use mb_js::platform::{
+    Attribute, Interface, illegal_constructor, slot, this_object, throw_type_error,
+};
 use mb_js::value::Value;
 
 use super::event_handlers;
 use super::event_target::EVENT_TARGET;
+use super::location;
 use super::node::wrap_option;
 use super::{entry, interface_object, require_arguments};
 use crate::script::host::{report_value, window_host};
+
+/// Der Platz des globalen Objekts mit dem *current event*.
+pub(crate) const CURRENT_EVENT: usize = 2;
 
 static OBJECT: Builtin = interface_object("Window", 0, illegal_constructor);
 
@@ -72,8 +83,10 @@ static OPENER_SETTER: Builtin = entry("set opener", 1, set_opener);
 static PARENT_GETTER: Builtin = entry("get parent", 0, window);
 static PARENT_SETTER: Builtin = entry("set parent", 1, replace_parent);
 static FRAME_ELEMENT_GETTER: Builtin = entry("get frameElement", 0, null);
+static EVENT_GETTER: Builtin = entry("get event", 0, current_event);
+static EVENT_SETTER: Builtin = entry("set event", 1, replace_event);
 
-static ATTRIBUTES: [Attribute; 9] = [
+static ATTRIBUTES: [Attribute; 11] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -98,6 +111,13 @@ static ATTRIBUTES: [Attribute; 9] = [
     Attribute::writable("opener", &OPENER_GETTER, &OPENER_SETTER),
     Attribute::writable("parent", &PARENT_GETTER, &PARENT_SETTER),
     Attribute::readonly("frameElement", &FRAME_ELEMENT_GETTER),
+    Attribute::writable("event", &EVENT_GETTER, &EVENT_SETTER),
+    Attribute {
+        name: "location",
+        getter: &location::LOCATION_GETTER,
+        setter: Some(&location::LOCATION_SETTER),
+        unforgeable: true,
+    },
 ];
 
 static OPERATIONS: [Builtin; 6] = [
@@ -210,6 +230,25 @@ fn replace_parent<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     replace(agent, scope, call, "parent")
+}
+
+/// Der Getter von `event`: das *current event* des Fensters, sonst
+/// *undefined*.
+fn current_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &WINDOW)?;
+    Ok(slot(agent, scope, this, CURRENT_EVENT))
+}
+
+fn replace_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    replace(agent, scope, call, "event")
 }
 
 /// Der Setter von `opener` (HTML, Abschnitt 7.2.2.1): *null* trennt vom

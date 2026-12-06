@@ -38,6 +38,13 @@ pub(crate) enum State {
     SelectedContent { disabled: bool },
     /// Ein `script`.
     Script(ScriptFlags),
+    /// Ein `input`: *checkedness*, *dirty checkedness flag* und
+    /// `indeterminate` ([`crate::interaction`]).
+    Input {
+        checked: bool,
+        dirty: bool,
+        indeterminate: bool,
+    },
 }
 
 /// Die Merkmale eines HTML-`script` (HTML, Abschnitt 4.12.1.1), die über
@@ -86,6 +93,15 @@ impl State {
                 select: None,
             },
             Some("selectedcontent") => State::SelectedContent { disabled: false },
+            // „The checkedness of an input element is initially true if the
+            // element has a checked content attribute“.
+            Some("input") => State::Input {
+                checked: attributes.iter().any(|attribute| {
+                    attribute.namespace.is_none() && attribute.local_name == "checked"
+                }),
+                dirty: false,
+                indeterminate: false,
+            },
             // *force async* ist anfangs wahr und wird falsch, wenn das
             // Element das Attribut `async` bekommt; ein Element entsteht
             // mit seinen Attributen.
@@ -162,11 +178,11 @@ impl Document {
             .is_some_and(|element| element.attribute(name).is_some())
     }
 
-    fn state(&self, node: NodeId) -> Option<&State> {
+    pub(crate) fn state(&self, node: NodeId) -> Option<&State> {
         Some(&self.element(node)?.state)
     }
 
-    fn state_mut(&mut self, node: NodeId) -> Option<&mut State> {
+    pub(crate) fn state_mut(&mut self, node: NodeId) -> Option<&mut State> {
         let slot = self.slot(node)?;
         match self.payload.get_mut(slot)? {
             Payload::Element(element) => Some(&mut element.state),
@@ -267,12 +283,11 @@ impl Document {
 
     // Zustände für Selektoren
 
-    /// *checkedness* eines `input`; `false` für alles andere. Solange weder
-    /// Skripte noch Nutzer Steuerelemente ändern können, ist sie die
-    /// Voreinstellung aus dem Attribut `checked`. Radiogruppen fehlen noch,
-    /// denn sie hängen an der Formularzuordnung.
+    /// *checkedness* eines `input`; `false` für alles andere. Setzen kann
+    /// sie [`Document::set_checkedness`]; ohne *dirty checkedness flag*
+    /// folgt sie dem Attribut `checked`.
     pub fn checkedness(&self, input: NodeId) -> bool {
-        self.html_name(input) == Some("input") && self.has_attribute(input, "checked")
+        matches!(self.state(input), Some(State::Input { checked: true, .. }))
     }
 
     /// Ob das Element *actually disabled* ist („Disabled elements“).
@@ -413,6 +428,11 @@ impl Document {
 
     /// Die *removing steps* des HTML Standard.
     pub(crate) fn removing_steps(&mut self, node: NodeId) {
+        // *focus fixup rule*: Verlässt das fokussierte Element das
+        // Dokument, ist wieder der Viewport fokussiert, ohne Ereignisse.
+        if self.focused() == Some(node) {
+            self.set_focused(None);
+        }
         if self.html_name(node) == Some("option") {
             for select in self.update_nearest_ancestor_select(node) {
                 self.microtasks
@@ -433,6 +453,19 @@ impl Document {
     ) {
         let toggled = was_present != is_present;
         match (self.html_name(element), local_name.as_ascii()) {
+            // Ohne *dirty checkedness flag* folgt die *checkedness* dem
+            // Attribut. Die übrigen Radios der Gruppe gibt erst die
+            // Formularzuordnung frei.
+            (Some("input"), Some("checked")) if toggled => {
+                if let Some(State::Input {
+                    checked,
+                    dirty: false,
+                    ..
+                }) = self.state_mut(element)
+                {
+                    *checked = is_present;
+                }
+            }
             (Some("option"), Some("disabled")) if toggled => {
                 if let Some(select) = self.cached_select(element) {
                     self.reset_selectedness(select, false);

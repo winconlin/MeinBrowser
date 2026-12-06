@@ -367,25 +367,27 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 122 | 235 von 744 | 31,5 % |
-| `dom/nodes` | 360 | 298 | 3.030 von 5.634 | 53,7 % |
+| `dom/events` | 178 | 125 | 486 von 761 | 63,9 % |
+| `dom/nodes` | 360 | 298 | 3.418 von 5.634 | 60,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.728 von 61.302 | 99,0 % |
-| `html/semantics/scripting-1` | 493 | 377 | 1.183 von 2.804 | 42,1 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 66 von 315 | 20,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 102 von 267 | 38,2 % |
+| `html/semantics/scripting-1` | 493 | 382 | 1.204 von 2.812 | 42,8 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
+| `html/webappapis/scripting` | 112 | 76 | 126 von 267 | 47,2 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 34 | 161 von 266 | 60,5 % |
-| **alle** | 1.369 | 1.028 | 65.526 von 71.355 | 91,8 % |
+| `webidl/ecmascript-binding` | 44 | 35 | 162 von 269 | 60,2 % |
+| **alle** | 1.369 | 1.037 | 66.214 von 71.383 | 92,8 % |
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, sechsmal so viele
 wie die übrigen sieben Bereiche zusammen; ihr Anteil sagt also wenig über
-den Rest. Ohne sie bestehen 4.798 von 10.053 Untertests (47,7 %), Harness
-OK in 1.017 von 1.358 Dateien; vor Schritt 19b waren es 3.098 (30,8 %)
-und 1.016, am 4.12.2026 2.690 (26,7 %) und 999.
+den Rest. Ohne sie bestehen 5.486 von 10.081 Untertests (54,4 %), Harness
+OK in 1.026 von 1.358 Dateien; vor Schritt 19c waren es 4.798 (47,7 %)
+und 1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
+(26,7 %) und 999. Mehr Untertests als vorher gibt es, weil Dateien, die
+früher abbrachen, jetzt weiter kommen.
 
 Der Release-Build braucht für alle 1.369 Dateien gut zwei Minuten auf einer
-Maschine mit vier Kernen. Von den Dateien ist die Harness in 214 TIMEOUT
-und in 145 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+Maschine mit vier Kernen. Von den Dateien ist die Harness in 200 TIMEOUT
+und in 132 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -461,6 +463,45 @@ zweites Dokument anlegen (`document.implementation`, `DOMParser`,
 `new Document()`), und Mutation Records. Die eigenen Tests von `dataset`
 unter `html/dom/elements/global-attributes/` liegen außerhalb der
 gemessenen Bereiche.
+
+Mit `innerHTML` und den `insertAdjacent…()`, den Unterklassen von
+`Event` mit `createEvent`, `click()` mit Aktivierung, Fokus und
+`location` (19c, [m2-dom-bindings.md](m2-dom-bindings.md#markup-ereignisse-und-interaktion-19c))
+bestehen in den übrigen Bereichen 688 Untertests mehr. Am meisten
+gewinnen `dom/nodes/Document-createEvent.https.html` (243 statt 0 von
+279), `dom/events/Event-dispatch-single-activation-behavior.html` (55
+statt 0 von 132; der Rest braucht Absenden und Zurücksetzen von
+Formularen), `Event-subclasses-constructors.html` ganz (49 statt 12),
+`ChildNode-before.html`, `ChildNode-after.html` und
+`ChildNode-replaceWith.html` ganz, die ihre Bäume mit `innerHTML`
+bauen, und `insert-adjacent.html` (12 statt 1 von 14). Zehn Dateien
+wechseln von ERROR zu OK, etwa `Event-propagation.html`,
+`Event-constants.html` und `module/import-meta/import-meta-url.html`,
+drei von TIMEOUT zu OK, darunter `Event-dispatch-detached-click.html`.
+Vier Dateien gehen im Status zurück, alle erklärt:
+
+- `dom/events/Event-dispatch-click.html` besteht 30 statt 0 von 33
+  Untertests, endet aber mit TIMEOUT statt OK: Ein Untertest klickt einen
+  Link mit einer `javascript:`-URL und wartet darauf, dass sie läuft;
+  das kommt mit der Navigation (Schritt 20). Zwei weitere brauchen das
+  Absenden von Formularen (19d).
+- `dom/events/Event-timestamp-safe-resolution.html` legt in einer
+  Schleife `MouseEvent`s an, bis sich `timeStamp` ändert. Vorher warf
+  der Konstruktor; auf der virtuellen Uhr steht die Zeit innerhalb einer
+  Task still, also endet die Schleife erst an der Quote, und die Harness
+  meldet TIMEOUT. Bestanden war vorher kein Untertest.
+- `processing-model-2/compile-error-cross-origin-setInterval.html` und
+  `-setTimeout.html` bauen jetzt mit `location` eine URL auf dem Host
+  `www1`, den der Läufer nicht ausliefert, und warten auf das Skript von
+  dort. Vorher warf schon der Zugriff auf `location`, und die Harness
+  meldete OK ohne bestandenen Untertest. Umgekehrt wechseln
+  `compile-error-cross-origin.html` und `runtime-error-cross-origin.html`
+  von TIMEOUT zu OK.
+
+Zwei Dateien enden mit TIMEOUT statt ERROR, ohne einen Untertest zu
+verlieren: `moveBefore/relevant-mutations.html` baut seinen Baum jetzt
+mit `innerHTML` und wartet dann auf `moveBefore`, und
+`scrolling/scroll-cross-origin-iframes.html` wartet auf Frames.
 
 ## Befunde
 
