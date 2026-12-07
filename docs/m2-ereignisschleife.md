@@ -144,7 +144,8 @@ in `mb_html::DocumentParser`.
   oder wartet ein blockierendes Skript, bleibt der Rest im Eingabestrom,
   und die Seite parst ihn nach dem Skript wie das Dokument.
 - Was der Parser aus Geschriebenem anlegt, zählt auch gegen seine eigene
-  Grenze (`Scripting::parser_bytes`). Erreicht er sie, verwirft er den
+  Grenze (`Scripting::parser_bytes`), seine Arbeit gegen seine
+  Arbeitsgrenze. Erreicht er eine davon, verwirft er den
   Rest der Eingabe: Ein Parser von `document.open()` endet dann wie nach
   `close()`, der Parser der Seite, sobald das Skript fertig ist, und
   Skripte danach laufen nicht mehr.
@@ -295,6 +296,7 @@ endet `run_until_idle` erst dort.
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
 | `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten und Geschriebenes | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)), `document.write` einen Schritt je Codeeinheit. |
 | `Scripting::parser_bytes` | `PARSER_BYTES` = 256 MiB für alles, was der Parser der Seite oder von `document.open()` anlegt | Der Parser verwirft den Rest der Eingabe und endet wie am Dateiende, ohne Bericht. |
+| Arbeitsgrenze jedes Parsers (`mb-html`) | 16 Mio. Schritte durch Stapel, Formatierungsliste und Baum, dazu 16 je gelesenes Zeichen | Wie bei `parser_bytes`. |
 
 Ein Bericht über einen Wert ruft ToString mit einer eigenen kleinen Quote
 auf; wirft das oder ist sie verbraucht, steht „Ausnahme ohne Text“ im

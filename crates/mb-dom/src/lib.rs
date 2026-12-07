@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 
 use mb_base::DomString;
@@ -285,6 +286,10 @@ pub struct Document {
     /// Wie oft sich die Attribute eines Elements geändert haben
     /// ([`Document::attribute_version`]); Elemente ohne Änderung fehlen.
     attribute_versions: BTreeMap<NodeId, u64>,
+    /// Die Knoten, die Wege durch den Baum bisher besucht haben
+    /// ([`Document::visits`]); eine `Cell`, weil auch lesende Methoden
+    /// zählen.
+    visits: Cell<u64>,
 }
 
 impl Default for Document {
@@ -315,6 +320,7 @@ impl Document {
             attr_nodes: BTreeMap::new(),
             focused: None,
             attribute_versions: BTreeMap::new(),
+            visits: Cell::new(0),
         };
         document.push(Payload::Document);
         document
@@ -618,8 +624,14 @@ impl Document {
     /// *Host-including inclusive ancestor*: wie [`Document::is_inclusive_ancestor`],
     /// geht aber von einem Fragment mit *host* zu diesem weiter.
     pub fn is_host_including_inclusive_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
+        // Ohne Kinder und Template-Inhalt ist `ancestor` nur sein eigener
+        // Vorfahr; neue Knoten brauchen so keinen Weg nach oben.
+        if self.first_child(ancestor).is_none() && self.template_contents(ancestor).is_none() {
+            return ancestor == node;
+        }
         let mut current = Some(node);
         while let Some(node) = current {
+            self.visit(1);
             if node == ancestor {
                 return true;
             }
@@ -633,9 +645,26 @@ impl Document {
     pub fn is_connected(&self, node: NodeId) -> bool {
         let mut current = node;
         while let Some(parent) = self.parent(current) {
+            self.visit(1);
             current = parent;
         }
         self.kind(current) == Some(NodeKind::Document)
+    }
+
+    /// Wie viele Knoten Wege durch den Baum bisher besucht haben, die mit
+    /// seiner Tiefe oder der Größe verschobener Teilbäume wachsen:
+    /// Vorfahren beim Prüfen auf Zyklen, auf `connected` und beim Suchen
+    /// des nächsten `select`, Nachkommen beim Einfügen und Entfernen. Der
+    /// HTML-Parser rechnet sie seiner Arbeitsgrenze an; Skripte bezahlen
+    /// solche Wege vorher über die Zählungen in `node_api`.
+    pub fn visits(&self) -> u64 {
+        self.visits.get()
+    }
+
+    /// Zählt besuchte Knoten in [`Document::visits`].
+    pub(crate) fn visit(&self, count: usize) {
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        self.visits.set(self.visits.get().saturating_add(count));
     }
 
     /// Der nächste Knoten nach `node` in Baumreihenfolge, der noch zu
@@ -782,6 +811,7 @@ impl Document {
             // Durchlauf ihn dabei lesen.
             let mut current = Some(node);
             while let Some(descendant) = current {
+                self.visit(1);
                 self.insertion_steps(descendant);
                 current = self.following(descendant, node);
             }
@@ -794,6 +824,7 @@ impl Document {
         for &node in &nodes {
             let mut current = Some(node);
             while let Some(descendant) = current {
+                self.visit(1);
                 if self.has_post_connection_steps(descendant) {
                     static_nodes.push(descendant);
                 }
@@ -850,6 +881,7 @@ impl Document {
         self.tree_version = self.tree_version.wrapping_add(1);
         let mut current = Some(node);
         while let Some(descendant) = current {
+            self.visit(1);
             self.removing_steps(descendant);
             current = self.following(descendant, node);
         }
@@ -1241,6 +1273,43 @@ mod tests {
             document.data(inner).map(DomString::to_string_lossy),
             Some("<&>".to_owned())
         );
+    }
+
+    /// Ein Knoten ohne Kinder und Template-Inhalt ist nur sein eigener
+    /// Vorfahr: Ihn einzufügen braucht keinen Weg nach oben. Verschobene
+    /// Teilbäume und Wege nach oben zählen in `visits`.
+    #[test]
+    fn new_nodes_need_no_way_to_the_root() {
+        const DEPTH: usize = 1_000;
+        let mut document = Document::new();
+        let root = document.root();
+        let top = element(&mut document, "div");
+        document.append(root, top).expect("einfügbar");
+        let mut deepest = top;
+        for _ in 0..DEPTH {
+            let child = element(&mut document, "div");
+            document.append(deepest, child).expect("einfügbar");
+            deepest = child;
+        }
+        let leaf = element(&mut document, "p");
+        let before = document.visits();
+        assert!(!document.is_host_including_inclusive_ancestor(leaf, deepest));
+        assert!(document.is_host_including_inclusive_ancestor(deepest, deepest));
+        document.append(deepest, leaf).expect("einfügbar");
+        // Der neue Knoten selbst, beim Einfügen und bei den Schritten
+        // danach.
+        assert_eq!(document.visits() - before, 2);
+        // Ein Knoten mit Kindern braucht den Weg, und er zählt.
+        let before = document.visits();
+        assert_eq!(document.append(leaf, top), Err(HierarchyError));
+        assert!(document.visits() - before > DEPTH as u64);
+        // Ein verschobener Teilbaum zählt jeden seiner Knoten.
+        let before = document.visits();
+        let other = element(&mut document, "div");
+        document.append(root, other).expect("einfügbar");
+        let moved = document.first_child(top).expect("Kind");
+        document.append(other, moved).expect("einfügbar");
+        assert!(document.visits() - before > 2 * DEPTH as u64);
     }
 
     #[test]

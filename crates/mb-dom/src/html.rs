@@ -543,6 +543,7 @@ impl Document {
         let mut seen_optgroup = false;
         let mut ancestor = self.parent(element);
         while let Some(node) = ancestor {
+            self.visit(1);
             match self.html_name(node) {
                 Some("datalist" | "hr" | "option") => return None,
                 Some("optgroup") => {
@@ -772,6 +773,7 @@ impl Document {
         let mut disabled = false;
         let mut ancestor = self.parent(selectedcontent);
         while let Some(node) = ancestor {
+            self.visit(1);
             match self.html_name(node) {
                 Some("select") if nearest.is_none() => nearest = Some(node),
                 Some("select" | "option" | "selectedcontent") => {

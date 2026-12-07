@@ -1100,3 +1100,89 @@ fn body_tags_see_attributes_changed_between_runs() {
         ["b=1", "c=1", "d=9", "x:y=9", "a=2", "e=2"]
     );
 }
+
+/// Parst `input` mit der Arbeitsgrenze `base` plus `per_char` je Zeichen;
+/// gibt das Dokument, ob der Parser abbrach, die gezählte Arbeit und die
+/// gelesenen Zeichen zurück.
+fn parse_with_work_limit(input: &str, base: u64, per_char: u64) -> (Document, bool, u64, u64) {
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), SCRIPTED);
+    parser.builder.work_base = base;
+    parser.builder.work_per_char = per_char;
+    let mut document = Document::new();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    let read = u64::try_from(parser.builder.tokenizer.position()).expect("klein");
+    let work = parser.builder.work.get();
+    (document, parser.is_aborted(), work, read)
+}
+
+/// Tiefe Stapel offener Elemente: Die Zählungen beantworten, ob ein
+/// Element eines Namens offen ist, ohne Suche, und neue Knoten kommen ohne
+/// Weg zu den Vorfahren in den Baum. So bleibt die Arbeit je Element klein.
+#[test]
+fn deep_stacks_need_no_searches() {
+    const DEPTH: usize = 3_000;
+    let tails = [
+        "</p>", "<br>", "<li>", "<dd>", "<body>", "</x>", "</div>", "x<i></i>", "<p></p>",
+    ];
+    for tail in tails {
+        for open in ["<div>", "<span>"] {
+            let input = open.repeat(DEPTH) + &tail.repeat(DEPTH);
+            let (document, aborted, work, _) = parse_with_work_limit(&input, u64::MAX, 0);
+            let nodes = u64::try_from(document.len()).expect("klein");
+            assert!(
+                !aborted && work <= 4 * nodes,
+                "{open}…{tail}: {work} Schritte für {nodes} Knoten"
+            );
+        }
+    }
+}
+
+/// Ob das Dokument das `p` vom Ende der Eingabe hat.
+fn has_end(document: &Document) -> bool {
+    document
+        .element_by_id(document.root(), &DomString::from("ende"), &mut |_| true)
+        .flatten()
+        .is_some()
+}
+
+/// Was trotzdem sucht, zählt gegen die Arbeitsgrenze; darüber verwirft der
+/// Parser den Rest und endet wie am Dateiende.
+#[test]
+fn the_parser_ends_at_its_work_limit() {
+    const BASE: u64 = 200_000;
+    const DEPTH: usize = 2_000;
+    let cases = [
+        // Suchen im Stapel: Das `p` liegt hinter einem `button`.
+        ("<p><button>".to_string() + &"<div>".repeat(DEPTH), "</p>"),
+        // Die Adoption Agency verschiebt immer wieder.
+        ("<b>".to_string() + &"<div>".repeat(DEPTH), "</b>"),
+        // Wege durch den Baum: Jedes `option` sucht ein `select` darüber.
+        ("<div>".repeat(DEPTH), "<option>"),
+        // Fremdinhalt sucht ein End-Tag bis zum HTML-Element darunter.
+        ("<svg>".to_string() + &"<g>".repeat(DEPTH), "</x>"),
+    ];
+    for (start, tail) in cases {
+        let input = start.clone() + &tail.repeat(DEPTH) + "<p id=ende>";
+        // Ohne Grenze wächst die Arbeit mit dem Quadrat der Tiefe.
+        let (whole, aborted, work, _) = parse_with_work_limit(&input, u64::MAX, 0);
+        assert!(
+            !aborted && work > 4 * BASE,
+            "{tail}: {work} Schritte ohne Grenze"
+        );
+        assert!(has_end(&whole));
+        // Mit ihr endet der Parser kurz nach der Grenze. Ein Token kostet
+        // höchstens einige Wege durch Stapel und Baum, beim End-Tag eines
+        // Formatierungselements bis zu acht Runden der Adoption Agency.
+        let (document, aborted, work, read) = parse_with_work_limit(&input, BASE, 1);
+        let allowed = BASE + read;
+        let token = 128 * (DEPTH as u64 + 8);
+        assert!(
+            aborted && work > allowed && work <= allowed + token,
+            "{tail}: {work} Schritte, erlaubt {allowed}"
+        );
+        assert!(read < input.chars().count() as u64);
+        assert!(!has_end(&document));
+        let body = document.body().expect("body");
+        assert!(document.first_child(body).is_some());
+    }
+}
