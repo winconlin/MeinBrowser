@@ -301,10 +301,13 @@ impl Document {
     /// den Wegen ohne sie.
     fn select_shortcuts(&self) -> bool {
         #[cfg(test)]
-        if self.select_without_shortcuts {
-            return false;
+        {
+            !self.select_without_shortcuts
         }
-        true
+        #[cfg(not(test))]
+        {
+            true
+        }
     }
 
     fn dirtiness(&self, option: NodeId) -> bool {
