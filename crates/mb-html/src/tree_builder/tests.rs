@@ -1186,3 +1186,25 @@ fn the_parser_ends_at_its_work_limit() {
         assert!(document.first_child(body).is_some());
     }
 }
+
+/// Ein `select` mit vielen Optionen: Die Auswahl geht beim Einfügen nicht
+/// jedes Mal alle Optionen durch. Mit viermal so vielen Optionen ist die
+/// Arbeit etwa viermal so groß, nicht sechzehnmal.
+#[test]
+fn many_options_need_no_searches() {
+    for option in [
+        "<option>",
+        "<option selected>",
+        "<option disabled>",
+        "<optgroup><option>x",
+    ] {
+        let work = |count: usize| {
+            let input = "<select>".to_string() + &option.repeat(count);
+            let (_, aborted, work, _) = parse_with_work_limit(&input, u64::MAX, 0);
+            assert!(!aborted);
+            work
+        };
+        let (small, large) = (work(1_000), work(4_000));
+        assert!(large <= 5 * small, "{option}: {small} und {large} Schritte");
+    }
+}

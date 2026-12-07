@@ -650,6 +650,12 @@ festhalten oder den Speicher füllen.
   besuchen (`Document::visits`). Darüber endet der Parser wie an seiner
   Speichergrenze. Die Seiten der WPT brauchen im Schnitt 0,03 Schritte je
   Zeichen, keine mehr als einen.
+  Für die Auswahl eines `select` führt `mb-dom` je `select` die gewählten
+  Optionen seiner Liste und merkt sich Listen, in denen jede Option
+  abgeschaltet ist. Eine neue, gewählte oder entfernte Option geht so
+  nicht mehr alle Optionen durch; gesucht wird nur, wenn mehrere gewählt
+  sind oder die erste mögliche zu wählen ist, und das zählt in
+  `Document::visits`.
   `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
   Unterschied zu den alten; `splitText` schreibt erst gut, was der alte
