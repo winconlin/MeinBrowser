@@ -640,6 +640,16 @@ festhalten oder den Speicher füllen.
   bis sich seine Attribute anders als durch den Parser ändern
   (`Document::attribute_version`). So wächst die Arbeit nicht mit dem
   Quadrat der Zahl der Attribute.
+  Der Parser zählt außerdem, welche Elemente im Stapel offener Elemente
+  stehen; ob ein Element eines Namens offen oder im Bereich ist, sagt das
+  ohne Suche, wenn keins offen ist. Neue Knoten ohne Kinder fügt
+  `mb-dom` ohne Weg zu den Vorfahren ein. Was trotzdem sucht, zählt gegen
+  eine Arbeitsgrenze von 16 Mio. Schritten und 16 je gelesenes Zeichen:
+  Schritte durch den Stapel und die Liste aktiver Formatierungselemente
+  und die Knoten, die Wege durch den Baum beim Einfügen und Verschieben
+  besuchen (`Document::visits`). Darüber endet der Parser wie an seiner
+  Speichergrenze. Die Seiten der WPT brauchen im Schnitt 0,03 Schritte je
+  Zeichen, keine mehr als einen.
   `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
   Unterschied zu den alten; `splitText` schreibt erst gut, was der alte

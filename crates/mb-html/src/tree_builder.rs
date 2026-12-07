@@ -23,6 +23,17 @@
 //! als die Eingabe. Wer in Stücken parst, kann den Parser außerdem nach
 //! einer Menge neuer Knoten anhalten lassen und sie bezahlen.
 //!
+//! Ebenso hat jeder Parser eine Arbeitsgrenze ([`WORK_BASE`] Schritte und
+//! [`WORK_PER_CHAR`] je gelesenes Zeichen). Der Stapel offener Elemente
+//! zählt, was in ihm steht, so beantworten die häufigen Fragen („ist ein
+//! `p` im Bereich?“) sich ohne Suche, wenn kein solches Element offen ist.
+//! Was trotzdem sucht, zählt seine Schritte: durch den Stapel, durch die
+//! Liste aktiver Formatierungselemente und die Wege durch den Baum beim
+//! Einfügen und Verschieben ([`Document::visits`]). Über der Grenze endet
+//! der Parser wie über der Speichergrenze. Gewöhnliche Seiten brauchen nur
+//! einen Bruchteil davon; ohne Grenze wüchse die Arbeit bei tief
+//! verschachtelten Eingaben mit dem Quadrat ihrer Tiefe.
+//!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
 //! - Der Sanitizer (*parser sanitizer configuration* bleibt null) und
@@ -36,6 +47,8 @@
 //! - *iframe srcdoc document* und *parser cannot change the mode flag*:
 //!   Beides gilt als nicht gesetzt.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
@@ -201,6 +214,16 @@ const MIN_CHUNK: usize = 64;
 /// von diesem Browser, so groß wie die Grenze für Skripte in mb-web
 /// (`DOM_BYTES`); große echte Seiten bleiben weit darunter.
 pub const MAX_PARSED_BYTES: u64 = 256 << 20;
+
+/// Die Arbeitsgrenze: So viele Schritte durch den Stapel offener Elemente
+/// und die Liste aktiver Formatierungselemente darf jeder Parser machen.
+/// Festgelegt von diesem Browser.
+const WORK_BASE: u64 = 1 << 24;
+
+/// Und so viele Schritte mehr je Zeichen, das der Tokenizer gelesen hat.
+/// Echte Seiten brauchen nur einen Bruchteil davon, weil die gezählten
+/// offenen Elemente die meisten Fragen ohne Suche beantworten.
+const WORK_PER_CHAR: u64 = 16;
 
 /// Ein Parser für ein ganzes Dokument, der am Ende jedes HTML-`script`
 /// anhält (*parser pause flag*), damit der Aufrufer es ausführen kann,
@@ -598,7 +621,7 @@ impl FragmentParser {
         if integration_point {
             builder.integration_points.insert(context);
         }
-        builder.open.push(root);
+        builder.push_open(root);
         builder.redirects.insert(
             root,
             Location {
@@ -898,18 +921,6 @@ impl Tag {
     }
 }
 
-/// Gleicher Name und gleiche Attribute, in beliebiger Reihenfolge (für die
-/// „Noah's Ark“-Regel). Der Tokenizer verwirft doppelte Attributnamen.
-fn same_token(a: &Tag, b: &Tag) -> bool {
-    a.name == b.name
-        && a.attributes.len() == b.attributes.len()
-        && a.attributes.iter().all(|attribute| {
-            b.attributes
-                .iter()
-                .any(|other| other.name == attribute.name && other.value == attribute.value)
-        })
-}
-
 struct TreeBuilder {
     /// Das Dokument; bei [`DocumentParser`] nur während eines Schritts.
     document: Document,
@@ -918,8 +929,25 @@ struct TreeBuilder {
     original_mode: Mode,
     template_modes: Vec<Mode>,
     /// Der Stapel offener Elemente; das letzte ist der aktuelle Knoten.
+    /// Geändert wird er nur über die Methoden, die `open_count` nachführen.
     open: Vec<NodeId>,
+    /// Was im Stapel steht, gezählt, damit Fragen wie „ist ein `p` offen?“
+    /// keine Suche brauchen.
+    open_count: OpenCount,
+    /// Die Liste aktiver Formatierungselemente; geändert wird sie nur über
+    /// die Methoden, die `formatting_nodes` nachführen.
     formatting: Vec<Formatting>,
+    /// Wie oft jeder Knoten in `formatting` steht.
+    formatting_nodes: BTreeMap<NodeId, usize>,
+    /// Die Schritte, die Suchen im Stapel und in der Liste bisher gemacht
+    /// haben ([`WORK_BASE`], [`WORK_PER_CHAR`]); eine `Cell`, weil die
+    /// Suchen nur lesen.
+    work: Cell<u64>,
+    /// Die Arbeitsgrenze, in Tests kleiner.
+    work_base: u64,
+    work_per_char: u64,
+    /// [`Document::visits`] bei der letzten Zählung.
+    visits_seen: u64,
     head: Option<NodeId>,
     form: Option<NodeId>,
     /// Das Kontextelement beim Fragment-Parsing.
@@ -980,6 +1008,34 @@ struct TreeBuilder {
     present_names: Vec<PresentNames>,
 }
 
+/// Zählungen über den Stapel offener Elemente. Namen und Namensräume von
+/// Elementen ändern sich nie, deshalb zählt das Gehen eines Elements
+/// dasselbe ab, was sein Kommen dazugezählt hat.
+#[derive(Default)]
+struct OpenCount {
+    /// HTML-Elemente je lokalem Namen ([`name_key`]); Namen mit null
+    /// Elementen fehlen.
+    names: BTreeMap<String, usize>,
+    /// Jeder offene Knoten, wie oft er im Stapel steht.
+    nodes: BTreeMap<NodeId, usize>,
+    /// Elemente der Kategorie *special*.
+    special: usize,
+    /// Elemente, die „in body“ am Ende nicht erwartet
+    /// ([`CLOSABLE_AT_END`]).
+    unclosed: usize,
+}
+
+/// Der Schlüssel eines lokalen Namens in [`OpenCount::names`]: ASCII-Namen
+/// wie sie sind, andere verlustbehaftet. Gleiche Namen haben so immer
+/// denselben Schlüssel; dass verschiedene ihn teilen, kostet höchstens eine
+/// Suche.
+fn name_key(name: &DomString) -> Cow<'_, str> {
+    match name.as_ascii() {
+        Some(ascii) => Cow::Borrowed(ascii),
+        None => Cow::Owned(name.to_string_lossy()),
+    }
+}
+
 /// Die qualifizierten Namen der Attribute eines Elements, solange sie
 /// gelten: bis sich seine Attribute ändern ([`Document::attribute_version`]).
 /// So muss nicht jedes `<body>` alle Attribute von `body` durchsuchen.
@@ -998,7 +1054,13 @@ impl TreeBuilder {
             original_mode: Mode::Initial,
             template_modes: Vec::new(),
             open: Vec::new(),
+            open_count: OpenCount::default(),
             formatting: Vec::new(),
+            formatting_nodes: BTreeMap::new(),
+            work: Cell::new(0),
+            work_base: WORK_BASE,
+            work_per_char: WORK_PER_CHAR,
+            visits_seen: 0,
             head: None,
             form: None,
             context: None,
@@ -1053,8 +1115,8 @@ impl TreeBuilder {
     }
 
     /// Misst die Knoten, die seit der letzten Messung dazukamen, und
-    /// verwirft über der Grenze den Rest der Eingabe; dann kommt als
-    /// Nächstes das Dateiende.
+    /// verwirft über der Speicher- oder der Arbeitsgrenze den Rest der
+    /// Eingabe; dann kommt als Nächstes das Dateiende.
     fn account(&mut self) {
         let len = self.document.len();
         if len > self.measured {
@@ -1062,7 +1124,20 @@ impl TreeBuilder {
             self.measured = len;
             self.created = self.created.saturating_add(size.bytes());
         }
-        if self.created > self.limit && !self.aborted {
+        // Die Wege durch den Baum beim Einfügen zählen wie Schritte im
+        // Stapel.
+        let visits = self.document.visits();
+        self.work.set(
+            self.work
+                .get()
+                .saturating_add(visits.saturating_sub(self.visits_seen)),
+        );
+        self.visits_seen = visits;
+        let read = u64::try_from(self.tokenizer.position()).unwrap_or(u64::MAX);
+        let allowed = self
+            .work_base
+            .saturating_add(self.work_per_char.saturating_mul(read));
+        if (self.created > self.limit || self.work.get() > allowed) && !self.aborted {
             self.aborted = true;
             self.tokenizer.abort();
         }
@@ -1082,8 +1157,10 @@ impl TreeBuilder {
         // angepasste aktuelle Knoten; ein `<![CDATA[` am Anfang braucht das.
         self.update_foreign_content();
         // Was vor diesem Durchlauf ins Dokument kam, etwa von Skripten,
-        // hat nicht dieser Parser angelegt.
+        // hat nicht dieser Parser angelegt, und die Wege dafür hat er nicht
+        // gemacht.
         self.measured = self.document.len();
+        self.visits_seen = self.document.visits();
         self.full = false;
         // Mit einer Grenze (der Einfügestelle) wartet der Tokenizer an ihr;
         // ohne liefert er immer ein Token.
@@ -1287,8 +1364,155 @@ impl TreeBuilder {
             .is_some_and(|node| self.is_html(node, name))
     }
 
+    /// Ob ein HTML-Element dieses Namens offen ist; ohne Suche.
     fn has_open_html(&self, name: &str) -> bool {
-        self.open.iter().any(|&node| self.is_html(node, name))
+        self.open_count.names.contains_key(name)
+    }
+
+    /// Ob ein HTML-Element mit dem Namen eines Tokens offen sein kann;
+    /// `false` heißt sicher keins.
+    fn may_have_open_named(&self, name: &DomString) -> bool {
+        self.open_count.names.contains_key(name_key(name).as_ref())
+    }
+
+    /// Ob der Knoten im Stapel steht; ohne Suche.
+    fn is_open(&self, node: NodeId) -> bool {
+        self.open_count.nodes.contains_key(&node)
+    }
+
+    /// Zählt Schritte einer Suche für die Arbeitsgrenze.
+    fn spend(&self, steps: usize) {
+        let steps = u64::try_from(steps).unwrap_or(u64::MAX);
+        self.work.set(self.work.get().saturating_add(steps));
+    }
+
+    /// Führt `f` aus, ohne seine Schritte zu zählen; für Prüfungen, die es
+    /// nur in Debug-Builds gibt.
+    fn unmetered<R>(&self, f: impl FnOnce() -> R) -> R {
+        let work = self.work.get();
+        let result = f();
+        self.work.set(work);
+        result
+    }
+
+    /// Der Stapel von oben (dem aktuellen Knoten) nach unten, mit der
+    /// Stelle jedes Eintrags; jeder gelesene Eintrag zählt als Schritt.
+    fn open_from_top(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+        self.open
+            .iter()
+            .copied()
+            .enumerate()
+            .rev()
+            .inspect(|_| self.spend(1))
+    }
+
+    /// Die Stelle des obersten Eintrags für `node` im Stapel.
+    fn open_position(&self, node: NodeId) -> Option<usize> {
+        if !self.is_open(node) {
+            return None;
+        }
+        self.open_from_top()
+            .find(|&(_, open)| open == node)
+            .map(|(index, _)| index)
+    }
+
+    /// Zählt `node` in `open_count` dazu (`add`) oder ab.
+    fn count_open(&mut self, node: NodeId, add: bool) {
+        fn step(count: &mut usize, add: bool) {
+            *count = if add {
+                count.saturating_add(1)
+            } else {
+                count.saturating_sub(1)
+            };
+        }
+        if self.is_special(node) {
+            step(&mut self.open_count.special, add);
+        }
+        if !self
+            .html_name(node)
+            .is_some_and(|name| CLOSABLE_AT_END.contains(&name))
+        {
+            step(&mut self.open_count.unclosed, add);
+        }
+        let nodes = &mut self.open_count.nodes;
+        if add {
+            step(nodes.entry(node).or_default(), true);
+        } else if let Some(count) = nodes.get_mut(&node) {
+            step(count, false);
+            if *count == 0 {
+                nodes.remove(&node);
+            }
+        }
+        let Some(element) = self.document.element(node) else {
+            return;
+        };
+        if element.namespace != Some(Namespace::Html) {
+            return;
+        }
+        let key = name_key(&element.local_name);
+        let names = &mut self.open_count.names;
+        if let Some(count) = names.get_mut(key.as_ref()) {
+            step(count, add);
+            if *count == 0 {
+                names.remove(key.as_ref());
+            }
+        } else if add {
+            names.insert(key.into_owned(), 1);
+        }
+    }
+
+    /// Legt ein Element auf den Stapel.
+    fn push_open(&mut self, node: NodeId) {
+        self.count_open(node, true);
+        self.open.push(node);
+    }
+
+    /// Entfernt den Eintrag an `index` aus dem Stapel.
+    fn remove_open_at(&mut self, index: usize) {
+        if index < self.open.len() {
+            self.spend(self.open.len().saturating_sub(index));
+            let node = self.open.remove(index);
+            self.count_open(node, false);
+        }
+    }
+
+    /// Fügt `node` an `index` in den Stapel ein.
+    fn insert_open_at(&mut self, index: usize, node: NodeId) {
+        let index = index.min(self.open.len());
+        self.spend(self.open.len().saturating_sub(index));
+        self.count_open(node, true);
+        self.open.insert(index, node);
+    }
+
+    /// Entfernt die Einträge an diesen Stellen auf einmal aus dem Stapel.
+    fn remove_open_all(&mut self, indices: &BTreeSet<usize>) {
+        if indices.is_empty() {
+            return;
+        }
+        for &index in indices {
+            if let Some(&node) = self.open.get(index) {
+                self.count_open(node, false);
+            }
+        }
+        self.spend(self.open.len());
+        let mut index = 0usize;
+        self.open.retain(|_| {
+            let keep = !indices.contains(&index);
+            index = index.saturating_add(1);
+            keep
+        });
+    }
+
+    /// Ersetzt den Eintrag an `index` durch `node`.
+    fn replace_open_at(&mut self, index: usize, node: NodeId) {
+        let Some(&old) = self.open.get(index) else {
+            return;
+        };
+        self.count_open(old, false);
+        self.count_open(node, true);
+        if let Some(open) = self.open.get_mut(index) {
+            *open = node;
+        }
     }
 
     /// *parsing template contents*
@@ -1336,7 +1560,7 @@ impl TreeBuilder {
     /// „The stack of open elements has an element target node in a specific
     /// scope“, mit dem ersten Element von unten, für das `target` gilt.
     fn in_scope(&self, scope: Scope, target: impl Fn(NodeId) -> bool) -> bool {
-        for &node in self.open.iter().rev() {
+        for (_, node) in self.open_from_top() {
             if target(node) {
                 return true;
             }
@@ -1347,13 +1571,24 @@ impl TreeBuilder {
         false
     }
 
-    /// Ein HTML-Element dieses Namens im Bereich.
+    /// Ein HTML-Element dieses Namens im Bereich. Ist keins offen, ist auch
+    /// keins im Bereich; dann braucht es keine Suche.
     fn has_in_scope(&self, name: &str, scope: Scope) -> bool {
-        self.in_scope(scope, |node| self.is_html(node, name))
+        self.has_open_html(name) && self.in_scope(scope, |node| self.is_html(node, name))
+    }
+
+    /// Ein HTML-Element mit einem dieser Namen im Bereich.
+    fn has_any_in_scope(&self, names: &[&str], scope: Scope) -> bool {
+        names.iter().any(|name| self.has_open_html(name))
+            && self.in_scope(scope, |node| {
+                self.html_name(node)
+                    .is_some_and(|name| names.contains(&name))
+            })
     }
 
     fn has_named_in_scope(&self, name: &DomString, scope: Scope) -> bool {
-        self.in_scope(scope, |node| self.is_html_named(node, name))
+        self.may_have_open_named(name)
+            && self.in_scope(scope, |node| self.is_html_named(node, name))
     }
 
     /// Nimmt den aktuellen Knoten vom Stapel („pop the current node off the
@@ -1362,6 +1597,7 @@ impl TreeBuilder {
     /// stack“) zählt nicht dazu.
     fn pop(&mut self) -> Option<NodeId> {
         let node = self.open.pop()?;
+        self.count_open(node, false);
         self.document.popped_by_parser(node);
         Some(node)
     }
@@ -1392,8 +1628,8 @@ impl TreeBuilder {
 
     /// Entfernt einen Knoten an beliebiger Stelle aus dem Stapel.
     fn remove_from_stack(&mut self, node: NodeId) {
-        if let Some(index) = self.open.iter().rposition(|&open| open == node) {
-            self.open.remove(index);
+        if let Some(index) = self.open_position(node) {
+            self.remove_open_at(index);
         }
     }
 
@@ -1420,11 +1656,7 @@ impl TreeBuilder {
 
     /// Ob ein Element offen ist, das „in body“ am Ende nicht erwartet.
     fn has_unclosed_elements(&self) -> bool {
-        self.open.iter().any(|&node| {
-            !self
-                .html_name(node)
-                .is_some_and(|name| CLOSABLE_AT_END.contains(&name))
-        })
+        self.open_count.unclosed > 0
     }
 
     /// „Close a p element“
@@ -1452,6 +1684,7 @@ impl TreeBuilder {
             let Some(&open) = self.open.get(index) else {
                 break;
             };
+            self.spend(1);
             let last = index == 0;
             let node = match self.context {
                 Some(context) if last => context,
@@ -1491,45 +1724,172 @@ impl TreeBuilder {
 
     // Die Liste aktiver Formatierungselemente
 
+    /// Zählt den Knoten eines Eintrags in `formatting_nodes` dazu (`add`)
+    /// oder ab.
+    fn count_formatting(&mut self, entry: &Formatting, add: bool) {
+        if let Formatting::Element { node, .. } = entry {
+            self.count_formatting_node(*node, add);
+        }
+    }
+
+    fn count_formatting_node(&mut self, node: NodeId, add: bool) {
+        if add {
+            let count = self.formatting_nodes.entry(node).or_default();
+            *count = count.saturating_add(1);
+        } else if let Some(count) = self.formatting_nodes.get_mut(&node) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.formatting_nodes.remove(&node);
+            }
+        }
+    }
+
+    /// Hängt einen Eintrag an die Liste an.
+    fn formatting_push(&mut self, entry: Formatting) {
+        self.count_formatting(&entry, true);
+        self.formatting.push(entry);
+    }
+
+    /// Nimmt den letzten Eintrag von der Liste.
+    fn formatting_pop(&mut self) -> Option<Formatting> {
+        let entry = self.formatting.pop()?;
+        self.count_formatting(&entry, false);
+        Some(entry)
+    }
+
+    /// Entfernt den Eintrag an `index` aus der Liste.
+    fn formatting_remove(&mut self, index: usize) {
+        if index < self.formatting.len() {
+            self.spend(self.formatting.len().saturating_sub(index));
+            let entry = self.formatting.remove(index);
+            self.count_formatting(&entry, false);
+        }
+    }
+
+    /// Entfernt die Einträge an diesen Stellen auf einmal aus der Liste.
+    fn formatting_remove_all(&mut self, indices: &BTreeSet<usize>) {
+        if indices.is_empty() {
+            return;
+        }
+        for &index in indices {
+            if let Some(Formatting::Element { node, .. }) = self.formatting.get(index) {
+                let node = *node;
+                self.count_formatting_node(node, false);
+            }
+        }
+        self.spend(self.formatting.len());
+        let mut index = 0usize;
+        self.formatting.retain(|_| {
+            let keep = !indices.contains(&index);
+            index = index.saturating_add(1);
+            keep
+        });
+    }
+
+    /// Fügt einen Eintrag an `index` ein, hinter dem Ende angehängt.
+    fn formatting_insert(&mut self, index: usize, entry: Formatting) {
+        let index = index.min(self.formatting.len());
+        self.spend(self.formatting.len().saturating_sub(index));
+        self.count_formatting(&entry, true);
+        self.formatting.insert(index, entry);
+    }
+
+    /// Ersetzt den Eintrag an `index`.
+    fn formatting_replace(&mut self, index: usize, entry: Formatting) {
+        if index >= self.formatting.len() {
+            return;
+        }
+        self.count_formatting(&entry, true);
+        if let Some(slot) = self.formatting.get_mut(index) {
+            let old = std::mem::replace(slot, entry);
+            self.count_formatting(&old, false);
+        }
+    }
+
+    /// Die Liste vom Ende her, mit der Stelle jedes Eintrags; jeder
+    /// gelesene Eintrag zählt als Schritt.
+    fn formatting_from_end(&self) -> impl Iterator<Item = (usize, &Formatting)> + '_ {
+        self.formatting
+            .iter()
+            .enumerate()
+            .rev()
+            .inspect(|_| self.spend(1))
+    }
+
+    /// Die Stelle des letzten Eintrags für `node`; ohne Suche, wenn der
+    /// Knoten nicht in der Liste steht.
     fn formatting_index(&self, node: NodeId) -> Option<usize> {
-        self.formatting.iter().rposition(
-            |entry| matches!(entry, Formatting::Element { node: element, .. } if *element == node),
-        )
+        if !self.formatting_nodes.contains_key(&node) {
+            return None;
+        }
+        self.formatting_from_end()
+            .find(|(_, entry)| matches!(entry, Formatting::Element { node: element, .. } if *element == node))
+            .map(|(index, _)| index)
     }
 
     /// Wo die Einträge nach der letzten Marke beginnen.
     fn formatting_start(&self) -> usize {
-        self.formatting
-            .iter()
-            .rposition(|entry| matches!(entry, Formatting::Marker))
-            .map_or(0, |index| index.saturating_add(1))
+        self.formatting_from_end()
+            .find(|(_, entry)| matches!(entry, Formatting::Marker))
+            .map_or(0, |(index, _)| index.saturating_add(1))
     }
 
-    /// „Push onto the list of active formatting elements“
+    /// „Push onto the list of active formatting elements“: Stehen nach der
+    /// letzten Marke schon drei gleiche Einträge, geht der früheste.
     fn push_formatting(&mut self, node: NodeId, tag: Tag) {
-        let start = self.formatting_start();
-        let mut same = self
-            .formatting
-            .iter()
-            .enumerate()
-            .skip(start)
-            .filter(|(_, entry)| {
-                matches!(entry, Formatting::Element { tag: other, .. } if same_token(other, &tag))
-            })
-            .map(|(index, _)| index);
-        let earliest = same.next();
-        if same.count() >= 2
+        let mut same = 0usize;
+        let mut earliest = None;
+        for (index, entry) in self.formatting_from_end() {
+            match entry {
+                Formatting::Marker => break,
+                Formatting::Element { tag: other, .. } if self.same_token(other, &tag) => {
+                    same = same.saturating_add(1);
+                    earliest = Some(index);
+                }
+                Formatting::Element { .. } => {}
+            }
+        }
+        if same >= 3
             && let Some(earliest) = earliest
         {
-            self.formatting.remove(earliest);
+            self.formatting_remove(earliest);
         }
-        self.formatting.push(Formatting::Element { node, tag });
+        self.formatting_push(Formatting::Element { node, tag });
+    }
+
+    /// Gleicher Name und gleiche Attribute, in beliebiger Reihenfolge (für
+    /// die „Noah's Ark“-Regel); jedes weitere verglichene Attribut zählt
+    /// als Schritt. Der Tokenizer verwirft doppelte Attributnamen.
+    fn same_token(&self, a: &Tag, b: &Tag) -> bool {
+        if a.name != b.name || a.attributes.len() != b.attributes.len() {
+            return false;
+        }
+        self.spend(a.attributes.len().saturating_sub(1));
+        if a.attributes.iter().zip(&b.attributes).all(|(a, b)| a == b) {
+            return true;
+        }
+        // Meist fehlt schon das erste Attribut; erst sonst lohnt die Menge.
+        let Some(first) = a.attributes.first() else {
+            return true;
+        };
+        if !b.attributes.contains(first) {
+            return false;
+        }
+        let values: BTreeMap<&DomString, &DomString> = b
+            .attributes
+            .iter()
+            .map(|attribute| (&attribute.name, &attribute.value))
+            .collect();
+        a.attributes
+            .iter()
+            .all(|attribute| values.get(&attribute.name) == Some(&&attribute.value))
     }
 
     /// Eine Marke oder ein Element, das noch im Stapel steht.
     fn is_marker_or_open(&self, index: usize) -> bool {
+        self.spend(1);
         match self.formatting.get(index) {
-            Some(Formatting::Element { node, .. }) => self.open.contains(node),
+            Some(Formatting::Element { node, .. }) => self.is_open(*node),
             Some(Formatting::Marker) | None => true,
         }
     }
@@ -1554,9 +1914,7 @@ impl TreeBuilder {
         while let Some(Formatting::Element { tag, .. }) = self.formatting.get(index) {
             let tag = tag.clone();
             let element = self.insert_html_element(&tag);
-            if let Some(entry) = self.formatting.get_mut(index) {
-                *entry = Formatting::Element { node: element, tag };
-            }
+            self.formatting_replace(index, Formatting::Element { node: element, tag });
             if index >= last {
                 break;
             }
@@ -1566,7 +1924,7 @@ impl TreeBuilder {
 
     /// „Clear the list of active formatting elements up to the last marker“
     fn clear_formatting_to_marker(&mut self) {
-        while let Some(entry) = self.formatting.pop() {
+        while let Some(entry) = self.formatting_pop() {
             if matches!(entry, Formatting::Marker) {
                 break;
             }
@@ -1589,10 +1947,13 @@ impl TreeBuilder {
                 Some("table" | "tbody" | "tfoot" | "thead" | "tr")
             )
         {
-            let last = self
-                .open
-                .iter()
-                .rposition(|&node| matches!(self.html_name(node), Some("template" | "table")));
+            let last = if self.has_open_html("template") || self.has_open_html("table") {
+                self.open_from_top()
+                    .find(|&(_, node)| matches!(self.html_name(node), Some("template" | "table")))
+                    .map(|(index, _)| index)
+            } else {
+                None
+            };
             let Some(last) = last else {
                 return Some(Location {
                     parent: *self.open.first()?,
@@ -1731,7 +2092,7 @@ impl TreeBuilder {
     ) -> NodeId {
         let element = self.create_element_for_token(tag, namespace, adjust_foreign);
         self.insert_element_at(element, None);
-        self.open.push(element);
+        self.push_open(element);
         element
     }
 
@@ -1814,11 +2175,8 @@ impl TreeBuilder {
         for _ in 0..8 {
             let start = self.formatting_start();
             let found = self
-                .formatting
-                .iter()
-                .enumerate()
-                .skip(start)
-                .rev()
+                .formatting_from_end()
+                .take_while(|&(index, _)| index >= start)
                 .find_map(|(index, entry)| match entry {
                     Formatting::Element { node, .. } if self.is_html_named(*node, subject) => {
                         Some((index, *node))
@@ -1829,13 +2187,9 @@ impl TreeBuilder {
                 self.any_other_end_tag(subject);
                 return;
             };
-            let Some(formatting_position) = self
-                .open
-                .iter()
-                .rposition(|&node| node == formatting_element)
-            else {
+            let Some(formatting_position) = self.open_position(formatting_element) else {
                 self.parse_error();
-                self.formatting.remove(formatting_index);
+                self.formatting_remove(formatting_index);
                 return;
             };
             if !self.in_scope(Scope::Default, |node| node == formatting_element) {
@@ -1850,11 +2204,12 @@ impl TreeBuilder {
                 .iter()
                 .enumerate()
                 .skip(formatting_position.saturating_add(1))
+                .inspect(|_| self.spend(1))
                 .find(|(_, node)| self.is_special(**node))
                 .map(|(index, node)| (index, *node));
             let Some((furthest_position, furthest_block)) = furthest else {
                 self.pop_to(formatting_position);
-                self.formatting.remove(formatting_index);
+                self.formatting_remove(formatting_index);
                 return;
             };
             let Some(&common_ancestor) = formatting_position
@@ -1869,12 +2224,18 @@ impl TreeBuilder {
             let mut last_node = furthest_block;
             let mut position = furthest_position;
             let mut inner = 0;
+            // Was die innere Schleife aus Liste und Stapel nimmt, geht erst
+            // nach ihr auf einmal; bis dahin bleiben die Stellen gleich.
+            // Die Schleife liest nur Stellen unter denen, die sie nimmt.
+            let mut dropped = BTreeSet::new();
+            let mut removed = BTreeSet::new();
             loop {
                 inner += 1;
                 let Some(above) = position.checked_sub(1) else {
                     break;
                 };
                 position = above;
+                self.spend(1);
                 let Some(&node) = self.open.get(position) else {
                     break;
                 };
@@ -1885,11 +2246,11 @@ impl TreeBuilder {
                 if inner > 3
                     && let Some(index) = entry
                 {
-                    self.formatting.remove(index);
+                    dropped.insert(index);
                     entry = None;
                 }
                 let Some(index) = entry else {
-                    self.open.remove(position);
+                    removed.insert(position);
                     continue;
                 };
                 let Some(Formatting::Element { tag, .. }) = self.formatting.get(index) else {
@@ -1897,12 +2258,8 @@ impl TreeBuilder {
                 };
                 let tag = tag.clone();
                 let element = self.create_element_for_token(&tag, Namespace::Html, false);
-                if let Some(entry) = self.formatting.get_mut(index) {
-                    *entry = Formatting::Element { node: element, tag };
-                }
-                if let Some(open) = self.open.get_mut(position) {
-                    *open = element;
-                }
+                self.formatting_replace(index, Formatting::Element { node: element, tag });
+                self.replace_open_at(position, element);
                 if bookmark.is_none() {
                     bookmark = Some(element);
                 }
@@ -1910,6 +2267,8 @@ impl TreeBuilder {
                 debug_assert!(appended.is_ok(), "Einfügen nach dem Standard gültig");
                 last_node = element;
             }
+            self.formatting_remove_all(&dropped);
+            self.remove_open_all(&removed);
             let place = self.appropriate_place(Some(common_ancestor));
             let Some(Location {
                 parent: target,
@@ -1936,7 +2295,7 @@ impl TreeBuilder {
             };
             let tag = tag.clone();
             let new_element = self.create_element_for_token(&tag, Namespace::Html, false);
-            self.formatting.remove(index);
+            self.formatting_remove(index);
             let insert_at = match bookmark {
                 None => Some(index),
                 Some(node) => self
@@ -1948,16 +2307,14 @@ impl TreeBuilder {
                 tag,
             };
             match insert_at {
-                Some(at) if at <= self.formatting.len() => self.formatting.insert(at, entry),
-                _ => self.formatting.push(entry),
+                Some(at) if at <= self.formatting.len() => self.formatting_insert(at, entry),
+                _ => self.formatting_push(entry),
             }
             self.remove_from_stack(formatting_element);
             let below = self
-                .open
-                .iter()
-                .rposition(|&node| node == furthest_block)
+                .open_position(furthest_block)
                 .map_or(self.open.len(), |index| index.saturating_add(1));
-            self.open.insert(below, new_element);
+            self.insert_open_at(below, new_element);
             while let Some(child) = self.document.first_child(furthest_block) {
                 if self.document.append(new_element, child).is_err() {
                     break;
@@ -1971,14 +2328,13 @@ impl TreeBuilder {
                 debug_assert!(inserted.is_ok(), "Einfügen nach dem Standard gültig");
             }
             let mut below = self
-                .open
-                .iter()
-                .position(|&node| node == new_element)
+                .open_position(new_element)
                 .and_then(|index| index.checked_add(1));
             while let Some(index) = below
                 && let Some(&node) = self.open.get(index)
                 && self.redirects.contains_key(&node)
             {
+                self.spend(1);
                 if let Some(location) = self.adjusted_location(Some(Location {
                     parent: new_element,
                     before: None,
@@ -1990,11 +2346,20 @@ impl TreeBuilder {
         }
     }
 
-    /// „Any other end tag“ in „in body“.
+    /// „Any other end tag“ in „in body“. Ist kein Element des Namens offen,
+    /// endet die Schleife am obersten besonderen Element oder ohne Fehler am
+    /// Boden des Stapels; das sagen die Zählungen ohne Suche.
     fn any_other_end_tag(&mut self, name: &DomString) {
+        if !self.may_have_open_named(name) {
+            if self.open_count.special > 0 {
+                self.parse_error();
+            }
+            return;
+        }
         let mut index = self.open.len();
         while let Some(previous) = index.checked_sub(1) {
             index = previous;
+            self.spend(1);
             let Some(&node) = self.open.get(index) else {
                 return;
             };

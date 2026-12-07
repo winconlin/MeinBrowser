@@ -284,7 +284,7 @@ impl TreeBuilder {
                 let element = self.create_element_for_token(&tag, Namespace::Html, false);
                 let location = self.document_location();
                 self.insert_element_at(element, Some(location));
-                self.open.push(element);
+                self.push_open(element);
                 self.mode = Mode::BeforeHead;
             }
             Token::EndTag(tag) if !is_one_of(&tag, &["head", "body", "html", "br"]) => {
@@ -298,7 +298,7 @@ impl TreeBuilder {
                 );
                 let location = self.document_location();
                 self.insert_element_at(element, Some(location));
-                self.open.push(element);
+                self.push_open(element);
                 self.mode = Mode::BeforeHead;
                 return Flow::Reprocess(token);
             }
@@ -396,7 +396,7 @@ impl TreeBuilder {
                     };
                     self.document.set_script_flags(element, flags);
                     self.insert_element_at(element, None);
-                    self.open.push(element);
+                    self.push_open(element);
                     self.tokenizer.set_state(TokenizerState::ScriptData);
                     self.original_mode = self.mode;
                     self.mode = Mode::Text;
@@ -429,13 +429,13 @@ impl TreeBuilder {
     /// deklarative Shadow Roots und ohne Patchen bleibt vom Fall „Keep“ nur
     /// das Einfügen an der vorher bestimmten Stelle.
     fn template_start_tag(&mut self, tag: &Tag) {
-        self.formatting.push(Formatting::Marker);
+        self.formatting_push(Formatting::Marker);
         self.frameset_ok = false;
         self.mode = Mode::InTemplate;
         self.template_modes.push(Mode::InTemplate);
         let template = self.create_element_for_token(tag, Namespace::Html, false);
         let location = self.appropriate_place(None);
-        self.open.push(template);
+        self.push_open(template);
         if let Some(location) = location {
             self.insert_element_at(template, Some(location));
         }
@@ -521,7 +521,7 @@ impl TreeBuilder {
                     let Some(head) = self.head else {
                         return Flow::Done;
                     };
-                    self.open.push(head);
+                    self.push_open(head);
                     let flow = self.in_head(Token::StartTag(tag));
                     self.remove_from_stack(head);
                     return flow;
@@ -733,22 +733,18 @@ impl TreeBuilder {
             }
             "a" => {
                 let start = self.formatting_start();
-                let existing =
-                    self.formatting
-                        .iter()
-                        .skip(start)
-                        .rev()
-                        .find_map(|entry| match entry {
-                            Formatting::Element { node, .. } if self.is_html(*node, "a") => {
-                                Some(*node)
-                            }
-                            _ => None,
-                        });
+                let existing = self
+                    .formatting_from_end()
+                    .take_while(|&(index, _)| index >= start)
+                    .find_map(|(_, entry)| match entry {
+                        Formatting::Element { node, .. } if self.is_html(*node, "a") => Some(*node),
+                        _ => None,
+                    });
                 if let Some(existing) = existing {
                     self.parse_error();
                     self.adoption_agency(&tag.name);
                     if let Some(index) = self.formatting_index(existing) {
-                        self.formatting.remove(index);
+                        self.formatting_remove(index);
                     }
                     self.remove_from_stack(existing);
                 }
@@ -774,7 +770,7 @@ impl TreeBuilder {
             "applet" | "marquee" | "object" => {
                 self.reconstruct_formatting();
                 self.insert_html_element(&tag);
-                self.formatting.push(Formatting::Marker);
+                self.formatting_push(Formatting::Marker);
                 self.frameset_ok = false;
             }
             "table" => {
@@ -938,9 +934,15 @@ impl TreeBuilder {
     /// nächste offene Element mit einem der Namen, falls kein besonderes
     /// Element (außer `address`, `div`, `p`) dazwischen steht.
     fn close_list_item(&mut self, names: &[&str]) {
+        // Ohne offenes Element mit einem der Namen schließt die Schleife
+        // nichts.
+        if !names.iter().any(|name| self.has_open_html(name)) {
+            return;
+        }
         let mut index = self.open.len();
         while let Some(previous) = index.checked_sub(1) {
             index = previous;
+            self.spend(1);
             let Some(&node) = self.open.get(index) else {
                 return;
             };
@@ -1012,9 +1014,9 @@ impl TreeBuilder {
             "form" => {
                 if !self.parsing_template_contents() {
                     let node = self.form.take();
-                    let Some(node) =
-                        node.filter(|&node| self.in_scope(Scope::Default, |open| open == node))
-                    else {
+                    let Some(node) = node.filter(|&node| {
+                        self.is_open(node) && self.in_scope(Scope::Default, |open| open == node)
+                    }) else {
                         self.parse_error();
                         return Flow::Done;
                     };
@@ -1070,7 +1072,7 @@ impl TreeBuilder {
                         .html_name(node)
                         .is_some_and(|name| HEADINGS.contains(&name))
                 };
-                if !self.in_scope(Scope::Default, |node| is_heading(self, node)) {
+                if !self.has_any_in_scope(&HEADINGS, Scope::Default) {
                     self.parse_error();
                     return Flow::Done;
                 }
@@ -1178,7 +1180,7 @@ impl TreeBuilder {
             Token::StartTag(tag) => match name(&tag) {
                 "caption" => {
                     self.clear_to_table_context();
-                    self.formatting.push(Formatting::Marker);
+                    self.formatting_push(Formatting::Marker);
                     self.insert_html_element(&tag);
                     self.mode = Mode::InCaption;
                 }
@@ -1434,9 +1436,7 @@ impl TreeBuilder {
 
     /// Schließt `tbody`, `thead` oder `tfoot` und verarbeitet das Token neu.
     fn close_table_body(&mut self, token: Token) -> Flow {
-        let in_scope = self.in_scope(Scope::Table, |node| {
-            matches!(self.html_name(node), Some("tbody" | "thead" | "tfoot"))
-        });
+        let in_scope = self.has_any_in_scope(&["tbody", "thead", "tfoot"], Scope::Table);
         if !in_scope {
             self.parse_error();
             return Flow::Done;
@@ -1454,7 +1454,7 @@ impl TreeBuilder {
                 self.clear_to_table_row_context();
                 self.insert_html_element(tag);
                 self.mode = Mode::InCell;
-                self.formatting.push(Formatting::Marker);
+                self.formatting_push(Formatting::Marker);
             }
             Token::EndTag(ref tag) if name(tag) == "tr" => {
                 self.close_row();
@@ -1553,10 +1553,7 @@ impl TreeBuilder {
                 ) =>
             {
                 debug_assert!(
-                    self.in_scope(Scope::Table, |node| matches!(
-                        self.html_name(node),
-                        Some("td" | "th")
-                    )),
+                    self.unmetered(|| self.has_any_in_scope(&["td", "th"], Scope::Table)),
                     "„in cell“ ohne Zelle im Tabellenbereich"
                 );
                 self.close_cell();

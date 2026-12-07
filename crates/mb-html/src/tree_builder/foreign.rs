@@ -322,11 +322,19 @@ impl TreeBuilder {
         let Some(mut index) = self.open.len().checked_sub(1) else {
             return Flow::Done;
         };
+        // Der Name des Tokens ist schon klein geschrieben.
         let lowercase_matches = |builder: &Self, node| {
-            builder
-                .document
-                .element(node)
-                .is_some_and(|element| element.local_name.to_ascii_lowercase() == tag.name)
+            builder.document.element(node).is_some_and(|element| {
+                element.local_name.len() == tag.name.len()
+                    && element
+                        .local_name
+                        .code_units()
+                        .map(|unit| match u8::try_from(unit) {
+                            Ok(byte) => u16::from(byte.to_ascii_lowercase()),
+                            Err(_) => unit,
+                        })
+                        .eq(tag.name.code_units())
+            })
         };
         if let Some(&node) = self.open.get(index)
             && !lowercase_matches(self, node)
@@ -334,6 +342,7 @@ impl TreeBuilder {
             self.parse_error();
         }
         loop {
+            self.spend(1);
             let Some(&node) = self.open.get(index) else {
                 return Flow::Done;
             };
