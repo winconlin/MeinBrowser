@@ -379,3 +379,17 @@ fn written_markup_is_paid_for_in_pieces() {
     );
     assert_eq!(log(&mut page), "an");
 }
+
+#[test]
+fn written_body_tags_see_attributes_from_scripts() {
+    // Was ein Skript an `body` ändert, gilt für das nächste geschriebene
+    // `<body>`, auch wenn der Parser die Namen davor schon kannte.
+    let mut page = load(
+        "<body a=1><script>var log = []; document.write('<body b=1>');\
+         document.body.removeAttribute('a'); document.body.setAttribute('b', '2');\
+         document.write('<body a=3 b=3 c=3>');\
+         log.push(['a', 'b', 'c'].map(n => document.body.getAttribute(n)).join())</script>",
+    );
+    assert_eq!(reports(&page), []);
+    assert_eq!(log(&mut page), "3,2,3");
+}

@@ -634,6 +634,12 @@ festhalten oder den Speicher füllen.
   dieselbe Rechnung). Darüber verwirft er den Rest der Eingabe und endet
   wie am Dateiende, ohne Bericht; Skripte danach laufen nicht mehr.
   Seiten ohne Skripte haben dieselbe Grenze (`mb_html::MAX_PARSED_BYTES`).
+  Doppelte Attribute eines Tags findet der Parser über eine Menge ihrer
+  Namen. Ein `<html>` oder `<body>` im Modus „in body“ prüft gegen die
+  gemerkten Namen der Attribute, die das Element schon hat; sie gelten,
+  bis sich seine Attribute anders als durch den Parser ändern
+  (`Document::attribute_version`). So wächst die Arbeit nicht mit dem
+  Quadrat der Zahl der Attribute.
   `cloneNode` prüft vorher, ob die
   Kopie passt. Neue Daten eines Zeichenknotens zählen nur mit dem
   Unterschied zu den alten; `splitText` schreibt erst gut, was der alte
@@ -797,8 +803,11 @@ Später oder auf anderen Spuren:
   in Stücken denselben Baum baut wie am Stück und nach der verlangten
   Menge neuer Knoten anhält, auch wenn sie lange Attribute tragen;
   `cargo test -p mb-html tree_builder` prüft außerdem, dass Geschriebenes
-  ebenso in Stücken kommt und denselben Baum ergibt und dass der Parser
-  eines Dokuments an seiner Grenze endet.
+  ebenso in Stücken kommt und denselben Baum ergibt, dass der Parser
+  eines Dokuments an seiner Grenze endet und dass ein `<body>` Attribute
+  sieht, die sich zwischen zwei Durchläufen geändert haben.
+  `cargo test -p mb-html tokenizer` prüft auch ein Tag mit 50.000
+  Attributen und zwei doppelten.
   `cargo test -p mb-dom attributes` prüft die Suche nach Namen und nach
   Namensraum, Ändern und Entfernen mit Journal und Version und dass die
   Suche ihre Arbeit meldet, seit 19b auch die `Attr`-Knoten zu ihren

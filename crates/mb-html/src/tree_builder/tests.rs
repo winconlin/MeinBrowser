@@ -1052,3 +1052,51 @@ fn fragment_parser_counts_copied_attributes() {
         }
     }
 }
+
+#[test]
+fn body_tags_see_attributes_changed_between_runs() {
+    let input = "<body a=1 b=1><body c=1><script></script><body a=2 d=2 e=2 x:y=2>";
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), SCRIPTED);
+    let mut document = Document::new();
+    let Pause::Script(_) = parser.resume(&mut document) else {
+        panic!("Pause am Skript erwartet");
+    };
+    // Was ein Skript an `body` ändert, gilt für das nächste `<body>`: `a`
+    // fehlt wieder, `d` und `x:y` (mit Präfix) sind schon da.
+    let body = document.body().expect("body");
+    let names = |document: &Document| -> Vec<String> {
+        document
+            .attributes(body)
+            .iter()
+            .map(|attribute| {
+                let prefix = attribute
+                    .prefix
+                    .as_ref()
+                    .map(|prefix| format!("{}:", prefix.to_string_lossy()))
+                    .unwrap_or_default();
+                format!(
+                    "{prefix}{}={}",
+                    attribute.local_name.to_string_lossy(),
+                    attribute.value.to_string_lossy()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(names(&document), ["a=1", "b=1", "c=1"]);
+    document.remove_attribute_at(body, 0);
+    document.append_attribute(body, mb_dom::Attribute::new("d".into(), "9".into()));
+    document.append_attribute(
+        body,
+        mb_dom::Attribute {
+            namespace: Some(Namespace::XLink),
+            prefix: Some("x".into()),
+            local_name: "y".into(),
+            value: "9".into(),
+        },
+    );
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert_eq!(
+        names(&document),
+        ["b=1", "c=1", "d=9", "x:y=9", "a=2", "e=2"]
+    );
+}

@@ -58,6 +58,14 @@ pub fn attribute_units(attribute: &Attribute) -> usize {
 }
 
 impl Document {
+    /// Wie oft sich die Attribute von `node` geändert haben
+    /// (*handle attribute changes*); 0, solange sie noch so sind wie beim
+    /// Anlegen des Elements. Wer etwas aus den Attributen ableitet, etwa der
+    /// HTML-Parser die Menge ihrer Namen, sieht daran, ob es noch gilt.
+    pub fn attribute_version(&self, node: NodeId) -> u64 {
+        self.attribute_versions.get(&node).copied().unwrap_or(0)
+    }
+
     /// Die Attribute eines Elements, leer für andere Knoten.
     pub fn attributes(&self, node: NodeId) -> &[Attribute] {
         self.element(node)
@@ -381,6 +389,8 @@ impl Document {
             self.journal.push(Change::Attributes(node));
         }
         self.tree_version = self.tree_version.wrapping_add(1);
+        let version = self.attribute_versions.entry(node).or_insert(0);
+        *version = version.wrapping_add(1);
         if namespace.is_none() {
             self.attribute_changed(node, local_name, was_present, is_present);
         }
@@ -624,5 +634,35 @@ mod tests {
             document.find_attribute_by_namespace(element, None, &name, &mut refuse),
             None
         );
+    }
+
+    #[test]
+    fn attribute_versions_count_changes_per_element() {
+        let mut document = Document::new();
+        let element = |document: &mut Document| {
+            document.create_element(
+                Some(Namespace::Html),
+                string("body"),
+                vec![Attribute::new(string("a"), string("1"))],
+            )
+        };
+        let (body, other) = (element(&mut document), element(&mut document));
+        // Angelegt mit Attributen ist noch nichts geändert.
+        assert_eq!(document.attribute_version(body), 0);
+        document.append_new_attribute(body, Attribute::new(string("b"), string("2")));
+        assert_eq!(document.attribute_version(body), 1);
+        document.change_attribute(body, 0, string("3"));
+        document.remove_attribute_at(body, 1);
+        assert_eq!(document.attribute_version(body), 3);
+        assert_eq!(document.attribute_version(other), 0);
+        assert_eq!(
+            document.attributes(body),
+            &[Attribute::new(string("a"), string("3"))]
+        );
+        // Ohne Suche wie `append_attribute`: dieselben Schritte, dieselbe
+        // Liste.
+        document.append_attribute(other, Attribute::new(string("b"), string("2")));
+        assert_eq!(document.attribute_version(other), 1);
+        assert_eq!(document.attributes(other).len(), 2);
     }
 }

@@ -356,3 +356,39 @@ fn written_text_reads_like_the_whole_text() {
     first.extend(rest);
     assert_eq!((first, errors), expected);
 }
+
+#[test]
+fn many_attributes_keep_the_first_of_each_name() {
+    // Mit paarweisem Vergleich wüchse die Arbeit mit dem Quadrat der Zahl
+    // der Attribute; hier sind es 50.000 in einem Tag.
+    const COUNT: usize = 50_000;
+    let mut source = String::from("<div");
+    for index in 0..COUNT {
+        source.push_str(&format!(" a{index}={index}"));
+    }
+    // Zwei Namen noch einmal, auch in anderer Schreibweise.
+    source.push_str(" a7=x A49999=y>");
+    let mut tokenizer = Tokenizer::new(&source);
+    tokenizer.collect_errors();
+    let (tokens, errors) = drain(&mut tokenizer);
+    let [Token::StartTag(tag)] = tokens.as_slice() else {
+        panic!("ein Start-Tag erwartet");
+    };
+    assert_eq!(tag.attributes.len(), COUNT);
+    let value = |name: &str| {
+        tag.attributes
+            .iter()
+            .find(|attribute| attribute.name == *name)
+            .map(|attribute| attribute.value.clone())
+    };
+    assert_eq!(value("a7"), Some(DomString::from("7")));
+    assert_eq!(value("a49999"), Some(DomString::from("49999")));
+    let duplicates: Vec<usize> = errors
+        .iter()
+        .filter(|error| error.code == Some(crate::ErrorCode::DuplicateAttribute))
+        .map(|error| error.column)
+        .collect();
+    let first = source.find(" a7=x").expect("Stelle") + 4;
+    let second = source.find(" A49999=y").expect("Stelle") + 8;
+    assert_eq!(duplicates, [first, second]);
+}
