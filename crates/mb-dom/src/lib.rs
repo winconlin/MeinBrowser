@@ -18,7 +18,7 @@
 #![forbid(unsafe_code)]
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mb_base::DomString;
 
@@ -290,6 +290,19 @@ pub struct Document {
     /// ([`Document::visits`]); eine `Cell`, weil auch lesende Methoden
     /// zählen.
     visits: Cell<u64>,
+    /// Je `select` die gewählten `option` in seiner Liste (*list of
+    /// options*); `select` ohne gewählte fehlen. Siehe `html.rs`.
+    selected_options: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    /// Die `select`, deren Optionen bekanntlich alle abgeschaltet sind.
+    disabled_option_lists: BTreeSet<NodeId>,
+    /// Wie viele `selectedcontent` und `option` es im Speicher gibt.
+    selectedcontents: usize,
+    options: usize,
+    /// In Tests: die Auswahl ohne die Abkürzungen über
+    /// `selected_options`, `disabled_option_lists` und `selectedcontents`
+    /// berechnen, zum Vergleich.
+    #[cfg(test)]
+    select_without_shortcuts: bool,
 }
 
 impl Default for Document {
@@ -321,6 +334,12 @@ impl Document {
             focused: None,
             attribute_versions: BTreeMap::new(),
             visits: Cell::new(0),
+            selected_options: BTreeMap::new(),
+            disabled_option_lists: BTreeSet::new(),
+            selectedcontents: 0,
+            options: 0,
+            #[cfg(test)]
+            select_without_shortcuts: false,
         };
         document.push(Payload::Document);
         document
@@ -469,6 +488,13 @@ impl Document {
     ) -> NodeId {
         let is_template = namespace == Some(Namespace::Html) && local_name == "template";
         let state = html::State::new(namespace, &local_name, &attributes);
+        match state {
+            html::State::SelectedContent { .. } => {
+                self.selectedcontents = self.selectedcontents.saturating_add(1);
+            }
+            html::State::Option { .. } => self.options = self.options.saturating_add(1),
+            _ => {}
+        }
         let element = self.push(Payload::Element(Element {
             namespace,
             prefix,
@@ -654,7 +680,8 @@ impl Document {
     /// Wie viele Knoten Wege durch den Baum bisher besucht haben, die mit
     /// seiner Tiefe oder der Größe verschobener Teilbäume wachsen:
     /// Vorfahren beim Prüfen auf Zyklen, auf `connected` und beim Suchen
-    /// des nächsten `select`, Nachkommen beim Einfügen und Entfernen. Der
+    /// des nächsten `select`, Nachkommen beim Einfügen und Entfernen und
+    /// die Optionen eines `select`, wenn die Auswahl sie durchsucht. Der
     /// HTML-Parser rechnet sie seiner Arbeitsgrenze an; Skripte bezahlen
     /// solche Wege vorher über die Zählungen in `node_api`.
     pub fn visits(&self) -> u64 {
@@ -807,6 +834,7 @@ impl Document {
             self.attach(node, parent, child);
             self.journal.push(Change::Inserted(node));
             self.tree_version = self.tree_version.wrapping_add(1);
+            self.update_option_lists(node);
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen.
             let mut current = Some(node);
@@ -879,6 +907,7 @@ impl Document {
         Self::set_link(&mut self.next_sibling, node, None);
         self.journal.push(Change::Removed { node, parent });
         self.tree_version = self.tree_version.wrapping_add(1);
+        self.update_option_lists(node);
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.visit(1);

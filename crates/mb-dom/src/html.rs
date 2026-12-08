@@ -17,6 +17,20 @@
 //! es gibt noch kein `moveBefore()`), das Zurücksetzen eines Formulars,
 //! Ereignisse und die Schritte der übrigen Elemente, die der Parser beim
 //! Herausnehmen auslöst (`style`, `object`, Medienelemente, `textarea`).
+//!
+//! Damit Einfügen, Entfernen und Wählen einer `option` nicht jedes Mal alle
+//! Optionen eines `select` durchgehen, führt das Dokument je `select` die
+//! gewählten Optionen seiner Liste (`selected_options`) und merkt sich, bei
+//! welchen alle Optionen abgeschaltet sind (`disabled_option_lists`). In
+//! welcher Liste eine `option` steht, bestimmt das Dokument beim Ein- und
+//! Aushängen jedes Teilbaums neu, bevor die Schritte dafür laufen
+//! (`update_option_lists`); der *cached nearest ancestor select element*
+//! folgt erst mit diesen Schritten. Die Liste ergibt sich aus dem Baum, und
+//! der Baum ändert sich nur dort. Durchsucht werden die Optionen nur noch,
+//! wenn die Reihenfolge zählt (mehrere gewählt) oder die erste mögliche zu
+//! wählen ist; diese Wege zählen in [`Document::visits`].
+
+use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
@@ -28,11 +42,15 @@ pub(crate) enum State {
     #[default]
     None,
     /// Eine `option`: *selectedness*, *dirtiness* und *cached nearest
-    /// ancestor select element*.
+    /// ancestor select element*, dazu der `select`, in dessen Liste sie
+    /// gerade steht (`listed`). Der Cache folgt erst mit den Schritten
+    /// beim Einfügen und Entfernen; `listed` gleich mit dem Baum, denn die
+    /// Liste ergibt sich aus dem Baum.
     Option {
         selected: bool,
         dirty: bool,
         select: Option<NodeId>,
+        listed: Option<NodeId>,
     },
     /// Ein `selectedcontent` mit seinem Merkmal *disabled*.
     SelectedContent { disabled: bool },
@@ -91,6 +109,7 @@ impl State {
                 }),
                 dirty: false,
                 select: None,
+                listed: None,
             },
             Some("selectedcontent") => State::SelectedContent { disabled: false },
             // „The checkedness of an input element is initially true if the
@@ -245,8 +264,49 @@ impl Document {
     }
 
     fn set_selectedness(&mut self, option: NodeId, value: bool) {
-        if let Some(State::Option { selected, .. }) = self.state_mut(option) {
-            *selected = value;
+        let Some(State::Option {
+            selected, listed, ..
+        }) = self.state_mut(option)
+        else {
+            return;
+        };
+        *selected = value;
+        if let Some(select) = *listed {
+            self.note_selected(select, option, value);
+        }
+    }
+
+    /// Führt `selected_options` nach: `option` steht in der Liste von
+    /// `select` und ist gewählt (`selected`) oder nicht.
+    fn note_selected(&mut self, select: NodeId, option: NodeId, selected: bool) {
+        if selected {
+            self.selected_options
+                .entry(select)
+                .or_default()
+                .insert(option);
+        } else if let Some(options) = self.selected_options.get_mut(&select) {
+            options.remove(&option);
+            if options.is_empty() {
+                self.selected_options.remove(&select);
+            }
+        }
+    }
+
+    /// Wie viele Optionen in der Liste von `select` gewählt sind.
+    fn selected_count(&self, select: NodeId) -> usize {
+        self.selected_options.get(&select).map_or(0, BTreeSet::len)
+    }
+
+    /// Ob die Auswahl die Abkürzungen nehmen darf; Tests vergleichen mit
+    /// den Wegen ohne sie.
+    fn select_shortcuts(&self) -> bool {
+        #[cfg(test)]
+        {
+            !self.select_without_shortcuts
+        }
+        #[cfg(not(test))]
+        {
+            true
         }
     }
 
@@ -265,6 +325,58 @@ impl Document {
     fn set_cached_select(&mut self, option: NodeId, value: Option<NodeId>) {
         if let Some(State::Option { select, .. }) = self.state_mut(option) {
             *select = value;
+        }
+    }
+
+    /// Der `select`, in dessen Liste die Option gerade steht.
+    fn listed_select(&self, option: NodeId) -> Option<NodeId> {
+        match self.state(option) {
+            Some(State::Option { listed, .. }) => *listed,
+            _ => None,
+        }
+    }
+
+    /// Bestimmt nach dem Einhängen oder Aushängen von `root` für jede
+    /// `option` darin neu, in welcher Liste sie steht, bevor die Schritte
+    /// dafür laufen: Die Liste eines `select` ergibt sich aus dem Baum,
+    /// auch für Optionen, deren Schritte noch ausstehen.
+    pub(crate) fn update_option_lists(&mut self, root: NodeId) {
+        if self.options == 0 {
+            return;
+        }
+        let mut current = Some(root);
+        while let Some(node) = current {
+            self.visit(1);
+            current = self.following(node, root);
+            if self.html_name(node) != Some("option") {
+                continue;
+            }
+            let new = self.nearest_ancestor_select(node);
+            let Some(State::Option {
+                listed, selected, ..
+            }) = self.state_mut(node)
+            else {
+                continue;
+            };
+            let old = std::mem::replace(listed, new);
+            let selected = *selected;
+            if old == new {
+                continue;
+            }
+            if selected {
+                if let Some(old) = old {
+                    self.note_selected(old, node, false);
+                }
+                if let Some(new) = new {
+                    self.note_selected(new, node, true);
+                }
+            }
+            if let Some(new) = new
+                && self.disabled_option_lists.contains(&new)
+                && !self.option_is_disabled(node)
+            {
+                self.disabled_option_lists.remove(&new);
+            }
         }
     }
 
@@ -467,9 +579,17 @@ impl Document {
                 }
             }
             (Some("option"), Some("disabled")) if toggled => {
+                if let Some(listed) = self.listed_select(element) {
+                    self.disabled_option_lists.remove(&listed);
+                }
                 if let Some(select) = self.cached_select(element) {
                     self.reset_selectedness(select, false);
                 }
+            }
+            // Das gilt für die Optionen darin; welche `select` das sind,
+            // ist ohne Suche nicht bekannt.
+            (Some("optgroup"), Some("disabled")) if toggled => {
+                self.disabled_option_lists.clear();
             }
             (Some("option"), Some("selected")) if toggled => {
                 let mut has_changed = false;
@@ -503,7 +623,8 @@ impl Document {
             }
             (Some("select"), Some("size")) => self.reset_selectedness(element, false),
             (Some("select"), Some("multiple")) if toggled => {
-                if !is_present {
+                // Nur bei mehreren gewählten ändert sich etwas.
+                if !is_present && (!self.select_shortcuts() || self.selected_count(element) > 1) {
                     let mut first = true;
                     for option in self.list_of_options(element) {
                         if self.selectedness(option) {
@@ -588,11 +709,22 @@ impl Document {
     /// to true is added to the select element's list of options, the user
     /// agent must set the selectedness of all the other option elements in
     /// its list of options to false.“
+    /// Nur die gewählten können sich ändern, also genügen die aus
+    /// `selected_options`.
     fn deselect_others(&mut self, select: NodeId, option: NodeId) {
         if self.has_attribute(select, "multiple") {
             return;
         }
-        for other in self.list_of_options(select) {
+        let others: Vec<NodeId> = if self.select_shortcuts() {
+            self.selected_options
+                .get(&select)
+                .map(|options| options.iter().copied().collect())
+                .unwrap_or_default()
+        } else {
+            self.list_of_options(select)
+        };
+        self.visit(others.len());
+        for other in others {
             if other != option {
                 self.set_selectedness(other, false);
             }
@@ -602,11 +734,23 @@ impl Document {
     /// „Get the list of options“
     fn list_of_options(&self, select: NodeId) -> Vec<NodeId> {
         let mut options = Vec::new();
+        self.walk_options(select, |option| {
+            options.push(option);
+            true
+        });
+        options
+    }
+
+    /// Geht die Liste der Optionen von `select` in Baumreihenfolge durch,
+    /// bis `f` `false` sagt; jeder Knoten auf dem Weg zählt in
+    /// [`Document::visits`].
+    fn walk_options(&self, select: NodeId, mut f: impl FnMut(NodeId) -> bool) {
         let mut node = self.first_child(select);
         while let Some(current) = node {
+            self.visit(1);
             let name = self.html_name(current);
-            if name == Some("option") {
-                options.push(current);
+            if name == Some("option") && !f(current) {
+                return;
             }
             let skip = matches!(name, Some("select" | "hr" | "option" | "datalist"))
                 || (name == Some("optgroup") && self.has_optgroup_between(current, select));
@@ -616,13 +760,32 @@ impl Document {
                 self.following(current, select)
             };
         }
-        options
+    }
+
+    /// Die erste gewählte Option in der Liste von `select`.
+    fn first_selected_option(&self, select: NodeId) -> Option<NodeId> {
+        if self.select_shortcuts() {
+            match self.selected_options.get(&select) {
+                None => return None,
+                Some(options) if options.len() == 1 => return options.first().copied(),
+                Some(_) => {}
+            }
+        }
+        let mut found = None;
+        self.walk_options(select, |option| {
+            if self.selectedness(option) {
+                found = Some(option);
+            }
+            found.is_none()
+        });
+        found
     }
 
     /// Ob zwischen `node` und seinem Vorfahren `select` ein `optgroup` liegt.
     fn has_optgroup_between(&self, node: NodeId, select: NodeId) -> bool {
         let mut ancestor = self.parent(node);
         while let Some(current) = ancestor {
+            self.visit(1);
             if current == select {
                 return false;
             }
@@ -665,34 +828,56 @@ impl Document {
     }
 
     /// „Selectedness setting algorithm“: `true`, wenn sich die Auswahl
-    /// geändert hat.
+    /// geändert hat. Ist genau eine Option gewählt, ändert sich nichts; ist
+    /// keine gewählt und sind bekanntlich alle abgeschaltet, auch nicht.
     fn selectedness_setting(&mut self, select: NodeId) -> bool {
         if self.has_attribute(select, "multiple") {
             return false;
         }
-        let mut has_changed = false;
-        let mut first_enabled = None;
-        let mut last_selected: Option<NodeId> = None;
-        for option in self.list_of_options(select) {
-            if self.selectedness(option) {
-                if let Some(last) = last_selected {
-                    self.set_selectedness(last, false);
-                    has_changed = true;
+        let shortcuts = self.select_shortcuts();
+        let selected = self.selected_count(select);
+        if shortcuts && selected == 1 {
+            return false;
+        }
+        if !shortcuts || selected > 1 {
+            // Alle gewählten bis auf die letzte abwählen.
+            let mut in_order = Vec::new();
+            self.walk_options(select, |option| {
+                if self.selectedness(option) {
+                    in_order.push(option);
                 }
-                last_selected = Some(option);
+                true
+            });
+            if in_order.pop().is_some() {
+                let has_changed = !in_order.is_empty();
+                for option in in_order {
+                    self.set_selectedness(option, false);
+                }
+                return has_changed;
             }
-            if first_enabled.is_none() && !self.option_is_disabled(option) {
+        }
+        if self.display_size(select) != 1
+            || (shortcuts && self.disabled_option_lists.contains(&select))
+        {
+            return false;
+        }
+        let mut first_enabled = None;
+        self.walk_options(select, |option| {
+            if !self.option_is_disabled(option) {
                 first_enabled = Some(option);
             }
+            first_enabled.is_none()
+        });
+        match first_enabled {
+            Some(first) => {
+                self.set_selectedness(first, true);
+                true
+            }
+            None => {
+                self.disabled_option_lists.insert(select);
+                false
+            }
         }
-        if last_selected.is_none()
-            && let Some(first) = first_enabled
-            && self.display_size(select) == 1
-        {
-            self.set_selectedness(first, true);
-            has_changed = true;
-        }
-        has_changed
     }
 
     /// „Reset a select's selectedness“
@@ -720,12 +905,16 @@ impl Document {
 
     /// „Update a select's descendant selectedcontent elements“
     fn update_selectedcontents(&mut self, select: NodeId) {
-        if self.has_attribute(select, "multiple") {
+        // Ohne ein einziges `selectedcontent` gibt es nichts zu suchen.
+        if self.has_attribute(select, "multiple")
+            || (self.select_shortcuts() && self.selectedcontents == 0)
+        {
             return;
         }
         let mut targets = Vec::new();
         let mut node = self.first_child(select);
         while let Some(current) = node {
+            self.visit(1);
             if self.html_name(current) == Some("selectedcontent")
                 && !self.selectedcontent_disabled(current)
             {
@@ -743,11 +932,7 @@ impl Document {
         if self.selectedcontent_disabled(selectedcontent) {
             return;
         }
-        let option = self
-            .list_of_options(select)
-            .into_iter()
-            .find(|&option| self.selectedness(option));
-        match option {
+        match self.first_selected_option(select) {
             // „Clear a selectedcontent“
             None => self.replace_all_unchecked(None, selectedcontent),
             Some(option) => self.clone_option_into(option, selectedcontent),
@@ -868,6 +1053,216 @@ mod tests {
         let c = option(&mut document, "C", &[]);
         append(&mut document, list, c);
         assert!(!document.selectedness(c));
+    }
+
+    /// Prüft, was das Dokument je `select` führt, gegen die Liste seiner
+    /// Optionen.
+    fn check_select_bookkeeping(document: &Document) {
+        for index in 0..document.len() {
+            let Some(node) = document.id(u32::try_from(index).expect("klein")) else {
+                continue;
+            };
+            if document.html_name(node) != Some("select") {
+                continue;
+            }
+            let options = document.list_of_options(node);
+            let selected: BTreeSet<NodeId> = options
+                .iter()
+                .copied()
+                .filter(|&option| document.selectedness(option))
+                .collect();
+            assert_eq!(
+                document
+                    .selected_options
+                    .get(&node)
+                    .cloned()
+                    .unwrap_or_default(),
+                selected,
+                "gewählte Optionen von {node:?}"
+            );
+            for &option in &options {
+                assert_eq!(document.listed_select(option), Some(node));
+                assert_eq!(document.cached_select(option), Some(node));
+            }
+            if document.disabled_option_lists.contains(&node) {
+                assert!(
+                    options
+                        .iter()
+                        .all(|&option| document.option_is_disabled(option)),
+                    "{node:?} hat eine mögliche Option"
+                );
+            }
+        }
+    }
+
+    /// Zufällige Änderungen an Optionen, Gruppen, `select` und
+    /// `selectedcontent` ergeben mit den Abkürzungen dieselbe Auswahl und
+    /// dieselben Bäume wie ohne sie.
+    #[test]
+    fn select_shortcuts_change_nothing() {
+        const KINDS: [(&str, &[(&str, &str)]); 14] = [
+            ("select", &[]),
+            ("select", &[("multiple", "")]),
+            ("select", &[("size", "3")]),
+            ("optgroup", &[]),
+            ("optgroup", &[("disabled", "")]),
+            ("option", &[]),
+            ("option", &[("selected", "")]),
+            ("option", &[("disabled", "")]),
+            ("option", &[("selected", ""), ("disabled", "")]),
+            ("div", &[]),
+            ("hr", &[]),
+            ("datalist", &[]),
+            ("selectedcontent", &[]),
+            ("button", &[]),
+        ];
+        const NAMES: [&str; 4] = ["selected", "disabled", "multiple", "size"];
+        for seed in 1..=12u64 {
+            let mut state = seed;
+            let mut next = |bound: usize| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                usize::try_from(state >> 33).expect("klein") % bound
+            };
+            let mut documents = [Document::new(), Document::new()];
+            documents[1].select_without_shortcuts = true;
+            let mut pool = Vec::new();
+            for document in &mut documents {
+                let root = document.root();
+                let container = element(document, "div", &[]);
+                append(document, root, container);
+                pool = vec![container];
+            }
+            let container = pool[0];
+            for step in 0..1_500 {
+                let op = next(10);
+                let a = pool[next(pool.len())];
+                let b = pool[next(pool.len())];
+                let kind = next(KINDS.len());
+                let name = NAMES[next(NAMES.len())];
+                let mut created = None;
+                for document in &mut documents {
+                    match op {
+                        0..=3 => {
+                            let (tag, attributes) = KINDS[kind];
+                            let node = if tag == "option" {
+                                option(document, "o", attributes)
+                            } else {
+                                element(document, tag, attributes)
+                            };
+                            let _ = document.append(a, node);
+                            created = Some(node);
+                        }
+                        4 | 5 => {
+                            let _ = document.append(a, b);
+                        }
+                        6 => {
+                            let parent = document.parent(b);
+                            if let Some(parent) = parent {
+                                let _ = document.insert_before(parent, a, Some(b));
+                            }
+                        }
+                        7 => {
+                            if a != container {
+                                document.remove(a);
+                            }
+                        }
+                        8 => {
+                            let present = document
+                                .attributes(a)
+                                .iter()
+                                .position(|attribute| attribute.local_name == name);
+                            match present {
+                                Some(index) => {
+                                    document.remove_attribute_at(a, index);
+                                }
+                                None => document.append_attribute(
+                                    a,
+                                    Attribute::new(DomString::from(name), DomString::new()),
+                                ),
+                            }
+                        }
+                        _ => {
+                            if document.len() < 3_000
+                                && let Some(copy) = document.clone_node(a, true)
+                            {
+                                let _ = document.append(b, copy);
+                                created = Some(copy);
+                            }
+                            document.perform_microtask_checkpoint();
+                        }
+                    }
+                }
+                if let Some(node) = created {
+                    pool.push(node);
+                }
+                let [fast, slow] = &documents;
+                assert_eq!(fast.len(), slow.len(), "Lauf {seed}, Schritt {step}");
+                for index in 0..fast.len() {
+                    let node = fast
+                        .id(u32::try_from(index).expect("klein"))
+                        .expect("Knoten");
+                    assert_eq!(
+                        fast.selectedness(node),
+                        slow.selectedness(node),
+                        "Lauf {seed}, Schritt {step}: {node:?}"
+                    );
+                }
+                assert_eq!(
+                    contents(fast, container),
+                    contents(slow, container),
+                    "Lauf {seed}, Schritt {step}"
+                );
+                check_select_bookkeeping(fast);
+            }
+        }
+    }
+
+    /// Ein `select` mit vielen Optionen: Einfügen und Wählen gehen nicht
+    /// jedes Mal alle Optionen durch. Mit viermal so vielen Optionen ist
+    /// die Arbeit etwa viermal so groß, nicht sechzehnmal.
+    #[test]
+    fn many_options_need_no_searches() {
+        let lists: [&[(&str, &str)]; 3] = [&[], &[("selected", "")], &[("disabled", "")]];
+        for attributes in lists {
+            let fill = |count: usize| {
+                let mut document = Document::new();
+                let root = document.root();
+                let select = element(&mut document, "select", &[]);
+                append(&mut document, root, select);
+                let before = document.visits();
+                let mut options = Vec::new();
+                for _ in 0..count {
+                    let option = option(&mut document, "o", attributes);
+                    append(&mut document, select, option);
+                    options.push(option);
+                }
+                let visits = document.visits() - before;
+                check_select_bookkeeping(&document);
+                // Die letzte gewählte bleibt gewählt, ohne `selected` die
+                // erste, ohne mögliche keine.
+                let expected = match attributes.first() {
+                    None => options.first(),
+                    Some(("selected", _)) => options.last(),
+                    Some(_) => None,
+                };
+                let chosen: Vec<NodeId> = options
+                    .iter()
+                    .copied()
+                    .filter(|&option| document.selectedness(option))
+                    .collect();
+                assert_eq!(chosen.first(), expected);
+                assert!(chosen.len() <= 1);
+                visits
+            };
+            let small = fill(1_000);
+            let large = fill(4_000);
+            assert!(
+                large <= 5 * small,
+                "{attributes:?}: {small} und {large} besuchte Knoten"
+            );
+        }
     }
 
     #[test]
