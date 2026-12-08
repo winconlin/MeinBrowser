@@ -154,6 +154,7 @@ pub(crate) fn change(
     index: usize,
     value: DomString,
 ) -> Completion<()> {
+    charge_attribute_steps_at(agent, host, node, index)?;
     let old = value_at(host, node, Some(index)).map_or(0, |old| old.len());
     charge_data_change(host, old, value.len())?;
     let name = {
@@ -178,6 +179,51 @@ pub(crate) fn change(
     finish_mutation(agent, scope, host)
 }
 
+/// Bezahlt vorher, was die *attribute change steps* von HTML nach einer
+/// Änderung des Attributs `local_name` an `node` durch den Baum gehen
+/// können: die Regel der Radiogruppe
+/// ([`mb_dom::Document::may_settle_radio_group`]) und der neue
+/// Formularbesitzer eines Elements in einer *past names map*
+/// ([`mb_dom::Document::may_forget_past_names`]). `no_namespace` sagt, ob
+/// das Attribut keinen Namensraum hat.
+fn charge_attribute_steps(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    no_namespace: bool,
+    local_name: &DomString,
+) -> Completion<()> {
+    let document = host.document.borrow();
+    if no_namespace
+        && (document.may_settle_radio_group(node, local_name)
+            || document.may_forget_past_names(node, local_name))
+    {
+        super::forms::charge_radio_group(agent, &document, node)?;
+    }
+    Ok(())
+}
+
+/// [`charge_attribute_steps`] für das Attribut an der Stelle `index`.
+fn charge_attribute_steps_at(
+    agent: &Agent,
+    host: &WindowHost,
+    node: NodeId,
+    index: usize,
+) -> Completion<()> {
+    let name = host
+        .document
+        .borrow()
+        .attributes(node)
+        .get(index)
+        .map(|attribute| (attribute.namespace.is_none(), attribute.local_name.clone()));
+    match name {
+        Some((no_namespace, local_name)) => {
+            charge_attribute_steps(agent, host, node, no_namespace, &local_name)
+        }
+        None => Ok(()),
+    }
+}
+
 /// *append an attribute*: bezahlt das neue Attribut und hängt es an.
 fn append(
     agent: &mut Agent,
@@ -186,6 +232,13 @@ fn append(
     node: NodeId,
     attribute: Attribute,
 ) -> Completion<()> {
+    charge_attribute_steps(
+        agent,
+        host,
+        node,
+        attribute.namespace.is_none(),
+        &attribute.local_name,
+    )?;
     host.charge_dom_bytes(attribute_bytes(attribute_units(&attribute)))?;
     let (namespace, local_name, value) = (
         attribute.namespace,
@@ -216,6 +269,7 @@ pub(crate) fn remove(
     node: NodeId,
     index: usize,
 ) -> Completion<()> {
+    charge_attribute_steps_at(agent, host, node, index)?;
     let behind = host
         .document
         .borrow()
@@ -713,6 +767,7 @@ pub(crate) fn set_attribute_node<'s>(
     if old == Some(attr) {
         return wrap_option(agent, scope, host, Some(attr));
     }
+    charge_attribute_steps(agent, host, element, namespace.is_none(), &local_name)?;
     // Der Wert des neuen Attr ist schon bezahlt (er hängt an keinem
     // Element) und geht ans Element; der Attr selbst behält keine Kopie.
     match index {

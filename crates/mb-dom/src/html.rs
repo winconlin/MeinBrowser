@@ -34,6 +34,7 @@ use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
+use crate::input::{InputKind, Selection};
 use crate::{Attribute, Document, Namespace, NodeId, Payload};
 
 /// Der Zustand eines HTML-Elements über seine Attribute hinaus.
@@ -57,12 +58,27 @@ pub(crate) enum State {
     /// Ein `script`.
     Script(ScriptFlags),
     /// Ein `input`: *checkedness*, *dirty checkedness flag* und
-    /// `indeterminate` ([`crate::interaction`]).
+    /// `indeterminate` ([`crate::interaction`]), der Zustand von `type`,
+    /// der Wert mit *dirty value flag* und die Auswahl im Text
+    /// ([`crate::input`]).
     Input {
         checked: bool,
         dirty: bool,
         indeterminate: bool,
+        kind: InputKind,
+        value: DomString,
+        value_dirty: bool,
+        selection: Selection,
     },
+    /// Ein `textarea`: der *raw value*, solange er vom Inhalt abweicht,
+    /// das *dirty value flag* und die Auswahl im Text.
+    TextArea {
+        raw: Option<DomString>,
+        dirty: bool,
+        selection: Selection,
+    },
+    /// Ein `output` mit seinem *default value override*.
+    Output { default_override: Option<DomString> },
 }
 
 /// Die Merkmale eines HTML-`script` (HTML, Abschnitt 4.12.1.1), die über
@@ -114,12 +130,14 @@ impl State {
             Some("selectedcontent") => State::SelectedContent { disabled: false },
             // „The checkedness of an input element is initially true if the
             // element has a checked content attribute“.
-            Some("input") => State::Input {
-                checked: attributes.iter().any(|attribute| {
-                    attribute.namespace.is_none() && attribute.local_name == "checked"
-                }),
+            Some("input") => State::new_input(attributes),
+            Some("textarea") => State::TextArea {
+                raw: None,
                 dirty: false,
-                indeterminate: false,
+                selection: Selection::default(),
+            },
+            Some("output") => State::Output {
+                default_override: None,
             },
             // *force async* ist anfangs wahr und wird falsch, wenn das
             // Element das Attribut `async` bekommt; ein Element entsteht
@@ -184,7 +202,7 @@ fn parse_non_negative_integer(input: &DomString) -> Option<u64> {
 
 impl Document {
     /// Der lokale Name eines HTML-Elements, wenn er ASCII ist.
-    fn html_name(&self, node: NodeId) -> Option<&str> {
+    pub(crate) fn html_name(&self, node: NodeId) -> Option<&str> {
         let element = self.element(node)?;
         if element.namespace != Some(Namespace::Html) {
             return None;
@@ -192,7 +210,7 @@ impl Document {
         element.local_name.as_ascii()
     }
 
-    fn has_attribute(&self, element: NodeId, name: &str) -> bool {
+    pub(crate) fn has_attribute(&self, element: NodeId, name: &str) -> bool {
         self.element(element)
             .is_some_and(|element| element.attribute(name).is_some())
     }
@@ -270,8 +288,14 @@ impl Document {
         else {
             return;
         };
+        let changed = *selected != value;
         *selected = value;
-        if let Some(select) = *listed {
+        let listed = *listed;
+        if changed {
+            // Die Auswahl steht in `selectedOptions`.
+            self.tree_version = self.tree_version.wrapping_add(1);
+        }
+        if let Some(select) = listed {
             self.note_selected(select, option, value);
         }
     }
@@ -499,6 +523,23 @@ impl Document {
             Some("selectedcontent") => {
                 self.recalculate_disabledness(node);
             }
+            // Ein gewähltes Radio, das ins Dokument kommt oder einen
+            // Formularbesitzer bekommt, nimmt den übrigen seiner Gruppe die
+            // Wahl. Ohne beides bleibt in einem abgetrennten Baum alles,
+            // wie es ist.
+            Some("input") if self.checkedness(node) => {
+                let owned = || {
+                    self.form_owner(node, &mut |count| {
+                        self.visit(count);
+                        true
+                    })
+                    .flatten()
+                    .is_some()
+                };
+                if self.is_connected(node) || owned() {
+                    self.settle_radio_group(node);
+                }
+            }
             _ => {}
         }
     }
@@ -533,8 +574,12 @@ impl Document {
     /// Kinder von `parent` oder ihre Daten ändern. Bisher hat nur `script`
     /// welche: Ist es im Dokument, kommen seine *post-connection steps*.
     pub(crate) fn children_changed_steps(&mut self, parent: NodeId) {
-        if self.html_name(parent) == Some("script") && self.is_connected(parent) {
-            self.script_post_connection_steps(parent);
+        match self.html_name(parent) {
+            Some("script") if self.is_connected(parent) => {
+                self.script_post_connection_steps(parent);
+            }
+            Some("textarea") => self.textarea_children_changed(parent),
+            _ => {}
         }
     }
 
@@ -564,10 +609,17 @@ impl Document {
         is_present: bool,
     ) {
         let toggled = was_present != is_present;
+        // Ein Attribut `form` setzt den Formularbesitzer eines *listed*
+        // Elements neu; der folgt dann aus dem Baum (`forms.rs`).
+        if *local_name == *"form" && self.is_listed(element) {
+            self.unset_parser_inserted(element);
+            self.settle_radio_group(element);
+            self.recheck_past_names(element);
+        }
         match (self.html_name(element), local_name.as_ascii()) {
             // Ohne *dirty checkedness flag* folgt die *checkedness* dem
-            // Attribut. Die übrigen Radios der Gruppe gibt erst die
-            // Formularzuordnung frei.
+            // Attribut; ein Radio, das so gewählt wird, nimmt den übrigen
+            // seiner Gruppe die Wahl.
             (Some("input"), Some("checked")) if toggled => {
                 if let Some(State::Input {
                     checked,
@@ -576,7 +628,15 @@ impl Document {
                 }) = self.state_mut(element)
                 {
                     *checked = is_present;
+                    self.settle_radio_group(element);
                 }
+            }
+            (Some("input"), Some("name")) => self.settle_radio_group(element),
+            (
+                Some("input"),
+                Some(name @ ("value" | "type" | "multiple" | "min" | "max" | "step")),
+            ) => {
+                self.input_attribute_changed(element, name);
             }
             (Some("option"), Some("disabled")) if toggled => {
                 if let Some(listed) = self.listed_select(element) {
@@ -590,6 +650,12 @@ impl Document {
             // ist ohne Suche nicht bekannt.
             (Some("optgroup"), Some("disabled")) if toggled => {
                 self.disabled_option_lists.clear();
+                // Wie bei `disabled` einer `option`; die Auswahl neu zu
+                // setzen schadet auch dann nicht, wenn keine Option darin
+                // zu diesem `select` gehört.
+                if let Some(select) = self.nearest_ancestor_select(element) {
+                    self.reset_selectedness(select, false);
+                }
             }
             (Some("option"), Some("selected")) if toggled => {
                 let mut has_changed = false;
@@ -652,8 +718,11 @@ impl Document {
     /// genommen („popped off the stack of open elements“). Bisher hat nur
     /// `option` Schritte dafür.
     pub fn popped_by_parser(&mut self, element: NodeId) {
-        if self.html_name(element) == Some("option") {
-            self.update_selectedcontents_for_option(element);
+        match self.html_name(element) {
+            Some("option") => self.update_selectedcontents_for_option(element),
+            // *The textarea HTML element children parsed steps*
+            Some("textarea") => self.reset_control(element),
+            _ => {}
         }
     }
 
@@ -692,8 +761,14 @@ impl Document {
         }
         let mut result = Vec::new();
         for select in [old, new].into_iter().flatten() {
+            // Kommen mehrere gewählte Optionen auf einmal dazu, etwa in
+            // einer `optgroup`, gewinnt wie beim Parsen die letzte; die
+            // übrigen neuen haben ihre Schritte noch vor sich und behalten
+            // ihre Auswahl bis zum *selectedness setting algorithm*.
             if Some(select) == new && self.selectedness(option) {
-                self.deselect_others(select, option);
+                self.deselect_others_where(select, option, |document, other| {
+                    document.cached_select(other) == Some(select)
+                });
             }
             let has_changed = self.selectedness_setting(select);
             if self.selectedness(option) || has_changed {
@@ -712,6 +787,17 @@ impl Document {
     /// Nur die gewählten können sich ändern, also genügen die aus
     /// `selected_options`.
     fn deselect_others(&mut self, select: NodeId, option: NodeId) {
+        self.deselect_others_where(select, option, |_, _| true);
+    }
+
+    /// [`Document::deselect_others`] nur für die Optionen, für die
+    /// `affected` gilt.
+    fn deselect_others_where(
+        &mut self,
+        select: NodeId,
+        option: NodeId,
+        affected: impl Fn(&Self, NodeId) -> bool,
+    ) {
         if self.has_attribute(select, "multiple") {
             return;
         }
@@ -725,14 +811,14 @@ impl Document {
         };
         self.visit(others.len());
         for other in others {
-            if other != option {
+            if other != option && affected(self, other) {
                 self.set_selectedness(other, false);
             }
         }
     }
 
     /// „Get the list of options“
-    fn list_of_options(&self, select: NodeId) -> Vec<NodeId> {
+    pub(crate) fn list_of_options(&self, select: NodeId) -> Vec<NodeId> {
         let mut options = Vec::new();
         self.walk_options(select, |option| {
             options.push(option);
@@ -881,6 +967,20 @@ impl Document {
     }
 
     /// „Reset a select's selectedness“
+    /// Der *reset algorithm* eines `select`: Jede Option ist gewählt,
+    /// wenn sie das Attribut `selected` hat, und nicht mehr *dirty*.
+    pub(crate) fn reset_select(&mut self, select: NodeId) {
+        for option in self.list_of_options(select) {
+            let selected = self.has_attribute(option, "selected");
+            self.set_selectedness(option, selected);
+            if let Some(State::Option { dirty, .. }) = self.state_mut(option) {
+                *dirty = false;
+            }
+        }
+        self.selectedness_setting(select);
+        self.update_selectedcontents(select);
+    }
+
     fn reset_selectedness(&mut self, select: NodeId, has_changed: bool) {
         let mut has_changed = has_changed;
         if self.selectedness_setting(select) {
@@ -889,6 +989,192 @@ impl Document {
         if has_changed {
             self.update_selectedcontents(select);
         }
+    }
+
+    // Die Schnittstellen von `select` und `option`
+    //
+    // Was hier durch Listen von Optionen geht, zählt in
+    // [`Document::visits`]; die Bindings bezahlen vorher den Teilbaum des
+    // `select` oder der `option`.
+
+    /// *nearest ancestor select* einer `option`.
+    pub fn option_select(&self, option: NodeId) -> Option<NodeId> {
+        if self.html_name(option) != Some("option") {
+            return None;
+        }
+        self.nearest_ancestor_select(option)
+    }
+
+    /// Die Optionen von `select` (*list of options*).
+    pub fn select_options(&self, select: NodeId) -> Vec<NodeId> {
+        if self.html_name(select) != Some("select") {
+            return Vec::new();
+        }
+        self.list_of_options(select)
+    }
+
+    /// *get HTML-aware text content* ohne `alt`: der Text der Nachkommen
+    /// ohne die von `script` (HTML und SVG) und `img`, Leerraum
+    /// zusammengefasst.
+    pub fn html_aware_text(&self, element: NodeId) -> DomString {
+        let mut text = DomString::default();
+        let mut current = self.first_child(element);
+        while let Some(node) = current {
+            self.visit(1);
+            let skip = match self.element(node) {
+                Some(data) => match data.namespace {
+                    Some(Namespace::Html) => {
+                        data.local_name == *"script" || data.local_name == *"img"
+                    }
+                    Some(Namespace::Svg) => data.local_name == *"script",
+                    _ => false,
+                },
+                None => {
+                    if self.kind(node).is_some_and(crate::node_api::is_text)
+                        && let Some(data) = self.data(node)
+                    {
+                        text.push_dom_string(data);
+                    }
+                    false
+                }
+            };
+            current = if skip {
+                self.following_skipping_children(node, element)
+            } else {
+                self.following(node, element)
+            };
+        }
+        crate::strip_and_collapse_ascii_whitespace(&text)
+    }
+
+    /// Der Wert einer `option`: das Attribut `value`, sonst ihr Text.
+    pub fn option_value(&self, option: NodeId) -> DomString {
+        match self
+            .element(option)
+            .and_then(|data| data.attribute("value"))
+        {
+            Some(value) => value.clone(),
+            None => self.html_aware_text(option),
+        }
+    }
+
+    /// *get an option element's label* ohne `alt`.
+    pub fn option_label(&self, option: NodeId) -> DomString {
+        match self
+            .element(option)
+            .and_then(|data| data.attribute("label"))
+        {
+            Some(label) if !label.is_empty() => label.clone(),
+            _ => self.html_aware_text(option),
+        }
+    }
+
+    /// Der *index* einer `option`: wie viele Optionen derselben Liste vor
+    /// ihr stehen, 0 ohne Liste.
+    pub fn option_index(&self, option: NodeId) -> usize {
+        let Some(select) = self.listed_select(option) else {
+            return 0;
+        };
+        let mut index = 0usize;
+        self.walk_options(select, |other| {
+            if other == option {
+                return false;
+            }
+            index = index.saturating_add(1);
+            true
+        });
+        index
+    }
+
+    /// Der Setter von `selected`: setzt *selectedness* und *dirtiness*,
+    /// dann *reset a select's selectedness*.
+    pub fn set_option_selected(&mut self, option: NodeId, value: bool) {
+        if self.html_name(option) != Some("option") {
+            return;
+        }
+        self.set_selectedness(option, value);
+        if let Some(State::Option { dirty, .. }) = self.state_mut(option) {
+            *dirty = true;
+        }
+        if let Some(select) = self.cached_select(option) {
+            // Ohne `multiple` gibt eine neu gewählte Option die anderen
+            // frei.
+            if value {
+                self.deselect_others(select, option);
+            }
+            self.reset_selectedness(select, true);
+        }
+    }
+
+    /// Setzt nur die *selectedness* (der Konstruktor `Option`).
+    pub fn set_option_selectedness(&mut self, option: NodeId, value: bool) {
+        self.set_selectedness(option, value);
+    }
+
+    /// *selected index* eines `select`: die erste gewählte Option, -1
+    /// ohne.
+    pub fn selected_index(&self, select: NodeId) -> i64 {
+        let mut index = 0i64;
+        let mut found = false;
+        self.walk_options(select, |option| {
+            if self.selectedness(option) {
+                found = true;
+                return false;
+            }
+            index = index.saturating_add(1);
+            true
+        });
+        if found { index } else { -1 }
+    }
+
+    /// Wählt die erste Option von `select`, für die `matches` gilt, mit
+    /// *dirtiness*, alle anderen ab; dann *update a select's descendant
+    /// selectedcontent elements*. `matches` bekommt die Option und ihre
+    /// Stelle in der Liste.
+    fn choose_option(&mut self, select: NodeId, matches: impl Fn(&Self, NodeId, usize) -> bool) {
+        let options = self.list_of_options(select);
+        let mut first = None;
+        for (index, &option) in options.iter().enumerate() {
+            self.set_selectedness(option, false);
+            if first.is_none() && matches(self, option, index) {
+                first = Some(option);
+            }
+        }
+        if let Some(option) = first {
+            self.set_selectedness(option, true);
+            if let Some(State::Option { dirty, .. }) = self.state_mut(option) {
+                *dirty = true;
+            }
+        }
+        self.update_selectedcontents(select);
+    }
+
+    /// *set the selected index* (`selectedIndex`).
+    pub fn set_selected_index(&mut self, select: NodeId, value: i64) {
+        self.choose_option(select, |_, _, index| {
+            i64::try_from(index).is_ok_and(|index| index == value)
+        });
+    }
+
+    /// Der Getter von `value` an `select`: der Wert der ersten gewählten
+    /// Option, sonst leer.
+    pub fn select_value(&self, select: NodeId) -> DomString {
+        let mut value = DomString::default();
+        self.walk_options(select, |option| {
+            if self.selectedness(option) {
+                value = self.option_value(option);
+                return false;
+            }
+            true
+        });
+        value
+    }
+
+    /// Der Setter von `value` an `select`.
+    pub fn set_select_value(&mut self, select: NodeId, value: &DomString) {
+        self.choose_option(select, |document, option, _| {
+            document.option_value(option) == *value
+        });
     }
 
     // `selectedcontent`
@@ -1336,6 +1622,66 @@ mod tests {
             .expect("einfügbar");
         assert!(document.selectedness(c));
         assert!(document.selectedness(d));
+    }
+
+    #[test]
+    fn option_setter_and_groups() {
+        let mut document = Document::new();
+        let root = document.root();
+        let select = element(&mut document, "select", &[]);
+        append(&mut document, root, select);
+        let a = option(&mut document, "A", &[]);
+        let b = option(&mut document, "B", &[]);
+        let c = option(&mut document, "C", &[]);
+        for option in [a, b, c] {
+            append(&mut document, select, option);
+        }
+        assert!(document.selectedness(a));
+        // Der Setter von `selected` gibt die anderen frei, auch eine
+        // spätere, und die Auswahl ändert die Version des Baums.
+        let version = document.tree_version();
+        document.set_option_selected(c, true);
+        assert_ne!(document.tree_version(), version);
+        document.set_option_selected(b, true);
+        assert_eq!(
+            [a, b, c].map(|option| document.selectedness(option)),
+            [false, true, false]
+        );
+        assert_eq!(document.selected_index(select), 1);
+        // Abgewählt ist wieder die erste erlaubte gewählt.
+        document.append_attribute(
+            a,
+            Attribute::new(DomString::from("disabled"), DomString::new()),
+        );
+        document.set_option_selected(b, false);
+        assert_eq!(document.selected_index(select), 1);
+        // Kommen zwei gewählte Optionen in einer `optgroup` zugleich
+        // dazu, gewinnt die letzte wie beim Parsen.
+        let group = element(&mut document, "optgroup", &[]);
+        let d = option(&mut document, "D", &[("selected", "")]);
+        let e = option(&mut document, "E", &[("selected", "")]);
+        append(&mut document, group, d);
+        append(&mut document, group, e);
+        append(&mut document, select, group);
+        assert_eq!(
+            [b, d, e].map(|option| document.selectedness(option)),
+            [false, false, true]
+        );
+        // Eine abgeschaltete `optgroup` wieder einzuschalten wählt neu.
+        let other = element(&mut document, "select", &[]);
+        let disabled = element(&mut document, "optgroup", &[("disabled", "")]);
+        let f = option(&mut document, "F", &[]);
+        append(&mut document, root, other);
+        append(&mut document, other, disabled);
+        append(&mut document, disabled, f);
+        assert_eq!(document.selected_index(other), -1);
+        let index = document
+            .attributes(disabled)
+            .iter()
+            .position(|attribute| attribute.local_name == *"disabled")
+            .expect("disabled");
+        document.remove_attribute_at(disabled, index);
+        assert!(document.selectedness(f));
     }
 
     #[test]

@@ -9,12 +9,14 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 19a `reflect.rs` und `html_element.rs`, seit 19b `attr.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
-`location.rs`), die Algorithmen des DOM
+`location.rs`, seit 19d `forms.rs`), die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
 `crates/mb-dom/src/token_list.rs` und `crates/mb-dom/src/dataset.rs`,
 seit 19c `crates/mb-dom/src/serialize.rs` und
-`crates/mb-dom/src/interaction.rs`.
+`crates/mb-dom/src/interaction.rs`, seit 19d `crates/mb-dom/src/forms.rs`
+(Formularbesitzer) und `crates/mb-dom/src/input.rs` (Werte und Auswahl
+im Text).
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -48,6 +50,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
+| `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
+| `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location` |
 
 ## Wrapper
@@ -484,6 +488,76 @@ die WPT prüft, HTML aber nicht kennt.
   `NotSupportedError` bis Schritt 20; eine URL, die sich nicht lesen
   lässt, und ein ungültiges Schema werfen `SyntaxError`.
 
+### Formulare (19d)
+
+- **Formularbesitzer.** `mb-dom` merkt sich nur, was der Parser
+  zuordnet (*parser inserted flag*, der Zeiger auf das offene `form`);
+  alle anderen Besitzer folgen beim Lesen aus dem Baum: über das
+  Attribut `form`, wenn das Element im Dokument ist, sonst das nächste
+  `form` darüber (`Document::form_owner`). Ein Attribut `form` hebt die
+  Zuordnung des Parsers auf. `form` an den Elementen, `label.control`
+  und `labels` (ein lebendes `NodeList`, an einem versteckten `input`
+  *null*) lesen ihn so.
+- **`form.elements`** ist eine `HTMLFormControlsCollection` der
+  *listed* Elemente ohne Bildschaltflächen; Namen mit mehreren Elementen
+  geben eine lebende `RadioNodeList`, deren `value` das gewählte Radio
+  liest und wählt. Am `form` selbst gehen Indizes und Namen über
+  dieselbe Liste, Namen ohne Treffer dann über die `img` des Formulars
+  und zuletzt über die *past names map*, die einen alten Namen eines
+  Elements festhält. Wechselt das Element seinen Besitzer beim Einfügen,
+  Entfernen oder über das Attribut `form`, fällt es dort sofort heraus,
+  und diese Schritte gehen dann wie die Regel der Radiogruppe durch den
+  ganzen Baum; wechselt er nur, weil sich die ID ändert, auf die `form`
+  zeigt, merkt das erst das nächste Nachschlagen. `fieldset.elements`
+  ist eine `HTMLCollection`.
+- **Zurücksetzen und Absenden.** `reset()` und Schaltflächen vom Typ
+  `reset` feuern `reset` und setzen jedes Element zurück, solange nicht
+  schon ein Zurücksetzen läuft. `requestSubmit()` und Schaltflächen zum
+  Absenden feuern `submit` als `SubmitEvent` mit `submitter`; geschickt
+  wird noch nichts, denn es gibt keine Navigation (Schritt 20), und
+  `submit()` tut deshalb nichts. Der Typ einer Schaltfläche gilt, wie er
+  bei der Aktivierung ist, nicht beim Klick davor; ohne gültiges `type`
+  ist ein `button` mit `command` oder `commandfor` oder in einem
+  `select` vom Typ `button`.
+- **Werte.** `input` hat die vier Arten von `value` (*value*,
+  *default*, *default/on*, *filename*) mit Bereinigung je Typ: Text ohne
+  Zeilenumbrüche, URL und E-Mail ohne Leerraum am Rand, Zahlen,
+  Datum, Monat, Woche, Zeit und lokale Zeit nach ihrer Syntax, `range`
+  in seinen Grenzen und auf seinem Raster, Farben als `#rrggbb`. Ein
+  Typwechsel nimmt den Wert mit, gibt ihn ans Attribut oder holt ihn
+  von dort; ohne *dirty value flag* holt er ihn wie die Browser immer
+  vom Attribut. Eine Zahl über `f64` hinaus ist wie in den Browsern
+  leer. `textarea` hat einen Rohwert aus seinen Kindern, `value` mit
+  normalisierten Zeilenumbrüchen und `textLength`; `output` hat
+  `value` und `defaultValue` mit dem *default value override*. Kopien
+  übernehmen Wert, Wahl und `indeterminate`.
+- **Auswahl im Text.** `select()`, `selectionStart`, `selectionEnd`,
+  `selectionDirection`, `setSelectionRange()` und `setRangeText()` an
+  `input` (nur Text, Suche, URL, Telefon, Passwort) und `textarea`. Eine
+  geänderte Auswahl feuert `select` in einer Task; je Element wartet
+  höchstens eine. Wird der Wert kürzer, etwa über `defaultValue`, die
+  Bereinigung, das Zurücksetzen oder den Text eines `textarea` ohne
+  *dirty value flag*, rückt die Auswahl an sein Ende und bleibt dort,
+  auch wenn er wieder länger wird.
+- **`select` und `option`.** `options` (eine
+  `HTMLOptionsCollection` mit `length`, `selectedIndex`, `add()` und
+  `remove()`), `selectedOptions`, `selectedIndex`, `value`, `type`,
+  `length`, `item()`, `namedItem()`, `add()`, `remove()` und Indizes;
+  an `option` `selected`, `value`, `label`, `text` (ohne Skripte, Leerraum
+  zusammengefasst), `index` und `form`. Wird eine Option gewählt, gibt
+  sie ohne `multiple` die anderen frei; kommen mehrere gewählte zugleich
+  dazu, etwa in einer `optgroup`, gewinnt wie beim Parsen die letzte.
+  Eine `optgroup`, die `disabled` verliert, lässt das `select` neu
+  wählen.
+- **Radiogruppen.** Ein gewähltes Radio nimmt den übrigen seiner Gruppe
+  die Wahl, wenn es ins Dokument kommt oder einen Formularbesitzer
+  bekommt, wenn sich `name`, `form` oder sein Typ ändern, wenn das
+  Attribut `checked` es wählt und beim Zurücksetzen; beim Parsen gewinnt
+  so das letzte gewählte.
+- **`progress` und `meter`** lesen ihre Zahlen nach den *rules for
+  parsing floating-point number values* und beschneiden sie wie HTML;
+  die Setter schreiben das Attribut, `max` an `progress` nur über 0.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -515,7 +589,8 @@ die WPT prüft, HTML aber nicht kennt.
   Zahl, auch wenn ein Element die ID `length` trägt.
 - Die Elemente rechnet die Seite aus, wenn ein Skript sie liest, und hält
   die letzten acht Listen vor, solange sich weder Baum noch Attribute
-  ändern (`Document::tree_version` in `mb-dom`). Eine Schleife über
+  noch die Auswahl einer `option` ändern (`Document::tree_version` in
+  `mb-dom`). Eine Schleife über
   `length` und Indizes geht so nur einmal durch den Baum.
 - Seit 19b gibt es die Sammlungen des Dokuments als `HTMLCollection` mit
   dem Dokument als Wurzel: `images`, `embeds` (dieselbe wie `plugins`),
@@ -621,7 +696,19 @@ festhalten oder den Speicher füllen.
   Formatierungselemente, die Grenze für den Speicher nicht weit
   überschreiten.
 - Ein Wechsel des Fokus und die Gruppe eines Radios bezahlen die Vorfahren
-  und den Baum, den sie durchsuchen.
+  und den Baum, den sie durchsuchen. Seit 19d bezahlt auch eine Änderung
+  von `checked`, `name`, `type` oder `form` an einem `input`, die die
+  Regel der Radiogruppe anwenden kann
+  (`Document::may_settle_radio_group`), vorher den ganzen Baum, ebenso
+  das Zurücksetzen eines Radios mit `checked`; beim Einfügen zählen
+  gewählte `input` wie `option`.
+- Formularelemente bezahlen ihren Besitzer wie einen Weg zu den
+  Vorfahren, `form.elements` und die Namen am `form` wie eine
+  Sammlung. Neue Werte von `input`, `textarea` und `output` zählen wie
+  Daten mit dem Unterschied gegen `Scripting::dom_bytes`; `select()` und
+  die Auswahl bezahlen den Text des `textarea`, das sie messen. Der
+  Setter von `length` an `select` legt höchstens 100.000 Optionen auf
+  einmal an, wie HTML es verlangt, und bezahlt sie wie neue Knoten.
 - Neue Knoten zählen gegen `Scripting::dom_bytes` (`DOM_BYTES` = 256 MiB):
   128 Bytes je Knoten und 2 Bytes je Codeeinheit, bei Elementen und
   Attributen auch der Präfixe. Das Dokument gibt keinen
@@ -702,13 +789,20 @@ Später oder auf anderen Spuren:
   Operationen von `Location` als [LegacyUnforgeable] am Objekt (die
   Laufzeit kennt das nur für Attribute) und `ancestorOrigins` (es gibt
   noch kein `DOMStringList`); *XML serialization* und der Fragment-Parser
-  für XML; Absenden und Zurücksetzen von Formularen, `label` und
-  `summary` als Aktivierung und das genaue Formular eines Radios (19d),
-  dazu abwählen, wenn sich `name`, `form` oder die Stelle eines gewählten
-  Radios ändert; Fokus nach CSS über `hidden` hinaus, Reihenfolge mit
+  für XML; `label` und `summary` als Aktivierung; Fokus nach CSS über
+  `hidden` hinaus, Reihenfolge mit
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
+- Aus 19d: das Absenden selbst (Navigation, Schritt 20), `FormData` und
+  das Ereignis `formdata`, die Gültigkeit (`validity`, `willValidate`,
+  `checkValidity()`, `reportValidity()`, `setCustomValidity()`,
+  `:invalid`) und die Prüfung vor dem Absenden, `valueAsNumber`,
+  `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list`,
+  `showPicker()`, Farben nach CSS an `input type=color` (bisher nur
+  `#rrggbb` und `#rgb`), `dirName`, der Setter für Indizes an `select`
+  und `HTMLOptionsCollection`, die Wiederherstellung von Formularen und
+  die Eingabe über Tastatur und Maus
 
 ## Prüfung
 
@@ -799,7 +893,19 @@ Später oder auf anderen Spuren:
   mit `hashchange`, `location` mit allen Teilen, Sprüngen und Fehlern
   und `focus()`, `blur()` und `activeElement` mit den vier Ereignissen,
   nicht fokussierbaren Elementen und dem Fokus nach Entfernen und
-  Deaktivieren.
+  Deaktivieren. Seit 19d (`dom_tests/forms.rs`) Formularbesitzer mit
+  Attribut `form`, `form.elements` und `fieldset.elements`, benannter
+  Zugriff mit `RadioNodeList`, Bildern und *past names map*, `labels`
+  und `control`; `reset()`, `requestSubmit()`, Schaltflächen und
+  `SubmitEvent` mit allen Fehlern und dem Typ bei der Aktivierung; die
+  Werte je Art und Typ mit Typwechseln, `checked`, `defaultChecked` und
+  Kopien; die Auswahl im Text mit allen Arten von `setRangeText()`, dem
+  Ereignis `select` und dem Text des `textarea`; `select` und `option`
+  mit `options`, `selectedOptions`, `add()`, `remove()`, `length` und
+  dem Konstruktor `Option`; `output`, `fieldset` und `legend`;
+  Radiogruppen beim Parsen, Einfügen, Umbenennen, Typwechsel und
+  Zurücksetzen; `progress` und `meter`; und dass die Regel der
+  Radiogruppe ihren Weg durch den Baum bezahlt.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -814,7 +920,11 @@ Später oder auf anderen Spuren:
   `dataset`, `cargo test -p mb-dom serialize` seit 19c das Serialisieren
   mit Maskieren, Namensräumen, `template` und tiefen Bäumen und
   `cargo test -p mb-dom interaction` Zahlen nach HTML, `checked` gegen
-  das Attribut, die Gruppen der Radios und was fokussierbar ist.
+  das Attribut, die Gruppen der Radios und was fokussierbar ist, seit
+  19d auch die Regel der Radiogruppe; `cargo test -p mb-dom input`
+  prüft Zahlen, die Bereinigung je Typ und Typwechsel, `cargo test -p
+  mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
+  zugleich kommen.
   `cargo test -p mb-html fragment_parser` prüft, dass der Fragment-Parser
   in Stücken denselben Baum baut wie am Stück und nach der verlangten
   Menge neuer Knoten anhält, auch wenn sie lange Attribute tragen;

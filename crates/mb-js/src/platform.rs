@@ -435,6 +435,34 @@ pub fn define_interface(
     define_property_or_throw(agent, scope, global, key, &descriptor)
 }
 
+/// Macht eine *legacy factory function* (Abschnitt 3.7.2,
+/// [LegacyFactoryFunction]) im Realm sichtbar: die Funktion `factory` mit
+/// [[Construct]] als Eigenschaft des globalen Objekts unter ihrem Namen,
+/// beschreibbar und konfigurierbar, nicht aufzählbar. Ihr `prototype` ist
+/// das Prototypobjekt von `interface`, unveränderlich. Ein Aufruf ohne
+/// `new` wirft wie bei einem Schnittstellenobjekt einen TypeError
+/// ([`require_new_target`] im Verhalten von `factory`).
+pub fn define_legacy_factory_function(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    factory: &'static Builtin,
+    interface: &'static Interface,
+) -> Completion<()> {
+    debug_assert!(factory.constructor);
+    let function_prototype = agent.intrinsic(scope, realm, Intrinsic::FunctionPrototype);
+    let function =
+        builtin_function_with_prototype(agent, scope, realm, factory, function_prototype)?;
+    let prototype = interface_prototype_object(agent, scope, realm, interface)?;
+    let key = agent.key_from_units(scope, &units("prototype"))?;
+    let descriptor = PropertyDescriptor::data(prototype, false, false, false);
+    define_property_or_throw(agent, scope, function, key, &descriptor)?;
+    let global = agent.global_object(scope, realm);
+    let key = agent.key_from_units(scope, &units(factory.name))?;
+    let descriptor = PropertyDescriptor::data(function, true, false, true);
+    define_property_or_throw(agent, scope, global, key, &descriptor)
+}
+
 /// Legt die Objekte von `interface` im Realm an, wenn es sie noch nicht
 /// gibt, und gibt die Nummer der Schnittstelle zurück.
 fn ensure_objects(

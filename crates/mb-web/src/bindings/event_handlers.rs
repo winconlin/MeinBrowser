@@ -499,12 +499,6 @@ const EVENT_PARAMETERS: [&str; 1] = ["event"];
 /// Die Parameter von `onerror` am Fenster (OnErrorEventHandler).
 const ERROR_PARAMETERS: [&str; 5] = ["event", "source", "lineno", "colno", "error"];
 
-/// Die Elemente, die einen Formularbesitzer haben können
-/// (*form-associated elements*, ohne eigene Elemente).
-const FORM_ASSOCIATED: [&str; 8] = [
-    "button", "fieldset", "img", "input", "object", "output", "select", "textarea",
-];
-
 /// Ein Inhaltsattribut eines Handlers: der Name des Handlers und ob er dem
 /// Fenster gehört.
 #[derive(Clone, Copy)]
@@ -828,52 +822,7 @@ pub(crate) fn current_value<'s>(
 }
 
 /// Der Formularbesitzer (*form owner*) von `node`, wenn es zu einem
-/// Formular gehören kann (*reset the form owner*): Hat es als *listed
-/// element* (alle außer `img`) ein Attribut `form` und hängt am Dokument,
-/// ist es das erste Element mit dieser ID, wenn das ein `form` ist; sonst
-/// das nächste `form` unter seinen Vorfahren. Den Zeiger des Parsers auf
-/// das offene Formular (*form element pointer*) gibt es dabei nicht.
+/// Formular gehören kann ([`Document::form_owner`]).
 fn form_owner(agent: &Agent, document: &Document, node: NodeId) -> Completion<Option<NodeId>> {
-    let Some(element) = document.element(node) else {
-        return Ok(None);
-    };
-    if element.namespace != Some(Namespace::Html)
-        || !FORM_ASSOCIATED
-            .iter()
-            .any(|&name| element.local_name == *name)
-    {
-        return Ok(None);
-    }
-    let form_attribute = if element.is_html("img") {
-        None
-    } else {
-        document
-            .attributes(node)
-            .iter()
-            .find(|attribute| attribute.namespace.is_none() && attribute.local_name == *"form")
-            .map(|attribute| attribute.value.clone())
-    };
-    let root = document.root();
-    let mut ancestors = Vec::new();
-    let mut current = document.parent(node);
-    while let Some(ancestor) = current {
-        ancestors.push(ancestor);
-        current = document.parent(ancestor);
-    }
-    spend_nodes(agent, ancestors.len())?;
-    if let Some(id) = form_attribute
-        && ancestors.last() == Some(&root)
-    {
-        let found = measure(agent, |work| document.element_by_id(root, &id, work))?;
-        return Ok(found.filter(|&found| {
-            document
-                .element(found)
-                .is_some_and(|element| element.is_html("form"))
-        }));
-    }
-    Ok(ancestors.into_iter().find(|&ancestor| {
-        document
-            .element(ancestor)
-            .is_some_and(|element| element.is_html("form"))
-    }))
+    measure(agent, |work| document.form_owner(node, work))
 }

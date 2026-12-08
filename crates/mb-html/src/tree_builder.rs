@@ -2079,6 +2079,15 @@ impl TreeBuilder {
         {
             return;
         }
+        // „Create an element for the token“: Ein formularzugeordnetes
+        // Element gehört dem `form`, auf das der Zeiger zeigt, außer in
+        // Template-Inhalten und Fragmenten.
+        if let Some(form) = self.form
+            && self.context.is_none()
+            && !self.parsing_template_contents()
+        {
+            self.document.set_parser_form_owner(element, form, parent);
+        }
         let inserted = self.document.insert_before(parent, element, before);
         debug_assert!(inserted.is_ok(), "Einfügen nach dem Standard gültig");
     }

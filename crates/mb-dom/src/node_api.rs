@@ -28,6 +28,7 @@ use mb_base::DomString;
 
 use crate::attributes::attribute_units;
 
+use crate::html::State;
 use crate::{Change, Document, Namespace, NodeId, NodeKind, Payload};
 
 /// Ein Fehler, den der DOM Standard als `DOMException` wirft. Der Name ist
@@ -130,7 +131,7 @@ fn is_character_data(kind: NodeKind) -> bool {
 }
 
 /// Ob die Art ein `Text` ist; ein `CDATASection` erbt von `Text`.
-fn is_text(kind: NodeKind) -> bool {
+pub(crate) fn is_text(kind: NodeKind) -> bool {
     matches!(kind, NodeKind::Text | NodeKind::CdataSection)
 }
 
@@ -212,6 +213,24 @@ pub enum ElementFilter {
     /// Die HTML-Elemente, deren Attribut `name` genau der Text ist
     /// (`getElementsByName`).
     Name(DomString),
+    /// Die Elemente eines `form`, das die Wurzel ist (`form.elements`):
+    /// die *listed*, die es besitzt, ohne die im Zustand *Image Button*,
+    /// im ganzen Baum des `form` (HTML §4.10.3).
+    FormElements,
+    /// Davon die mit dieser ID oder diesem Attribut `name` (die
+    /// `RadioNodeList` von `form[name]` und `elements.namedItem(name)`).
+    FormNamed(DomString),
+    /// Die `img` mit dieser ID oder diesem Attribut `name`, die das `form`
+    /// besitzt (`form[name]`, wenn kein Element aus `form.elements` passt).
+    FormNamedImages(DomString),
+    /// Die *listed* Nachkommen (`fieldset.elements`).
+    Listed,
+    /// Die `label` im Baum der Wurzel, die sie beschriften (`labels`).
+    Labels,
+    /// Die Optionen eines `select` (*list of options*, `options`).
+    Options,
+    /// Davon die gewählten (`selectedOptions`).
+    SelectedOptions,
 }
 
 impl ElementFilter {
@@ -761,8 +780,11 @@ const BATCH: usize = 64;
 pub struct TreeSize {
     /// Die Knoten, mit denen in Template-Inhalten.
     pub nodes: usize,
-    /// Die HTML-Elemente `option` und `selectedcontent`. Ihre Schritte
-    /// beim Einfügen und Entfernen gehen über das ganze `select`.
+    /// Die HTML-Elemente `option` und `selectedcontent`, die gewählten
+    /// `input` und die Elemente in einer *past names map*. Ihre Schritte
+    /// beim Einfügen und Entfernen gehen über das ganze `select` oder, für
+    /// die Regel der Radiogruppe und den Formularbesitzer, über den ganzen
+    /// Baum.
     pub options: usize,
     /// Die Codeeinheiten der Daten, der Namen und der Attribute.
     pub units: usize,
@@ -872,18 +894,26 @@ impl Document {
         };
         size.units = match self.payload(node) {
             Some(Payload::Element(element)) => {
-                if element.is_html("option") || element.is_html("selectedcontent") {
+                if element.is_html("option")
+                    || element.is_html("selectedcontent")
+                    || matches!(element.state, State::Input { checked: true, .. })
+                    || self.past_name_index.contains_key(&node)
+                {
                     size.options = 1;
                 }
                 let name = element
                     .local_name
                     .len()
                     .saturating_add(element.prefix.as_ref().map_or(0, DomString::len));
-                element.attributes.iter().fold(name, |units, attribute| {
-                    units
-                        .saturating_add(crate::ATTRIBUTE_UNITS)
-                        .saturating_add(attribute_units(attribute))
-                })
+                element
+                    .attributes
+                    .iter()
+                    .fold(name, |units, attribute| {
+                        units
+                            .saturating_add(crate::ATTRIBUTE_UNITS)
+                            .saturating_add(attribute_units(attribute))
+                    })
+                    .saturating_add(element.state.value_units())
             }
             Some(Payload::Text(data) | Payload::CdataSection(data) | Payload::Comment(data)) => {
                 data.len()
@@ -1039,6 +1069,14 @@ impl Document {
                 attribute: *attribute,
             },
             ElementFilter::Name(name) => Matcher::Name(name.clone()),
+            // Die Formularsammlungen gehen eigene Wege (`forms.rs`).
+            ElementFilter::FormElements
+            | ElementFilter::FormNamed(_)
+            | ElementFilter::FormNamedImages(_)
+            | ElementFilter::Listed
+            | ElementFilter::Labels
+            | ElementFilter::Options
+            | ElementFilter::SelectedOptions => Matcher::None,
         }
     }
 
@@ -1168,8 +1206,12 @@ impl Document {
         filter: &ElementFilter,
         work: &mut dyn FnMut(usize) -> bool,
     ) -> Option<Vec<NodeId>> {
-        let matcher = self.matcher(filter);
         let mut tally = Tally::new(work);
+        if let Some(found) = self.filter_form_elements(root, filter, &mut tally)? {
+            tally.flush()?;
+            return Some(found);
+        }
+        let matcher = self.matcher(filter);
         let mut found = Vec::new();
         if *filter == ElementFilter::Children {
             for child in self.children(root) {

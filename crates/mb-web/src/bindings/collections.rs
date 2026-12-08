@@ -33,7 +33,8 @@
 //!
 //! Die Elemente einer Sammlung rechnet die Seite aus, wenn ein Skript sie
 //! liest, und hält die letzten [`RECENT`] Listen vor, solange sich weder
-//! Baum noch Attribute ändern ([`mb_dom::Document::tree_version`]). Eine
+//! Baum noch Attribute noch die Auswahl einer `option` ändern
+//! ([`mb_dom::Document::tree_version`]). Eine
 //! Schleife über `length` und Indizes geht so nur einmal durch den Baum.
 //! Das Ausrechnen kostet Quote wie jeder Durchlauf eines Bindings.
 
@@ -57,8 +58,8 @@ use mb_js::value::Value;
 use super::event_target::realm_of;
 use super::node::wrap;
 use super::{
-    cell_len, cell_number, cell_set_number, entry, interface_object, is_cell, measure, new_cell,
-    null, number, require_arguments, spend_nodes, spend_units, to_dom_string,
+    cell_len, cell_number, cell_set_number, dom_string_value, entry, interface_object, is_cell,
+    measure, new_cell, null, number, require_arguments, spend_nodes, spend_units, to_dom_string,
 };
 use crate::script::host::{WindowHost, window_host};
 
@@ -82,21 +83,40 @@ pub(crate) enum Members {
     ChildNodes,
     /// Elemente nach einem Filter (eine `HTMLCollection`).
     Elements(ElementFilter),
-    /// Elemente nach einem Filter als `NodeList` (`getElementsByName`).
+    /// Elemente nach einem Filter als `NodeList` (`getElementsByName`,
+    /// `labels`).
     ElementNodes(ElementFilter),
+    /// Die Elemente eines `form` als `HTMLFormControlsCollection`
+    /// (`form.elements`).
+    FormControls,
+    /// Die Optionen eines `select` als `HTMLOptionsCollection`
+    /// (`select.options`).
+    Options,
+    /// Elemente nach einem Filter als `RadioNodeList`.
+    Radio(ElementFilter),
 }
 
 impl Members {
     /// Die Codeeinheiten im Filter.
     fn units(&self) -> usize {
-        let (Members::Elements(filter) | Members::ElementNodes(filter)) = self else {
+        let (Members::Elements(filter) | Members::ElementNodes(filter) | Members::Radio(filter)) =
+            self
+        else {
             return 0;
         };
         match filter {
-            ElementFilter::Children | ElementFilter::Html { .. } => 0,
+            ElementFilter::Children
+            | ElementFilter::Html { .. }
+            | ElementFilter::FormElements
+            | ElementFilter::Listed
+            | ElementFilter::Labels
+            | ElementFilter::Options
+            | ElementFilter::SelectedOptions => 0,
             ElementFilter::QualifiedName(text)
             | ElementFilter::ClassNames(text)
-            | ElementFilter::Name(text) => text.len(),
+            | ElementFilter::Name(text)
+            | ElementFilter::FormNamed(text)
+            | ElementFilter::FormNamedImages(text) => text.len(),
             ElementFilter::NamespaceAndLocalName {
                 namespace,
                 local_name,
@@ -212,6 +232,9 @@ pub(crate) fn collection<'s>(
     let interface = match key.1 {
         Members::ChildNodes | Members::ElementNodes(_) => &NODE_LIST,
         Members::Elements(_) => &HTML_COLLECTION,
+        Members::FormControls => &HTML_FORM_CONTROLS_COLLECTION,
+        Members::Options => &HTML_OPTIONS_COLLECTION,
+        Members::Radio(_) => &RADIO_NODE_LIST,
     };
     let id_value = agent
         .heap()
@@ -296,8 +319,16 @@ fn nodes(agent: &Agent, host: &WindowHost, id: usize) -> Completion<Rc<[NodeId]>
             measure(agent, |work| document.measure_children(entry.root, work))?;
             document.children(entry.root).collect()
         }
-        Members::Elements(filter) | Members::ElementNodes(filter) => measure(agent, |work| {
-            document.filter_elements(entry.root, filter, work)
+        Members::Elements(filter) | Members::ElementNodes(filter) | Members::Radio(filter) => {
+            measure(agent, |work| {
+                document.filter_elements(entry.root, filter, work)
+            })?
+        }
+        Members::FormControls => measure(agent, |work| {
+            document.filter_elements(entry.root, &ElementFilter::FormElements, work)
+        })?,
+        Members::Options => measure(agent, |work| {
+            document.filter_elements(entry.root, &ElementFilter::Options, work)
         })?,
     };
     let nodes: Rc<[NodeId]> = nodes.into();
@@ -518,4 +549,364 @@ fn named_item<'s>(
         }
         None => Ok(null(agent, scope)),
     }
+}
+
+// Die Sammlungen der Formulare (HTML, Abschnitte 2.6.2.2 und 2.6.2.3)
+
+/// Die Knoten der Sammlung mit `members` unter `root`; beim ersten Mal
+/// entsteht sie dafür.
+pub(crate) fn members_of(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    root: NodeId,
+    members: Members,
+) -> Completion<Rc<[NodeId]>> {
+    let object = collection(agent, scope, host, root, members)?;
+    let id = id_of(agent, scope, object)?;
+    nodes(agent, host, id)
+}
+
+/// Die Wurzel der lebenden Sammlung hinter `object`.
+fn root_of(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    object: Local<'_>,
+) -> Completion<NodeId> {
+    let id = id_of(agent, scope, object)?;
+    let root = host
+        .collections
+        .borrow()
+        .entries
+        .get(id)
+        .map(|entry| entry.root);
+    root.ok_or_else(|| throw_type_error(agent))
+}
+
+/// Das erste Element unter `nodes` mit der ID oder dem Namen `name`
+/// (`namedItem` einer `HTMLCollection`); `None` für den leeren Namen.
+pub(crate) fn first_named(
+    agent: &Agent,
+    host: &WindowHost,
+    nodes: &[NodeId],
+    name: &DomString,
+) -> Completion<Option<NodeId>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    spend_nodes(agent, nodes.len())?;
+    spend_units(agent, nodes.len().saturating_mul(name.len()))?;
+    let document = host.document.borrow();
+    Ok(nodes
+        .iter()
+        .copied()
+        .find(|&node| document.has_id_or_name(node, name)))
+}
+
+// HTMLFormControlsCollection
+
+static CONTROLS_OBJECT: Builtin =
+    interface_object("HTMLFormControlsCollection", 0, illegal_constructor);
+static CONTROLS_OPERATIONS: [Builtin; 1] = [entry("namedItem", 1, controls_named_item)];
+static CONTROLS_NAMED: Named = Named {
+    names: supported_names,
+    getter: controls_named_getter,
+    setter: None,
+    deleter: None,
+    unenumerable: true,
+    override_builtins: false,
+};
+
+/// Die Schnittstelle `HTMLFormControlsCollection` (`form.elements`):
+///
+/// ```webidl
+/// [Exposed=Window]
+/// interface HTMLFormControlsCollection : HTMLCollection {
+///   getter (RadioNodeList or Element)? namedItem(DOMString name);
+/// };
+/// ```
+pub(crate) static HTML_FORM_CONTROLS_COLLECTION: Interface = Interface {
+    parent: Some(&HTML_COLLECTION),
+    operations: &CONTROLS_OPERATIONS,
+    named: Some(&CONTROLS_NAMED),
+    ..Interface::new("HTMLFormControlsCollection", &CONTROLS_OBJECT)
+};
+
+/// `namedItem(name)` der Elemente eines Formulars: das eine Element mit
+/// der ID oder dem Namen, bei mehreren eine lebende `RadioNodeList`.
+fn controls_lookup<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    object: Local<'_>,
+    name: DomString,
+) -> Completion<Option<Local<'s>>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let host = window_host(agent)?;
+    let root = root_of(agent, scope, &host, object)?;
+    let id = id_of(agent, scope, object)?;
+    let nodes = nodes(agent, &host, id)?;
+    spend_nodes(agent, nodes.len())?;
+    spend_units(agent, nodes.len().saturating_mul(name.len()))?;
+    let found: Vec<NodeId> = {
+        let document = host.document.borrow();
+        nodes
+            .iter()
+            .copied()
+            .filter(|&node| document.has_id_or_name(node, &name))
+            .take(2)
+            .collect()
+    };
+    match found.as_slice() {
+        [] => Ok(None),
+        [node] => {
+            let realm = realm_of(agent, &host)?;
+            wrap(agent, scope, &host, realm, *node).map(Some)
+        }
+        _ => collection(
+            agent,
+            scope,
+            &host,
+            root,
+            Members::Radio(ElementFilter::FormNamed(name)),
+        )
+        .map(Some),
+    }
+}
+
+fn controls_named_item<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &HTML_FORM_CONTROLS_COLLECTION)?;
+    require_arguments(agent, call, 1)?;
+    let name = to_dom_string(agent, scope, call.arguments[0])?;
+    let found = controls_lookup(agent, scope, this, name)?;
+    Ok(found.unwrap_or_else(|| null(agent, scope)))
+}
+
+fn controls_named_getter<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    object: Local<'_>,
+    name: &[u16],
+) -> Completion<Option<Local<'s>>> {
+    spend_units(agent, name.len())?;
+    controls_lookup(agent, scope, object, DomString::from_code_units(name))
+}
+
+// RadioNodeList
+
+static RADIO_OBJECT: Builtin = interface_object("RadioNodeList", 0, illegal_constructor);
+static RADIO_VALUE_GETTER: Builtin = entry("get value", 0, get_radio_value);
+static RADIO_VALUE_SETTER: Builtin = entry("set value", 1, set_radio_value);
+static RADIO_ATTRIBUTES: [Attribute; 1] = [Attribute::writable(
+    "value",
+    &RADIO_VALUE_GETTER,
+    &RADIO_VALUE_SETTER,
+)];
+
+/// Die Schnittstelle `RadioNodeList`:
+///
+/// ```webidl
+/// [Exposed=Window]
+/// interface RadioNodeList : NodeList {
+///   attribute DOMString value;
+/// };
+/// ```
+pub(crate) static RADIO_NODE_LIST: Interface = Interface {
+    parent: Some(&NODE_LIST),
+    attributes: &RADIO_ATTRIBUTES,
+    ..Interface::new("RadioNodeList", &RADIO_OBJECT)
+};
+
+/// Die Knoten einer `RadioNodeList` mit ihrem Host.
+fn radio_nodes(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<(Rc<WindowHost>, Rc<[NodeId]>)> {
+    let this = this_object(agent, scope, call, &RADIO_NODE_LIST)?;
+    let id = id_of(agent, scope, this)?;
+    let host = window_host(agent)?;
+    let nodes = nodes(agent, &host, id)?;
+    spend_nodes(agent, nodes.len())?;
+    Ok((host, nodes))
+}
+
+/// `value`: der Wert des ersten gewählten Radios, `on` ohne Attribut
+/// `value`, sonst leer.
+fn get_radio_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, nodes) = radio_nodes(agent, scope, call)?;
+    let value = {
+        let document = host.document.borrow();
+        nodes
+            .iter()
+            .find(|&&node| document.is_input_of_type(node, "radio") && document.checkedness(node))
+            .map(|&node| {
+                document
+                    .element(node)
+                    .and_then(|element| element.attribute("value"))
+                    .cloned()
+                    .unwrap_or_else(|| DomString::from("on"))
+            })
+            .unwrap_or_default()
+    };
+    dom_string_value(agent, scope, &value)
+}
+
+/// `value = text`: wählt das erste Radio mit diesem Wert; `on` passt auch
+/// zu einem ohne Attribut `value`.
+fn set_radio_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_arguments(agent, call, 1)?;
+    let (host, nodes) = radio_nodes(agent, scope, call)?;
+    let value = to_dom_string(agent, scope, call.arguments[0])?;
+    spend_units(agent, nodes.len().saturating_mul(value.len()))?;
+    let on = value == *"on";
+    let found = {
+        let document = host.document.borrow();
+        nodes.iter().copied().find(|&node| {
+            document.is_input_of_type(node, "radio")
+                && match document
+                    .element(node)
+                    .and_then(|element| element.attribute("value"))
+                {
+                    Some(own) => *own == value,
+                    None => on,
+                }
+        })
+    };
+    if let Some(radio) = found {
+        super::activation::check_radio(agent, &host, radio)?;
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+// HTMLOptionsCollection
+
+static OPTIONS_OBJECT: Builtin = interface_object("HTMLOptionsCollection", 0, illegal_constructor);
+static OPTIONS_LENGTH_GETTER: Builtin = entry("get length", 0, get_options_length);
+static OPTIONS_LENGTH_SETTER: Builtin = entry("set length", 1, set_options_length);
+static OPTIONS_SELECTED_INDEX_GETTER: Builtin =
+    entry("get selectedIndex", 0, get_options_selected_index);
+static OPTIONS_SELECTED_INDEX_SETTER: Builtin =
+    entry("set selectedIndex", 1, set_options_selected_index);
+static OPTIONS_ATTRIBUTES: [Attribute; 2] = [
+    Attribute::writable("length", &OPTIONS_LENGTH_GETTER, &OPTIONS_LENGTH_SETTER),
+    Attribute::writable(
+        "selectedIndex",
+        &OPTIONS_SELECTED_INDEX_GETTER,
+        &OPTIONS_SELECTED_INDEX_SETTER,
+    ),
+];
+static OPTIONS_OPERATIONS: [Builtin; 2] = [
+    entry("add", 1, options_add),
+    entry("remove", 1, options_remove),
+];
+
+/// Die Schnittstelle `HTMLOptionsCollection` (`select.options`); den
+/// Setter für Indizes gibt es noch nicht:
+///
+/// ```webidl
+/// [Exposed=Window]
+/// interface HTMLOptionsCollection : HTMLCollection {
+///   [CEReactions] attribute unsigned long length;
+///   [CEReactions] setter undefined (unsigned long index, HTMLOptionElement? option);
+///   [CEReactions] undefined add((HTMLOptionElement or HTMLOptGroupElement) element, optional (HTMLElement or long)? before = null);
+///   [CEReactions] undefined remove(long index);
+///   attribute long selectedIndex;
+/// };
+/// ```
+pub(crate) static HTML_OPTIONS_COLLECTION: Interface = Interface {
+    parent: Some(&HTML_COLLECTION),
+    attributes: &OPTIONS_ATTRIBUTES,
+    operations: &OPTIONS_OPERATIONS,
+    ..Interface::new("HTMLOptionsCollection", &OPTIONS_OBJECT)
+};
+
+/// Der `select` hinter einem `HTMLOptionsCollection`.
+fn options_select(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<(Rc<WindowHost>, NodeId)> {
+    let this = this_object(agent, scope, call, &HTML_OPTIONS_COLLECTION)?;
+    let host = window_host(agent)?;
+    let select = root_of(agent, scope, &host, this)?;
+    Ok((host, select))
+}
+
+fn get_options_length<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &HTML_OPTIONS_COLLECTION)?;
+    let length = length_of(agent, scope, this)?;
+    Ok(length_value(agent, scope, length))
+}
+
+fn set_options_length<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, select) = options_select(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let length = idl::to_unsigned_long(agent, scope, call.arguments[0], Integer::Wrap)?;
+    super::forms::set_options_length(agent, scope, &host, select, length)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+fn get_options_selected_index<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, select) = options_select(agent, scope, call)?;
+    super::forms::selected_index(agent, scope, &host, select)
+}
+
+fn set_options_selected_index<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, select) = options_select(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let index = idl::to_long(agent, scope, call.arguments[0], Integer::Wrap)?;
+    super::forms::set_selected_index(agent, scope, &host, select, index)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+fn options_add<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, select) = options_select(agent, scope, call)?;
+    super::forms::add_option(agent, scope, call, &host, select)
+}
+
+fn options_remove<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, select) = options_select(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let index = idl::to_long(agent, scope, call.arguments[0], Integer::Wrap)?;
+    super::forms::remove_option(agent, scope, &host, select, index)?;
+    Ok(idl::undefined(agent, scope))
 }

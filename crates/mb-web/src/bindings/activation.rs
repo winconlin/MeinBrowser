@@ -20,10 +20,12 @@
 //! das *legacy-canceled-activation behavior*, das den alten Zustand
 //! zurückholt. Ein Link springt bisher nur zu einem Fragment desselben
 //! Dokuments ([`super::location`]); ein anderes Ziel, ein anderes
-//! Browserfenster (`target`) oder `download` tun noch nichts. Absenden und
-//! Zurücksetzen von Formularen, `label` und `summary` kommen mit den
-//! Formularen; Schaltflächen haben schon ein Aktivierungsverhalten, das
-//! nichts tut, damit ein Link um sie herum nicht folgt.
+//! Browserfenster (`target`) oder `download` tun noch nichts. Schaltflächen
+//! zum Absenden feuern `submit` an ihrem Formular, ohne etwas abzuschicken,
+//! die zum Zurücksetzen setzen es zurück ([`super::forms`]); `label` und
+//! `summary` kommen noch. Die übrigen Schaltflächen haben ein
+//! Aktivierungsverhalten, das nichts tut, damit ein Link um sie herum nicht
+//! folgt.
 //!
 //! `click()` schickt ein `MouseEvent` statt eines `PointerEvent`, das es
 //! noch nicht gibt.
@@ -32,6 +34,7 @@
 
 use std::rc::Rc;
 
+use mb_dom::input::InputKind;
 use mb_dom::{Document, Namespace, NodeId};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::BuiltinCall;
@@ -42,6 +45,7 @@ use mb_url::Url;
 use super::element::HTML_ELEMENT;
 use super::event;
 use super::event_target::{dispatch, fire_event, realm_of};
+use super::forms;
 use super::html_element::HTML_INPUT_ELEMENT;
 use super::location;
 use super::node::{this_node, wrap_option};
@@ -55,8 +59,13 @@ pub(crate) enum Behavior {
     Checkbox,
     Radio,
     Link,
-    /// Ein Verhalten, das es noch nicht gibt (Absenden, Zurücksetzen,
-    /// Dateiauswahl); es hält die Suche nach einem Ziel trotzdem an.
+    /// Eine Schaltfläche zum Absenden (*submit button*).
+    Submit,
+    /// Eine Schaltfläche zum Zurücksetzen.
+    Reset,
+    /// Ein Verhalten, das es noch nicht gibt (Dateiauswahl, Farbwahl) oder
+    /// das nichts tut (`button`); es hält die Suche nach einem Ziel
+    /// trotzdem an.
     Nothing,
 }
 
@@ -66,19 +75,19 @@ pub(crate) fn behavior(document: &Document, node: NodeId) -> Option<Behavior> {
     match element.namespace {
         Some(Namespace::Html) => match element.local_name.as_ascii()? {
             "a" | "area" => Some(Behavior::Link),
-            "button" => Some(Behavior::Nothing),
-            "input" => {
-                if document.is_input_of_type(node, "checkbox") {
-                    Some(Behavior::Checkbox)
-                } else if document.is_input_of_type(node, "radio") {
-                    Some(Behavior::Radio)
-                } else {
-                    ["submit", "image", "reset", "button", "file", "color"]
-                        .iter()
-                        .any(|kind| document.is_input_of_type(node, kind))
-                        .then_some(Behavior::Nothing)
-                }
-            }
+            "button" => Some(match forms::button_type(document, node) {
+                "submit" => Behavior::Submit,
+                "reset" => Behavior::Reset,
+                _ => Behavior::Nothing,
+            }),
+            "input" => match document.input_kind(node)? {
+                InputKind::Checkbox => Some(Behavior::Checkbox),
+                InputKind::Radio => Some(Behavior::Radio),
+                InputKind::Submit | InputKind::Image => Some(Behavior::Submit),
+                InputKind::Reset => Some(Behavior::Reset),
+                InputKind::Button | InputKind::File | InputKind::Color => Some(Behavior::Nothing),
+                _ => None,
+            },
             _ => None,
         },
         Some(Namespace::Svg) if element.local_name == *"a" => Some(Behavior::Link),
@@ -122,7 +131,7 @@ pub(crate) fn pre_activation(
             let other = check_radio(agent, host, node)?;
             previous = if checked { Some(node) } else { other };
         }
-        Behavior::Link | Behavior::Nothing => {}
+        Behavior::Link | Behavior::Submit | Behavior::Reset | Behavior::Nothing => {}
     }
     Ok(Activation {
         node,
@@ -162,7 +171,7 @@ pub(crate) fn finish(
                     None => host.document.borrow_mut().set_checkedness(node, false),
                 }
             }
-            Behavior::Link | Behavior::Nothing => {}
+            Behavior::Link | Behavior::Submit | Behavior::Reset | Behavior::Nothing => {}
         }
         return Ok(());
     }
@@ -183,7 +192,45 @@ pub(crate) fn finish(
             Ok(())
         }
         Behavior::Link => follow_hyperlink(agent, host, node),
-        Behavior::Nothing => Ok(()),
+        // Ein Listener kann `type` geändert haben; es gilt der Zustand
+        // jetzt.
+        Behavior::Submit | Behavior::Reset | Behavior::Nothing => {
+            let now = behavior(&host.document.borrow(), node);
+            match now {
+                Some(behavior @ (Behavior::Submit | Behavior::Reset)) => {
+                    form_button(agent, scope, host, node, behavior)
+                }
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+/// Das Aktivierungsverhalten einer Schaltfläche zum Absenden oder
+/// Zurücksetzen: nichts, wenn sie abgeschaltet ist oder kein Formular
+/// hat, sonst *submit* oder *reset* ihres Formularbesitzers.
+fn form_button(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+    behavior: Behavior,
+) -> Completion<()> {
+    let owner = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.measure_ancestors(node, work))?;
+        if document.is_actually_disabled(node) {
+            return Ok(());
+        }
+        measure(agent, |work| document.form_owner(node, work))?
+    };
+    let Some(form) = owner else {
+        return Ok(());
+    };
+    if behavior == Behavior::Reset {
+        forms::reset_form(agent, scope, host, form)
+    } else {
+        forms::submit_form(agent, scope, host, form, Some(node))
     }
 }
 
@@ -195,7 +242,11 @@ fn radio_group(agent: &Agent, host: &WindowHost, radio: NodeId) -> Completion<Ve
 
 /// Wählt `radio`; die übrigen Radios seiner Gruppe sind dann nicht mehr
 /// gewählt. Gibt zurück, welches von ihnen es vorher war.
-fn check_radio(agent: &Agent, host: &WindowHost, radio: NodeId) -> Completion<Option<NodeId>> {
+pub(crate) fn check_radio(
+    agent: &Agent,
+    host: &WindowHost,
+    radio: NodeId,
+) -> Completion<Option<NodeId>> {
     let group = radio_group(agent, host, radio)?;
     let mut document = host.document.borrow_mut();
     let previous = group

@@ -24,13 +24,16 @@ use mb_base::DomString;
 
 mod attributes;
 pub mod dataset;
+mod forms;
 mod html;
+pub mod input;
 mod interaction;
 mod node_api;
 mod serialize;
 pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
+pub use forms::FormNamed;
 pub use html::ScriptFlags;
 
 pub use node_api::{
@@ -303,6 +306,17 @@ pub struct Document {
     /// berechnen, zum Vergleich.
     #[cfg(test)]
     select_without_shortcuts: bool,
+    /// Die Formularbesitzer, die der Parser gesetzt hat (*parser inserted
+    /// flag*), und umgekehrt je `form` seine Elemente daraus. Alle anderen
+    /// Besitzer folgen aus dem Baum, siehe `forms.rs`.
+    parser_form_owners: BTreeMap<NodeId, NodeId>,
+    parser_form_members: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    /// Die *past names map* je `form` und ein Zähler für das Alter ihrer
+    /// Einträge; dazu umgekehrt je Element die Formulare und Namen, unter
+    /// denen es dort steht.
+    past_names: BTreeMap<NodeId, BTreeMap<DomString, forms::PastName>>,
+    past_name_clock: u64,
+    past_name_index: BTreeMap<NodeId, BTreeMap<NodeId, BTreeSet<DomString>>>,
 }
 
 impl Default for Document {
@@ -340,6 +354,11 @@ impl Document {
             options: 0,
             #[cfg(test)]
             select_without_shortcuts: false,
+            parser_form_owners: BTreeMap::new(),
+            parser_form_members: BTreeMap::new(),
+            past_names: BTreeMap::new(),
+            past_name_clock: 0,
+            past_name_index: BTreeMap::new(),
         };
         document.push(Payload::Document);
         document
@@ -837,11 +856,18 @@ impl Document {
             self.update_option_lists(node);
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen.
+            let mut named = Vec::new();
             let mut current = Some(node);
             while let Some(descendant) = current {
                 self.visit(1);
                 self.insertion_steps(descendant);
+                if self.has_past_names(descendant) {
+                    named.push(descendant);
+                }
                 current = self.following(descendant, node);
+            }
+            for element in named {
+                self.recheck_past_names(element);
             }
         }
         self.children_changed_steps(parent);
@@ -908,11 +934,25 @@ impl Document {
         self.journal.push(Change::Removed { node, parent });
         self.tree_version = self.tree_version.wrapping_add(1);
         self.update_option_lists(node);
+        // Die alte Wurzel brauchen nur Zuordnungen des Parsers.
+        let old_root = self
+            .has_parser_form_owners()
+            .then(|| self.root_counted(parent));
+        let mut named = Vec::new();
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.visit(1);
             self.removing_steps(descendant);
+            if let Some(old_root) = old_root {
+                self.form_removing_steps(descendant, node, old_root);
+            }
+            if self.has_past_names(descendant) {
+                named.push(descendant);
+            }
             current = self.following(descendant, node);
+        }
+        for element in named {
+            self.recheck_past_names(element);
         }
         self.children_changed_steps(parent);
     }
@@ -1026,17 +1066,51 @@ impl Document {
             return Some(self.create_attr(namespace, prefix, local_name, value));
         }
         let payload = self.payload(node)?.clone();
-        // Die *cloning steps* eines `input` übernehmen *checkedness* und
-        // *dirty checkedness flag*.
-        if let Some(html::State::Input { checked, dirty, .. }) = self.state(node).cloned() {
+        // Die *cloning steps* eines `input` übernehmen Wert, *dirty value
+        // flag*, *checkedness*, *dirty checkedness flag* und
+        // *indeterminateness*.
+        if let Some(html::State::Input {
+            checked,
+            dirty,
+            indeterminate,
+            value,
+            value_dirty,
+            ..
+        }) = self.state(node).cloned()
+        {
             let copy = self.clone_single_payload(payload)?;
             if let Some(html::State::Input {
                 checked: copied_checked,
                 dirty: copied_dirty,
+                indeterminate: copied_indeterminate,
+                value: copied_value,
+                value_dirty: copied_value_dirty,
                 ..
             }) = self.state_mut(copy)
             {
                 *copied_checked = checked;
+                *copied_dirty = dirty;
+                *copied_indeterminate = indeterminate;
+                *copied_value = value;
+                *copied_value_dirty = value_dirty;
+            }
+            return Some(copy);
+        }
+        // Die eines `textarea` übernehmen *raw value* und *dirty value
+        // flag*. Die Kopie hat noch keine Kinder, also wird der Wert hier
+        // festgehalten; kopierte Kinder setzen ihn ohne *dirty* wieder auf
+        // ihren Text.
+        if let Some(html::State::TextArea { dirty, .. }) = self.state(node) {
+            let dirty = *dirty;
+            let raw = self.textarea_raw_value(node);
+            let copy = self.clone_single_payload(payload)?;
+            if let Some(html::State::TextArea {
+                raw: copied_raw,
+                dirty: copied_dirty,
+                ..
+            }) = self.state_mut(copy)
+            {
+                *copied_raw = raw;
                 *copied_dirty = dirty;
             }
             return Some(copy);
@@ -1089,8 +1163,8 @@ impl Document {
         }
     }
 
-    /// Ein Zähler, der sich bei jeder Änderung am Baum und an Attributen
-    /// ändert, nicht bei Daten. Wer etwas aus dem Baum zwischenspeichert,
+    /// Ein Zähler, der sich bei jeder Änderung am Baum, an Attributen und
+    /// an der Auswahl einer `option` ändert, nicht bei Daten. Wer etwas aus dem Baum zwischenspeichert,
     /// etwa die Elemente einer Sammlung, weiß damit, ob es noch stimmt.
     pub fn tree_version(&self) -> u64 {
         self.tree_version

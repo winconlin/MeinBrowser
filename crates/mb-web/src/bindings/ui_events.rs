@@ -163,6 +163,15 @@
 //! interface BeforeUnloadEvent : Event { // ohne Konstruktor
 //!   attribute DOMString returnValue;
 //! };
+//!
+//! [Exposed=Window]
+//! interface SubmitEvent : Event {
+//!   constructor(DOMString type, optional SubmitEventInit eventInitDict = {});
+//!   readonly attribute HTMLElement? submitter;
+//! };
+//! dictionary SubmitEventInit : EventInit {
+//!   HTMLElement? submitter = null;
+//! };
 //! ```
 //!
 //! Die Felder liegen in derselben Zelle wie die von `Event`
@@ -184,6 +193,7 @@ use mb_js::platform::{
 };
 use mb_js::realm::RealmId;
 
+use super::element::HTML_ELEMENT;
 use super::event::{self, EVENT};
 use super::event_target::EVENT_TARGET;
 use super::window::WINDOW;
@@ -225,6 +235,8 @@ const DATA: usize = 9;
 const OLD_URL: usize = 6;
 const NEW_URL: usize = 7;
 const RETURN_VALUE: usize = 6;
+/// `SubmitEvent.submitter`.
+const SUBMITTER: usize = 6;
 
 const CTRL: i32 = 1;
 const SHIFT: i32 = 1 << 1;
@@ -606,6 +618,56 @@ fn set_return_value<'s>(
     let value = idl::to_dom_string(agent, scope, value)?;
     cell_set(agent, record, RETURN_VALUE, value);
     Ok(idl::undefined(agent, scope))
+}
+
+// SubmitEvent
+
+static SUBMIT_EVENT_OBJECT: Builtin = interface_object("SubmitEvent", 1, construct_submit_event);
+static SUBMITTER_GETTER: Builtin = entry("get submitter", 0, get_submitter);
+static SUBMIT_EVENT_ATTRIBUTES: [Attribute; 1] =
+    [Attribute::readonly("submitter", &SUBMITTER_GETTER)];
+
+/// Die Schnittstelle `SubmitEvent` (HTML, Abschnitt 4.10.21.4).
+pub(crate) static SUBMIT_EVENT: Interface = Interface {
+    parent: Some(&EVENT),
+    attributes: &SUBMIT_EVENT_ATTRIBUTES,
+    ..Interface::new("SubmitEvent", &SUBMIT_EVENT_OBJECT)
+};
+
+field_getter!(get_submitter, SUBMIT_EVENT, SUBMITTER);
+
+fn construct_submit_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (event_type, init, flags) = constructor_start(agent, scope, call)?;
+    let submitter = match member(agent, scope, init, "submitter")? {
+        Some(value) if !idl::is_nullish(agent, value) => {
+            if !implements(agent, value, &HTML_ELEMENT) {
+                return Err(throw_type_error(agent));
+            }
+            value
+        }
+        _ => null(agent, scope),
+    };
+    let (event, record) = event::construct(agent, scope, call, &SUBMIT_EVENT, event_type, flags)?;
+    cell_set(agent, record, SUBMITTER, submitter);
+    Ok(event)
+}
+
+/// Ein `SubmitEvent` des Browsers (`submit`, steigt auf, abbrechbar) mit
+/// `submitter`, schon initialisiert (*submit*, Schritt 6.5).
+pub(crate) fn create_submit_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    submitter: Local<'_>,
+) -> Completion<(Local<'s>, Local<'s>)> {
+    let (event, record) =
+        event::create_event(agent, scope, realm, &SUBMIT_EVENT, "submit", true, true)?;
+    cell_set(agent, record, SUBMITTER, submitter);
+    Ok((event, record))
 }
 
 // createEvent

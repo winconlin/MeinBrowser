@@ -187,15 +187,15 @@ mod tests {
 
         // Handler aus Attributen: `onload` an `body` gehört dem Fenster und
         // sieht nur die globale Umgebung, `onclick` am `input` sieht
-        // Element, Formular und Dokument, ein Rumpf, der sich nicht
-        // übersetzen lässt, meldet einen SyntaxError und ist *null*; das
-        // gilt auch für `onerror="{"` am `body`, das den ersten deshalb
-        // nicht fängt: zwei Berichte.
+        // Element, Formular (seit Schritt 19d mit `elements`) und Dokument,
+        // ein Rumpf, der sich nicht übersetzen lässt, meldet einen
+        // SyntaxError und ist *null*; das gilt auch für `onerror="{"` am
+        // `body`, das den ersten deshalb nicht fängt: zwei Berichte.
         let mut page = seed("attributes");
         assert_eq!(kinds(&page), [ReportKind::Exception, ReportKind::Exception]);
         assert_eq!(
             evaluate(&mut page, "log.join()"),
-            ",load,undefined,p,undefined,f,click"
+            ",load,undefined,p,object,f,click"
         );
 
         // Die Schnittstellen der HTML-Elemente und spiegelnde Attribute:
@@ -227,6 +227,18 @@ mod tests {
         assert_eq!(
             evaluate(&mut page, "log.join()"),
             "2,1,<span>s</span><b>x</b><i>i</i>,change,true,false,b,change,false,false,a,3,#z"
+        );
+
+        // Formulare: `elements` mit RadioNodeList, beim Parsen gewinnt das
+        // letzte gewählte Radio, Werte und `setRangeText`, eine neue
+        // gewählte Option, `requestSubmit` mit `submitter`, `reset` und
+        // `meter`; das Ereignis `select` kommt in einer eigenen Task
+        // (Schritt 19d).
+        let mut page = seed("forms");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "7,2,true,y,HXlo,1,2,0,3,b,reset,a,z,o,y,2,select"
         );
 
         // Eingefügte Skripte und Module; die Kopie eines gelaufenen

@@ -299,6 +299,7 @@ pub(crate) fn charge_mutation(
     if let Some(parent) = parent {
         measure(agent, |work| document.measure_ancestors(parent, work))?;
     }
+    charge_textarea(agent, document, parent.or_else(|| document.parent(node)))?;
     let tree = measure(agent, |work| document.measure_tree(node, work))?;
     if tree.options == 0 {
         return Ok(());
@@ -314,6 +315,23 @@ pub(crate) fn charge_mutation(
         nodes = nodes.saturating_add(size.nodes);
     }
     spend_nodes(agent, tree.options.saturating_mul(nodes))
+}
+
+/// Ist `parent` ein `textarea`, bezahlt das seine Kinder: Ändern sie
+/// sich, rechnet es seinen Wert für die Auswahl neu aus.
+fn charge_textarea(agent: &Agent, document: &Document, parent: Option<NodeId>) -> Completion<()> {
+    if let Some(parent) = parent
+        && document
+            .element(parent)
+            .is_some_and(|element| element.is_html("textarea"))
+    {
+        measure(agent, |work| document.measure_children(parent, work))?;
+        let units = document.children(parent).fold(0usize, |sum, child| {
+            sum.saturating_add(document.data(child).map_or(0, DomString::len))
+        });
+        spend_units(agent, units)?;
+    }
+    Ok(())
 }
 
 /// Nach einem Algorithmus, der den Baum oder Daten ändert: bezahlt neue
@@ -358,6 +376,10 @@ pub(crate) fn replace_data(
     value: DomString,
 ) -> Completion<()> {
     let old = host.document.borrow().data(node).map_or(0, DomString::len);
+    {
+        let document = host.document.borrow();
+        charge_textarea(agent, &document, document.parent(node))?;
+    }
     charge_data_change(host, old, value.len())?;
     host.document.borrow_mut().set_data(node, value);
     finish_mutation(agent, scope, host)
@@ -392,6 +414,10 @@ pub(crate) fn replace_data_at(
         .min(old.saturating_sub(offset));
     let new = old.saturating_sub(count).saturating_add(data.len());
     spend_units(agent, old.saturating_add(new))?;
+    {
+        let document = host.document.borrow();
+        charge_textarea(agent, &document, document.parent(node))?;
+    }
     charge_data_change(host, old, new)?;
     let result = host
         .document
