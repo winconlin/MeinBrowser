@@ -435,6 +435,24 @@ pub fn define_interface(
     define_property_or_throw(agent, scope, global, key, &descriptor)
 }
 
+/// Macht das Schnittstellenobjekt von `interface` zusätzlich unter dem
+/// Namen `alias` sichtbar, beschreibbar und konfigurierbar, nicht
+/// aufzählbar, wie das erweiterte Attribut [LegacyWindowAlias] es verlangt;
+/// HTML gibt so `HTMLDocument` das Objekt von `Document`.
+pub fn define_legacy_window_alias(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    alias: &'static str,
+    interface: &'static Interface,
+) -> Completion<()> {
+    let object = interface_object(agent, scope, realm, interface)?;
+    let global = agent.global_object(scope, realm);
+    let key = agent.key_from_units(scope, &units(alias))?;
+    let descriptor = PropertyDescriptor::data(object, true, false, true);
+    define_property_or_throw(agent, scope, global, key, &descriptor)
+}
+
 /// Macht eine *legacy factory function* (Abschnitt 3.7.2,
 /// [LegacyFactoryFunction]) im Realm sichtbar: die Funktion `factory` mit
 /// [[Construct]] als Eigenschaft des globalen Objekts unter ihrem Namen,

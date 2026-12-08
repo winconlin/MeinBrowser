@@ -47,7 +47,6 @@
 
 use std::rc::Rc;
 
-use mb_dom::NodeKind;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::compare::{is_strictly_equal, same_value};
@@ -193,13 +192,16 @@ fn default_passive(
     };
     let host = window_host(agent)?;
     let document = host.document.borrow();
-    // `body` sucht unter den Kindern des Dokuments und von `html`.
-    let root = document.root();
+    // `body` sucht unter den Kindern des Dokuments und von `html`; es
+    // zählt das Dokument des Knotens.
+    let root = document.document_of(node);
     measure(agent, |work| document.measure_children(root, work))?;
-    if let Some(html) = document.html_element() {
+    if let Some(html) = document.html_element(root) {
         measure(agent, |work| document.measure_children(html, work))?;
     }
-    Ok(node == root || Some(node) == document.document_element() || Some(node) == document.body())
+    Ok(node == root
+        || Some(node) == document.document_element(root)
+        || Some(node) == document.body(root))
 }
 
 /// Bezahlt einen Durchlauf über `count` Listener, die mit der Art
@@ -555,8 +557,9 @@ fn dispatch_event<'s>(
 }
 
 /// *get the parent* eines Ziels (DOM, Abschnitt 2.7; HTML für `Document`):
-/// für einen Knoten sein Elternknoten, für das Dokument das Fenster, außer
-/// bei `load`; sonst nichts.
+/// für einen Knoten sein Elternknoten, für das Dokument des Fensters das
+/// Fenster, außer bei `load`; sonst nichts. Andere Dokumente haben keinen
+/// Browsing-Kontext und so kein Fenster.
 fn get_the_parent<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -569,10 +572,7 @@ fn get_the_parent<'s>(
     };
     let (parent, is_document) = {
         let document = host.document.borrow();
-        (
-            document.parent(node),
-            document.kind(node) == Some(NodeKind::Document),
-        )
+        (document.parent(node), node == document.root())
     };
     let Some(realm) = host.realm() else {
         return Ok(None);

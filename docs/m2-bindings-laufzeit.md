@@ -262,7 +262,10 @@ Welche Schnittstellen ein Realm als globale Eigenschaft sieht, bestimmt
 der Host in `define_global_properties` mit `define_interface(agent, scope,
 realm, &SCHNITTSTELLE)` ({w: true, e: false, c: true}). Für [Exposed]
 ruft der Host das nur für die Schnittstellen seiner Art von Realm auf. Die
-Shell des WPT-Läufers zeigt so DOMException.
+Shell des WPT-Läufers zeigt so DOMException. Eine [LegacyFactoryFunction]
+wie `Option` legt `define_legacy_factory_function` an (seit 19d), einen
+[LegacyWindowAlias] wie `HTMLDocument` für `Document`
+`define_legacy_window_alias` (seit 20a).
 
 Das erste Binding von Hand ist `Window` in
 `crates/mb-web/src/bindings/window.rs` (Schritt 17b,
@@ -284,8 +287,7 @@ hat.
 
 ## Was noch fehlt
 
-- [LegacyNoInterfaceObject], [LegacyFactoryFunction] (etwa `Image`),
-  [LegacyWindowAlias]
+- [LegacyNoInterfaceObject]
 - Operationen mit [LegacyUnforgeable] (nur Attribute gehen; `Location`
   hat ihre Operationen deshalb seit 19c am Prototyp)
 - Overloads in der Tabelle (siehe oben)

@@ -292,6 +292,13 @@ impl DocumentParser {
         parser
     }
 
+    /// Lässt den Parser in den Dokumentknoten `document` statt in das
+    /// Dokument der Seite bauen ([`Document::create_document`]), etwa für
+    /// den `DOMParser`. Vor dem ersten Durchlauf aufzurufen.
+    pub fn build_into(&mut self, document: NodeId) {
+        self.builder.document_node = document;
+    }
+
     /// Ob `document.open()` den Parser angelegt hat.
     pub fn is_script_created(&self) -> bool {
         self.script_created
@@ -535,8 +542,8 @@ impl DocumentParser {
 /// Skripte im Dokument des Kontexts abgeschaltet sind.
 ///
 /// Der Standard parst in ein eigenes, neues Dokument und übernimmt das
-/// Fragment danach (*adopt*). Hier liegt alles gleich in `document`; der
-/// Modus des neuen Dokuments wäre ohnehin der von `document`. Das Wurzel-
+/// Fragment danach (*adopt*). Hier entsteht alles gleich im Dokument des
+/// Kontexts; der Modus des neuen Dokuments wäre ohnehin dessen. Das Wurzel-
 /// element `html`, das der Algorithmus anlegt, bleibt ohne Elternknoten.
 /// In Stücken parst [`FragmentParser`].
 pub fn parse_fragment(
@@ -613,10 +620,14 @@ impl FragmentParser {
         if let Some(state) = state {
             tokenizer.set_state(state);
         }
-        let root =
-            document.create_element(Some(Namespace::Html), DomString::from("html"), Vec::new());
-        let fragment = document.create_fragment();
+        let owner = document.document_of(context);
+        let (root, fragment) = document.in_document(owner, |document| {
+            let root =
+                document.create_element(Some(Namespace::Html), DomString::from("html"), Vec::new());
+            (root, document.create_fragment())
+        });
         let mut builder = TreeBuilder::new(std::mem::take(document), tokenizer, options.scripting);
+        builder.document_node = owner;
         builder.context = Some(context);
         if integration_point {
             builder.integration_points.insert(context);
@@ -924,6 +935,9 @@ impl Tag {
 struct TreeBuilder {
     /// Das Dokument; bei [`DocumentParser`] nur während eines Schritts.
     document: Document,
+    /// Der Dokumentknoten, in den der Parser baut; beim Fragment-Parsen
+    /// das Dokument des Kontexts. Neue Knoten gehören zu ihm.
+    document_node: NodeId,
     tokenizer: Tokenizer,
     mode: Mode,
     original_mode: Mode,
@@ -1048,6 +1062,7 @@ struct PresentNames {
 impl TreeBuilder {
     fn new(document: Document, tokenizer: Tokenizer, scripting: ScriptingMode) -> TreeBuilder {
         TreeBuilder {
+            document_node: document.root(),
             document,
             tokenizer,
             mode: Mode::Initial,
@@ -1153,6 +1168,13 @@ impl TreeBuilder {
         if self.ended {
             return;
         }
+        // Alle neuen Knoten gehören zum Dokument dieses Parsers.
+        let previous = self.document.set_creation_document(self.document_node);
+        self.run_tokens();
+        self.document.set_creation_document(previous);
+    }
+
+    fn run_tokens(&mut self) {
         // Beim Fragment-Parsen ist der Kontext schon vor dem ersten Token der
         // angepasste aktuelle Knoten; ein `<![CDATA[` am Anfang braucht das.
         self.update_foreign_content();
@@ -1996,7 +2018,7 @@ impl TreeBuilder {
 
     fn document_location(&self) -> Location {
         Location {
-            parent: self.document.root(),
+            parent: self.document_node,
             before: None,
         }
     }

@@ -11,9 +11,9 @@
 //! Shadow Trees gibt es noch nicht, also auch nicht deren Teile der
 //! Algorithmen.
 //!
-//! Knoten werden noch nicht freigegeben (also bleibt die Generation 0), und
-//! der Inhalt eines `template` liegt im selben Speicher statt in einem
-//! eigenen Dokument (*the template contents owner document*).
+//! Ein Speicher hält alle Dokumente einer Seite, jeder Knoten kennt sein
+//! Dokument (`documents.rs`). Knoten werden noch nicht freigegeben (also
+//! bleibt die Generation 0).
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +24,7 @@ use mb_base::DomString;
 
 mod attributes;
 pub mod dataset;
+mod documents;
 mod forms;
 mod html;
 pub mod input;
@@ -33,6 +34,7 @@ mod serialize;
 pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
+pub use documents::ContentType;
 pub use forms::FormNamed;
 pub use html::ScriptFlags;
 
@@ -196,7 +198,7 @@ pub struct Doctype {
 
 #[derive(Clone, Debug)]
 enum Payload {
-    Document,
+    Document(documents::DocumentData),
     Doctype(Doctype),
     /// `host` ist bei einem Template-Inhalt das `template` (DOM: *host*).
     Fragment {
@@ -260,9 +262,11 @@ pub struct Document {
     previous_sibling: Vec<u32>,
     next_sibling: Vec<u32>,
     payload: Vec<Payload>,
-    mode: QuirksMode,
-    /// DOM: *type* „html“ statt „xml“.
-    html: bool,
+    /// Das Dokument jedes Knotens (*node document*), als Nummer.
+    owner: Vec<u32>,
+    /// Das Dokument, in dem neue Knoten entstehen
+    /// ([`Document::set_creation_document`]).
+    creation_document: u32,
     /// Die URLs der Namensräume [`Namespace::Other`], nach Nummer.
     namespaces: Vec<String>,
     /// Die Nummern zu den URLs in `namespaces`, damit das Nachschlagen
@@ -336,8 +340,8 @@ impl Document {
             previous_sibling: Vec::new(),
             next_sibling: Vec::new(),
             payload: Vec::new(),
-            mode: QuirksMode::NoQuirks,
-            html: true,
+            owner: Vec::new(),
+            creation_document: 0,
             namespaces: Vec::new(),
             namespace_numbers: BTreeMap::new(),
             journal: Vec::new(),
@@ -360,35 +364,21 @@ impl Document {
             past_name_clock: 0,
             past_name_index: BTreeMap::new(),
         };
-        document.push(Payload::Document);
+        document.push_document(documents::DocumentData::new(
+            true,
+            ContentType::TextHtml,
+            false,
+        ));
         document
     }
 
-    /// Der Dokumentknoten.
+    /// Der Knoten des ersten Dokuments im Speicher, des Dokuments der
+    /// Seite. Ein neuer Speicher hält ein leeres HTML-Dokument.
     pub fn root(&self) -> NodeId {
         NodeId {
             index: 0,
             generation: self.generation.first().copied().unwrap_or(0),
         }
-    }
-
-    pub fn quirks_mode(&self) -> QuirksMode {
-        self.mode
-    }
-
-    pub fn set_quirks_mode(&mut self, mode: QuirksMode) {
-        self.mode = mode;
-    }
-
-    /// Ob es ein HTML-Dokument ist (DOM: *type* „html“). Ein neues Dokument
-    /// ist eines, denn bisher füllt nur der HTML-Parser Dokumente; wer ein
-    /// XML-Dokument anlegt, ruft [`Document::set_html_document`] mit `false`.
-    pub fn is_html_document(&self) -> bool {
-        self.html
-    }
-
-    pub fn set_html_document(&mut self, html: bool) {
-        self.html = html;
     }
 
     /// Der Namensraum mit dieser URL. Für eine URL außerhalb von Infra
@@ -437,14 +427,26 @@ impl Document {
         self.payload.is_empty()
     }
 
-    fn push(&mut self, payload: Payload) -> NodeId {
+    /// Die Nummer des nächsten Knotens.
+    fn next_index(&self) -> u32 {
         // Vier Milliarden Knoten brauchen weit mehr Speicher, als ein Rechner
         // hat; vorher endet die Speicheranforderung.
-        let index = u32::try_from(self.payload.len())
+        u32::try_from(self.payload.len())
             .ok()
             .filter(|&index| index != NONE)
-            .expect("Dokumentspeicher voll");
+            .expect("Dokumentspeicher voll")
+    }
+
+    /// Ein neuer Knoten im Dokument, in dem gerade angelegt wird.
+    fn push(&mut self, payload: Payload) -> NodeId {
+        self.push_owned(payload, self.creation_document)
+    }
+
+    /// Ein neuer Knoten mit dem Dokument der Nummer `owner`.
+    fn push_owned(&mut self, payload: Payload, owner: u32) -> NodeId {
+        let index = self.next_index();
         self.generation.push(0);
+        self.owner.push(owner);
         self.parent.push(NONE);
         self.first_child.push(NONE);
         self.last_child.push(NONE);
@@ -487,7 +489,7 @@ impl Document {
     // Knoten anlegen
 
     /// Ein Element ohne Präfix. Ein HTML-`template` bekommt gleich seinen
-    /// Inhalt.
+    /// Inhalt, im Dokument für Template-Inhalte seines Dokuments.
     pub fn create_element(
         &mut self,
         namespace: Option<Namespace>,
@@ -523,9 +525,13 @@ impl Document {
             state,
         }));
         if is_template {
-            let contents = self.push(Payload::Fragment {
-                host: Some(element),
-            });
+            let owner = self.template_contents_owner(element);
+            let contents = self.push_owned(
+                Payload::Fragment {
+                    host: Some(element),
+                },
+                owner.index,
+            );
             if let Some(Payload::Element(data)) = self
                 .slot(element)
                 .and_then(|slot| self.payload.get_mut(slot))
@@ -568,7 +574,7 @@ impl Document {
 
     pub fn kind(&self, node: NodeId) -> Option<NodeKind> {
         Some(match self.payload(node)? {
-            Payload::Document => NodeKind::Document,
+            Payload::Document(_) => NodeKind::Document,
             Payload::Doctype(_) => NodeKind::DocumentType,
             Payload::Fragment { .. } => NodeKind::DocumentFragment,
             Payload::Element(_) => NodeKind::Element,
@@ -846,10 +852,12 @@ impl Document {
         } else {
             vec![node]
         };
+        let document = self.document_of(parent);
         for &node in &nodes {
             // *adopt*: Hat der Knoten einen Elternknoten, wird er dort
-            // entfernt. Es gibt nur ein Dokument je Speicher.
+            // entfernt; dann bekommt er das Dokument von `parent`.
             self.remove(node);
+            self.adopt_detached(node, document);
             self.attach(node, parent, child);
             self.journal.push(Change::Inserted(node));
             self.tree_version = self.tree_version.wrapping_add(1);
@@ -984,50 +992,86 @@ impl Document {
         }
     }
 
-    /// *clone a node* in dasselbe Dokument, mit `subtree` samt allen
-    /// Nachkommen. Ein Dokumentknoten lässt sich nicht in seinen eigenen
-    /// Speicher klonen; dann gibt es kein Ergebnis.
+    /// *clone a node* in das Dokument von `node`, mit `subtree` samt allen
+    /// Nachkommen. Die Kopie eines Dokuments ist ein neues Dokument
+    /// ([`Document::clone_node_into`]).
     pub fn clone_node(&mut self, node: NodeId, subtree: bool) -> Option<NodeId> {
+        let document = self.node_document(node)?;
+        self.clone_node_into(node, subtree, document)
+    }
+
+    /// *clone a node* mit `document` als Dokument der Kopie, wie
+    /// `importNode`. Die Kopie eines Dokuments ist ein neues mit denselben
+    /// Daten ([`documents::DocumentData`], ohne das Dokument für
+    /// Template-Inhalte), und die Kopien seiner Kinder gehören zu ihr.
+    pub fn clone_node_into(
+        &mut self,
+        node: NodeId,
+        subtree: bool,
+        document: NodeId,
+    ) -> Option<NodeId> {
         /// Ein Schritt des Durchlaufs ohne Rekursion: erst die Kopie
         /// anlegen, dann sie einhängen und die Kinder kopieren.
         enum Work {
             Clone {
                 source: NodeId,
                 parent: Option<NodeId>,
+                document: NodeId,
             },
             Attach {
                 source: NodeId,
                 copy: NodeId,
                 parent: Option<NodeId>,
+                document: NodeId,
             },
         }
         let mut result = None;
         let mut work = vec![Work::Clone {
             source: node,
             parent: None,
+            document: self.document_of(document),
         }];
         while let Some(step) = work.pop() {
             match step {
-                Work::Clone { source, parent } => {
-                    let copy = self.clone_single_node(source)?;
+                Work::Clone {
+                    source,
+                    parent,
+                    document,
+                } => {
+                    let (copy, document) = match self.payload(source)? {
+                        Payload::Document(data) => {
+                            let mut data = data.clone();
+                            data.inert_template_document = None;
+                            data.inert = false;
+                            let copy = self.push_document(data);
+                            (copy, copy)
+                        }
+                        _ => (
+                            self.in_document(document, |store| store.clone_single_node(source))?,
+                            document,
+                        ),
+                    };
                     result.get_or_insert(copy);
                     work.push(Work::Attach {
                         source,
                         copy,
                         parent,
+                        document,
                     });
                     // Die *cloning steps* eines `template` (HTML Standard)
-                    // kopieren seinen Inhalt, bevor die Kopie eingehängt
-                    // wird.
+                    // kopieren seinen Inhalt in den Inhalt der Kopie, bevor
+                    // die Kopie eingehängt wird.
                     if subtree
                         && let Some(from) = self.template_contents(source)
                         && let Some(to) = self.template_contents(copy)
                     {
+                        let contents_document = self.document_of(to);
                         let children: Vec<NodeId> = self.children(from).collect();
                         for child in children.into_iter().rev() {
                             work.push(Work::Clone {
                                 source: child,
                                 parent: Some(to),
+                                document: contents_document,
                             });
                         }
                     }
@@ -1036,6 +1080,7 @@ impl Document {
                     source,
                     copy,
                     parent,
+                    document,
                 } => {
                     if let Some(parent) = parent {
                         self.insert(copy, parent, None);
@@ -1046,6 +1091,7 @@ impl Document {
                             work.push(Work::Clone {
                                 source: child,
                                 parent: Some(copy),
+                                document,
                             });
                         }
                     }
@@ -1133,7 +1179,7 @@ impl Document {
 
     fn clone_single_payload(&mut self, payload: Payload) -> Option<NodeId> {
         Some(match payload {
-            Payload::Document => return None,
+            Payload::Document(_) => return None,
             Payload::Doctype(doctype) => self.create_doctype(doctype),
             Payload::Fragment { .. } => self.create_fragment(),
             Payload::Element(element) => self.create_element_ns(
@@ -1298,7 +1344,11 @@ mod tests {
         let inner_copy = document.first_child(contents_copy).expect("Kind");
         assert_ne!(inner_copy, inner);
         assert!(document.element(inner_copy).is_some_and(|e| e.is_html("p")));
-        assert_eq!(document.clone_node(document.root(), true), None);
+        // Die Kopie eines Dokuments ist ein neues (siehe `documents.rs`).
+        let root = document.root();
+        let document_copy = document.clone_node(root, true).expect("Kopie");
+        assert_ne!(document_copy, root);
+        assert_eq!(document.kind(document_copy), Some(NodeKind::Document));
 
         let target = element(&mut document, "section");
         let old = element(&mut document, "span");

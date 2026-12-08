@@ -261,8 +261,12 @@ pub(crate) fn check_radio(
 }
 
 /// *follow the hyperlink* von `a`, `area` oder SVG-`a`, bisher nur zu einem
-/// Fragment desselben Dokuments und nur im eigenen Fenster.
+/// Fragment desselben Dokuments und nur im eigenen Fenster. Ein Link in
+/// einem Dokument ohne Browsing-Kontext *cannot navigate*.
 fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completion<()> {
+    if !host.has_browsing_context(node) {
+        return Ok(());
+    }
     let (href, target) = {
         let document = host.document.borrow();
         let Some(element) = document.element(node) else {

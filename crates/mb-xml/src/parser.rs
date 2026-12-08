@@ -63,6 +63,8 @@ pub(crate) struct Parser {
     frames: Vec<Frame>,
     namespaces: bool,
     document: Document,
+    /// Der Dokumentknoten, in den der Parser baut.
+    document_node: NodeId,
     dtd: Dtd,
     standalone: bool,
     open: Vec<Open>,
@@ -73,13 +75,16 @@ pub(crate) struct Parser {
     budget: usize,
 }
 
-/// Liest das Dokument `text` in `document`. Den ersten fatalen Fehler gibt
-/// es zurück; bis dahin steht der Baum im Dokument.
+/// Liest das Dokument `text` in den Dokumentknoten `document_node` des
+/// Speichers `document`. Den ersten fatalen Fehler gibt es zurück; bis
+/// dahin steht der Baum im Dokument.
 pub(crate) fn run(
-    document: Document,
+    mut document: Document,
+    document_node: NodeId,
     text: &str,
     namespaces: bool,
 ) -> (Document, Option<XmlError>) {
+    let previous = document.set_creation_document(document_node);
     // Abschnitt 2.11: Zeilenenden werden zu U+000A.
     let mut chars: Vec<char> = Vec::with_capacity(text.len());
     let mut input = text.chars().peekable();
@@ -107,6 +112,7 @@ pub(crate) fn run(
         }],
         namespaces,
         document,
+        document_node,
         dtd: Dtd::default(),
         standalone: false,
         open: Vec::new(),
@@ -126,6 +132,7 @@ pub(crate) fn run(
         Err(Fatal(message)) => Some(message),
     };
     let error = message.map(|message| parser.error(message));
+    parser.document.set_creation_document(previous);
     (parser.document, error)
 }
 
@@ -283,7 +290,7 @@ impl Parser {
                 .document
                 .template_contents(open.node)
                 .unwrap_or(open.node),
-            None => self.document.root(),
+            None => self.document_node,
         }
     }
 

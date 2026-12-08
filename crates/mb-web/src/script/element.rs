@@ -152,6 +152,11 @@ pub(crate) fn prepare(document: &mut Document, node: NodeId, base: &Url) -> Prep
     }
     flags.already_started = true;
     document.set_script_flags(node, flags);
+    // Skripte laufen nur im Dokument des Fensters; in den anderen ohne
+    // Browsing-Kontext sind sie abgeschaltet (*scripting is disabled*).
+    if document.node_document(node) != Some(document.root()) {
+        return Prepared::Skip;
+    }
     // `nomodule` und das alte `for`/`event` gelten nur für klassische
     // Skripte.
     if kind == ScriptType::Classic && (nomodule || !legacy_event) {

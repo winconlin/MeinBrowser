@@ -250,5 +250,23 @@ mod tests {
             evaluate(&mut page, globals),
             "1,https://example.test/0.html,"
         );
+
+        // Mehrere Dokumente: Einfügen übernimmt samt `Attr`, Template-Inhalte
+        // ziehen mit, im Dokument ohne Browsing-Kontext laufen weder
+        // Skript noch Handler, `importNode`, `adoptNode` und die Kopie des
+        // Dokuments (Schritt 20a).
+        let mut page = seed("documents");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "true,true,true,Neu,image/svg+xml,application/xml,true"
+        );
+        assert_eq!(
+            evaluate(
+                &mut page,
+                "document.body.lastChild.firstChild.ownerDocument === document"
+            ),
+            "true"
+        );
     }
 }

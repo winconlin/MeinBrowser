@@ -295,10 +295,11 @@ impl Page {
         shared.borrow_mut().perform_microtask_checkpoint();
         let document = shared.borrow();
         let base = document_base(&document, &url);
-        let quirks = document.quirks_mode() == QuirksMode::Quirks;
+        let root = document.root();
+        let quirks = document.quirks_mode(root) == QuirksMode::Quirks;
         let info = DocumentInfo {
-            quirks_mode: document.quirks_mode(),
-            html_document: document.is_html_document(),
+            quirks_mode: document.quirks_mode(root),
+            html_document: document.is_html_document(root),
             iso_8859_8: encoding == Encoding::Iso8859_8,
         };
         let mut imports = Imports {
@@ -769,7 +770,8 @@ impl BaseTracker {
                 Change::Inserted(node)
                     if document
                         .element(node)
-                        .is_some_and(|element| element.is_html("base")) =>
+                        .is_some_and(|element| element.is_html("base"))
+                        && document.node_document(node) == Some(document.root()) =>
                 {
                     self.seen = true;
                     self.dirty = true;

@@ -235,7 +235,7 @@ impl TreeBuilder {
                 {
                     self.parse_error();
                 }
-                let root = self.document.root();
+                let root = self.document_node;
                 let node = self.document.create_doctype(dom::Doctype {
                     name: doctype.name.clone().unwrap_or_default(),
                     public_id: doctype.public_id.clone().unwrap_or_default(),
@@ -253,13 +253,14 @@ impl TreeBuilder {
                 }
                 match doctype_mode(&doctype) {
                     QuirksMode::NoQuirks => {}
-                    mode => self.document.set_quirks_mode(mode),
+                    mode => self.document.set_quirks_mode(self.document_node, mode),
                 }
                 self.mode = Mode::BeforeHtml;
             }
             token => {
                 self.parse_error();
-                self.document.set_quirks_mode(QuirksMode::Quirks);
+                self.document
+                    .set_quirks_mode(self.document_node, QuirksMode::Quirks);
                 self.mode = Mode::BeforeHtml;
                 return Flow::Reprocess(token);
             }
@@ -774,7 +775,7 @@ impl TreeBuilder {
                 self.frameset_ok = false;
             }
             "table" => {
-                if self.document.quirks_mode() != QuirksMode::Quirks {
+                if self.document.quirks_mode(self.document_node) != QuirksMode::Quirks {
                     self.close_p_in_button_scope();
                 }
                 self.insert_html_element(&tag);

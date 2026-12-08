@@ -48,7 +48,7 @@ fn namespaces_in_the_dom() {
         r#"<a xlink:href="&#x23;x" xml:lang="de"/><e:x xmlns:e="urn:example" e:y="1"/>"#,
         "</svg></body></html>"
     ));
-    assert!(!document.is_html_document());
+    assert!(!document.is_html_document(document.root()));
     let html = root_element(&document);
     assert!(document.element(html).is_some_and(|e| e.is_html("html")));
     let body = document.first_child(html).expect("body");
@@ -402,7 +402,7 @@ fn scripts_are_marked_as_parsed() {
         &Options::default(),
     );
     let mut document = parsed.document;
-    let root = document.document_element().expect("html");
+    let root = document.document_element(document.root()).expect("html");
     let script = document.first_child(root).expect("script");
     assert_eq!(
         document.script_flags(script),

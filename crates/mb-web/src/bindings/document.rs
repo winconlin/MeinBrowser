@@ -1,10 +1,12 @@
 //! `Document` (DOM Standard, Abschnitt 4.5, mit den Teilen aus HTML,
-//! Abschnitt 3.1.3), soweit es Schritt 17d braucht:
+//! Abschnitt 3.1.3), seit Schritt 17d, für jedes Dokument der Seite seit
+//! 20a:
 //!
 //! ```webidl
 //! [Exposed=Window]
 //! interface Document : Node {
 //!   constructor();
+//!   [SameObject] readonly attribute DOMImplementation implementation; // siehe `dom_implementation.rs`
 //!   readonly attribute USVString URL;
 //!   readonly attribute USVString documentURI;
 //!   readonly attribute DOMString compatMode;
@@ -82,25 +84,32 @@
 //! `getElementsByName` gibt ein lebendes `NodeList`, für denselben Namen
 //! dasselbe.
 //!
-//! Abweichungen, bis es mehrere Dokumente je Seite gibt: Der Konstruktor
-//! wirft *NotSupportedError*, und von `ElementCreationOptions` lesen
-//! `createElement` und `createElementNS` nur `is`; ohne Custom Elements
-//! bleibt der Wert ungenutzt, und `customElementRegistry` gibt es noch
-//! nicht. In `ImportNodeOptions` wirft ein `customElementRegistry` darum
-//! einen TypeError, wie für jeden Wert, der keine solche Registry ist.
-//! `importNode` kopiert und `adoptNode` löst den Knoten nur aus seinem
-//! Elternknoten, denn alle Knoten gehören zum einen Dokument. `head` und
-//! `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
+//! Jedes Mitglied arbeitet auf dem Dokument, das `this` ist: Der
+//! Konstruktor legt ein neues XML-Dokument (`application/xml`) an,
+//! `importNode` kopiert in dieses Dokument und `adoptNode` gibt ihm den
+//! Knoten samt Teilbaum (*adopt*, §4.2.4). Nur das Dokument des Fensters
+//! hat einen Browsing-Kontext: Bei allen anderen ist `defaultView` *null*,
+//! `readyState` „complete“, `characterSet` UTF-8, `hasFocus()` falsch und
+//! `currentScript` *null*.
+//!
+//! Abweichungen: Von `ElementCreationOptions` lesen `createElement` und
+//! `createElementNS` nur `is`; ohne Custom Elements bleibt der Wert
+//! ungenutzt, und `customElementRegistry` gibt es noch nicht. In
+//! `ImportNodeOptions` wirft ein `customElementRegistry` darum einen
+//! TypeError, wie für jeden Wert, der keine solche Registry ist. `head`
+//! und `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
 //! `open`, `close`, `write` und `writeln` treiben den Parser des Dokuments
-//! an ([`crate::script::parser`]). `open` mit drei Argumenten wäre
-//! `window.open`, das es noch nicht gibt: Es meldet das und gibt *null*.
-//! Ohne Trusted Types ist jedes Argument von `write` ein DOMString.
+//! an ([`crate::script::parser`]); an einem HTML-Dokument ohne
+//! Browsing-Kontext werfen sie bis Schritt 20c *NotSupportedError*. `open`
+//! mit drei Argumenten wäre `window.open`, das es noch nicht gibt: Es
+//! meldet das und gibt *null*. Ohne Trusted Types ist jedes Argument von
+//! `write` ein DOMString.
 
 #![forbid(unsafe_code)]
 
 use mb_base::DomString;
 use mb_dom::{
-    Document, DomError, ElementFilter, NameContext, Namespace, NodeId, NodeKind,
+    ContentType, Document, DomError, ElementFilter, NameContext, Namespace, NodeId, NodeKind,
     is_valid_attribute_local_name, is_valid_element_local_name, validate_and_extract,
 };
 use mb_js::agent::{Agent, Completion};
@@ -110,6 +119,7 @@ use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
 use super::collections::{Members, collection};
+use super::dom_implementation::IMPLEMENTATION_GETTER;
 use super::event_handlers;
 use super::event_target::realm_of;
 use super::focus;
@@ -149,7 +159,8 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 29] = [
+static ATTRIBUTES: [Attribute; 30] = [
+    Attribute::readonly("implementation", &IMPLEMENTATION_GETTER),
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
     Attribute::readonly("compatMode", &COMPAT_MODE_GETTER),
@@ -277,37 +288,40 @@ pub(crate) static DOCUMENT: Interface = Interface {
     ..Interface::new("Document", &OBJECT)
 };
 
-/// `new Document()`: Es gibt bisher ein Dokument je Seite.
+/// `new Document()`: ein neues, leeres Dokument im Speicher der Seite,
+/// *type* „xml“ mit dem *content type* `application/xml`, ohne
+/// Browsing-Kontext.
 fn construct<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     mb_js::platform::require_new_target(agent, call)?;
-    Err(throw_dom_error(
-        agent,
-        scope,
-        call.realm,
-        DomError::NotSupported,
-    ))
+    let host = crate::script::host::window_host(agent)?;
+    let node =
+        host.document
+            .borrow_mut()
+            .create_document(false, ContentType::ApplicationXml, false);
+    host.charge_growth()?;
+    super::node::wrap_new(agent, scope, call, &host, &DOCUMENT, node)
 }
 
-/// `this` als Dokument.
+/// `this` als Dokument, mit dem Host.
 fn this_document(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
-) -> Completion<std::rc::Rc<WindowHost>> {
-    this_node(agent, scope, call, &DOCUMENT).map(|(host, _)| host)
+) -> Completion<(std::rc::Rc<WindowHost>, NodeId)> {
+    this_node(agent, scope, call, &DOCUMENT)
 }
 
-/// Bezahlt die Kinder des Dokuments und, wenn es eins gibt, die des
-/// `html`-Elements, durch die `head`, `body` und das Dokumentelement
+/// Bezahlt die Kinder des Dokuments `this` und, wenn es eins gibt, die
+/// des `html`-Elements, durch die `head`, `body` und das Dokumentelement
 /// gesucht werden.
-pub(crate) fn charge_top_level(agent: &Agent, document: &Document) -> Completion<()> {
-    let root = document.root();
+pub(crate) fn charge_top_level(agent: &Agent, document: &Document, this: NodeId) -> Completion<()> {
+    let root = document.document_of(this);
     measure(agent, |work| document.measure_children(root, work))?;
-    if let Some(html) = document.html_element() {
+    if let Some(html) = document.html_element(root) {
         measure(agent, |work| document.measure_children(html, work))?;
     }
     Ok(())
@@ -318,13 +332,13 @@ fn top_level<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
-    find: fn(&Document) -> Option<NodeId>,
+    find: fn(&Document, NodeId) -> Option<NodeId>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     let found = {
         let document = host.document.borrow();
-        charge_top_level(agent, &document)?;
-        find(&document)
+        charge_top_level(agent, &document, this)?;
+        find(&document, this)
     };
     wrap_option(agent, scope, &host, found)
 }
@@ -334,8 +348,8 @@ fn get_url<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let url = host.url().serialize(false);
+    let (host, this) = this_document(agent, scope, call)?;
+    let url = host.document_url(this).serialize(false);
     str_value(agent, scope, &url)
 }
 
@@ -344,8 +358,8 @@ fn get_compat_mode<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let quirks = host.document.borrow().quirks_mode() == mb_dom::QuirksMode::Quirks;
+    let (host, this) = this_document(agent, scope, call)?;
+    let quirks = host.document.borrow().quirks_mode(this) == mb_dom::QuirksMode::Quirks;
     str_value(
         agent,
         scope,
@@ -358,24 +372,25 @@ fn get_character_set<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    str_value(agent, scope, host.encoding().name())
+    let (host, this) = this_document(agent, scope, call)?;
+    // Nur das Dokument des Fensters kam aus Bytes; die anderen sind UTF-8.
+    let encoding = if host.has_browsing_context(this) {
+        host.encoding()
+    } else {
+        mb_encoding::Encoding::Utf8
+    };
+    str_value(agent, scope, encoding.name())
 }
 
-/// `contentType`: Seiten mit Skripten kommen bisher nur aus dem
-/// HTML-Parser.
+/// `contentType`
 fn get_content_type<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let html = host.document.borrow().is_html_document();
-    str_value(
-        agent,
-        scope,
-        if html { "text/html" } else { "application/xml" },
-    )
+    let (host, this) = this_document(agent, scope, call)?;
+    let content_type = host.document.borrow().content_type(this);
+    str_value(agent, scope, content_type.as_str())
 }
 
 fn get_doctype<'s>(
@@ -383,9 +398,9 @@ fn get_doctype<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    top_level(agent, scope, call, |document| {
+    top_level(agent, scope, call, |document, this| {
         document
-            .children(document.root())
+            .children(this)
             .find(|&child| document.kind(child) == Some(NodeKind::DocumentType))
     })
 }
@@ -421,7 +436,7 @@ fn set_body<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     // `HTMLElement?`: Ein anderer Wert als ein HTML-Element wirft einen
@@ -429,7 +444,7 @@ fn set_body<'s>(
     let node = nullable_node_argument(agent, scope, value)?;
     let (is_body, current, document_element) = {
         let document = host.document.borrow();
-        charge_top_level(agent, &document)?;
+        charge_top_level(agent, &document, this)?;
         let element = node.and_then(|node| document.element(node));
         if node.is_some()
             && element.is_none_or(|element| element.namespace != Some(Namespace::Html))
@@ -439,8 +454,8 @@ fn set_body<'s>(
         }
         (
             element.is_some_and(|element| element.is_html("body") || element.is_html("frameset")),
-            document.body(),
-            document.document_element(),
+            document.body(this),
+            document.document_element(this),
         )
     };
     let Some(node) = node.filter(|_| is_body) else {
@@ -489,8 +504,14 @@ fn get_ready_state<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let state = match host.readiness() {
+    let (host, this) = this_document(agent, scope, call)?;
+    // Andere Dokumente lädt kein Parser; sie sind gleich `complete`.
+    let readiness = if host.has_browsing_context(this) {
+        host.readiness()
+    } else {
+        DocumentReadiness::Complete
+    };
+    let state = match readiness {
         DocumentReadiness::Loading => "loading",
         DocumentReadiness::Interactive => "interactive",
         DocumentReadiness::Complete => "complete",
@@ -503,12 +524,11 @@ fn get_title<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     let title = {
         let document = host.document.borrow();
-        let root = document.root();
-        measure(agent, |work| document.measure_tree(root, work))?;
-        document.title()
+        measure(agent, |work| document.measure_tree(this, work))?;
+        document.title(this)
     };
     super::dom_string_value(agent, scope, &title)
 }
@@ -518,19 +538,18 @@ fn set_title<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = to_dom_string(agent, scope, value)?;
     {
         let document = host.document.borrow();
-        let root = document.root();
-        measure(agent, |work| document.measure_tree(root, work))?;
-        if let Some(target) = document.title_target() {
+        measure(agent, |work| document.measure_tree(this, work))?;
+        if let Some(target) = document.title_target(this) {
             charge_mutation(agent, &document, target, Some(target))?;
         }
     }
-    host.document.borrow_mut().set_title(value);
+    host.document.borrow_mut().set_title(this, value);
     finish_mutation(agent, scope, &host)?;
     Ok(idl::undefined(agent, scope))
 }
@@ -540,8 +559,12 @@ fn get_current_script<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let script = host.current_script.get();
+    let (host, this) = this_document(agent, scope, call)?;
+    // Skripte laufen nur im Dokument des Fensters.
+    let script = host
+        .current_script
+        .get()
+        .filter(|_| host.has_browsing_context(this));
     wrap_option(agent, scope, &host, script)
 }
 
@@ -550,7 +573,11 @@ fn get_default_view<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
+    // Nur das Dokument des Fensters hat einen Browsing-Kontext.
+    if !host.has_browsing_context(this) {
+        return wrap_option(agent, scope, &host, None);
+    }
     Ok(agent.global_object(scope, call.realm))
 }
 
@@ -560,7 +587,7 @@ fn create_element<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let local_name = call.argument(agent, scope, 0);
     let local_name = to_dom_string(agent, scope, local_name)?;
@@ -576,19 +603,24 @@ fn create_element<'s>(
             "Der Name enthält ein ungültiges Zeichen.",
         ));
     }
-    let html = host.document.borrow().is_html_document();
+    let (html, xhtml) = {
+        let document = host.document.borrow();
+        (
+            document.is_html_document(this),
+            document.content_type(this) == ContentType::ApplicationXhtmlXml,
+        )
+    };
     let local_name = if html {
         local_name.to_ascii_lowercase()
     } else {
         local_name
     };
-    // Ohne `application/xhtml+xml` (Seiten mit Skripten sind bisher HTML)
-    // liegt ein Element eines XML-Dokuments in keinem Namensraum.
-    let namespace = html.then_some(Namespace::Html);
-    let node = host
-        .document
-        .borrow_mut()
-        .create_element(namespace, local_name, Vec::new());
+    // Im Namensraum von HTML liegt es in einem HTML-Dokument und in einem
+    // mit dem *content type* `application/xhtml+xml`, sonst in keinem.
+    let namespace = (html || xhtml).then_some(Namespace::Html);
+    let node = host.document.borrow_mut().in_document(this, |document| {
+        document.create_element(namespace, local_name, Vec::new())
+    });
     // Mit dem Fragment eines `template`.
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
@@ -645,7 +677,7 @@ fn create_element_ns<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 2)?;
     let namespace = call.argument(agent, scope, 0);
     let namespace = to_nullable_dom_string(agent, scope, namespace)?;
@@ -662,12 +694,9 @@ fn create_element_ns<'s>(
         Some(url) => Some(intern_namespace(&host, url)?),
         None => None,
     };
-    let node = host.document.borrow_mut().create_element_ns(
-        namespace,
-        name.prefix,
-        name.local_name,
-        Vec::new(),
-    );
+    let node = host.document.borrow_mut().in_document(this, |document| {
+        document.create_element_ns(namespace, name.prefix, name.local_name, Vec::new())
+    });
     // Mit dem Fragment eines `template`.
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
@@ -678,8 +707,11 @@ fn create_document_fragment<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    let node = host.document.borrow_mut().create_fragment();
+    let (host, this) = this_document(agent, scope, call)?;
+    let node = host
+        .document
+        .borrow_mut()
+        .in_document(this, Document::create_fragment);
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
@@ -691,11 +723,14 @@ fn create_character_data<'s>(
     call: &BuiltinCall<'_, '_>,
     create: fn(&mut Document, DomString) -> NodeId,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let data = call.argument(agent, scope, 0);
     let data = to_dom_string(agent, scope, data)?;
-    let node = create(&mut host.document.borrow_mut(), data);
+    let node = host
+        .document
+        .borrow_mut()
+        .in_document(this, |document| create(document, data));
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
@@ -771,7 +806,7 @@ fn create_event<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, _) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let name = call.argument(agent, scope, 0);
     let name = idl::to_dom_string(agent, scope, name)?;
@@ -793,7 +828,7 @@ fn create_attribute<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let local_name = call.argument(agent, scope, 0);
     let local_name = to_dom_string(agent, scope, local_name)?;
@@ -808,12 +843,14 @@ fn create_attribute<'s>(
     }
     let node = {
         let mut document = host.document.borrow_mut();
-        let local_name = if document.is_html_document() {
+        let local_name = if document.is_html_document(this) {
             local_name.to_ascii_lowercase()
         } else {
             local_name
         };
-        document.create_attr(None, None, local_name, DomString::new())
+        document.in_document(this, |document| {
+            document.create_attr(None, None, local_name, DomString::new())
+        })
     };
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
@@ -826,7 +863,7 @@ fn create_attribute_ns<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 2)?;
     let namespace = call.argument(agent, scope, 0);
     let namespace = to_nullable_dom_string(agent, scope, namespace)?;
@@ -841,12 +878,9 @@ fn create_attribute_ns<'s>(
         Some(url) => Some(intern_namespace(&host, url)?),
         None => None,
     };
-    let node = host.document.borrow_mut().create_attr(
-        namespace,
-        name.prefix,
-        name.local_name,
-        DomString::new(),
-    );
+    let node = host.document.borrow_mut().in_document(this, |document| {
+        document.create_attr(namespace, name.prefix, name.local_name, DomString::new())
+    });
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
@@ -867,11 +901,11 @@ fn create_cdata_section<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let data = call.argument(agent, scope, 0);
     let data = to_dom_string(agent, scope, data)?;
-    let error = if host.document.borrow().is_html_document() {
+    let error = if host.document.borrow().is_html_document(this) {
         Some(DomError::NotSupported)
     } else if contains_units(&data, "]]>") {
         Some(DomError::InvalidCharacter)
@@ -881,7 +915,10 @@ fn create_cdata_section<'s>(
     if let Some(error) = error {
         return Err(throw_dom_error(agent, scope, call.realm, error));
     }
-    let node = host.document.borrow_mut().create_cdata_section(data);
+    let node = host
+        .document
+        .borrow_mut()
+        .in_document(this, |document| document.create_cdata_section(data));
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
@@ -894,7 +931,7 @@ fn create_processing_instruction<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 2)?;
     let target = call.argument(agent, scope, 0);
     let target = to_dom_string(agent, scope, target)?;
@@ -909,10 +946,9 @@ fn create_processing_instruction<'s>(
             DomError::InvalidCharacter,
         ));
     }
-    let node = host
-        .document
-        .borrow_mut()
-        .create_processing_instruction(target, data);
+    let node = host.document.borrow_mut().in_document(this, |document| {
+        document.create_processing_instruction(target, data)
+    });
     host.charge_growth()?;
     wrap_option(agent, scope, &host, Some(node))
 }
@@ -947,40 +983,55 @@ fn import_subtree(
     Ok(!self_only)
 }
 
-/// `importNode(node, options)`: eine Kopie wie `cloneNode`. Ein Dokument
-/// wirft `NotSupportedError`.
+/// `importNode(node, options)`: eine Kopie wie `cloneNode`, die zu
+/// diesem Dokument gehört. Ein Dokument wirft `NotSupportedError`.
 fn import_node<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let node = call.argument(agent, scope, 0);
     let node = node_argument(agent, scope, node)?;
     let subtree = import_subtree(agent, scope, call)?;
-    clone(agent, scope, call, &host, node, subtree)
+    if host.document.borrow().kind(node) == Some(NodeKind::Document) {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::NotSupported,
+        ));
+    }
+    clone(agent, scope, call, &host, node, subtree, Some(this))
 }
 
-/// `adoptNode(node)`: Ein Dokument wirft `NotSupportedError`; jeder andere
-/// Knoten verlässt seinen Elternknoten und kostet dabei wie
-/// `removeChild`.
+/// `adoptNode(node)` (DOM, Abschnitt 4.5): Ein Dokument wirft
+/// `NotSupportedError`, ein Template-Inhalt bleibt, wo er ist; jeder
+/// andere Knoten verlässt seinen Elternknoten und gehört mit seinem
+/// Teilbaum danach zu diesem Dokument. Das kostet wie `removeChild`, auch
+/// ohne Elternknoten, denn der Teilbaum wird durchlaufen.
 fn adopt_node<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let node_value = call.argument(agent, scope, 0);
     let node = node_argument(agent, scope, node_value)?;
     {
         let document = host.document.borrow();
-        if document.parent(node).is_some() {
+        if document.kind(node) == Some(NodeKind::DocumentFragment) && document.host(node).is_some()
+        {
+            drop(document);
+            return wrap_option(agent, scope, &host, Some(node));
+        }
+        if document.kind(node) != Some(NodeKind::Document) {
             charge_mutation(agent, &document, node, None)?;
         }
     }
-    let result = host.document.borrow_mut().adopt(node);
+    let result = host.document.borrow_mut().adopt(node, this);
     finish_mutation(agent, scope, &host)?;
     match result {
         Ok(()) => wrap_option(agent, scope, &host, Some(node)),
@@ -989,22 +1040,33 @@ fn adopt_node<'s>(
 }
 
 /// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument.
+/// Einen Parser gibt es bisher nur für das Dokument des Fensters; an den
+/// anderen werfen sie *NotSupportedError*.
 fn require_html(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
+    this: NodeId,
 ) -> Completion<()> {
-    if host.document.borrow().is_html_document() {
-        return Ok(());
+    if !host.document.borrow().is_html_document(this) {
+        return Err(throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            "InvalidStateError",
+            "Ein XML-Dokument kann nicht geschrieben werden.",
+        ));
     }
-    Err(throw_dom_exception(
-        agent,
-        scope,
-        call.realm,
-        "InvalidStateError",
-        "Ein XML-Dokument kann nicht geschrieben werden.",
-    ))
+    if !host.has_browsing_context(this) {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::NotSupported,
+        ));
+    }
+    Ok(())
 }
 
 /// `open()` (HTML, Abschnitt 8.4.2): Mit höchstens zwei Argumenten, die
@@ -1014,7 +1076,7 @@ fn open<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     if call.arguments.len() >= 3 {
         let url = call.argument(agent, scope, 0);
         idl::to_usv_string(agent, scope, url)?;
@@ -1029,10 +1091,9 @@ fn open<'s>(
         let value = call.argument(agent, scope, index);
         to_dom_string(agent, scope, value)?;
     }
-    require_html(agent, scope, call, &host)?;
+    require_html(agent, scope, call, &host, this)?;
     parser::open(agent, scope, &host)?;
-    let root = host.document.borrow().root();
-    wrap_option(agent, scope, &host, Some(root))
+    wrap_option(agent, scope, &host, Some(this))
 }
 
 /// `close()` (HTML, Abschnitt 8.4.2, *document close steps*).
@@ -1041,8 +1102,8 @@ fn close<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
-    require_html(agent, scope, call, &host)?;
+    let (host, this) = this_document(agent, scope, call)?;
+    require_html(agent, scope, call, &host, this)?;
     parser::close(agent, scope, &host)?;
     Ok(idl::undefined(agent, scope))
 }
@@ -1076,7 +1137,7 @@ fn document_write<'s>(
     call: &BuiltinCall<'_, '_>,
     line_feed: bool,
 ) -> Completion<Local<'s>> {
-    let host = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     let mut text = DomString::new();
     for index in 0..call.arguments.len() {
         let value = call.argument(agent, scope, index);
@@ -1087,7 +1148,7 @@ fn document_write<'s>(
     if line_feed {
         text.push('\n');
     }
-    require_html(agent, scope, call, &host)?;
+    require_html(agent, scope, call, &host, this)?;
     parser::write(agent, scope, &host, &text)?;
     Ok(idl::undefined(agent, scope))
 }

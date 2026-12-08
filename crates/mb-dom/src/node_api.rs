@@ -10,7 +10,7 @@
 //! [`Document::tree_version`]. Dazu Teile der Daten, `splitText`,
 //! `wholeText` und `normalize` (§4.10, §4.11, §4.4), Vergleiche von
 //! Knoten (`isEqualNode`, `compareDocumentPosition`), *validate and
-//! extract* für `createElementNS` (§1.6) und *adopt* (§4.5).
+//! extract* für `createElementNS` (§1.6).
 //!
 //! Skripte bezahlen die Arbeit an großen Bäumen: Die Zählungen
 //! ([`Document::measure_ancestors`], [`Document::measure_children`],
@@ -318,24 +318,24 @@ impl Document {
         current
     }
 
-    /// Das Dokumentelement (*document element*): das Element unter den
-    /// Kindern des Dokuments.
-    pub fn document_element(&self) -> Option<NodeId> {
-        self.children(self.root())
+    /// Das Dokumentelement (*document element*) des Dokuments von
+    /// `document`: das Element unter den Kindern des Dokuments.
+    pub fn document_element(&self, document: NodeId) -> Option<NodeId> {
+        self.children(self.document_of(document))
             .find(|&child| self.kind(child) == Some(NodeKind::Element))
     }
 
     /// Das `html`-Element (HTML, *the html element*): das
     /// Dokumentelement, wenn es ein HTML-`html` ist.
-    pub fn html_element(&self) -> Option<NodeId> {
-        self.document_element()
+    pub fn html_element(&self, document: NodeId) -> Option<NodeId> {
+        self.document_element(document)
             .filter(|&element| self.element(element).is_some_and(|e| e.is_html("html")))
     }
 
     /// Das erste Kind des `html`-Elements, das ein HTML-Element mit einem
     /// der Namen ist.
-    fn html_child(&self, names: &[&str]) -> Option<NodeId> {
-        let html = self.html_element()?;
+    fn html_child(&self, document: NodeId, names: &[&str]) -> Option<NodeId> {
+        let html = self.html_element(document)?;
         self.children(html).find(|&child| {
             self.element(child)
                 .is_some_and(|element| names.iter().any(|name| element.is_html(name)))
@@ -343,19 +343,19 @@ impl Document {
     }
 
     /// `document.head` (HTML, *the head element*).
-    pub fn head(&self) -> Option<NodeId> {
-        self.html_child(&["head"])
+    pub fn head(&self, document: NodeId) -> Option<NodeId> {
+        self.html_child(document, &["head"])
     }
 
     /// `document.body` (HTML, *the body element*): das erste `body` oder
     /// `frameset` unter dem `html`-Element.
-    pub fn body(&self) -> Option<NodeId> {
-        self.html_child(&["body", "frameset"])
+    pub fn body(&self, document: NodeId) -> Option<NodeId> {
+        self.html_child(document, &["body", "frameset"])
     }
 
     /// Das SVG-`svg`, wenn es das Dokumentelement ist.
-    fn svg_document_element(&self) -> Option<NodeId> {
-        self.document_element().filter(|&element| {
+    fn svg_document_element(&self, document: NodeId) -> Option<NodeId> {
+        self.document_element(document).filter(|&element| {
             self.element(element)
                 .is_some_and(|element| element.is(Namespace::Svg, "svg"))
         })
@@ -371,8 +371,8 @@ impl Document {
 
     /// Das `title`-Element (HTML, *the title element*): das erste
     /// HTML-`title` im Dokument in Baumreihenfolge.
-    fn title_element(&self) -> Option<NodeId> {
-        let root = self.root();
+    fn title_element(&self, document: NodeId) -> Option<NodeId> {
+        let root = self.document_of(document);
         let mut current = self.first_child(root);
         while let Some(node) = current {
             if self
@@ -388,10 +388,10 @@ impl Document {
 
     /// Das Element, dessen Text [`Document::set_title`] ersetzen würde,
     /// wenn es schon da ist.
-    pub fn title_target(&self) -> Option<NodeId> {
-        match self.svg_document_element() {
+    pub fn title_target(&self, document: NodeId) -> Option<NodeId> {
+        match self.svg_document_element(document) {
             Some(svg) => self.svg_title(svg),
-            None => self.title_element(),
+            None => self.title_element(document),
         }
     }
 
@@ -399,8 +399,8 @@ impl Document {
     /// Dokumentelement ein SVG-`svg`, gilt sein erstes Kind `title` aus
     /// SVG, sonst das erste HTML-`title` im Dokument; davon der
     /// *child text content*, mit zusammengefasstem Leerraum.
-    pub fn title(&self) -> DomString {
-        self.title_target()
+    pub fn title(&self, document: NodeId) -> DomString {
+        self.title_target(document)
             .map_or_else(DomString::default, |title| {
                 strip_and_collapse_ascii_whitespace(&self.child_text_content(title))
             })
@@ -411,34 +411,39 @@ impl Document {
     /// neues als erstes Kind. Bei einem Dokumentelement aus HTML bekommt
     /// ihn das `title`-Element, notfalls ein neues am Ende von `head`; ohne
     /// beide geschieht nichts, ebenso bei anderen Dokumentelementen.
-    pub fn set_title(&mut self, value: DomString) {
-        let element = if let Some(svg) = self.svg_document_element() {
+    pub fn set_title(&mut self, document: NodeId, value: DomString) {
+        let document = self.document_of(document);
+        let element = if let Some(svg) = self.svg_document_element(document) {
             match self.svg_title(svg) {
                 Some(title) => title,
                 None => {
-                    let title = self.create_element(
-                        Some(Namespace::Svg),
-                        DomString::from("title"),
-                        Vec::new(),
-                    );
+                    let title = self.in_document(document, |store| {
+                        store.create_element(
+                            Some(Namespace::Svg),
+                            DomString::from("title"),
+                            Vec::new(),
+                        )
+                    });
                     let first = self.first_child(svg);
                     self.insert(title, svg, first);
                     title
                 }
             }
         } else if self
-            .document_element()
+            .document_element(document)
             .and_then(|element| self.element(element))
             .is_some_and(|element| element.namespace == Some(Namespace::Html))
         {
-            match (self.title_element(), self.head()) {
+            match (self.title_element(document), self.head(document)) {
                 (Some(title), _) => title,
                 (None, Some(head)) => {
-                    let title = self.create_element(
-                        Some(Namespace::Html),
-                        DomString::from("title"),
-                        Vec::new(),
-                    );
+                    let title = self.in_document(document, |store| {
+                        store.create_element(
+                            Some(Namespace::Html),
+                            DomString::from("title"),
+                            Vec::new(),
+                        )
+                    });
                     self.insert(title, head, None);
                     title
                 }
@@ -510,7 +515,8 @@ impl Document {
     /// *string replace all*: Ein neuer Textknoten mit `value`, wenn es
     /// nicht leer ist, ersetzt alle Kinder von `parent`.
     pub fn string_replace_all(&mut self, value: DomString, parent: NodeId) {
-        let node = (!value.is_empty()).then(|| self.create_text(value));
+        let node =
+            (!value.is_empty()).then(|| self.in_document(parent, |store| store.create_text(value)));
         self.replace_all_unchecked(node, parent);
     }
 
@@ -932,7 +938,7 @@ impl Document {
                 .map_or(0, DomString::len)
                 .saturating_add(attr.local_name.len())
                 .saturating_add(attr.value.len()),
-            Some(Payload::Document | Payload::Fragment { .. }) => 0,
+            Some(Payload::Document(_) | Payload::Fragment { .. }) => 0,
             None => {
                 size.nodes = 0;
                 0
@@ -1021,7 +1027,9 @@ impl Document {
             .filter(|id| !id.is_empty())
     }
 
-    fn matcher(&self, filter: &ElementFilter) -> Matcher {
+    /// Wonach `filter` sucht; ob Namen klein werden und Klassen ohne
+    /// Groß- und Kleinschreibung gelten, sagt das Dokument von `root`.
+    fn matcher(&self, root: NodeId, filter: &ElementFilter) -> Matcher {
         let star = |text: &DomString| *text == "*";
         match filter {
             ElementFilter::Children => Matcher::Any,
@@ -1029,7 +1037,7 @@ impl Document {
             ElementFilter::QualifiedName(name) => Matcher::QualifiedName {
                 name: name.clone(),
                 lowered: name.to_ascii_lowercase(),
-                html: self.is_html_document(),
+                html: self.is_html_document(root),
             },
             ElementFilter::NamespaceAndLocalName {
                 namespace,
@@ -1043,7 +1051,7 @@ impl Document {
                 }
             }
             ElementFilter::ClassNames(text) => {
-                let quirks = self.quirks_mode() == crate::QuirksMode::Quirks;
+                let quirks = self.quirks_mode(root) == crate::QuirksMode::Quirks;
                 let mut classes = BTreeSet::new();
                 for_each_token(text, |token| {
                     classes.insert(if quirks {
@@ -1211,7 +1219,7 @@ impl Document {
             tally.flush()?;
             return Some(found);
         }
-        let matcher = self.matcher(filter);
+        let matcher = self.matcher(root, filter);
         let mut found = Vec::new();
         if *filter == ElementFilter::Children {
             for child in self.children(root) {
@@ -1309,22 +1317,29 @@ impl Document {
         Some(found)
     }
 
-    /// *convert nodes into a node* (DOM §4.2.6): Texte werden Textknoten;
-    /// ein einzelner Knoten bleibt, mehrere kommen in ein neues Fragment.
-    /// Ein Knoten, der nicht in ein Fragment darf, ergibt
-    /// `HierarchyRequestError`.
-    pub fn convert_nodes_into_node(&mut self, nodes: Vec<NodeOrText>) -> Result<NodeId, DomError> {
+    /// *convert nodes into a node* (DOM §4.2.6) im Dokument von `context`:
+    /// Texte werden Textknoten; ein einzelner Knoten bleibt, mehrere kommen
+    /// in ein neues Fragment. Ein Knoten, der nicht in ein Fragment darf,
+    /// ergibt `HierarchyRequestError`.
+    pub fn convert_nodes_into_node(
+        &mut self,
+        context: NodeId,
+        nodes: Vec<NodeOrText>,
+    ) -> Result<NodeId, DomError> {
+        let document = self.document_of(context);
         let mut converted = Vec::with_capacity(nodes.len());
         for item in nodes {
             converted.push(match item {
                 NodeOrText::Node(node) => node,
-                NodeOrText::Text(text) => self.create_text(text),
+                NodeOrText::Text(text) => {
+                    self.in_document(document, |store| store.create_text(text))
+                }
             });
         }
         if let [node] = converted[..] {
             return Ok(node);
         }
-        let fragment = self.create_fragment();
+        let fragment = self.in_document(document, Document::create_fragment);
         for node in converted {
             self.pre_insert(node, fragment, None)?;
         }
@@ -1337,14 +1352,14 @@ impl Document {
         parent: NodeId,
         nodes: Vec<NodeOrText>,
     ) -> Result<(), DomError> {
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(parent, nodes)?;
         let first = self.first_child(parent);
         self.pre_insert(node, parent, first).map(drop)
     }
 
     /// `append(nodes)` an `parent`.
     pub fn append_nodes(&mut self, parent: NodeId, nodes: Vec<NodeOrText>) -> Result<(), DomError> {
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(parent, nodes)?;
         self.pre_insert(node, parent, None).map(drop)
     }
 
@@ -1355,7 +1370,7 @@ impl Document {
         parent: NodeId,
         nodes: Vec<NodeOrText>,
     ) -> Result<(), DomError> {
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(parent, nodes)?;
         self.ensure_pre_insert_validity(node, parent, None)?;
         self.replace_all_unchecked(Some(node), parent);
         Ok(())
@@ -1393,7 +1408,7 @@ impl Document {
         };
         let start = self.previous_sibling(child);
         let viable = self.viable_sibling(start, &nodes, Document::previous_sibling);
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(child, nodes)?;
         let reference = match viable {
             Some(sibling) => self.next_sibling(sibling),
             None => self.first_child(parent),
@@ -1408,7 +1423,7 @@ impl Document {
         };
         let start = self.next_sibling(child);
         let viable = self.viable_sibling(start, &nodes, Document::next_sibling);
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(child, nodes)?;
         self.pre_insert(node, parent, viable).map(drop)
     }
 
@@ -1425,7 +1440,7 @@ impl Document {
         };
         let start = self.next_sibling(child);
         let viable = self.viable_sibling(start, &nodes, Document::next_sibling);
-        let node = self.convert_nodes_into_node(nodes)?;
+        let node = self.convert_nodes_into_node(child, nodes)?;
         if self.parent(child) == Some(parent) {
             self.replace_child(child, node, parent).map(drop)
         } else {
@@ -1603,7 +1618,7 @@ impl Document {
             Ok(data) => data,
             Err(error) => return Some(Err(error)),
         };
-        let new_node = self.create_text(new_data);
+        let new_node = self.in_document(node, |store| store.create_text(new_data));
         if let Some(parent) = self.parent(node) {
             let next = self.next_sibling(node);
             self.insert(new_node, parent, next);
@@ -1768,7 +1783,7 @@ impl Document {
                     && same(x_value, y_value);
                 (equal, units)
             }
-            (Payload::Document, Payload::Document)
+            (Payload::Document(_), Payload::Document(_))
             | (Payload::Fragment { .. }, Payload::Fragment { .. }) => (true, 0),
             _ => (false, 0),
         }
@@ -1945,20 +1960,6 @@ impl Document {
         tally.flush()?;
         Some(FOLLOWING)
     }
-
-    // Übernehmen
-
-    /// *adopt* (DOM §4.5) für `adoptNode`: Ein Dokument lässt sich nicht
-    /// übernehmen (`NotSupportedError`); jeder andere Knoten verlässt
-    /// seinen Elternknoten. Es gibt nur ein Dokument je Speicher, also
-    /// ändert sich sonst nichts.
-    pub fn adopt(&mut self, node: NodeId) -> Result<(), DomError> {
-        if self.kind(node) == Some(NodeKind::Document) {
-            return Err(DomError::NotSupported);
-        }
-        self.remove(node);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -2047,7 +2048,7 @@ mod tests {
     fn head_body_and_title() {
         let mut document = Document::new();
         let root = document.root();
-        assert_eq!(document.title(), DomString::default());
+        assert_eq!(document.title(document.root()), DomString::default());
         let html = element(&mut document, "html");
         let head = element(&mut document, "head");
         let title = element(&mut document, "title");
@@ -2060,14 +2061,20 @@ mod tests {
         document.append(title, text).expect("einfügbar");
         document.append(html, frameset).expect("einfügbar");
         document.append(html, body).expect("einfügbar");
-        assert_eq!(document.document_element(), Some(html));
-        assert_eq!(document.head(), Some(head));
-        assert_eq!(document.body(), Some(frameset));
-        assert_eq!(document.title(), DomString::from("ein Titel"));
+        assert_eq!(document.document_element(document.root()), Some(html));
+        assert_eq!(document.head(document.root()), Some(head));
+        assert_eq!(document.body(document.root()), Some(frameset));
+        assert_eq!(
+            document.title(document.root()),
+            DomString::from("ein Titel")
+        );
         // Ein `title` außerhalb von `head` zählt auch.
         document.remove(title);
         document.append(body, title).expect("einfügbar");
-        assert_eq!(document.title(), DomString::from("ein Titel"));
+        assert_eq!(
+            document.title(document.root()),
+            DomString::from("ein Titel")
+        );
         // Ein `html` aus einem anderen Namensraum ist nicht *the html
         // element*.
         let mut other = Document::new();
@@ -2079,9 +2086,9 @@ mod tests {
         other.append(other_root, svg).expect("einfügbar");
         other.append(svg, svg_title).expect("einfügbar");
         other.append(svg_title, words).expect("einfügbar");
-        assert_eq!(other.html_element(), None);
-        assert_eq!(other.body(), None);
-        assert_eq!(other.title(), DomString::from("Grafik"));
+        assert_eq!(other.html_element(other.root()), None);
+        assert_eq!(other.body(other.root()), None);
+        assert_eq!(other.title(other.root()), DomString::from("Grafik"));
     }
 
     #[test]
@@ -2148,25 +2155,25 @@ mod tests {
         let mut document = Document::new();
         let root = document.root();
         // Ohne Dokumentelement geschieht nichts.
-        document.set_title(DomString::from("leer"));
+        document.set_title(document.root(), DomString::from("leer"));
         assert_eq!(document.len(), 1);
         let html = element(&mut document, "html");
         document.append(root, html).expect("einfügbar");
         // Ohne `title` und ohne `head` auch nicht.
-        document.set_title(DomString::from("leer"));
-        assert_eq!(document.title(), DomString::default());
+        document.set_title(document.root(), DomString::from("leer"));
+        assert_eq!(document.title(document.root()), DomString::default());
         let head = element(&mut document, "head");
         document.append(html, head).expect("einfügbar");
-        document.set_title(DomString::from(" neu "));
+        document.set_title(document.root(), DomString::from(" neu "));
         let title = document.first_child(head).expect("neues title");
         assert!(document.element(title).is_some_and(|e| e.is_html("title")));
-        assert_eq!(document.title(), DomString::from("neu"));
+        assert_eq!(document.title(document.root()), DomString::from("neu"));
         // Ein vorhandenes `title` behält seinen Platz und bekommt nur einen
         // Textknoten.
-        document.set_title(DomString::from("zwei"));
+        document.set_title(document.root(), DomString::from("zwei"));
         assert_eq!(document.first_child(head), Some(title));
         assert_eq!(document.child_text_content(title), DomString::from("zwei"));
-        document.set_title(DomString::default());
+        document.set_title(document.root(), DomString::default());
         assert_eq!(document.first_child(title), None);
         // Bei SVG kommt das `title` an den Anfang.
         let mut other = Document::new();
@@ -2176,14 +2183,14 @@ mod tests {
             other.create_element(Some(Namespace::Svg), DomString::from("circle"), Vec::new());
         other.append(other_root, svg).expect("einfügbar");
         other.append(svg, circle).expect("einfügbar");
-        other.set_title(DomString::from("Kreis"));
+        other.set_title(other.root(), DomString::from("Kreis"));
         let svg_title = other.first_child(svg).expect("title");
         assert!(
             other
                 .element(svg_title)
                 .is_some_and(|e| e.is(Namespace::Svg, "title"))
         );
-        assert_eq!(other.title(), DomString::from("Kreis"));
+        assert_eq!(other.title(other.root()), DomString::from("Kreis"));
     }
 
     #[test]
@@ -2252,7 +2259,7 @@ mod tests {
         );
         document.remove(b);
         assert_eq!(document.pre_insert(fragment, root, None), Ok(fragment));
-        assert_eq!(document.document_element(), Some(a));
+        assert_eq!(document.document_element(document.root()), Some(a));
         assert_eq!(document.first_child(fragment), None);
         // Vor sich selbst eingefügt bleibt ein Knoten, wo er ist.
         let c = element(&mut document, "c");
@@ -2276,7 +2283,7 @@ mod tests {
         // Das Dokumentelement darf sich selbst ersetzen, durch ein anderes
         // Element auch.
         assert_eq!(document.replace_child(html, html, root), Ok(html));
-        assert_eq!(document.document_element(), Some(html));
+        assert_eq!(document.document_element(document.root()), Some(html));
         assert_eq!(document.replace_child(a, b, body), Ok(a));
         assert_eq!(document.children(body).collect::<Vec<_>>(), [b]);
         assert_eq!(document.parent(a), None);
@@ -2376,7 +2383,7 @@ mod tests {
         assert_eq!(find(&document, name("*")), [html, one, two, svg]);
         // Im HTML-Dokument zählt für HTML-Elemente der kleingeschriebene
         // Name, für andere der Name, wie er ist.
-        document.set_html_document(true);
+        document.set_html_document(root, true);
         assert_eq!(find(&document, name("P")), [one, two]);
         assert_eq!(find(&document, name("s:P")), [svg]);
         assert_eq!(find(&document, name("s:p")), Vec::<NodeId>::new());
@@ -2395,7 +2402,7 @@ mod tests {
         assert_eq!(find(&document, classes("a")), [one, two]);
         assert_eq!(find(&document, classes(" b a ")), [one]);
         assert_eq!(find(&document, classes("  ")), Vec::<NodeId>::new());
-        document.set_quirks_mode(crate::QuirksMode::Quirks);
+        document.set_quirks_mode(root, crate::QuirksMode::Quirks);
         assert_eq!(find(&document, classes("b a")), [one, two]);
         // Namen: IDs, im HTML-Namensraum auch `name`, keine leeren.
         let all = [html, one, two, svg];
@@ -2723,9 +2730,9 @@ mod tests {
             None
         );
         // adopt löst den Knoten, ein Dokument geht nicht.
-        assert_eq!(document.adopt(b), Ok(()));
+        assert_eq!(document.adopt(b, root), Ok(()));
         assert_eq!(document.parent(b), None);
-        assert_eq!(document.adopt(root), Err(DomError::NotSupported));
+        assert_eq!(document.adopt(root, root), Err(DomError::NotSupported));
     }
 
     #[test]

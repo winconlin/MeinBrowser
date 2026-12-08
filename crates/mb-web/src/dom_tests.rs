@@ -7,6 +7,7 @@
 mod attr_nodes;
 mod dataset;
 mod document_collections;
+mod documents;
 mod forms;
 mod handler_attributes;
 mod handlers;
@@ -149,8 +150,8 @@ fn interfaces_and_their_prototypes() {
                 "TypeError",
             ),
             (
-                "try { new Document(); 'nein' } catch (e) { e.name }",
-                "NotSupportedError",
+                "try { Document(); 'nein' } catch (e) { e.name }",
+                "TypeError",
             ),
             (
                 "try { Node.prototype.firstChild; 'nein' } catch (e) { e.name }",
@@ -408,8 +409,8 @@ fn tree_changes_throw_like_the_standard() {
             ),
             ("document.createElement('a-ä').localName", "a-ä"),
             (
-                "try { document.cloneNode(); 'nein' } catch (e) { e.name }",
-                "NotSupportedError",
+                "document.cloneNode().nodeType + ',' + document.cloneNode().childNodes.length",
+                "9,0",
             ),
             ("div.contains(p) && p.parentNode === div", "true"),
         ],

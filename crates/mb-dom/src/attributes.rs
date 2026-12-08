@@ -80,7 +80,7 @@ impl Document {
         let html = self
             .element(node)
             .is_some_and(|element| element.namespace == Some(Namespace::Html));
-        if html && self.is_html_document() {
+        if html && self.is_html_document(node) {
             qualified_name.to_ascii_lowercase()
         } else {
             qualified_name.clone()
@@ -257,15 +257,25 @@ impl Document {
         if let Some(&node) = self.attr_nodes.get(&key) {
             return Some(node);
         }
-        let node = self.push(Payload::Attr(Attr {
+        let attr = Payload::Attr(Attr {
             namespace: attribute.namespace,
             prefix: attribute.prefix.clone(),
             local_name: attribute.local_name.clone(),
             value: DomString::new(),
             element: Some(element),
-        }));
+        });
+        let document = self.document_of(element);
+        let node = self.in_document(document, |store| store.push(attr));
         self.attr_nodes.insert(key, node);
         Some(node)
+    }
+
+    /// Die Attr-Knoten, die es zu den Attributen von `element` gibt.
+    pub(crate) fn attr_nodes_of(&self, element: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.attr_nodes
+            .range((element, None, DomString::new())..)
+            .take_while(move |((owner, _, _), _)| *owner == element)
+            .map(|(_, &node)| node)
     }
 
     /// Ob das Attribut an der Stelle `index` einen Attr-Knoten hat. Der
@@ -345,7 +355,8 @@ impl Document {
     }
 
     /// Hängt einen Attr an `element`; sein eigener Wert gilt dann nicht
-    /// mehr.
+    /// mehr, und er bekommt das Dokument des Elements (*append an
+    /// attribute* und *replace an attribute*, je Schritt 3).
     fn link_attr(&mut self, element: NodeId, node: NodeId, attribute: &Attribute) {
         if let Some(slot) = self.slot(node)
             && let Some(Payload::Attr(attr)) = self.payload.get_mut(slot)
@@ -353,6 +364,8 @@ impl Document {
             attr.element = Some(element);
             attr.value = DomString::new();
         }
+        let document = self.document_of(element);
+        self.adopt_detached(node, document);
         let key = (element, attribute.namespace, attribute.local_name.clone());
         self.attr_nodes.insert(key, node);
     }
@@ -412,7 +425,7 @@ mod tests {
     #[test]
     fn attributes_are_found_changed_and_removed() {
         let mut document = Document::new();
-        document.set_html_document(true);
+        document.set_html_document(document.root(), true);
         let svg = document.intern_namespace("http://www.w3.org/2000/svg");
         let xlink = document.intern_namespace("http://www.w3.org/1999/xlink");
         let div = document.create_element_ns(

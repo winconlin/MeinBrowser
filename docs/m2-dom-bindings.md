@@ -9,14 +9,15 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 19a `reflect.rs` und `html_element.rs`, seit 19b `attr.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
-`location.rs`, seit 19d `forms.rs`), die Algorithmen des DOM
+`location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`),
+die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
 `crates/mb-dom/src/token_list.rs` und `crates/mb-dom/src/dataset.rs`,
 seit 19c `crates/mb-dom/src/serialize.rs` und
 `crates/mb-dom/src/interaction.rs`, seit 19d `crates/mb-dom/src/forms.rs`
 (Formularbesitzer) und `crates/mb-dom/src/input.rs` (Werte und Auswahl
-im Text).
+im Text), seit 20a `crates/mb-dom/src/documents.rs` (mehrere Dokumente).
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -33,7 +34,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CustomEvent`, `UIEvent`, `FocusEvent`, `MouseEvent`, `WheelEvent`, `KeyboardEvent`, `CompositionEvent`, `TextEvent`, `HashChangeEvent`, `BeforeUnloadEvent` | seit 19c alle Mitglieder mit den alten `init…Event`, Konstruktoren außer bei `TextEvent` und `BeforeUnloadEvent` ([Markup, Ereignisse und Interaktion](#markup-ereignisse-und-interaktion-19c)) |
 | `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`; navigiert wird nur zu einem Fragment |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `Document` | seit 20a der Konstruktor und `implementation` ([Mehrere Dokumente](#mehrere-dokumente-20a)); seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `DOMImplementation`, `XMLDocument` | seit 20a alle Mitglieder |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
 | `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
@@ -52,7 +54,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
-| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location` |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]) |
 
 ## Wrapper
 
@@ -140,8 +142,9 @@ Inhaltsattribute wie `<body onload="…">`
 - An `body` und `frameset` gehören WindowEventHandlers und `onblur`,
   `onerror`, `onfocus`, `onload`, `onresize` und `onscroll` dem Fenster
   (*determine the target of an event handler*), auch an einem `body`,
-  der nicht im Dokument steht. Die Seite hat nur ein Dokument, und es ist
-  aktiv.
+  der nicht im Dokument steht. Seit 20a gilt das nur im Dokument des
+  Fensters: In einem Dokument ohne Browsing-Kontext haben diese Handler
+  kein Ziel, der Getter gibt *null*, und der Setter tut nichts.
 - Beim Versand ruft der Handler seinen Wert mit dem Ziel als `this` und dem
   Ereignis auf (*event handler processing algorithm*). Ein Objekt, das
   sich nicht aufrufen lässt, tut nichts ([LegacyTreatNonObjectAsNull]).
@@ -225,10 +228,11 @@ Inhaltsattribute wie `<body onload="…">`
 - `createCDATASection` wirft in einem HTML-Dokument `NotSupportedError`,
   `createProcessingInstruction` prüft das Ziel gegen `Name` aus XML
   (`mb_xml::is_name`) und beide die Folge, die den Knoten beenden würde.
-- `importNode` kopiert wie `cloneNode`, mit `true`, `{}` oder *null* samt
-  Teilbaum, mit `{ selfOnly: true }` ohne. `adoptNode` löst den Knoten aus
-  seinem Elternknoten. Ein Dokument wirft bei beiden
-  `NotSupportedError`.
+- `importNode` kopiert wie `cloneNode` in das Dokument, mit `true`, `{}`
+  oder *null* samt Teilbaum, mit `{ selfOnly: true }` ohne. `adoptNode`
+  löst den Knoten aus seinem Elternknoten und gibt ihn samt Teilbaum dem
+  Dokument (seit 20a); den Inhalt eines `template` gibt es unverändert
+  zurück. Ein Dokument wirft bei beiden `NotSupportedError`.
 - `substringData`, `appendData`, `insertData`, `deleteData` und
   `replaceData` gehen über *replace data* (§4.10) und werfen hinter dem
   Ende `IndexSizeError`. `splitText` setzt den Rest in einen neuen
@@ -558,6 +562,63 @@ die WPT prüft, HTML aber nicht kennt.
   parsing floating-point number values* und beschneiden sie wie HTML;
   die Setter schreiben das Attribut, `max` an `progress` nur über 0.
 
+## Mehrere Dokumente (20a)
+
+Seit 20a hat eine Seite beliebig viele Dokumente. Sie stehen alle in dem
+einen Speicher der Seite (`Document` in mb-dom, `documents.rs`); das
+Dokument des Fensters ist der erste Knoten (`root()`), jedes weitere ist
+ein Knoten der Art `Document` mit eigenen Angaben.
+
+- **Dokument je Knoten.** Jeder Knoten kennt sein Dokument (*node
+  document*), `ownerDocument` liest es. Ein neuer Knoten gehört zu dem
+  Dokument, in dem er entsteht: `createElement` und die übrigen
+  `create…` am jeweiligen Dokument, die Parser für das Dokument, in das
+  sie schreiben, `cloneNode` zum Dokument des Originals und `importNode`
+  zum Dokument, das importiert. Ob ein Dokument HTML oder XML ist, sein
+  Quirks-Modus und sein *content type* stehen je Dokument; danach richten
+  sich Namen in `createElement`, `getElementsByTagName`, Attributen und
+  Selektoren.
+- **Übernehmen.** Einfügen in ein anderes Dokument übernimmt den Knoten
+  samt Teilbaum und `Attr`-Knoten (*adopt*, §4.2.4), auch ein `Attr`,
+  das `setAttributeNode` umhängt. `adoptNode` löst den Knoten vorher aus
+  seinem Elternknoten.
+- **Template-Inhalte.** Der Inhalt eines `template` gehört zu einem
+  trägen Dokument ohne Browsing-Kontext (*appropriate template contents
+  owner document*), das jedes Dokument beim ersten `template` einmal
+  anlegt; ein träges Dokument nimmt sich selbst. Zieht ein `template` in
+  ein anderes Dokument, zieht sein Inhalt in dessen träges Dokument mit.
+- **Neue Dokumente.** `document.implementation` ist je Dokument immer
+  dasselbe `DOMImplementation`. `createHTMLDocument()` baut Doctype,
+  `html`, `head`, `title` (nur mit Argument) und `body`;
+  `createDocument()` ein `XMLDocument` mit Doctype und Element, dessen
+  *content type* aus dem Namensraum folgt (`application/xhtml+xml`,
+  `image/svg+xml`, sonst `application/xml`); `createDocumentType()`
+  prüft den Namen (*valid doctype name*). `new Document()` gibt ein
+  leeres XML-Dokument mit der Schnittstelle `Document`. Neue Dokumente
+  haben die URL `about:blank`, eine Kopie eines Dokuments behält URL,
+  Art, Modus und *content type* des Originals. Am Fenster ist
+  `HTMLDocument` ein anderer Name für `Document`.
+- **Ohne Browsing-Kontext.** Nur das Dokument des Fensters hat einen
+  Browsing-Kontext. In den anderen ist Scripting abgeschaltet: Ein
+  `script` wird beim Einfügen gestartet (*already started*), läuft aber
+  nicht, auch nicht, wenn es später in das Dokument des Fensters kommt;
+  Handler aus Attributen haben keinen Wert und werden nicht übersetzt.
+  Ereignisse steigen bis zum Dokument auf, nicht bis zum Fenster.
+  `defaultView` und `location` sind *null* (der Setter von `location`
+  wirft einen TypeError), `readyState` ist „complete“, `characterSet`
+  UTF-8, `hasFocus()` falsch, und `activeElement` ist `body` oder das
+  Wurzelelement. URLs lösen gegen die URL des Dokuments auf, in UTF-8.
+- **Grenzen.** Alle Dokumente teilen sich die Quote und die Grenze für
+  den Speicher der Seite; ein neues Dokument bezahlt seine Knoten wie
+  jeder andere Knoten. Der Speicher gibt Dokumente so wenig frei wie
+  andere Knoten.
+- Abweichungen: `open`, `write` und `close` werfen an einem
+  HTML-Dokument ohne Browsing-Kontext `NotSupportedError`, bis 20c
+  Browsing-Kontexte bringt; ein `base` zählt in diesen Dokumenten noch
+  nicht. `innerHTML` und `outerHTML` an Elementen eines XML-Dokuments
+  werfen bis 20a-2 `NotSupportedError` (*XML serialization* und der
+  Fragment-Parser für XML).
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -767,8 +828,7 @@ Später oder auf anderen Spuren:
   `AbortSignal` gibt, wirft die Option `signal` einen TypeError.
 - `rejectionhandled`, das eine schwache Menge der gemeldeten Promises
   braucht
-- `new Document()` wirft `NotSupportedError`, bis es mehrere Dokumente je
-  Seite gibt; von `ElementCreationOptions` lesen `createElement` und
+- Von `ElementCreationOptions` lesen `createElement` und
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
 - `beforeunload` (die Schnittstelle `BeforeUnloadEvent` gibt es seit
@@ -803,6 +863,10 @@ Später oder auf anderen Spuren:
   `#rrggbb` und `#rgb`), `dirName`, der Setter für Indizes an `select`
   und `HTMLOptionsCollection`, die Wiederherstellung von Formularen und
   die Eingabe über Tastatur und Maus
+- Aus 20a: `DOMParser` und `XMLSerializer` (20a-2), `open`, `write` und
+  `close` an HTML-Dokumenten ohne Browsing-Kontext (20c), `base` in
+  anderen Dokumenten als dem des Fensters, und ein Speicher, der
+  Dokumente und Knoten wieder freigibt
 
 ## Prüfung
 
@@ -905,7 +969,15 @@ Später oder auf anderen Spuren:
   dem Konstruktor `Option`; `output`, `fieldset` und `legend`;
   Radiogruppen beim Parsen, Einfügen, Umbenennen, Typwechsel und
   Zurücksetzen; `progress` und `meter`; und dass die Regel der
-  Radiogruppe ihren Weg durch den Baum bezahlt.
+  Radiogruppe ihren Weg durch den Baum bezahlt. Seit 20a
+  (`dom_tests/documents.rs`) `DOMImplementation` mit allen drei
+  Methoden und ihren Fehlern, `new Document()`, `XMLDocument` und
+  `HTMLDocument`, die Angaben neuer Dokumente, Einfügen über Dokumente
+  hinweg samt `Attr`, `adoptNode` und `importNode`, die Kopie eines
+  Dokuments, Template-Inhalte in ihrem trägen Dokument, URLs in UTF-8
+  gegen `about:blank` und was einem Dokument ohne Browsing-Kontext fehlt:
+  Skripte, Handler aus Attributen, Handler des Fensters, Fokus, das
+  Fenster als Ziel von Ereignissen und `document.write()`.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -924,7 +996,10 @@ Später oder auf anderen Spuren:
   19d auch die Regel der Radiogruppe; `cargo test -p mb-dom input`
   prüft Zahlen, die Bereinigung je Typ und Typwechsel, `cargo test -p
   mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
-  zugleich kommen.
+  zugleich kommen. `cargo test -p mb-dom documents` prüft seit 20a das
+  Dokument neuer Knoten, das Übernehmen samt Attributen, Template-Inhalte
+  in ihrem trägen Dokument, die Kopie eines Dokuments und das Gerüst von
+  `createHTMLDocument`.
   `cargo test -p mb-html fragment_parser` prüft, dass der Fragment-Parser
   in Stücken denselben Baum baut wie am Stück und nach der verlangten
   Menge neuer Knoten anhält, auch wenn sie lange Attribute tragen;

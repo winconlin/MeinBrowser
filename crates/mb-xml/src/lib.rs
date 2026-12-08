@@ -23,7 +23,7 @@ mod conformance;
 #[cfg(test)]
 mod tests;
 
-use mb_dom::Document;
+use mb_dom::{ContentType, Document, NodeId};
 use mb_encoding::Encoding;
 
 /// Ob `name` die Produktion `Name` aus XML 1.0 (Abschnitt 2.3) erfüllt,
@@ -88,10 +88,12 @@ pub struct Parsed {
 /// Liest ein Dokument aus Bytes.
 pub fn parse(bytes: &[u8], options: &Options) -> Parsed {
     let mut document = Document::new();
-    document.set_html_document(false);
+    let root = document.root();
+    document.set_html_document(root, false);
+    document.set_content_type(root, ContentType::ApplicationXml);
     match encoding::decode(bytes) {
         Ok((text, encoding)) => {
-            let (document, error) = parser::run(document, &text, options.namespaces);
+            let (document, error) = parser::run(document, root, &text, options.namespaces);
             Parsed {
                 document,
                 encoding: Some(encoding),
@@ -108,4 +110,19 @@ pub fn parse(bytes: &[u8], options: &Options) -> Parsed {
             }),
         },
     }
+}
+
+/// Liest den schon dekodierten Text `text` in den leeren Dokumentknoten
+/// `document_node` des Speichers `document`, etwa für den `DOMParser`. Gibt
+/// den ersten fatalen Fehler zurück; bis dahin steht der Baum im Dokument.
+pub fn parse_into(
+    document: &mut Document,
+    document_node: NodeId,
+    text: &str,
+    options: &Options,
+) -> Option<XmlError> {
+    let store = std::mem::take(document);
+    let (store, error) = parser::run(store, document_node, text, options.namespaces);
+    *document = store;
+    error
 }

@@ -71,7 +71,7 @@ fn load_scaled(html: &str, css: &str, scale: f64) -> Page {
     let base = Url::parse("https://example.com/", None).expect("Basis");
     let mut builder = StylistBuilder::new();
     builder.add_user_agent_sheets(DocumentInfo {
-        quirks_mode: document.quirks_mode(),
+        quirks_mode: document.quirks_mode(document.root()),
         html_document: true,
         iso_8859_8: false,
     });

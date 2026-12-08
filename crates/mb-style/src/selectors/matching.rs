@@ -545,12 +545,13 @@ impl<'c, 'd> Matcher<'c, 'd> {
 
     /// Ob für das Element die Regeln für HTML-Elemente in HTML-Dokumenten
     /// gelten.
-    fn is_html(self, element: &Element) -> bool {
-        element.namespace == Some(Namespace::Html) && self.document.is_html_document()
+    fn is_html(self, node: NodeId, element: &Element) -> bool {
+        element.namespace == Some(Namespace::Html) && self.document.is_html_document(node)
     }
 
-    fn quirks(self) -> bool {
-        self.document.quirks_mode() == QuirksMode::Quirks
+    /// Ob das Dokument des Elements im Quirks-Modus ist.
+    fn quirks(self, node: NodeId) -> bool {
+        self.document.quirks_mode(node) == QuirksMode::Quirks
     }
 
     fn simple(self, simple: &Simple, node: NodeId, element: &Element) -> bool {
@@ -559,39 +560,39 @@ impl<'c, 'd> Matcher<'c, 'd> {
                 namespace_matches(self.document, namespace, element.namespace)
                     && name
                         .as_ref()
-                        .is_none_or(|name| element.local_name == *self.name(name, element))
+                        .is_none_or(|name| element.local_name == *self.name(name, node, element))
             }
             Simple::Id(id) => element.attribute("id").is_some_and(|value| {
-                let quirks = self.quirks();
+                let quirks = self.quirks(node);
                 self.spend_reading(value) && code_units(value, quirks) == code_units(id, quirks)
             }),
             Simple::Class(class) => element.attribute("class").is_some_and(|value| {
                 if !self.spend_reading(value) {
                     return false;
                 }
-                let quirks = self.quirks();
+                let quirks = self.quirks(node);
                 let class = code_units(class, quirks);
                 code_units(value, quirks)
                     .split(|&unit| is_whitespace(unit))
                     .any(|word| word == class.as_slice())
             }),
-            Simple::Attribute(attribute) => self.attribute(attribute, element),
+            Simple::Attribute(attribute) => self.attribute(attribute, node, element),
             Simple::PseudoClass(class) => self.pseudo_class(class, node, element),
             Simple::Anchor => self.anchor == Some(node),
         }
     }
 
     /// Ein Name aus dem Selektor, wie er mit einem Element verglichen wird.
-    fn name<'n>(self, name: &'n Name, element: &Element) -> &'n DomString {
-        if self.is_html(element) {
+    fn name<'n>(self, name: &'n Name, node: NodeId, element: &Element) -> &'n DomString {
+        if self.is_html(node, element) {
             &name.lower
         } else {
             &name.original
         }
     }
 
-    fn attribute(self, selector: &AttributeSelector, element: &Element) -> bool {
-        let html = self.is_html(element);
+    fn attribute(self, selector: &AttributeSelector, node: NodeId, element: &Element) -> bool {
+        let html = self.is_html(node, element);
         // Je acht Attribute ein Schritt, dazu das Lesen der Werte.
         if !self.spend(u64::try_from(element.attributes.len() / 8).unwrap_or(u64::MAX)) {
             return false;
