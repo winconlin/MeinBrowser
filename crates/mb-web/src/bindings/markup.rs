@@ -110,7 +110,7 @@ fn get_inner_html<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
-    let markup = serialize(agent, scope, call, &host, |document, work| {
+    let markup = serialize(agent, scope, call, &host, node, |document, work| {
         document.serialize_children(node, true, work)
     })?;
     dom_string_value(agent, scope, &markup)
@@ -124,7 +124,7 @@ fn get_outer_html<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
-    let markup = serialize(agent, scope, call, &host, |document, work| {
+    let markup = serialize(agent, scope, call, &host, node, |document, work| {
         document.serialize_outer(node, true, work)
     })?;
     dom_string_value(agent, scope, &markup)
@@ -138,9 +138,10 @@ fn serialize(
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
+    node: NodeId,
     run: impl FnOnce(&Document, &mut dyn FnMut(usize) -> bool) -> Option<DomString>,
 ) -> Completion<DomString> {
-    if !host.document.borrow().is_html_document() {
+    if !host.document.borrow().is_html_document(node) {
         return Err(xml_not_supported(agent, scope, call));
     }
     let document = host.document.borrow();
@@ -169,7 +170,7 @@ fn parse_fragment(
     context: NodeId,
     markup: &DomString,
 ) -> Completion<NodeId> {
-    if !host.document.borrow().is_html_document() {
+    if !host.document.borrow().is_html_document(context) {
         return Err(xml_not_supported(agent, scope, call));
     }
     spend_units(agent, markup.len())?;
@@ -258,7 +259,7 @@ fn set_outer_html<'s>(
     };
     let context = match kind {
         Some(NodeKind::Document) => return Err(no_modification_allowed(agent, scope, call)),
-        Some(NodeKind::DocumentFragment) => new_body(&host),
+        Some(NodeKind::DocumentFragment) => new_body(&host, node),
         _ => parent,
     };
     let fragment = parse_fragment(agent, scope, call, &host, context, &markup)?;
@@ -312,10 +313,16 @@ pub(crate) fn insert_adjacent_html<'s>(
         let document = host.document.borrow();
         match document.element(context) {
             None => true,
-            Some(element) => document.is_html_document() && element.is(Namespace::Html, "html"),
+            Some(element) => {
+                document.is_html_document(context) && element.is(Namespace::Html, "html")
+            }
         }
     };
-    let context = if needs_body { new_body(&host) } else { context };
+    let context = if needs_body {
+        new_body(&host, node)
+    } else {
+        context
+    };
     let fragment = parse_fragment(agent, scope, call, &host, context, &markup)?;
     let (parent, reference) = {
         let document = host.document.borrow();
@@ -417,12 +424,11 @@ fn insert_adjacent(
 
 /// Ein neues `body` ohne Elternknoten als Kontext für den Parser; die
 /// nächste Abrechnung bezahlt es.
-fn new_body(host: &WindowHost) -> NodeId {
-    host.document.borrow_mut().create_element(
-        Some(Namespace::Html),
-        DomString::from("body"),
-        Vec::new(),
-    )
+/// Ein neues `body` im Dokument von `node`.
+fn new_body(host: &WindowHost, node: NodeId) -> NodeId {
+    host.document.borrow_mut().in_document(node, |document| {
+        document.create_element(Some(Namespace::Html), DomString::from("body"), Vec::new())
+    })
 }
 
 fn no_modification_allowed(

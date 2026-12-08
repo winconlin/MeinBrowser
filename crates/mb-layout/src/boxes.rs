@@ -250,7 +250,7 @@ impl<'a> Builder<'a> {
             .map(|text| {
                 let context = ParseContext {
                     base_url: Some(self.base),
-                    quirks_mode: self.document.quirks_mode() == mb_dom::QuirksMode::Quirks,
+                    quirks_mode: self.document.quirks_mode(node) == mb_dom::QuirksMode::Quirks,
                 };
                 parse_declaration_block(&Source::new(&text.to_string_lossy()), context)
             });

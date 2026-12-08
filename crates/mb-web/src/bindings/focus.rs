@@ -101,26 +101,38 @@ pub(crate) fn get_active_element<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &DOCUMENT)?;
-    let active = match current_focus(agent, &host)? {
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
+    // Nur das Dokument des Fensters hat einen Fokus; in den anderen ist
+    // das Dokument selbst der Kandidat.
+    let main = host.document.borrow().root() == this;
+    let focused = if main {
+        current_focus(agent, &host)?
+    } else {
+        None
+    };
+    let active = match focused {
         Some(element) => Some(element),
         None => {
             let document = host.document.borrow();
-            document.body().or_else(|| document.document_element())
+            document
+                .body(this)
+                .or_else(|| document.document_element(this))
         }
     };
     wrap_option(agent, scope, &host, active)
 }
 
-/// `hasFocus()`: Das einzige Dokument ist immer das aktive des Fensters,
-/// und das Fenster hat den Systemfokus.
+/// `hasFocus()`: Das Dokument des Fensters ist immer sein aktives, und
+/// das Fenster hat den Systemfokus. Andere Dokumente haben keinen
+/// Browsing-Kontext und nie den Fokus.
 pub(crate) fn has_focus<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    this_node(agent, scope, call, &DOCUMENT)?;
-    Ok(boolean(agent, scope, true))
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
+    let main = host.document.borrow().root() == this;
+    Ok(boolean(agent, scope, main))
 }
 
 /// Das fokussierte Element. Ist es nicht mehr fokussierbar, etwa weil es

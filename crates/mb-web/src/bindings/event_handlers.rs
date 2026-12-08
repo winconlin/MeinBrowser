@@ -414,8 +414,8 @@ fn set<'s>(
 
 /// *determine the target of an event handler* nach der Markenprüfung: Bei
 /// `body` und `frameset` gehören WindowEventHandlers und die Handler aus
-/// [`WINDOW_REFLECTING`] dem Fenster. Die Seite hat nur ein Dokument, und
-/// es ist aktiv; `None` kommt also nie vor, solange das Fenster lebt.
+/// [`WINDOW_REFLECTING`] dem Fenster. Ist ihr Dokument nicht das aktive
+/// des Fensters, gibt es kein Ziel (`None`).
 fn target<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -437,6 +437,9 @@ fn target<'s>(
         return Ok(Some(this));
     }
     let host = window_host(agent)?;
+    if node_of(agent, scope, this).is_some_and(|node| !host.has_browsing_context(node)) {
+        return Ok(None);
+    }
     window_of(agent, scope, &host).map(Some)
 }
 
@@ -576,13 +579,17 @@ fn content_target<'s>(
     host: &WindowHost,
     node: NodeId,
     window: bool,
-) -> Completion<Local<'s>> {
+) -> Completion<Option<Local<'s>>> {
     let realm = realm_of(agent, host)?;
-    if window {
-        Ok(agent.global_object(scope, realm))
-    } else {
-        wrap(agent, scope, host, realm, node)
+    if !window {
+        return wrap(agent, scope, host, realm, node).map(Some);
     }
+    // Ein `body` in einem Dokument ohne Browsing-Kontext ist in keinem
+    // aktiven Dokument: Sein Ziel ist *null*.
+    if !host.has_browsing_context(node) {
+        return Ok(None);
+    }
+    Ok(Some(agent.global_object(scope, realm)))
 }
 
 /// Setzt den Wert des Handlers `name` an `target` auf einen rohen Handler
@@ -637,7 +644,9 @@ pub(crate) fn attribute_changed(
     let Some((handler, recorded)) = found else {
         return Ok(());
     };
-    let target = content_target(agent, scope, host, node, handler.window)?;
+    let Some(target) = content_target(agent, scope, host, node, handler.window)? else {
+        return Ok(());
+    };
     match value {
         Some(value) => set_raw(agent, scope, target, handler.name, value)?,
         None => clear_handler(agent, scope, target, event_type(handler.name))?,
@@ -675,7 +684,10 @@ pub(crate) fn activate_on_wrap(
             {
                 continue;
             }
-            content_target(agent, scope, host, node, true)?
+            match content_target(agent, scope, host, node, true)? {
+                Some(target) => target,
+                None => continue,
+            }
         } else {
             wrapper
         };
@@ -716,7 +728,8 @@ pub(crate) fn erase_unwrapped(agent: &Agent, host: &WindowHost, node: NodeId) ->
 pub(crate) fn apply_parsed(agent: &mut Agent, scope: &Scope, host: &WindowHost) -> Completion<()> {
     let elements = {
         let document = host.document.borrow();
-        [document.document_element(), document.body()]
+        let root = document.root();
+        [document.document_element(root), document.body(root)]
     };
     for node in elements.into_iter().flatten() {
         let (handlers, _) = content_handlers(agent, host, node)?;
@@ -729,7 +742,10 @@ pub(crate) fn apply_parsed(agent: &mut Agent, scope: &Scope, host: &WindowHost) 
                 continue;
             }
             let target = if handler.window {
-                content_target(agent, scope, host, node, true)?
+                match content_target(agent, scope, host, node, true)? {
+                    Some(target) => target,
+                    None => continue,
+                }
             } else {
                 let wrapper = host.wrappers.borrow().get(&node).map(|handle| {
                     let heap = agent.heap();
@@ -750,7 +766,7 @@ pub(crate) fn apply_parsed(agent: &mut Agent, scope: &Scope, host: &WindowHost) 
 /// Ob der Parser an `body` oder `frameset` Handler des Fensters gesetzt
 /// hat; dann braucht die Seite JavaScript, auch ohne `script`.
 pub(crate) fn has_window_handlers(document: &Document) -> bool {
-    let Some(body) = document.body() else {
+    let Some(body) = document.body(document.root()) else {
         return false;
     };
     let Some(element) = document.element(body) else {
@@ -769,7 +785,8 @@ pub(crate) fn has_window_handlers(document: &Document) -> bool {
 /// einer des Fensters nur die globale Umgebung. Lässt sich der Rumpf nicht
 /// übersetzen, wird der Wert *null*, der Listener bleibt, und der
 /// SyntaxError wird mit der URL des Dokuments gemeldet. `None` steht für
-/// *null*.
+/// *null*. In einem Dokument ohne Browsing-Kontext sind Skripte
+/// abgeschaltet: Ein roher Handler bleibt roh und gilt als *null*.
 pub(crate) fn current_value<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -788,6 +805,12 @@ pub(crate) fn current_value<'s>(
     let name = idl::string_units(agent, cell_get(agent, scope, value, RAW_NAME));
     let name = String::from_utf16_lossy(&name);
     let window = implements(agent, target, &WINDOW);
+    if !window
+        && let Some(node) = node_of(agent, scope, target)
+        && !host.has_browsing_context(node)
+    {
+        return Ok(None);
+    }
     let parameters: &[&str] = if window && name == "onerror" {
         &ERROR_PARAMETERS
     } else {
@@ -798,7 +821,10 @@ pub(crate) fn current_value<'s>(
     if !window && let Some(node) = node_of(agent, scope, target) {
         let (root, form) = {
             let document = host.document.borrow();
-            (document.root(), form_owner(agent, &document, node)?)
+            (
+                document.document_of(node),
+                form_owner(agent, &document, node)?,
+            )
         };
         objects.push(wrap(agent, scope, host, realm, root)?);
         if let Some(form) = form {

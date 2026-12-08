@@ -186,10 +186,25 @@ fn location_object<'s>(
 fn get_location<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
-    _call: &BuiltinCall<'_, '_>,
+    call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let host = crate::script::host::window_host(agent)?;
+    if without_browsing_context(agent, scope, call, &host) {
+        return Ok(agent.heap().local(scope, mb_js::value::Value::NULL));
+    }
     location_object(agent, scope, &host)
+}
+
+/// Ob `this` ein Dokument ohne Browsing-Kontext ist: Dessen `location` ist
+/// *null* (HTML: nur ein *fully active* Dokument hat eins).
+fn without_browsing_context(
+    agent: &Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+) -> bool {
+    super::node::node_of(agent, scope, call.this)
+        .is_some_and(|node| !host.has_browsing_context(node))
 }
 
 /// [PutForwards=href]: setzt `href` am `Location`-Objekt.
@@ -200,6 +215,10 @@ fn set_location<'s>(
 ) -> Completion<Local<'s>> {
     require_arguments(agent, call, 1)?;
     let host = crate::script::host::window_host(agent)?;
+    // [PutForwards]: Ist `location` kein Objekt, wirft das einen TypeError.
+    if without_browsing_context(agent, scope, call, &host) {
+        return Err(mb_js::platform::throw_type_error(agent));
+    }
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
     set_href(agent, scope, call, &host, &value)?;

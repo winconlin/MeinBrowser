@@ -251,7 +251,7 @@ pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> C
     finish_mutation(agent, scope, host)?;
     host.document
         .borrow_mut()
-        .set_quirks_mode(QuirksMode::NoQuirks);
+        .set_quirks_mode(root, QuirksMode::NoQuirks);
     {
         let mut parser = DocumentParser::script_created(Options {
             scripting: ScriptingMode::Normal,

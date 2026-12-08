@@ -1643,7 +1643,7 @@ pub(crate) fn run_file(path: &str) -> FileResult {
         },
     );
     document.perform_microtask_checkpoint();
-    let quirks_mode = document.quirks_mode() == QuirksMode::Quirks;
+    let quirks_mode = document.quirks_mode(document.root()) == QuirksMode::Quirks;
     let base = Url::parse(&format!("http://web-platform.test/css/{path}"), None)
         .expect("URL der Testdatei");
 
@@ -1706,7 +1706,7 @@ pub(crate) fn run_file(path: &str) -> FileResult {
     let device = test_device();
     let mut builder = StylistBuilder::for_device(&device, &NoFonts);
     builder.add_user_agent_sheets(DocumentInfo {
-        quirks_mode: document.quirks_mode(),
+        quirks_mode: document.quirks_mode(document.root()),
         html_document: true,
         iso_8859_8: false,
     });

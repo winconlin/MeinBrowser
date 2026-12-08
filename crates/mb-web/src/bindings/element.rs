@@ -290,7 +290,7 @@ pub(crate) fn html_uppercased_qualified_name(document: &Document, node: NodeId) 
     let html = document
         .element(node)
         .is_some_and(|element| element.namespace == Some(Namespace::Html));
-    if !(html && document.is_html_document()) {
+    if !(html && document.is_html_document(node)) {
         return name;
     }
     let units: Vec<u16> = name

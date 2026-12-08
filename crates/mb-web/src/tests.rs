@@ -110,7 +110,7 @@ fn xhtml_and_images() {
             ("i.png", png),
         ],
     );
-    assert!(!page.document().is_html_document());
+    assert!(!page.document().is_html_document(page.document().root()));
     // Der Hintergrund von body geht auf die Leinwand.
     assert_eq!(rects(&page), [(Rect::new(0.0, 0.0, 800.0, 600.0), GREEN)]);
     let library = FontLibrary::new(Box::new(|_| None));

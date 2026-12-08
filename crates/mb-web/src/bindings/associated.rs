@@ -37,6 +37,8 @@ pub(crate) enum Associated {
     Dataset,
     /// Das `Location`-Objekt des Fensters, am Dokumentknoten.
     Location,
+    /// `implementation` eines Dokuments.
+    Implementation,
 }
 
 /// Das Objekt `kind` von `element` mit der Schnittstelle `interface`:

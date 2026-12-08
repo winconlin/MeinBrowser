@@ -368,22 +368,24 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 125 | 536 von 761 | 70,4 % |
-| `dom/nodes` | 360 | 298 | 3.421 von 5.634 | 60,7 % |
+| `dom/events` | 178 | 125 | 543 von 761 | 71,3 % |
+| `dom/nodes` | 360 | 307 | 8.010 von 9.937 | 80,6 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/forms` | 504 | 437 | 2.174 von 4.825 | 45,0 % |
-| `html/semantics/scripting-1` | 493 | 383 | 1.205 von 2.813 | 42,8 % |
+| `html/semantics/scripting-1` | 493 | 385 | 1.466 von 2.826 | 51,8 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 126 von 267 | 47,1 % |
+| `html/webappapis/scripting` | 112 | 76 | 133 von 267 | 49,8 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 35 | 163 von 269 | 60,5 % |
-| **alle** | 1.873 | 1.475 | 68.636 von 76.209 | 90,0 % |
+| `webidl/ecmascript-binding` | 44 | 35 | 164 von 269 | 60,9 % |
+| **alle** | 1.873 | 1.486 | 73.501 von 80.525 | 91,2 % |
 
-Die elf Reflexionstests bringen 61.302 Untertests mit, gut viermal so
+Die elf Reflexionstests bringen 61.302 Untertests mit, gut dreimal so
 viele wie die übrigen acht Bereiche zusammen; ihr Anteil sagt also wenig
-über den Rest. Ohne sie bestehen 7.715 von 14.907 Untertests (51,8 %),
-Harness OK in 1.464 von 1.862 Dateien. Ohne sie und ohne die Formulare
-waren es vor Schritt 19d 5.486 von 10.081 (54,4 %) und 1.026, danach
+über den Rest. Ohne sie bestehen 12.580 von 19.223 Untertests (65,4 %),
+Harness OK in 1.475 von 1.862 Dateien; vor Schritt 20a waren es 7.715 von
+14.907 (51,8 %) und 1.464. Ohne sie und ohne die Formulare bestehen
+10.406 von 14.398 (72,3 %), Harness OK in 1.038; vor Schritt 19d
+waren es 5.486 von 10.081 (54,4 %) und 1.026, danach
 5.541 von 10.082 (55,0 %) und 1.027; vor Schritt 19c 4.798 (47,7 %) und
 1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
 (26,7 %) und 999. Mehr Untertests als vorher gibt es, weil Dateien, die
@@ -394,7 +396,7 @@ warten, die `submit()` noch nicht macht.
 
 Der Release-Build braucht für alle 1.873 Dateien gut dreieinhalb Minuten
 auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
-242 TIMEOUT und in 156 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+242 TIMEOUT und in 145 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -521,6 +523,22 @@ laufen. Der neue Bereich `html/semantics/forms/` besteht 2.174 statt
 `window`, die Gültigkeitsprüfung, `valueAsNumber` und `valueAsDate`,
 `stepUp()`, `FormData`, Labels als Aktivierung und das echte Absenden
 mit Navigation.
+
+Mit mehreren Dokumenten je Seite (20a, [m2-dom-bindings.md](m2-dom-bindings.md#mehrere-dokumente-20a))
+bestehen 4.865 Untertests mehr in 63 Dateien, keine Datei weniger. Viele
+Tests unter `dom/nodes/` bauen ihre Bäume mit
+`document.implementation` und brachen vorher beim Laden ab: Elf Dateien
+wechseln von ERROR zu OK, am meisten bringen `Node-contains.html`
+(1.482), `Node-compareDocumentPosition.html` (1.444) und
+`Node-properties.html` (726), alle ganz. `DOMImplementation-createDocument.html`
+besteht 434 statt 1 von zuvor 2 Untertests, `DOMImplementation-hasFeature.html`
+137 statt 1, `DOMImplementation-createDocumentType.html` 82 statt 0 und
+`DOMImplementation-createHTMLDocument.html`, `Document-constructor.html`,
+`Document-adoptNode.html` und `Document-importNode.html` ganz. Unter
+`the-template-element/` besteht `template-content.html` 216 statt 0, dazu
+die Tests zum Dokument der Template-Inhalte, soweit sie keine Frames
+brauchen. Weiter scheitern Tests, die ein Dokument in einem `iframe`
+laden (20c), und solche mit `DOMParser` (20a-2).
 
 ## Befunde
 

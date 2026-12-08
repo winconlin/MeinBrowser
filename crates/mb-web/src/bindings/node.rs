@@ -194,6 +194,9 @@ pub(crate) static NODE: Interface = Interface {
 /// ([`html_interface`]), jedes andere ist ein `Element`.
 fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface> {
     Some(match document.kind(node)? {
+        NodeKind::Document if document.is_xml_document_interface(node) => {
+            &super::dom_implementation::XML_DOCUMENT
+        }
         NodeKind::Document => &DOCUMENT,
         NodeKind::DocumentType => &DOCUMENT_TYPE,
         NodeKind::DocumentFragment => &DOCUMENT_FRAGMENT,
@@ -566,8 +569,8 @@ fn get_base_uri<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &NODE)?;
-    let base = host.document_base().serialize(false);
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    let base = host.base_of(node).serialize(false);
     str_value(agent, scope, &base)
 }
 
@@ -584,15 +587,17 @@ fn get_is_connected<'s>(
     Ok(boolean(agent, scope, connected))
 }
 
-/// `ownerDocument`: das Dokument, für das Dokument selbst *null*. Es gibt
-/// ein Dokument je Seite; auch Template-Inhalte gehören noch zu ihm.
+/// `ownerDocument`: das Dokument des Knotens (*node document*), für ein
+/// Dokument *null*.
 fn get_owner_document<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     related(agent, scope, call, |document, node| {
-        (document.kind(node) != Some(NodeKind::Document)).then(|| document.root())
+        (document.kind(node) != Some(NodeKind::Document))
+            .then(|| document.node_document(node))
+            .flatten()
     })
 }
 
@@ -800,12 +805,13 @@ fn clone_node<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &NODE)?;
     let subtree = optional_boolean(agent, call, 0);
-    clone(agent, scope, call, &host, node, subtree)
+    clone(agent, scope, call, &host, node, subtree, None)
 }
 
 /// *clone a node* für `cloneNode` und `importNode`: Was die Kopie kostet,
-/// wird vorher geprüft und bezahlt; ein Dokument wirft
-/// *NotSupportedError*.
+/// wird vorher geprüft und bezahlt. Die Kopie gehört zu `document`, ohne
+/// es zum Dokument von `node`. Die Kopie eines Dokuments ist ein neues
+/// Dokument mit derselben URL.
 pub(crate) fn clone<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -813,6 +819,7 @@ pub(crate) fn clone<'s>(
     host: &WindowHost,
     node: NodeId,
     subtree: bool,
+    document: Option<NodeId>,
 ) -> Completion<Local<'s>> {
     let size = {
         let document = host.document.borrow();
@@ -828,10 +835,21 @@ pub(crate) fn clone<'s>(
     // Zu große Kopien gar nicht erst anlegen; bezahlt wird danach, was
     // wirklich neu ist.
     host.check_dom_bytes(tree_bytes(size))?;
-    let clone = host.document.borrow_mut().clone_node(node, subtree);
+    let clone = {
+        let mut store = host.document.borrow_mut();
+        match document {
+            Some(document) => store.clone_node_into(node, subtree, document),
+            None => store.clone_node(node, subtree),
+        }
+    };
     host.charge_growth()?;
     match clone {
-        Some(clone) => wrap_option(agent, scope, host, Some(clone)),
+        Some(clone) => {
+            if host.document.borrow().kind(clone) == Some(NodeKind::Document) {
+                host.set_other_document_url(clone, host.document_url(node));
+            }
+            wrap_option(agent, scope, host, Some(clone))
+        }
         None => Err(throw_dom_error(
             agent,
             scope,

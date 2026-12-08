@@ -535,12 +535,13 @@ fn the_parser_pauses_after_each_script() {
     );
     // Auch im Inhalt eines `template` (ob es läuft, entscheidet der
     // Aufrufer); nicht bei Text in `title`, der nur so aussieht, nicht bei
-    // SVG und nicht am Dateiende ohne End-Tag.
+    // SVG und nicht am Dateiende ohne End-Tag. Der Inhalt des `template`
+    // bringt sein eigenes Dokument mit.
     assert_eq!(
         pauses(
             "<template><script></script></template><title></script></title><svg><script></script></svg><script>"
         ),
-        ["script in  bei 6"]
+        ["script in  bei 7"]
     );
 }
 
@@ -967,7 +968,7 @@ fn the_document_parser_ends_at_its_limit() {
         aborted && bytes > LIMIT && bytes <= LIMIT + token,
         "{bytes} Bytes"
     );
-    let body = document.body().expect("body");
+    let body = document.body(document.root()).expect("body");
     assert!(document.first_child(body).is_some());
     // Eine gewöhnliche Seite bleibt weit darunter.
     let mut parser = DocumentParser::new(
@@ -1063,7 +1064,7 @@ fn body_tags_see_attributes_changed_between_runs() {
     };
     // Was ein Skript an `body` ändert, gilt für das nächste `<body>`: `a`
     // fehlt wieder, `d` und `x:y` (mit Präfix) sind schon da.
-    let body = document.body().expect("body");
+    let body = document.body(document.root()).expect("body");
     let names = |document: &Document| -> Vec<String> {
         document
             .attributes(body)
@@ -1182,7 +1183,7 @@ fn the_parser_ends_at_its_work_limit() {
         );
         assert!(read < input.chars().count() as u64);
         assert!(!has_end(&document));
-        let body = document.body().expect("body");
+        let body = document.body(document.root()).expect("body");
         assert!(document.first_child(body).is_some());
     }
 }

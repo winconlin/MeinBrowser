@@ -48,6 +48,7 @@ use crate::bindings::dataset::DOM_STRING_MAP;
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
+use crate::bindings::dom_implementation::{DOM_IMPLEMENTATION, XML_DOCUMENT};
 use crate::bindings::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
@@ -209,6 +210,9 @@ pub(crate) struct WindowHost {
     /// Die URL des Dokuments (DOM, *URL*); sie ändert sich beim Sprung zu
     /// einem Fragment ([`crate::bindings::location`]).
     url: RefCell<Url>,
+    /// Die URLs der anderen Dokumente im Speicher, die nicht
+    /// `about:blank` haben ([`WindowHost::document_url`]).
+    other_urls: RefCell<BTreeMap<NodeId, Url>>,
     /// Die Kodierung des Dokuments (DOM, *encoding*).
     encoding: Encoding,
     /// Hält die Basis-URL mit dem Journal des Dokuments auf dem Stand.
@@ -309,6 +313,7 @@ impl WindowHost {
             modules: RefCell::new(modules),
             document: info.document,
             url: RefCell::new(info.url),
+            other_urls: RefCell::new(BTreeMap::new()),
             encoding: info.encoding,
             base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
@@ -351,6 +356,56 @@ impl WindowHost {
     /// Die URL des Dokuments.
     pub(crate) fn url(&self) -> std::cell::Ref<'_, Url> {
         self.url.borrow()
+    }
+
+    /// Die URL des Dokuments `document`: für das des Fensters
+    /// [`WindowHost::url`], für die anderen die gesetzte, sonst
+    /// `about:blank`.
+    pub(crate) fn document_url(&self, document: NodeId) -> Url {
+        if self.document.borrow().root() == document {
+            return self.url().clone();
+        }
+        self.other_urls
+            .borrow()
+            .get(&document)
+            .cloned()
+            .unwrap_or_else(about_blank)
+    }
+
+    /// Setzt die URL eines anderen Dokuments als das des Fensters.
+    pub(crate) fn set_other_document_url(&self, document: NodeId, url: Url) {
+        if self.document.borrow().root() != document {
+            self.other_urls.borrow_mut().insert(document, url);
+        }
+    }
+
+    /// Ob das Dokument von `node` einen Browsing-Kontext hat: Das hat nur
+    /// das Dokument des Fensters. In den anderen sind Skripte abgeschaltet
+    /// (HTML, *scripting is disabled*).
+    pub(crate) fn has_browsing_context(&self, node: NodeId) -> bool {
+        let document = self.document.borrow();
+        document.node_document(node) == Some(document.root())
+    }
+
+    /// Die Basis-URL für `node`: im Dokument des Fensters
+    /// [`WindowHost::document_base`], in den anderen bisher die URL ihres
+    /// Dokuments (*fallback base URL*); ein `base` zählt dort noch nicht.
+    pub(crate) fn base_of(&self, node: NodeId) -> Url {
+        if self.has_browsing_context(node) {
+            return self.document_base();
+        }
+        let document = self.document.borrow().document_of(node);
+        self.document_url(document)
+    }
+
+    /// Die Kodierung des Dokuments von `node`: Dokumente, die Skripte
+    /// anlegen, haben UTF-8.
+    pub(crate) fn encoding_of(&self, node: NodeId) -> Encoding {
+        if self.has_browsing_context(node) {
+            self.encoding
+        } else {
+            Encoding::Utf8
+        }
     }
 
     /// Setzt die URL des Dokuments (*navigate to a fragment*); ohne `base`
@@ -1025,6 +1080,8 @@ impl Host for WindowHost {
             &HTML_FORM_CONTROLS_COLLECTION,
             &HTML_OPTIONS_COLLECTION,
             &DOCUMENT,
+            &XML_DOCUMENT,
+            &DOM_IMPLEMENTATION,
             &DOCUMENT_TYPE,
             &DOCUMENT_FRAGMENT,
             &ELEMENT,
@@ -1050,6 +1107,8 @@ impl Host for WindowHost {
         ]) {
             platform::define_interface(agent, scope, realm, interface)?;
         }
+        // HTML: `HTMLDocument` ist das Schnittstellenobjekt von `Document`.
+        platform::define_legacy_window_alias(agent, scope, realm, "HTMLDocument", &DOCUMENT)?;
         platform::define_legacy_factory_function(
             agent,
             scope,
@@ -1168,4 +1227,9 @@ impl Host for WindowHost {
             }
         }
     }
+}
+
+/// Die URL `about:blank`.
+pub(crate) fn about_blank() -> Url {
+    Url::parse("about:blank", None).expect("about:blank ist eine URL")
 }

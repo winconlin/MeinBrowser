@@ -225,7 +225,7 @@ impl Document {
                     output.push_dom_string(&doctype.name)?;
                     output.push_str(">")?;
                 }
-                Some(Payload::Document | Payload::Fragment { .. }) => {
+                Some(Payload::Document(_) | Payload::Fragment { .. }) => {
                     self.push_children(node, &mut steps, output.tally)?;
                 }
                 Some(Payload::Attr(_)) | None => {}
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn html_fragments_serialize_with_escaping() {
         let mut document = Document::new();
-        document.set_html_document(true);
+        document.set_html_document(document.root(), true);
         let div = document.create_element(Some(Namespace::Html), string("div"), Vec::new());
         let p = document.create_element(
             Some(Namespace::Html),
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn names_follow_namespaces() {
         let mut document = Document::new();
-        document.set_html_document(true);
+        document.set_html_document(document.root(), true);
         let other = document.intern_namespace("urn:x");
         let svg = document.create_element(
             Some(Namespace::Svg),
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn deep_trees_and_templates_serialize_without_recursion() {
         let mut document = Document::new();
-        document.set_html_document(true);
+        document.set_html_document(document.root(), true);
         let root = document.create_element(Some(Namespace::Html), string("div"), Vec::new());
         let mut parent = root;
         for _ in 0..10_000 {

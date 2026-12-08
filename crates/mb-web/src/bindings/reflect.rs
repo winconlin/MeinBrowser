@@ -28,7 +28,7 @@
 #![forbid(unsafe_code)]
 
 use mb_base::DomString;
-use mb_dom::DomError;
+use mb_dom::{DomError, NodeId};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::BuiltinCall;
 use mb_js::heap::{Local, Scope};
@@ -239,12 +239,17 @@ pub(crate) fn get<'s>(
             return dom_string_value(agent, scope, &value.unwrap_or_default());
         }
         Kind::Url => match value {
-            Some(value) => return url_value(agent, scope, &host, &value),
+            Some(value) => return url_value(agent, scope, &host, node, &value),
             None => str_value(agent, scope, "")?,
         },
         Kind::FormAction => match value {
-            Some(value) if !value.is_empty() => return url_value(agent, scope, &host, &value),
-            _ => str_value(agent, scope, &host.url().serialize(false))?,
+            Some(value) if !value.is_empty() => {
+                return url_value(agent, scope, &host, node, &value);
+            }
+            _ => {
+                let document = host.document.borrow().document_of(node);
+                str_value(agent, scope, &host.document_url(document).serialize(false))?
+            }
         },
         Kind::Boolean => boolean(agent, scope, value.is_some()),
         Kind::Long(default) => {
@@ -363,23 +368,30 @@ pub(crate) fn set<'s>(
 }
 
 /// Der Wert eines Attributs, das eine URL spiegelt: gegen die Basis des
-/// Dokuments aufgelöst und serialisiert, sonst der Wert selbst.
+/// Dokuments von `node` aufgelöst und serialisiert, sonst der Wert selbst.
 pub(crate) fn url_value<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     host: &WindowHost,
+    node: NodeId,
     value: &DomString,
 ) -> Completion<Local<'s>> {
-    match resolve(host, value) {
+    match resolve(host, node, value) {
         Some(url) => str_value(agent, scope, &url.serialize(false)),
         None => dom_string_value(agent, scope, value),
     }
 }
 
-/// *encoding-parse a URL* gegen die Basis des Dokuments.
-pub(crate) fn resolve(host: &WindowHost, value: &DomString) -> Option<Url> {
-    let base = host.document_base();
-    Url::parse_with_encoding(&value.to_string_lossy(), Some(&base), host.encoding()).ok()
+/// *encoding-parse a URL* gegen die Basis des Dokuments von `node`, mit
+/// dessen Kodierung.
+pub(crate) fn resolve(host: &WindowHost, node: NodeId, value: &DomString) -> Option<Url> {
+    let base = host.base_of(node);
+    Url::parse_with_encoding(
+        &value.to_string_lossy(),
+        Some(&base),
+        host.encoding_of(node),
+    )
+    .ok()
 }
 
 /// *rules for parsing integers* (HTML, Abschnitt 2.3.4.1): ASCII-Leerraum,

@@ -1646,7 +1646,7 @@ fn get_url_part<'s, const AREA: bool, const PART: u8>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, hyperlink_interface(AREA))?;
     let value = attribute_value(agent, &host, node, "href")?;
-    let url = value.as_ref().and_then(|value| resolve(&host, value));
+    let url = value.as_ref().and_then(|value| resolve(&host, node, value));
     let Some(url) = url else {
         return match PART {
             HREF => dom_string_value(agent, scope, &value.unwrap_or_default()),
@@ -1692,7 +1692,10 @@ fn set_url_part<'s, const AREA: bool, const PART: u8>(
         return Ok(idl::undefined(agent, scope));
     }
     let current = attribute_value(agent, &host, node, "href")?;
-    let Some(mut url) = current.as_ref().and_then(|current| resolve(&host, current)) else {
+    let Some(mut url) = current
+        .as_ref()
+        .and_then(|current| resolve(&host, node, current))
+    else {
         return Ok(idl::undefined(agent, scope));
     };
     let unchanged = match PART {
@@ -1787,10 +1790,10 @@ const DOCUMENT_COLORS: [&str; 5] = ["text", "link", "vlink", "alink", "bgcolor"]
 
 /// Das `body`-Element des Dokuments, wenn es ein `body` und kein
 /// `frameset` ist.
-fn body_element(agent: &Agent, host: &WindowHost) -> Completion<Option<NodeId>> {
+fn body_element(agent: &Agent, host: &WindowHost, this: NodeId) -> Completion<Option<NodeId>> {
     let document = host.document.borrow();
-    charge_top_level(agent, &document)?;
-    Ok(document.body().filter(|&body| {
+    charge_top_level(agent, &document, this)?;
+    Ok(document.body(this).filter(|&body| {
         document
             .element(body)
             .is_some_and(|element| element.is_html("body"))
@@ -1804,8 +1807,8 @@ fn get_document_color<'s, const COLOR: usize>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &DOCUMENT)?;
-    let value = match body_element(agent, &host)? {
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
+    let value = match body_element(agent, &host, this)? {
         Some(body) => attribute_value(agent, &host, body, DOCUMENT_COLORS[COLOR])?,
         None => None,
     };
@@ -1819,21 +1822,21 @@ fn set_document_color<'s, const COLOR: usize>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &DOCUMENT)?;
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = to_dom_string_null_empty(agent, scope, value)?;
-    if let Some(body) = body_element(agent, &host)? {
+    if let Some(body) = body_element(agent, &host, this)? {
         set_attribute_value(agent, scope, &host, body, DOCUMENT_COLORS[COLOR], value)?;
     }
     Ok(idl::undefined(agent, scope))
 }
 
 /// Das `html`-Element des Dokuments.
-fn html_root(agent: &Agent, host: &WindowHost) -> Completion<Option<NodeId>> {
+fn html_root(agent: &Agent, host: &WindowHost, this: NodeId) -> Completion<Option<NodeId>> {
     let document = host.document.borrow();
-    charge_top_level(agent, &document)?;
-    Ok(document.html_element())
+    charge_top_level(agent, &document, this)?;
+    Ok(document.html_element(this))
 }
 
 /// `document.dir`: spiegelt `dir` am `html`-Element, ohne es die leere
@@ -1843,8 +1846,8 @@ fn get_document_dir<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &DOCUMENT)?;
-    let state = match html_root(agent, &host)? {
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
+    let state = match html_root(agent, &host, this)? {
         Some(html) => DIR.state(attribute_value(agent, &host, html, "dir")?.as_ref()),
         None => None,
     };
@@ -1857,11 +1860,11 @@ fn set_document_dir<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_node(agent, scope, call, &DOCUMENT)?;
+    let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = to_dom_string(agent, scope, value)?;
-    if let Some(html) = html_root(agent, &host)? {
+    if let Some(html) = html_root(agent, &host, this)? {
         set_attribute_value(agent, scope, &host, html, "dir", value)?;
     }
     Ok(idl::undefined(agent, scope))

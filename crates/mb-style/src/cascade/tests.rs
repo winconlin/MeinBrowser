@@ -71,7 +71,7 @@ fn load(html: &str, sheets: &[(Origin, &str)], user_agent: bool) -> Page {
     let mut builder = StylistBuilder::new();
     if user_agent {
         builder.add_user_agent_sheets(DocumentInfo {
-            quirks_mode: document.quirks_mode(),
+            quirks_mode: document.quirks_mode(document.root()),
             html_document: true,
             iso_8859_8: false,
         });

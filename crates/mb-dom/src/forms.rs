@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mb_base::DomString;
 
 use crate::node_api::{Tally, UNITS_PER_NODE};
-use crate::{Document, ElementFilter, NodeId};
+use crate::{Document, ElementFilter, NodeId, NodeKind};
 
 /// Ein Eintrag der *past names map* eines Formulars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl Document {
             root = ancestor;
             current = self.parent(ancestor);
         }
-        if root == self.root()
+        if self.kind(root) == Some(NodeKind::Document)
             && self.is_listed(element)
             && let Some(id) = self
                 .element(element)
@@ -239,7 +239,7 @@ impl Document {
             tally.visit()?;
             root = parent;
         }
-        let connected = root == self.root();
+        let connected = self.kind(root) == Some(NodeKind::Document);
         let mut first_by_id: BTreeMap<&DomString, NodeId> = BTreeMap::new();
         let mut by_attribute: Vec<(usize, &DomString)> = Vec::new();
         let mut found = Vec::new();

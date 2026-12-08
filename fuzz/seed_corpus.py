@@ -702,6 +702,21 @@ def main():
           "var c = s.cloneNode(true); c.textContent = 'window.kopie = 1'; document.body.append(c);"
           "document.body.append(String(window.eingefuegt), a.matches('div#a'), t.querySelectorAll('td').length);"
           "</script>")
+    write("page-scripts", "documents", "<!doctype html><body><template id=t><p>x</p></template>"
+          "<p id=p class=a>Text</p><script>var log = [];"
+          "var impl = document.implementation, h = impl.createHTMLDocument('Neu');"
+          "var x = impl.createDocument('http://www.w3.org/2000/svg', 's:svg',"
+          " impl.createDocumentType('svg', '', '')), n = new Document();"
+          "var p = document.getElementById('p'); x.documentElement.appendChild(p);"
+          "log.push(p.ownerDocument === x, p.getAttributeNode('class').ownerDocument === x);"
+          "var t = document.getElementById('t'); h.body.appendChild(t);"
+          "log.push(t.content.ownerDocument === h.createElement('template').content.ownerDocument);"
+          "var s = h.createElement('script'); s.textContent = 'log.push(\"nein\")';"
+          "h.body.appendChild(s); h.body.setAttribute('onclick', 'log.push(\"nein\")'); h.body.click();"
+          "document.body.appendChild(document.importNode(h.body, true));"
+          "document.body.appendChild(document.adoptNode(x.documentElement));"
+          "log.push(h.title, x.contentType, n.contentType, document.cloneNode(true).body.childNodes.length > 0);"
+          "</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

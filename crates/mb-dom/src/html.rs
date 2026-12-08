@@ -1227,7 +1227,7 @@ impl Document {
 
     /// „Clone an option into a selectedcontent“
     fn clone_option_into(&mut self, option: NodeId, selectedcontent: NodeId) {
-        let fragment = self.create_fragment();
+        let fragment = self.in_document(selectedcontent, Document::create_fragment);
         let children: Vec<NodeId> = self.children(option).collect();
         for child in children {
             if let Some(copy) = self.clone_node(child, true) {

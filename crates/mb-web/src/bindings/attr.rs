@@ -330,7 +330,7 @@ fn supported_names(agent: &mut Agent, scope: &Scope, map: Local<'_>) -> Completi
 /// Ob die Namen von `element` keine großen ASCII-Buchstaben haben dürfen:
 /// an einem HTML-Element in einem HTML-Dokument.
 fn hides_uppercase(document: &Document, element: NodeId) -> bool {
-    document.is_html_document()
+    document.is_html_document(element)
         && document
             .element(element)
             .is_some_and(|data| data.namespace == Some(Namespace::Html))

@@ -238,6 +238,8 @@ impl Document {
             root = ancestor;
             current = self.parent(ancestor);
         }
+        // Nur das Dokument der Seite hat einen Browsing-Kontext und wird
+        // dargestellt; Elemente anderer Dokumente sind nie fokussierbar.
         if root != self.root() {
             return false;
         }
