@@ -1019,6 +1019,116 @@ impl Document {
         Some(name)
     }
 
+    /// Das Element, bei dem die Suche nach einem Namensraum für `node`
+    /// beginnt (DOM §4.4, *locate a namespace*, die Fälle je Art): ein
+    /// Element selbst, beim Dokument sein Wurzelelement, bei einem `Attr`
+    /// sein Element, bei Doctype und Fragment keins, sonst das
+    /// Elternelement.
+    fn namespace_scope(&self, node: NodeId) -> Option<NodeId> {
+        match self.kind(node)? {
+            NodeKind::Element => Some(node),
+            NodeKind::Document => self.document_element(node),
+            NodeKind::DocumentType | NodeKind::DocumentFragment => None,
+            NodeKind::Attribute => self.attr(node)?.element(),
+            _ => self
+                .parent(node)
+                .filter(|&parent| self.element(parent).is_some()),
+        }
+    }
+
+    /// *locate a namespace* für `node` mit `prefix` (DOM §4.4): die URL,
+    /// an die das Präfix (ohne: der Standardnamensraum) dort gebunden ist.
+    /// Geht ohne Rekursion die Elternelemente hinauf; `visit` zählt jedes.
+    pub fn locate_namespace(
+        &self,
+        node: NodeId,
+        prefix: Option<&DomString>,
+        visit: &mut dyn FnMut() -> bool,
+    ) -> Option<Option<DomString>> {
+        let mut current = self.namespace_scope(node);
+        if current.is_none() {
+            return Some(None);
+        }
+        // An einem Element sind `xml` und `xmlns` immer gebunden.
+        match prefix {
+            Some(prefix) if *prefix == "xml" => {
+                return Some(Namespace::Xml.url().map(DomString::from));
+            }
+            Some(prefix) if *prefix == "xmlns" => {
+                return Some(Namespace::Xmlns.url().map(DomString::from));
+            }
+            _ => {}
+        }
+        while let Some(node) = current {
+            if !visit() {
+                return None;
+            }
+            let element = self.element(node)?;
+            if let Some(namespace) = element.namespace
+                && element.prefix.as_ref() == prefix
+            {
+                return Some(self.namespace_url(namespace).map(DomString::from));
+            }
+            let declaration = element.attributes.iter().find(|attribute| {
+                attribute.namespace == Some(Namespace::Xmlns)
+                    && match prefix {
+                        Some(prefix) => {
+                            attribute.prefix.as_ref().is_some_and(|own| *own == "xmlns")
+                                && attribute.local_name == *prefix
+                        }
+                        None => attribute.prefix.is_none() && attribute.local_name == "xmlns",
+                    }
+            });
+            if let Some(declaration) = declaration {
+                return Some((!declaration.value.is_empty()).then(|| declaration.value.clone()));
+            }
+            current = self
+                .parent(node)
+                .filter(|&parent| self.element(parent).is_some());
+        }
+        Some(None)
+    }
+
+    /// *locate a namespace prefix* für `node` und `namespace` (DOM §4.4,
+    /// `lookupPrefix`): das Präfix eines Elements in diesem Namensraum oder
+    /// das erste, das ein Attribut `xmlns:…` an ihn bindet, nach oben
+    /// gesucht.
+    pub fn locate_namespace_prefix(
+        &self,
+        node: NodeId,
+        namespace: &DomString,
+        visit: &mut dyn FnMut() -> bool,
+    ) -> Option<Option<DomString>> {
+        let mut current = self.namespace_scope(node);
+        while let Some(node) = current {
+            if !visit() {
+                return None;
+            }
+            let element = self.element(node)?;
+            let own = element
+                .namespace
+                .and_then(|own| self.namespace_url(own))
+                .is_some_and(|url| *namespace == *url);
+            if own && let Some(prefix) = &element.prefix {
+                return Some(Some(prefix.clone()));
+            }
+            let declaration = element.attributes.iter().find(|attribute| {
+                attribute
+                    .prefix
+                    .as_ref()
+                    .is_some_and(|prefix| *prefix == "xmlns")
+                    && attribute.value == *namespace
+            });
+            if let Some(declaration) = declaration {
+                return Some(Some(declaration.local_name.clone()));
+            }
+            current = self
+                .parent(node)
+                .filter(|&parent| self.element(parent).is_some());
+        }
+        Some(None)
+    }
+
     /// Die ID eines Elements (DOM §3.9): sein Attribut `id`, wenn es nicht
     /// leer ist.
     pub fn element_id(&self, node: NodeId) -> Option<&DomString> {

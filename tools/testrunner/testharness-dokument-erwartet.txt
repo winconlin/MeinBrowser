@@ -6,14 +6,15 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1873 Dateien, Harness OK in 1486; bestanden 73501 von 80525 Untertests
+# 1957 Dateien, Harness OK in 1544; bestanden 73891 von 82462 Untertests
 # dom/events	178	125	543	761
-# dom/nodes	360	307	8010	9937
+# dom/nodes	360	309	8122	9946
+# domparsing	84	56	265	1928
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/forms	504	437	2174	4825
-# html/semantics/scripting-1	493	385	1466	2826
+# html/semantics/scripting-1	493	385	1474	2826
 # html/webappapis/dynamic-markup-insertion	155	97	69	315
-# html/webappapis/scripting	112	76	133	267
+# html/webappapis/scripting	112	76	138	267
 # html/webappapis/timers	16	13	21	23
 # webidl/ecmascript-binding	44	35	164	269
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
@@ -222,8 +223,8 @@ dom/nodes/Document-characterSet-normalization-1.html	TIMEOUT	0	315
 dom/nodes/Document-characterSet-normalization-2.html	TIMEOUT	0	339
 dom/nodes/Document-cloneNode-about-base-url-relative.window.js	TIMEOUT	0	4
 dom/nodes/Document-cloneNode-about-base-url.window.js	TIMEOUT	0	5
-dom/nodes/Document-cloneNode-base-url-xml.window.js	OK	0	3
-dom/nodes/Document-cloneNode-base-url.window.js	OK	1	11
+dom/nodes/Document-cloneNode-base-url-xml.window.js	OK	2	3
+dom/nodes/Document-cloneNode-base-url.window.js	OK	2	11
 dom/nodes/Document-cloneNode-srcdoc-base-url.window.js	TIMEOUT	0	4
 dom/nodes/Document-constructor.html	OK	5	5
 dom/nodes/Document-contentType/contentType/contenttype_bmp.html	TIMEOUT	0	1
@@ -244,7 +245,7 @@ dom/nodes/Document-contentType/contentType/xhr_responseType_document.html	OK	0	1
 dom/nodes/Document-createAttribute.html	OK	36	36
 dom/nodes/Document-createCDATASection.html	OK	1	1
 dom/nodes/Document-createComment.html	OK	6	6
-dom/nodes/Document-createElement-namespace.html	TIMEOUT	6	51
+dom/nodes/Document-createElement-namespace.html	TIMEOUT	11	51
 dom/nodes/Document-createElement.html	OK	49	147
 dom/nodes/Document-createElementNS.html	OK	206	596
 dom/nodes/Document-createEvent-touchevent.window.js	OK	3	3
@@ -325,7 +326,7 @@ dom/nodes/Node-childNodes-cache.html	OK	1	1
 dom/nodes/Node-childNodes.html	OK	6	6
 dom/nodes/Node-cloneNode-XMLDocument.html	OK	1	1
 dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js	OK	0	1
-dom/nodes/Node-cloneNode-document-with-doctype.html	OK	2	3
+dom/nodes/Node-cloneNode-document-with-doctype.html	OK	3	3
 dom/nodes/Node-cloneNode-parser-created-names.html	OK	2	2
 dom/nodes/Node-cloneNode-svg.html	OK	4	4
 dom/nodes/Node-cloneNode.html	OK	135	135
@@ -337,12 +338,12 @@ dom/nodes/Node-isConnected-shadow-dom.html	OK	0	2
 dom/nodes/Node-isConnected.html	OK	1	2
 dom/nodes/Node-isEqualNode.html	OK	9	9
 dom/nodes/Node-isSameNode.html	OK	9	9
-dom/nodes/Node-lookupNamespaceURI.html	OK	0	75
+dom/nodes/Node-lookupNamespaceURI.html	OK	75	75
 dom/nodes/Node-mutation-adoptNode.html	OK	2	2
 dom/nodes/Node-nodeName.html	OK	6	6
 dom/nodes/Node-nodeValue.html	OK	7	7
 dom/nodes/Node-normalize-2.html	OK	0	2
-dom/nodes/Node-normalize.html	OK	3	4
+dom/nodes/Node-normalize.html	OK	4	4
 dom/nodes/Node-parentElement.html	OK	12	12
 dom/nodes/Node-parentNode.html	TIMEOUT	4	5
 dom/nodes/Node-properties.html	OK	726	726
@@ -364,14 +365,14 @@ dom/nodes/ParentNode-prepend.html	OK	22	22
 dom/nodes/ParentNode-properties.html	OK	12	12
 dom/nodes/ParentNode-querySelector-All-comma-selector.html	OK	2	2
 dom/nodes/ParentNode-querySelector-All-multiple-not.html	OK	1	1
-dom/nodes/ParentNode-querySelector-All-scope.html	OK	6	8
+dom/nodes/ParentNode-querySelector-All-scope.html	OK	8	8
 dom/nodes/ParentNode-querySelector-All.html	TIMEOUT	0	1
 dom/nodes/ParentNode-querySelector-argument-stringification.html	OK	3	3
 dom/nodes/ParentNode-querySelector-attribute-change.html	OK	7	7
 dom/nodes/ParentNode-querySelector-basic-has.html	OK	1	1
 dom/nodes/ParentNode-querySelector-case-insensitive.html	OK	2	2
 dom/nodes/ParentNode-querySelector-class-change.html	OK	6	6
-dom/nodes/ParentNode-querySelector-dupe-id.html	OK	0	2
+dom/nodes/ParentNode-querySelector-dupe-id.html	OK	2	2
 dom/nodes/ParentNode-querySelector-empty-attribute-value.html	OK	2	2
 dom/nodes/ParentNode-querySelector-escapes.html	OK	66	68
 dom/nodes/ParentNode-querySelector-host-pseudo-class.html	OK	0	1
@@ -382,7 +383,7 @@ dom/nodes/ParentNode-querySelector-is-nested-pseudo-class.html	OK	2	2
 dom/nodes/ParentNode-querySelector-is-not.html	OK	1	1
 dom/nodes/ParentNode-querySelector-last-child-combinator.html	OK	1	1
 dom/nodes/ParentNode-querySelector-matches.html	OK	4	4
-dom/nodes/ParentNode-querySelector-namespace-tagname-attribute.html	ERROR	0	0
+dom/nodes/ParentNode-querySelector-namespace-tagname-attribute.html	OK	8	8
 dom/nodes/ParentNode-querySelector-nested-nth-child.html	OK	1	1
 dom/nodes/ParentNode-querySelector-nested.html	OK	1	1
 dom/nodes/ParentNode-querySelector-nth-of-type-complex.html	OK	1	1
@@ -393,13 +394,13 @@ dom/nodes/ParentNode-querySelector-scope.html	OK	4	4
 dom/nodes/ParentNode-querySelector-shadowroot-nth-child.html	OK	0	1
 dom/nodes/ParentNode-querySelector-svg-not-root.html	OK	1	1
 dom/nodes/ParentNode-querySelector-tag-case.html	OK	6	6
-dom/nodes/ParentNode-querySelector-xml-capitalization.window.js	OK	0	3
+dom/nodes/ParentNode-querySelector-xml-capitalization.window.js	OK	3	3
 dom/nodes/ParentNode-querySelectorAll-case-insensitive-attribute-flag.html	OK	2	2
-dom/nodes/ParentNode-querySelectorAll-namespace.html	ERROR	0	0
+dom/nodes/ParentNode-querySelectorAll-namespace.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-nested-not-has.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-not-descendant.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-removed-elements.html	OK	1	1
-dom/nodes/ParentNode-querySelectorAll-scope-change.html	OK	0	1
+dom/nodes/ParentNode-querySelectorAll-scope-change.html	OK	1	1
 dom/nodes/ParentNode-querySelectorAll-scope-colon-id-class.html	OK	2	2
 dom/nodes/ParentNode-querySelectorAll-svg-append.html	OK	2	2
 dom/nodes/ParentNode-querySelectorAll-svg-class.html	OK	1	1
@@ -544,7 +545,7 @@ dom/nodes/node-realm-preserved-across-adoption.html	OK	0	5
 dom/nodes/node-realm-preserved-across-frameless-adoption.html	OK	0	4
 dom/nodes/post-connection-steps-shadow-tree.html	OK	0	1
 dom/nodes/prepend-on-Document.html	OK	5	5
-dom/nodes/processing-instruction-attributes.html	OK	0	140
+dom/nodes/processing-instruction-attributes.html	OK	10	140
 dom/nodes/query-target-in-load-event.html	TIMEOUT	0	1
 dom/nodes/querySelector-empty-id.html	OK	0	1
 dom/nodes/querySelector-id-nth-child.html	OK	1	2
@@ -554,6 +555,90 @@ dom/nodes/remove-next-sibling-during-replace-with.html	OK	0	1
 dom/nodes/remove-unscopable.html	OK	6	6
 dom/nodes/rootNode.html	OK	4	5
 dom/nodes/svg-template-querySelector.html	OK	3	3
+domparsing/Comment-serialization-double-hyphen.html	OK	3	3
+domparsing/DOMParser-parseFromString-encoding.html	OK	4	4
+domparsing/DOMParser-parseFromString-html.html	OK	10	10
+domparsing/DOMParser-parseFromString-stylesheets.html	OK	0	6
+domparsing/DOMParser-parseFromString-url-base-about.window.js	TIMEOUT	0	2
+domparsing/DOMParser-parseFromString-url-base-pushstate.html	ERROR	0	0
+domparsing/DOMParser-parseFromString-url-base.html	TIMEOUT	9	45
+domparsing/DOMParser-parseFromString-url-moretests.html	TIMEOUT	0	1
+domparsing/DOMParser-parseFromString-url-pushstate.html	ERROR	0	0
+domparsing/DOMParser-parseFromString-url.html	TIMEOUT	9	45
+domparsing/DOMParser-parseFromString-xml-CDATA.html	OK	8	8
+domparsing/DOMParser-parseFromString-xml-doctype.html	OK	3	3
+domparsing/DOMParser-parseFromString-xml-empty-nodes.html	OK	8	8
+domparsing/DOMParser-parseFromString-xml-internal-subset.html	OK	1	1
+domparsing/DOMParser-parseFromString-xml-parsererror.html	OK	23	23
+domparsing/DOMParser-parseFromString-xml-scripting-support-disabled.html	OK	13	13
+domparsing/DOMParser-parseFromString-xml.html	OK	20	20
+domparsing/DOMParser-xml-character-entities.html	OK	8	8
+domparsing/XMLSerializer-serializeToString.html	OK	31	33
+domparsing/createContextualFragment-external-scripts-async.html	OK	0	1
+domparsing/createContextualFragment.html	OK	0	35
+domparsing/domparser-spurious-attributes.html	OK	2	2
+domparsing/html-insertion-methods-html-element.html	TIMEOUT	0	26
+domparsing/html-unsafe-external-scripts-async.html	OK	0	15
+domparsing/innerhtml-04.html	OK	1	1
+domparsing/innerhtml-06.html	OK	1	1
+domparsing/innerhtml-07.html	OK	5	5
+domparsing/innerhtml-08.html	OK	2	2
+domparsing/innerhtml-empty-document-element.html	OK	1	1
+domparsing/innerhtml-li-autoclosing.html	OK	7	7
+domparsing/insert-adjacent-parent-errors.html	OK	7	7
+domparsing/insert-adjacent.html	OK	4	4
+domparsing/insert_adjacent_html.html	OK	31	31
+domparsing/outerhtml-01.html	OK	1	1
+domparsing/outerhtml-02.html	OK	5	5
+domparsing/outerhtml-03.html	TIMEOUT	3	4
+domparsing/parsed-document-origin.window.js	OK	5	7
+domparsing/positional-html-into-script-safe.html	OK	0	91
+domparsing/positional-methods-with-parser-options.html	ERROR	0	0
+domparsing/positional-methods-with-trusted-types-no-createParserOptions.html	ERROR	0	0
+domparsing/positional-methods-with-trusted-types.html	ERROR	0	0
+domparsing/positional-methods.html	OK	6	480
+domparsing/positional-template-child.html	OK	0	6
+domparsing/stream-html-reentrancy.html	ERROR	0	0
+domparsing/style_attribute_html.html	OK	0	4
+domparsing/svg-template.html	OK	2	2
+domparsing/tentative/all-stream-methods-with-trusted-types-no-policy.html	OK	6	12
+domparsing/tentative/stream-append-html-unsafe.html	OK	0	14
+domparsing/tentative/stream-append-html.html	OK	0	17
+domparsing/tentative/stream-fragment-context.html	OK	0	54
+domparsing/tentative/stream-html-abort-unblocks-rendering.html	OK	0	1
+domparsing/tentative/stream-html-custom-element-sanitizer.html	ERROR	0	0
+domparsing/tentative/stream-html-custom-element.html	OK	0	40
+domparsing/tentative/stream-html-defer-async-script.html	OK	0	12
+domparsing/tentative/stream-html-element.html	TIMEOUT	0	28
+domparsing/tentative/stream-html-parser-blocking-script.html	ERROR	0	26
+domparsing/tentative/stream-html-run-scripts-option.html	OK	0	14
+domparsing/tentative/stream-html-sanitizer-safe.html	OK	0	30
+domparsing/tentative/stream-html-sanitizer.html	OK	12	276
+domparsing/tentative/stream-html-script-safe.html	OK	0	36
+domparsing/tentative/stream-html-unsafe.html	OK	0	17
+domparsing/tentative/stream-html-with-declarative-shadow-root.html	OK	0	37
+domparsing/tentative/stream-html-with-trusted-types-adopt.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-createParserOptions-order.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-error-in-policy.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-from-non-tt.html	TIMEOUT	0	12
+domparsing/tentative/stream-html-with-trusted-types-no-createParserOptions.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-no-policy.html	OK	5	10
+domparsing/tentative/stream-html-with-trusted-types-pass-trusted.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-runScripts-cannot-be-turned-on.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-runScripts-off.html	ERROR	0	0
+domparsing/tentative/stream-html-with-trusted-types-sanitizer.html	ERROR	0	0
+domparsing/tentative/stream-html.html	OK	0	16
+domparsing/tentative/stream-insertion-logic.html	OK	0	70
+domparsing/tentative/stream-positional-template-child.html	OK	0	12
+domparsing/tentative/stream-positional.html	OK	6	88
+domparsing/tentative/stream-sanitizer-customized-builtins.html	ERROR	0	0
+domparsing/tentative/stream-sanitizer-img-ctor.html	OK	0	65
+domparsing/tentative/stream-sanitizer-resource-fetch.html	OK	0	18
+domparsing/tentative/stream-tokenizer-context.html	TIMEOUT	0	45
+domparsing/tentative/unclosed-script-already-started.html	ERROR	0	4
+domparsing/unsafe-and-trusted-types-external-scripts-async.html	ERROR	0	0
+domparsing/xml-parse-serialize-roundtrip.html	OK	2	2
+domparsing/xmldomparser.html	OK	1	1
 html/dom/reflection-embedded.html	OK	9221	9429
 html/dom/reflection-forms-weekmonth.html	OK	1583	1618
 html/dom/reflection-forms.html	OK	8743	8817
@@ -1494,9 +1579,9 @@ html/semantics/scripting-1/the-script-element/text-module/module.html	OK	0	1
 html/semantics/scripting-1/the-script-element/text-module/repeated-imports.any.js	OK	0	7
 html/semantics/scripting-1/the-script-element/text-module/script-element-json-src.html	ERROR	0	1
 html/semantics/scripting-1/the-script-element/text-module/service-worker-test.https.html	OK	0	3
-html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html	OK	0	5
-html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html	OK	0	4
-html/semantics/scripting-1/the-template-element/additions-to-serializing-xhtml-documents/outerhtml.html	OK	0	3
+html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html	OK	3	5
+html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html	OK	2	4
+html/semantics/scripting-1/the-template-element/additions-to-serializing-xhtml-documents/outerhtml.html	OK	3	3
 html/semantics/scripting-1/the-template-element/additions-to-the-steps-to-clone-a-node/template-clone-children.html	OK	3	3
 html/semantics/scripting-1/the-template-element/additions-to-the-steps-to-clone-a-node/templates-copy-document-owner.html	OK	4	5
 html/semantics/scripting-1/the-template-element/definitions/template-contents-owner-document-type.html	OK	2	4
@@ -1741,7 +1826,7 @@ html/webappapis/scripting/events/event-handler-attributes-windowless-body.html	E
 html/webappapis/scripting/events/event-handler-handleEvent-ignored.html	OK	1	2
 html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js	OK	0	2
 html/webappapis/scripting/events/event-handler-javascript.html	OK	1	1
-html/webappapis/scripting/events/event-handler-no-browsing-context.html	OK	8	12
+html/webappapis/scripting/events/event-handler-no-browsing-context.html	OK	12	12
 html/webappapis/scripting/events/event-handler-non-content-document-idl-attributes.html	OK	6	6
 html/webappapis/scripting/events/event-handler-onmove-01.tentative.html	OK	0	1
 html/webappapis/scripting/events/event-handler-onmove-02.tentative.html	OK	0	1
@@ -1770,7 +1855,7 @@ html/webappapis/scripting/events/invalid-uncompiled-raw-handler-compiled-once.wi
 html/webappapis/scripting/events/invalid-uncompiled-raw-handler-keeps-position.window.js	OK	1	1
 html/webappapis/scripting/events/messageevent-constructor.https.html	OK	0	9
 html/webappapis/scripting/events/onerroreventhandler.html	TIMEOUT	0	3
-html/webappapis/scripting/events/uncompiled_event_handler_with_scripting_disabled.html	OK	0	1
+html/webappapis/scripting/events/uncompiled_event_handler_with_scripting_disabled.html	OK	1	1
 html/webappapis/scripting/processing-model-2/addEventListener.html	OK	1	1
 html/webappapis/scripting/processing-model-2/body-onerror-compile-error-data-url.html	OK	1	2
 html/webappapis/scripting/processing-model-2/body-onerror-compile-error.html	OK	1	2

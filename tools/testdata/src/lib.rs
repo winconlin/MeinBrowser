@@ -72,6 +72,7 @@ pub const SOURCES: [Source; 11] = [
             // Dateien außerhalb dieser Bereiche, die sie laden.
             "/dom/events/",
             "/dom/nodes/",
+            "/domparsing/",
             "/html/dom/reflection-*.html",
             "/html/semantics/forms/",
             "/html/semantics/scripting-1/",

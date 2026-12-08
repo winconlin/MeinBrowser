@@ -34,6 +34,7 @@ pub(crate) mod document;
 pub(crate) mod document_fragment;
 pub(crate) mod document_type;
 pub(crate) mod dom_implementation;
+pub(crate) mod dom_parsing;
 pub(crate) mod element;
 pub(crate) mod event;
 pub(crate) mod event_handlers;

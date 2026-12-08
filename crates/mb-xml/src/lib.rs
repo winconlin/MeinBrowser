@@ -17,6 +17,7 @@ mod chars;
 mod encoding;
 mod namespaces;
 mod parser;
+mod serialize;
 
 #[cfg(test)]
 mod conformance;
@@ -25,6 +26,8 @@ mod tests;
 
 use mb_dom::{ContentType, Document, NodeId};
 use mb_encoding::Encoding;
+
+pub use serialize::{SerializeError, serialize, serialize_children};
 
 /// Ob `name` die Produktion `Name` aus XML 1.0 (Abschnitt 2.3) erfüllt,
 /// etwa für das Ziel einer Verarbeitungsanweisung, die ein Skript anlegt
@@ -93,7 +96,7 @@ pub fn parse(bytes: &[u8], options: &Options) -> Parsed {
     document.set_content_type(root, ContentType::ApplicationXml);
     match encoding::decode(bytes) {
         Ok((text, encoding)) => {
-            let (document, error) = parser::run(document, root, &text, options.namespaces);
+            let (document, error, _) = parser::run(document, root, &text, options.namespaces);
             Parsed {
                 document,
                 encoding: Some(encoding),
@@ -112,17 +115,26 @@ pub fn parse(bytes: &[u8], options: &Options) -> Parsed {
     }
 }
 
+/// Das Ergebnis von [`parse_into`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedInto {
+    /// Der erste fatale Fehler; bis dahin steht der Baum im Dokument.
+    pub error: Option<XmlError>,
+    /// Wie viele Zeichen Entitäten eingesetzt haben; so kann der Aufrufer
+    /// die Arbeit bezahlen, die über die Länge des Textes hinausging.
+    pub expanded: usize,
+}
+
 /// Liest den schon dekodierten Text `text` in den leeren Dokumentknoten
-/// `document_node` des Speichers `document`, etwa für den `DOMParser`. Gibt
-/// den ersten fatalen Fehler zurück; bis dahin steht der Baum im Dokument.
+/// `document_node` des Speichers `document`, etwa für den `DOMParser`.
 pub fn parse_into(
     document: &mut Document,
     document_node: NodeId,
     text: &str,
     options: &Options,
-) -> Option<XmlError> {
+) -> ParsedInto {
     let store = std::mem::take(document);
-    let (store, error) = parser::run(store, document_node, text, options.namespaces);
+    let (store, error, expanded) = parser::run(store, document_node, text, options.namespaces);
     *document = store;
-    error
+    ParsedInto { error, expanded }
 }

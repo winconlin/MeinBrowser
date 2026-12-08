@@ -8,6 +8,7 @@ mod attr_nodes;
 mod dataset;
 mod document_collections;
 mod documents;
+mod dom_parsing;
 mod forms;
 mod handler_attributes;
 mod handlers;

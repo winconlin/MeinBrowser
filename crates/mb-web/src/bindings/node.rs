@@ -43,6 +43,9 @@
 //!   const unsigned short DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
 //!   unsigned short compareDocumentPosition(Node other);
 //!   boolean contains(Node? other);
+//!   DOMString? lookupPrefix(DOMString? namespace);
+//!   DOMString? lookupNamespaceURI(DOMString? prefix);
+//!   boolean isDefaultNamespace(DOMString? namespace);
 //!   [CEReactions] Node insertBefore(Node node, Node? child);
 //!   [CEReactions] Node appendChild(Node node);
 //!   [CEReactions] Node replaceChild(Node node, Node child);
@@ -53,8 +56,9 @@
 //! };
 //! ```
 //!
-//! Noch nicht da: `lookupPrefix`, `lookupNamespaceURI` und
-//! `isDefaultNamespace`, die Attribute für Namensräume brauchen.
+//! `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace` (seit
+//! 20a) gehen die Elternelemente hinauf und bezahlen jedes
+//! ([`Document::locate_namespace`]).
 //!
 //! Ein Wrapper hat am Platz [`INDEX`] die Nummer seines Knotens, am Platz
 //! [`GENERATION`] dessen Generation und am Platz
@@ -138,7 +142,7 @@ static ATTRIBUTES: [Attribute; 14] = [
     Attribute::writable("textContent", &TEXT_CONTENT_GETTER, &TEXT_CONTENT_SETTER),
 ];
 
-static OPERATIONS: [Builtin; 12] = [
+static OPERATIONS: [Builtin; 15] = [
     entry("getRootNode", 0, get_root_node),
     entry("hasChildNodes", 0, has_child_nodes),
     entry("normalize", 0, normalize),
@@ -147,6 +151,9 @@ static OPERATIONS: [Builtin; 12] = [
     entry("isSameNode", 1, is_same_node),
     entry("compareDocumentPosition", 1, compare_document_position),
     entry("contains", 1, contains),
+    entry("lookupPrefix", 1, lookup_prefix),
+    entry("lookupNamespaceURI", 1, lookup_namespace_uri),
+    entry("isDefaultNamespace", 1, is_default_namespace),
     entry("insertBefore", 2, insert_before),
     entry("appendChild", 1, append_child),
     entry("replaceChild", 2, replace_child),
@@ -890,6 +897,71 @@ fn is_same_node<'s>(
     let other = call.argument(agent, scope, 0);
     let other = nullable_node_argument(agent, scope, other)?;
     Ok(boolean(agent, scope, other == Some(node)))
+}
+
+/// `lookupPrefix(namespace)`: das Präfix, das für den Namensraum gilt;
+/// ohne oder mit leerem Namensraum *null*.
+fn lookup_prefix<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let namespace = call.argument(agent, scope, 0);
+    let namespace = to_nullable_dom_string(agent, scope, namespace)?;
+    let Some(namespace) = namespace.filter(|namespace| !namespace.is_empty()) else {
+        return Ok(null(agent, scope));
+    };
+    let prefix = {
+        let document = host.document.borrow();
+        measure(agent, |work| {
+            document.locate_namespace_prefix(node, &namespace, &mut || work(1))
+        })?
+    };
+    nullable_string(agent, scope, prefix.as_ref())
+}
+
+/// `lookupNamespaceURI(prefix)`: der Namensraum, an den das Präfix (leer
+/// oder *null*: der Standardnamensraum) gebunden ist.
+fn lookup_namespace_uri<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let prefix = call.argument(agent, scope, 0);
+    let prefix = to_nullable_dom_string(agent, scope, prefix)?;
+    let prefix = prefix.filter(|prefix| !prefix.is_empty());
+    let namespace = {
+        let document = host.document.borrow();
+        measure(agent, |work| {
+            document.locate_namespace(node, prefix.as_ref(), &mut || work(1))
+        })?
+    };
+    nullable_string(agent, scope, namespace.as_ref())
+}
+
+/// `isDefaultNamespace(namespace)`: ob er der Standardnamensraum ist; der
+/// leere String steht für *null*.
+fn is_default_namespace<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &NODE)?;
+    require_arguments(agent, call, 1)?;
+    let namespace = call.argument(agent, scope, 0);
+    let namespace = to_nullable_dom_string(agent, scope, namespace)?;
+    let namespace = namespace.filter(|namespace| !namespace.is_empty());
+    let default = {
+        let document = host.document.borrow();
+        measure(agent, |work| {
+            document.locate_namespace(node, None, &mut || work(1))
+        })?
+    };
+    Ok(boolean(agent, scope, default == namespace))
 }
 
 /// `compareDocumentPosition(other)`: kostet nach den Vorfahren beider und

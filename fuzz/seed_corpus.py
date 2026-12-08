@@ -309,6 +309,8 @@ def main():
     write("url", "relative", "../%2e%2e/c?x=a+b&y=%E2%82%AC")
     write("xml", "document", "<?xml version='1.0'?><a xmlns='urn:test'><b x='&amp;'/></a>")
     write("xml", "entity", "<!DOCTYPE a [<!ENTITY x 'text'>]><a>&x;</a>")
+    write("xml", "serialize", "<!DOCTYPE p:a SYSTEM 'a.dtd'><?pi data?><p:a xmlns:p='urn:p' xmlns='urn:d'"
+          " p:x='&lt;&#9;&#13;&quot;'><b xmlns=''>t&gt;<![CDATA[c]]></b><!--k--><p:c xml:lang='de'/></p:a>")
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
@@ -716,6 +718,18 @@ def main():
           "document.body.appendChild(document.importNode(h.body, true));"
           "document.body.appendChild(document.adoptNode(x.documentElement));"
           "log.push(h.title, x.contentType, n.contentType, document.cloneNode(true).body.childNodes.length > 0);"
+          "</script>")
+    write("page-scripts", "dom-parsing", "<!doctype html><body><p id=p>x</p><script>var log = [];"
+          "var p = new DOMParser(), s = new XMLSerializer();"
+          "var h = p.parseFromString('<p>a<script>log.push(1)<\\/script><noscript><b>n</b></noscript>', 'text/html');"
+          "var x = p.parseFromString('<q:r xmlns:q=\"urn:q\" xmlns=\"urn:d\"><s a=\"&amp;\"/></q:r>', 'text/xml');"
+          "var e = p.parseFromString('<r>', 'application/xml');"
+          "document.body.appendChild(h.querySelector('script'));"
+          "var r = x.documentElement; r.innerHTML = '<q:t/><u/>'; r.insertAdjacentHTML('beforeend', '<v/>');"
+          "log.push(s.serializeToString(x), r.outerHTML, e.documentElement.localName,"
+          " r.lookupPrefix('urn:q'), r.lastChild.lookupNamespaceURI(null), r.isDefaultNamespace('urn:d'));"
+          "try { r.innerHTML = '<a>'; } catch (err) { log.push(err.name); }"
+          "document.getElementById('p').textContent = log.join();"
           "</script>")
 
     for target in ("sha384", "sha512"):
