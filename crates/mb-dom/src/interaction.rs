@@ -6,16 +6,12 @@
 //! Ohne Layout weiß das Dokument nicht, was gerendert wird (*being
 //! rendered*); als nicht gerendert gilt hier nur, was unter einem HTML-
 //! Element mit `hidden` liegt (das UA-Stylesheet macht es `display:
-//! none`). Ohne Formularzuordnung nähert die Radiogruppe den
-//! Formularbesitzer an: das Formular aus dem Attribut `form` oder das
-//! nächste `form` unter den Vorfahren, ohne den Zeiger des Parsers auf das
-//! offene Formular.
-
-use std::collections::BTreeMap;
+//! none`). Den Formularbesitzer der Radiogruppe liefert `forms.rs`.
 
 use mb_base::DomString;
 
 use crate::html::State;
+use crate::input::InputKind;
 use crate::node_api::{Tally, UNITS_PER_NODE};
 use crate::{Document, Namespace, NodeId};
 
@@ -126,10 +122,9 @@ impl Document {
 
     /// Die anderen Radios in der Radiogruppe von `radio` (*radio button
     /// group*) in Baumreihenfolge: im selben Baum, mit demselben nicht
-    /// leeren Namen und demselben (angenäherten) Formularbesitzer. Ohne
-    /// Namen ist `radio` allein. `work` zählt die besuchten Knoten, die
-    /// Wege zu den Vorfahren und die verglichenen Namen; sagt es nein, gibt
-    /// es kein Ergebnis.
+    /// leeren Namen und demselben Formularbesitzer. Ohne Namen ist `radio`
+    /// allein. `work` zählt die besuchten Knoten und die verglichenen
+    /// Namen; sagt es nein, gibt es kein Ergebnis.
     pub fn radio_group(
         &self,
         radio: NodeId,
@@ -145,11 +140,12 @@ impl Document {
             tally.flush()?;
             return Some(group);
         };
-        let mut forms = BTreeMap::new();
-        let (owner, root) = self.approximate_form_owner(radio, &mut forms, &mut tally)?;
-        let mut current = Some(root);
-        while let Some(node) = current {
-            tally.visit()?;
+        let owners = self.owners_in_tree(radio, &mut tally)?;
+        let owner = owners
+            .iter()
+            .find(|&&(element, _)| element == radio)
+            .and_then(|&(_, owner)| owner);
+        for &(node, other_owner) in &owners {
             if node != radio
                 && self.is_input_of_type(node, "radio")
                 && let Some(other) = self
@@ -158,57 +154,51 @@ impl Document {
                 && other.len() == name.len()
             {
                 tally.add(name.len() / UNITS_PER_NODE)?;
-                if other == name
-                    && self.approximate_form_owner(node, &mut forms, &mut tally)?.0 == owner
-                {
+                if other == name && other_owner == owner {
                     group.push(node);
                 }
             }
-            current = self.following(node, root);
         }
         tally.flush()?;
         Some(group)
     }
 
-    /// Der angenäherte Formularbesitzer von `node` und die Wurzel seines
-    /// Baums. `forms` merkt sich die Formulare zu den Werten von `form`.
-    fn approximate_form_owner(
-        &self,
-        node: NodeId,
-        forms: &mut BTreeMap<DomString, Option<NodeId>>,
-        tally: &mut Tally<'_>,
-    ) -> Option<(Option<NodeId>, NodeId)> {
-        let mut nearest_form = None;
-        let mut root = node;
-        let mut current = self.parent(node);
-        while let Some(ancestor) = current {
-            tally.visit()?;
-            if nearest_form.is_none()
-                && self
-                    .element(ancestor)
-                    .is_some_and(|element| element.is_html("form"))
-            {
-                nearest_form = Some(ancestor);
-            }
-            root = ancestor;
-            current = self.parent(ancestor);
+    /// Die Regel der Radiogruppe: Ist `radio` ein gewähltes Radio, sind die
+    /// übrigen Radios seiner Gruppe nicht mehr gewählt. HTML wendet sie an,
+    /// wenn die *checkedness* wahr wird, sich `name` oder der
+    /// Formularbesitzer ändert, der Typ wechselt oder das Element ins
+    /// Dokument kommt. Der Weg durch den Baum zählt in
+    /// [`Document::visits`]; Skripte bezahlen ihn vorher
+    /// ([`Document::may_settle_radio_group`], [`crate::TreeSize::options`]).
+    pub(crate) fn settle_radio_group(&mut self, radio: NodeId) {
+        if self.input_kind(radio) != Some(InputKind::Radio) || !self.checkedness(radio) {
+            return;
         }
-        let form_attribute = self
-            .element(node)
-            .and_then(|element| element.attribute("form"));
-        let Some(id) = form_attribute.filter(|_| root == self.root()) else {
-            return Some((nearest_form, root));
-        };
-        if let Some(&owner) = forms.get(id) {
-            return Some((owner, root));
-        }
-        let found = self.element_by_id(root, id, &mut |count| tally.add(count).is_some())?;
-        let owner = found.filter(|&found| {
-            self.element(found)
-                .is_some_and(|element| element.is_html("form"))
+        let group = self.radio_group(radio, &mut |count| {
+            self.visit(count);
+            true
         });
-        forms.insert(id.clone(), owner);
-        Some((owner, root))
+        for other in group.into_iter().flatten() {
+            self.clear_checkedness(other);
+        }
+    }
+
+    /// Ob eine Änderung des Attributs `local_name` (ohne Namensraum) an
+    /// `element` die Regel der Radiogruppe anwenden kann. Dann geht sie
+    /// durch den ganzen Baum von `element`, und ein Skript bezahlt den
+    /// vorher.
+    pub fn may_settle_radio_group(&self, element: NodeId, local_name: &DomString) -> bool {
+        let Some(name) = local_name.as_ascii() else {
+            return false;
+        };
+        if self.html_name(element) != Some("input") {
+            return false;
+        }
+        match name {
+            "checked" => self.input_kind(element) == Some(InputKind::Radio),
+            "name" | "type" | "form" => self.checkedness(element),
+            _ => false,
+        }
     }
 
     // Fokus
@@ -381,10 +371,10 @@ mod tests {
         set_checked(&mut document, input, false);
         set_checked(&mut document, input, true);
         assert!(!document.checkedness(input));
-        // Die Kopie übernimmt den Zustand, nicht `indeterminate`.
+        // Die Kopie übernimmt den Zustand samt `indeterminate`.
         document.set_indeterminate(input, true);
         let copy = document.clone_node(input, false).expect("Kopie");
-        assert!(!document.checkedness(copy) && !document.indeterminate(copy));
+        assert!(!document.checkedness(copy) && document.indeterminate(copy));
         document.set_checkedness(input, true);
         let copy = document.clone_node(input, false).expect("Kopie");
         set_checked(&mut document, copy, false);
@@ -424,6 +414,91 @@ mod tests {
         document.append(body, unnamed).expect("einfügen");
         assert_eq!(document.radio_group(unnamed, &mut unlimited), Some(vec![]));
         assert_eq!(document.radio_group(a, &mut |_| false), None);
+    }
+
+    #[test]
+    fn checked_radios_settle_their_group() {
+        let mut document = Document::new();
+        let root = document.root();
+        let body = element(&mut document, "body", &[]);
+        document.append(root, body).expect("einfügen");
+        let radio = |document: &mut Document, extra: &[(&str, &str)]| {
+            let mut attributes = vec![("type", "radio"), ("name", "x")];
+            attributes.extend_from_slice(extra);
+            element(document, "input", &attributes)
+        };
+        let set = |document: &mut Document, node: NodeId, name: &str, value: &str| {
+            let attribute = Attribute::new(DomString::from(name), DomString::from(value));
+            match document
+                .attributes(node)
+                .iter()
+                .position(|old| old.local_name == *name)
+            {
+                Some(index) => {
+                    document.change_attribute(node, index, DomString::from(value));
+                }
+                None => document.append_attribute(node, attribute),
+            }
+        };
+        // Ins Dokument eingefügt gewinnt wie beim Parsen das letzte.
+        let a = radio(&mut document, &[("checked", "")]);
+        let b = radio(&mut document, &[("checked", "")]);
+        document.append(body, a).expect("einfügen");
+        document.append(body, b).expect("einfügen");
+        let checked = |document: &Document, nodes: &[NodeId]| -> Vec<bool> {
+            nodes
+                .iter()
+                .map(|&node| document.checkedness(node))
+                .collect()
+        };
+        assert_eq!(checked(&document, &[a, b]), [false, true]);
+        // Das Attribut `checked` wählt ohne *dirty checkedness flag* und
+        // gibt die anderen frei; ein anderer Wert ändert nichts.
+        set(&mut document, a, "checked", "x");
+        assert_eq!(checked(&document, &[a, b]), [false, true]);
+        let index = document
+            .attributes(a)
+            .iter()
+            .position(|attribute| attribute.local_name == *"checked")
+            .expect("checked");
+        document.remove_attribute_at(a, index);
+        set(&mut document, a, "checked", "");
+        assert_eq!(checked(&document, &[a, b]), [true, false]);
+        // Ein neuer Name und ein neuer Typ zählen ebenso.
+        let c = element(
+            &mut document,
+            "input",
+            &[("type", "radio"), ("name", "y"), ("checked", "")],
+        );
+        document.append(body, c).expect("einfügen");
+        assert_eq!(checked(&document, &[a, c]), [true, true]);
+        set(&mut document, c, "name", "x");
+        assert_eq!(checked(&document, &[a, c]), [false, true]);
+        let d = element(&mut document, "input", &[("name", "x"), ("checked", "")]);
+        document.append(body, d).expect("einfügen");
+        assert!(document.checkedness(c));
+        set(&mut document, d, "type", "radio");
+        assert_eq!(checked(&document, &[c, d]), [false, true]);
+        // In einem abgetrennten Baum ohne Formular bleibt alles; in einem
+        // abgetrennten Formular wechselt der Besitzer.
+        let div = element(&mut document, "div", &[]);
+        let e = radio(&mut document, &[("checked", "")]);
+        let f = radio(&mut document, &[("checked", "")]);
+        document.append(div, e).expect("einfügen");
+        document.append(div, f).expect("einfügen");
+        assert_eq!(checked(&document, &[e, f]), [true, true]);
+        let form = element(&mut document, "form", &[]);
+        let g = radio(&mut document, &[("checked", "")]);
+        let h = radio(&mut document, &[("checked", "")]);
+        document.append(form, g).expect("einfügen");
+        document.append(form, h).expect("einfügen");
+        assert_eq!(checked(&document, &[g, h]), [false, true]);
+        // Zurücksetzen wählt nach dem Attribut und gibt die anderen frei.
+        document.append(body, form).expect("einfügen");
+        document.set_checkedness(h, false);
+        document.set_checkedness(g, true);
+        document.reset_control(h);
+        assert_eq!(checked(&document, &[g, h]), [false, true]);
     }
 
     #[test]

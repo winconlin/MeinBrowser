@@ -770,6 +770,12 @@ impl Scripts {
                 update_readiness(agent, scope, host, DocumentReadiness::Complete)?;
                 fire_load(agent, scope, host)
             }),
+            Task::Select(element) => {
+                self.host.take_select(element);
+                self.run_host_steps(|agent, scope, host| {
+                    crate::bindings::forms::fire_select(agent, scope, host, element)
+                });
+            }
             Task::HashChange { old_url, new_url } => {
                 self.run_host_steps(|agent, scope, host| {
                     crate::bindings::location::fire_hash_change(

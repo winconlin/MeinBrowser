@@ -292,9 +292,10 @@ nennt.
 
 ### Auswahl
 
-Acht Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+Neun Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
 `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
 `html/dom/reflection-*.html`, ohne Unterverzeichnisse),
+`html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
 `html/webappapis/timers/` und `webidl/ecmascript-binding/`. Darin zählt
@@ -304,8 +305,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.369 Dateien. Die
-Testdaten enthalten die acht Bereiche und die 33 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.873 Dateien. Die
+Testdaten enthalten die neun Bereiche und die 33 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -363,31 +364,37 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 5.12.2026
+### Stand am 8.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 125 | 486 von 761 | 63,8 % |
-| `dom/nodes` | 360 | 298 | 3.418 von 5.634 | 60,6 % |
-| `html/dom/reflection` | 11 | 11 | 60.728 von 61.302 | 99,0 % |
-| `html/semantics/scripting-1` | 493 | 382 | 1.204 von 2.812 | 42,8 % |
+| `dom/events` | 178 | 125 | 536 von 761 | 70,4 % |
+| `dom/nodes` | 360 | 298 | 3.421 von 5.634 | 60,7 % |
+| `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
+| `html/semantics/forms` | 504 | 437 | 2.174 von 4.825 | 45,0 % |
+| `html/semantics/scripting-1` | 493 | 383 | 1.205 von 2.813 | 42,8 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
 | `html/webappapis/scripting` | 112 | 76 | 126 von 267 | 47,1 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 35 | 162 von 269 | 60,2 % |
-| **alle** | 1.369 | 1.037 | 66.214 von 71.383 | 92,7 % |
+| `webidl/ecmascript-binding` | 44 | 35 | 163 von 269 | 60,5 % |
+| **alle** | 1.873 | 1.475 | 68.636 von 76.209 | 90,0 % |
 
-Die elf Reflexionstests bringen 61.302 Untertests mit, sechsmal so viele
-wie die übrigen sieben Bereiche zusammen; ihr Anteil sagt also wenig über
-den Rest. Ohne sie bestehen 5.486 von 10.081 Untertests (54,4 %), Harness
-OK in 1.026 von 1.358 Dateien; vor Schritt 19c waren es 4.798 (47,7 %)
-und 1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
+Die elf Reflexionstests bringen 61.302 Untertests mit, gut viermal so
+viele wie die übrigen acht Bereiche zusammen; ihr Anteil sagt also wenig
+über den Rest. Ohne sie bestehen 7.715 von 14.907 Untertests (51,8 %),
+Harness OK in 1.464 von 1.862 Dateien. Ohne sie und ohne die Formulare
+waren es vor Schritt 19d 5.486 von 10.081 (54,4 %) und 1.026, danach
+5.541 von 10.082 (55,0 %) und 1.027; vor Schritt 19c 4.798 (47,7 %) und
+1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
 (26,7 %) und 999. Mehr Untertests als vorher gibt es, weil Dateien, die
-früher abbrachen, jetzt weiter kommen.
+früher abbrachen, jetzt weiter kommen. In den Formularen bestanden vor
+19d 622 von 4.733 Untertests, Harness OK in 438 Dateien; dass es danach
+eine weniger ist, liegt an Dateien zum Absenden, die auf eine Navigation
+warten, die `submit()` noch nicht macht.
 
-Der Release-Build braucht für alle 1.369 Dateien gut zwei Minuten auf einer
-Maschine mit vier Kernen. Von den Dateien ist die Harness in 200 TIMEOUT
-und in 132 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+Der Release-Build braucht für alle 1.873 Dateien gut dreieinhalb Minuten
+auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
+242 TIMEOUT und in 156 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -502,6 +509,18 @@ Zwei Dateien enden mit TIMEOUT statt ERROR, ohne einen Untertest zu
 verlieren: `moveBefore/relevant-mutations.html` baut seinen Baum jetzt
 mit `innerHTML` und wartet dann auf `moveBefore`, und
 `scrolling/scroll-cross-origin-iframes.html` wartet auf Frames.
+
+Mit den Formularelementen (19d, [m2-dom-bindings.md](m2-dom-bindings.md#formulare-19d))
+bestehen in den übrigen Bereichen 248 Untertests mehr, keine Datei
+weniger. 193 davon kommen aus `html/dom/reflection/reflection-forms.html`
+(8.743 statt 8.550), deren Elemente jetzt eigene Schnittstellen haben.
+`dom/events/Event-dispatch-single-activation-behavior.html` besteht 102
+statt 55 von 132, weil Absenden und Zurücksetzen jetzt als Aktivierung
+laufen. Der neue Bereich `html/semantics/forms/` besteht 2.174 statt
+622 von 4.825 Untertests. Dort fehlen vor allem benannte Elemente am
+`window`, die Gültigkeitsprüfung, `valueAsNumber` und `valueAsDate`,
+`stepUp()`, `FormData`, Labels als Aktivierung und das echte Absenden
+mit Navigation.
 
 ## Befunde
 

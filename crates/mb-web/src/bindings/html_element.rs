@@ -48,6 +48,7 @@ use super::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
 use super::event_handlers::{BODY_WINDOW, FRAME_SET_WINDOW, HTML_ELEMENT_GLOBAL};
+use super::forms;
 use super::node::{charge_mutation, finish_mutation, this_node};
 use super::reflect::{Keywords, Kind, parse_integer, reflect, resolve};
 use super::token_list;
@@ -277,19 +278,6 @@ static FORM_METHOD: Keywords = Keywords {
     keywords: METHODS,
     missing: None,
     invalid: Some("get"),
-    empty: None,
-    nullable: false,
-};
-
-/// `type` an `button`
-static BUTTON_TYPE: Keywords = Keywords {
-    keywords: &[
-        ("submit", "submit"),
-        ("reset", "reset"),
-        ("button", "button"),
-    ],
-    missing: Some("submit"),
-    invalid: Some("submit"),
     empty: None,
     nullable: false,
 };
@@ -582,7 +570,11 @@ element!(HTML_EMBED_ELEMENT = "HTMLEmbedElement": HTML_ELEMENT, html_embed {
     "align" = "align": Str,
     "name" = "name": Str,
 });
-element!(HTML_OBJECT_ELEMENT = "HTMLObjectElement": HTML_ELEMENT, html_object {
+element!(HTML_OBJECT_ELEMENT = "HTMLObjectElement": HTML_ELEMENT, mixins [
+    &html_object::ATTRIBUTES,
+    &forms::OBJECT_OWN,
+]);
+reflect!(html_object for HTML_OBJECT_ELEMENT {
     "data" = "data": UrlKind,
     "type" = "type": Str,
     "name" = "name": Str,
@@ -697,10 +689,21 @@ element!(HTML_TABLE_CELL_ELEMENT = "HTMLTableCellElement": HTML_ELEMENT, html_ce
     "vAlign" = "valign": Str,
     "bgColor" = "bgcolor": NullToEmpty,
 });
-element!(HTML_FORM_ELEMENT = "HTMLFormElement": HTML_ELEMENT, mixins [
-    &html_form::ATTRIBUTES,
-    &token_list::FORM_TOKEN_LISTS,
-]);
+static FORM_OBJECT: Builtin = interface_object("HTMLFormElement", 0, illegal_constructor);
+
+/// `HTMLFormElement` mit `elements`, Indizes und Namen ([`forms`]).
+pub(crate) static HTML_FORM_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[
+        &html_form::ATTRIBUTES,
+        &token_list::FORM_TOKEN_LISTS,
+        &forms::FORM_OWN,
+    ],
+    operations: &forms::FORM_OPERATIONS,
+    indexed: Some(&forms::FORM_INDEXED),
+    named: Some(&forms::FORM_NAMED),
+    ..Interface::new("HTMLFormElement", &FORM_OBJECT)
+};
 reflect!(html_form for HTML_FORM_ELEMENT {
     "acceptCharset" = "accept-charset": Str,
     "action" = "action": FormAction,
@@ -713,7 +716,11 @@ reflect!(html_form for HTML_FORM_ELEMENT {
     "target" = "target": Str,
     "rel" = "rel": Str,
 });
-element!(HTML_LABEL_ELEMENT = "HTMLLabelElement": HTML_ELEMENT, html_label { "htmlFor" = "for": Str });
+element!(HTML_LABEL_ELEMENT = "HTMLLabelElement": HTML_ELEMENT, mixins [
+    &html_label::ATTRIBUTES,
+    &forms::LABEL_OWN,
+]);
+reflect!(html_label for HTML_LABEL_ELEMENT { "htmlFor" = "for": Str });
 static CHECKED_GETTER: Builtin = entry("get checked", 0, activation::get_checked);
 static CHECKED_SETTER: Builtin = entry("set checked", 1, activation::set_checked);
 static INDETERMINATE_GETTER: Builtin = entry("get indeterminate", 0, activation::get_indeterminate);
@@ -726,7 +733,15 @@ static INPUT_OWN: [Attribute; 2] = [
         &INDETERMINATE_SETTER,
     ),
 ];
-element!(HTML_INPUT_ELEMENT = "HTMLInputElement": HTML_ELEMENT, mixins [&html_input::ATTRIBUTES, &INPUT_OWN]);
+static INPUT_OBJECT: Builtin = interface_object("HTMLInputElement", 0, illegal_constructor);
+
+/// `HTMLInputElement` mit Wert und Auswahl ([`forms`]).
+pub(crate) static HTML_INPUT_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[&html_input::ATTRIBUTES, &INPUT_OWN, &forms::INPUT_OWN],
+    operations: &forms::INPUT_OPERATIONS,
+    ..Interface::new("HTMLInputElement", &INPUT_OBJECT)
+};
 reflect!(html_input for HTML_INPUT_ELEMENT {
     "accept" = "accept": Str,
     "alt" = "alt": Str,
@@ -757,7 +772,11 @@ reflect!(html_input for HTML_INPUT_ELEMENT {
     "useMap" = "usemap": Str,
     "popoverTargetAction" = "popovertargetaction": Enumerated(&POPOVER_TARGET_ACTION),
 });
-element!(HTML_BUTTON_ELEMENT = "HTMLButtonElement": HTML_ELEMENT, html_button {
+element!(HTML_BUTTON_ELEMENT = "HTMLButtonElement": HTML_ELEMENT, mixins [
+    &html_button::ATTRIBUTES,
+    &forms::BUTTON_OWN,
+]);
+reflect!(html_button for HTML_BUTTON_ELEMENT {
     "disabled" = "disabled": Boolean,
     "formAction" = "formaction": FormAction,
     "formEnctype" = "formenctype": Enumerated(&FORM_ENCTYPE),
@@ -765,11 +784,20 @@ element!(HTML_BUTTON_ELEMENT = "HTMLButtonElement": HTML_ELEMENT, html_button {
     "formNoValidate" = "formnovalidate": Boolean,
     "formTarget" = "formtarget": Str,
     "name" = "name": Str,
-    "type" = "type": Enumerated(&BUTTON_TYPE),
     "value" = "value": Str,
     "popoverTargetAction" = "popovertargetaction": Enumerated(&POPOVER_TARGET_ACTION),
 });
-element!(HTML_SELECT_ELEMENT = "HTMLSelectElement": HTML_ELEMENT, html_select {
+static SELECT_OBJECT: Builtin = interface_object("HTMLSelectElement", 0, illegal_constructor);
+
+/// `HTMLSelectElement` mit Optionen und Indizes ([`forms`]).
+pub(crate) static HTML_SELECT_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[&html_select::ATTRIBUTES, &forms::SELECT_OWN],
+    operations: &forms::SELECT_OPERATIONS,
+    indexed: Some(&forms::SELECT_INDEXED),
+    ..Interface::new("HTMLSelectElement", &SELECT_OBJECT)
+};
+reflect!(html_select for HTML_SELECT_ELEMENT {
     "disabled" = "disabled": Boolean,
     "multiple" = "multiple": Boolean,
     "name" = "name": Str,
@@ -781,11 +809,24 @@ element!(HTML_OPT_GROUP_ELEMENT = "HTMLOptGroupElement": HTML_ELEMENT, html_optg
     "disabled" = "disabled": Boolean,
     "label" = "label": Str,
 });
-element!(HTML_OPTION_ELEMENT = "HTMLOptionElement": HTML_ELEMENT, html_option {
+element!(HTML_OPTION_ELEMENT = "HTMLOptionElement": HTML_ELEMENT, mixins [
+    &html_option::ATTRIBUTES,
+    &forms::OPTION_OWN,
+]);
+reflect!(html_option for HTML_OPTION_ELEMENT {
     "disabled" = "disabled": Boolean,
     "defaultSelected" = "selected": Boolean,
 });
-element!(HTML_TEXT_AREA_ELEMENT = "HTMLTextAreaElement": HTML_ELEMENT, html_textarea {
+static TEXT_AREA_OBJECT: Builtin = interface_object("HTMLTextAreaElement", 0, illegal_constructor);
+
+/// `HTMLTextAreaElement` mit Wert und Auswahl ([`forms`]).
+pub(crate) static HTML_TEXT_AREA_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[&html_textarea::ATTRIBUTES, &forms::TEXT_AREA_OWN],
+    operations: &forms::TEXT_AREA_OPERATIONS,
+    ..Interface::new("HTMLTextAreaElement", &TEXT_AREA_OBJECT)
+};
+reflect!(html_textarea for HTML_TEXT_AREA_ELEMENT {
     "cols" = "cols": PositiveWithFallback(20),
     "dirName" = "dirname": Str,
     "disabled" = "disabled": Boolean,
@@ -801,15 +842,24 @@ element!(HTML_TEXT_AREA_ELEMENT = "HTMLTextAreaElement": HTML_ELEMENT, html_text
 element!(HTML_OUTPUT_ELEMENT = "HTMLOutputElement": HTML_ELEMENT, mixins [
     &html_output::ATTRIBUTES,
     &token_list::OUTPUT_TOKEN_LISTS,
+    &forms::OUTPUT_OWN,
 ]);
 reflect!(html_output for HTML_OUTPUT_ELEMENT { "name" = "name": Str });
-element!(HTML_PROGRESS_ELEMENT = "HTMLProgressElement": HTML_ELEMENT);
-element!(HTML_METER_ELEMENT = "HTMLMeterElement": HTML_ELEMENT);
-element!(HTML_FIELD_SET_ELEMENT = "HTMLFieldSetElement": HTML_ELEMENT, html_fieldset {
+element!(HTML_PROGRESS_ELEMENT = "HTMLProgressElement": HTML_ELEMENT, mixins [&forms::PROGRESS_OWN]);
+element!(HTML_METER_ELEMENT = "HTMLMeterElement": HTML_ELEMENT, mixins [&forms::METER_OWN]);
+element!(HTML_FIELD_SET_ELEMENT = "HTMLFieldSetElement": HTML_ELEMENT, mixins [
+    &html_fieldset::ATTRIBUTES,
+    &forms::FIELD_SET_OWN,
+]);
+reflect!(html_fieldset for HTML_FIELD_SET_ELEMENT {
     "disabled" = "disabled": Boolean,
     "name" = "name": Str,
 });
-element!(HTML_LEGEND_ELEMENT = "HTMLLegendElement": HTML_ELEMENT, html_legend { "align" = "align": Str });
+element!(HTML_LEGEND_ELEMENT = "HTMLLegendElement": HTML_ELEMENT, mixins [
+    &html_legend::ATTRIBUTES,
+    &forms::LEGEND_OWN,
+]);
+reflect!(html_legend for HTML_LEGEND_ELEMENT { "align" = "align": Str });
 element!(HTML_DETAILS_ELEMENT = "HTMLDetailsElement": HTML_ELEMENT, html_details {
     "name" = "name": Str,
     "open" = "open": Boolean,
@@ -1370,7 +1420,7 @@ fn set_text_of<'s>(
 }
 
 /// *string replace all* mit `value` in `node`.
-fn replace_all(
+pub(crate) fn replace_all(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,

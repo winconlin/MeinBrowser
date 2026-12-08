@@ -73,6 +73,7 @@ pub const SOURCES: [Source; 11] = [
             "/dom/events/",
             "/dom/nodes/",
             "/html/dom/reflection-*.html",
+            "/html/semantics/forms/",
             "/html/semantics/scripting-1/",
             "/html/webappapis/dynamic-markup-insertion/",
             "/html/webappapis/scripting/",

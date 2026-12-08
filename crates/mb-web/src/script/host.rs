@@ -40,7 +40,10 @@ use crate::bindings::attr::{ATTR, NAMED_NODE_MAP};
 use crate::bindings::character_data::{
     CDATA_SECTION, CHARACTER_DATA, COMMENT, PROCESSING_INSTRUCTION, TEXT,
 };
-use crate::bindings::collections::{Collections, HTML_COLLECTION, NODE_LIST};
+use crate::bindings::collections::{
+    Collections, HTML_COLLECTION, HTML_FORM_CONTROLS_COLLECTION, HTML_OPTIONS_COLLECTION,
+    NODE_LIST, RADIO_NODE_LIST,
+};
 use crate::bindings::dataset::DOM_STRING_MAP;
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
@@ -56,7 +59,7 @@ use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
     BEFORE_UNLOAD_EVENT, COMPOSITION_EVENT, CUSTOM_EVENT, FOCUS_EVENT, HASH_CHANGE_EVENT,
-    KEYBOARD_EVENT, MOUSE_EVENT, TEXT_EVENT, UI_EVENT, WHEEL_EVENT,
+    KEYBOARD_EVENT, MOUSE_EVENT, SUBMIT_EVENT, TEXT_EVENT, UI_EVENT, WHEEL_EVENT,
 };
 use crate::bindings::window::WINDOW;
 use crate::page::BaseTracker;
@@ -129,6 +132,9 @@ pub(super) enum Task {
     /// Das Ereignis `hashchange` nach dem Sprung zu einem anderen Fragment
     /// (*DOM manipulation task source*).
     HashChange { old_url: String, new_url: String },
+    /// Das Ereignis `select` an einem `input` oder `textarea`, dessen
+    /// Auswahl sich geändert hat (*user interaction task source*).
+    Select(NodeId),
 }
 
 /// Was der Host zwischen den Läufen hält.
@@ -257,6 +263,14 @@ pub(crate) struct WindowHost {
     /// Die Elemente, deren `click()` gerade läuft (*click in progress
     /// flag*).
     pub(crate) clicking: RefCell<BTreeSet<NodeId>>,
+    /// Die `form`, die gerade `submit` feuern (*firing submission
+    /// events*).
+    pub(crate) submitting: RefCell<BTreeSet<NodeId>>,
+    /// Die `form`, die gerade zurückgesetzt werden (*locked for reset*).
+    pub(crate) resetting: RefCell<BTreeSet<NodeId>>,
+    /// Die Elemente, für die das Ereignis `select` schon in der
+    /// Warteschlange steht; jedes höchstens einmal.
+    pending_select: RefCell<BTreeSet<NodeId>>,
     /// Die Elemente, deren `focus()` gerade läuft (*locked for focus*).
     pub(crate) focus_locked: RefCell<BTreeSet<NodeId>>,
 }
@@ -314,6 +328,9 @@ impl WindowHost {
             parser: RefCell::new(ParserSlot::default()),
             ignore_destructive_writes: Cell::new(0),
             clicking: RefCell::new(BTreeSet::new()),
+            submitting: RefCell::new(BTreeSet::new()),
+            resetting: RefCell::new(BTreeSet::new()),
+            pending_select: RefCell::new(BTreeSet::new()),
             focus_locked: RefCell::new(BTreeSet::new()),
         }
     }
@@ -349,6 +366,23 @@ impl WindowHost {
         self.state
             .borrow_mut()
             .queue(Task::HashChange { old_url, new_url });
+    }
+
+    /// Stellt das Ereignis `select` an `element` in die Warteschlange,
+    /// wenn es dort nicht schon steht. So hält die Warteschlange für jedes
+    /// Element höchstens eins, auch wenn ein Skript die Auswahl in einer
+    /// Schleife ändert; das Ereignis sagt ohnehin nur, dass sie sich
+    /// geändert hat.
+    pub(crate) fn queue_select(&self, element: NodeId) {
+        if self.pending_select.borrow_mut().insert(element) {
+            self.state.borrow_mut().queue(Task::Select(element));
+        }
+    }
+
+    /// Nimmt `element` aus den wartenden `select`, bevor sein Ereignis
+    /// kommt.
+    pub(super) fn take_select(&self, element: NodeId) {
+        self.pending_select.borrow_mut().remove(&element);
     }
 
     /// Die Kodierung des Dokuments.
@@ -982,10 +1016,14 @@ impl Host for WindowHost {
             &TEXT_EVENT,
             &HASH_CHANGE_EVENT,
             &BEFORE_UNLOAD_EVENT,
+            &SUBMIT_EVENT,
             &LOCATION,
             &NODE,
             &NODE_LIST,
+            &RADIO_NODE_LIST,
             &HTML_COLLECTION,
+            &HTML_FORM_CONTROLS_COLLECTION,
+            &HTML_OPTIONS_COLLECTION,
             &DOCUMENT,
             &DOCUMENT_TYPE,
             &DOCUMENT_FRAGMENT,
@@ -1012,6 +1050,13 @@ impl Host for WindowHost {
         ]) {
             platform::define_interface(agent, scope, realm, interface)?;
         }
+        platform::define_legacy_factory_function(
+            agent,
+            scope,
+            realm,
+            &crate::bindings::forms::OPTION_FACTORY,
+            &crate::bindings::html_element::HTML_OPTION_ELEMENT,
+        )?;
         let global = agent.global_object(scope, realm);
         let units: Vec<u16> = "SharedArrayBuffer".encode_utf16().collect();
         let key = agent.key_from_units(scope, &units)?;
