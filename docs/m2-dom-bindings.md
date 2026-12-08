@@ -669,6 +669,13 @@ Seit 20a-2 (`bindings/dom_parsing.rs`, *XML serialization* in
   offen, weil sie anderen Fällen derselben Datei oder dem Standard
   widersprechen (ein ungenutztes Präfix soll trotzdem ersetzt werden;
   `xmlns=""` soll an einem Element ohne Namensraum bleiben).
+- Mit *require well-formed*, also in `innerHTML` und `outerHTML`, weicht
+  der Serialisierer vom Standard ab, wo dieser kein gültiges oder ein
+  anderes XML ergäbe: Ein erzeugtes Präfix überspringt Präfixe, die dort
+  schon gebunden sind, ein verdecktes Präfix steht nicht mehr für seinen
+  alten Namensraum, und `xmlns=""` ist erlaubt (nur ein Präfix lässt sich
+  nicht aufheben). `XMLSerializer` folgt in den ersten beiden Fällen dem
+  Standard, wie die WPT es festhalten (DOM Parsing Issues 44 und 45).
 
 ## Selektoren
 

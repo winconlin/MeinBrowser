@@ -15,6 +15,12 @@
 //! dort noch für keinen Namensraum gilt; sonst bekommt es ein neues
 //! („takes into account of the same prefix declared in an ancestor
 //! element“), nicht erst, wenn das Element selbst es deklariert.
+//!
+//! Mit *require well-formed* weicht es außerdem dort ab, wo der Standard
+//! kein gültiges oder ein anderes XML ergäbe: Erzeugte Präfixe überspringen
+//! gebundene (DOM Parsing Issue 44), ein Präfix verliert beim Binden seine
+//! Bindung an andere Namensräume (Issue 45), und `xmlns=""` ist erlaubt.
+//! Ohne die Option bleibt es beim Standard, wie die WPT es festhalten.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -275,12 +281,58 @@ impl<'d, 'w> Serializer<'d, 'w> {
         Ok(())
     }
 
-    /// *generate a prefix*.
-    fn generate_prefix(&mut self, map: &mut PrefixMap, namespace: Option<DomString>) -> DomString {
-        let prefix = DomString::from(format!("ns{}", self.prefix_index).as_str());
-        self.prefix_index = self.prefix_index.saturating_add(1);
-        add_prefix(map, namespace, prefix.clone());
-        prefix
+    /// *generate a prefix*. Mit *require well-formed* überspringt es
+    /// Präfixe, die dort schon gebunden sind; sonst käme dasselbe Präfix
+    /// zweimal an ein Element.
+    fn generate_prefix(
+        &mut self,
+        map: &mut PrefixMap,
+        namespace: Option<DomString>,
+    ) -> Result<DomString> {
+        loop {
+            let prefix = DomString::from(format!("ns{}", self.prefix_index).as_str());
+            self.prefix_index = self.prefix_index.saturating_add(1);
+            if !self.well_formed || !self.is_bound(map, &prefix)? {
+                self.bind(map, namespace, prefix.clone())?;
+                return Ok(prefix);
+            }
+        }
+    }
+
+    /// Ob `prefix` in der Tabelle für irgendeinen Namensraum steht; der
+    /// Durchlauf ist bezahlt.
+    fn is_bound(&mut self, map: &PrefixMap, prefix: &DomString) -> Result<bool> {
+        let mut scanned = 0usize;
+        let bound = map.values().any(|candidates| {
+            scanned = scanned.saturating_add(candidates.len());
+            candidates.contains(prefix)
+        });
+        self.charge(scanned.div_ceil(UNITS_PER_STEP))?;
+        Ok(bound)
+    }
+
+    /// *add* `prefix` für `namespace`. Mit *require well-formed* verliert
+    /// ein Präfix dabei seine Bindung an andere Namensräume, die es hier
+    /// verdeckt; sonst wählte *retrieving a preferred prefix string* es
+    /// weiter für sie, und ein Element wechselte seinen Namensraum.
+    fn bind(
+        &mut self,
+        map: &mut PrefixMap,
+        namespace: Option<DomString>,
+        prefix: DomString,
+    ) -> Result<()> {
+        if self.well_formed {
+            let mut scanned = 0usize;
+            for (other, candidates) in map.iter_mut() {
+                scanned = scanned.saturating_add(candidates.len());
+                if *other != namespace {
+                    candidates.retain(|candidate| *candidate != prefix);
+                }
+            }
+            self.charge(scanned.div_ceil(UNITS_PER_STEP))?;
+        }
+        add_prefix(map, namespace, prefix);
+        Ok(())
     }
 
     /// Die Tabelle zum Ändern; eine geteilte wird vorher kopiert und
@@ -470,11 +522,12 @@ impl<'d, 'w> Serializer<'d, 'w> {
                 // wenn es hier schon für etwas anderes steht.
                 let prefix = if local_prefixes.contains_key(prefix) {
                     let owned = self.own(&mut map)?;
-                    self.generate_prefix(owned, namespace.clone())
+                    self.generate_prefix(owned, namespace.clone())?
                 } else {
                     prefix.clone()
                 };
-                add_prefix(self.own(&mut map)?, namespace.clone(), prefix.clone());
+                let owned = self.own(&mut map)?;
+                self.bind(owned, namespace.clone(), prefix.clone())?;
                 qualified_name = qualified(&prefix, local_name);
                 self.push(&qualified_name)?;
                 self.push_str(" xmlns:")?;
@@ -553,7 +606,8 @@ impl<'d, 'w> Serializer<'d, 'w> {
             if is_found(map, &namespace, &prefix) {
                 continue;
             }
-            add_prefix(self.own(map)?, namespace, prefix.clone());
+            let owned = self.own(map)?;
+            self.bind(owned, namespace, prefix.clone())?;
             local_prefixes.insert(prefix, value.clone());
         }
         Ok(default)
@@ -600,20 +654,18 @@ impl<'d, 'w> Serializer<'d, 'w> {
                         continue;
                     }
                     self.check(*value != XMLNS_NAMESPACE)?;
-                    self.check(!value.is_empty())?;
+                    // Nur ein Präfix lässt sich nicht aufheben; `xmlns=""`
+                    // ist gültig (Hinweis im Standard).
+                    if prefix.is_some() {
+                        self.check(!value.is_empty())?;
+                    }
                     if prefix.is_some_and(|prefix| *prefix == "xmlns") {
                         candidate = Some(DomString::from("xmlns"));
                     }
                 } else if candidate.is_none() {
                     let keep = match prefix {
                         Some(prefix) => {
-                            let mut scanned = 0usize;
-                            let bound = map.values().any(|candidates| {
-                                scanned = scanned.saturating_add(candidates.len());
-                                candidates.contains(prefix)
-                            });
-                            self.charge(scanned.div_ceil(UNITS_PER_STEP))?;
-                            !bound && !local_prefixes.contains_key(prefix)
+                            !self.is_bound(map, prefix)? && !local_prefixes.contains_key(prefix)
                         }
                         None => false,
                     };
@@ -621,10 +673,11 @@ impl<'d, 'w> Serializer<'d, 'w> {
                         Some(prefix) if keep => prefix.clone(),
                         _ => {
                             let owned = self.own(map)?;
-                            self.generate_prefix(owned, namespace.clone())
+                            self.generate_prefix(owned, namespace.clone())?
                         }
                     };
-                    add_prefix(self.own(map)?, namespace.clone(), chosen.clone());
+                    let owned = self.own(map)?;
+                    self.bind(owned, namespace.clone(), chosen.clone())?;
                     local_prefixes.insert(chosen.clone(), namespace.clone().unwrap_or_default());
                     self.push_str(" xmlns:")?;
                     self.push(&chosen)?;
@@ -728,6 +781,48 @@ mod tests {
             markup(&document, inner, true).unwrap(),
             "<i xmlns:ns1=\"urn:b\" ns1:n=\"v\"/>"
         );
+    }
+
+    #[test]
+    fn well_formed_output_keeps_prefixes_unique_and_in_scope() {
+        // Ein erzeugtes Präfix, das am Element schon gebunden ist: Die WPT
+        // halten für `XMLSerializer` den Standard fest (DOM Parsing Issue
+        // 44), mit *require well-formed* kommt ein freies.
+        let (mut document, root) = parsed("<r xmlns:ns1=\"u\"/>");
+        let namespace = document.intern_namespace("v");
+        document.append_attribute(
+            root,
+            Attribute {
+                namespace: Some(namespace),
+                prefix: None,
+                local_name: DomString::from("a"),
+                value: DomString::from("1"),
+            },
+        );
+        assert_eq!(
+            markup(&document, root, false).unwrap(),
+            "<r xmlns:ns1=\"u\" xmlns:ns1=\"v\" ns1:a=\"1\"/>"
+        );
+        assert_eq!(
+            markup(&document, root, true).unwrap(),
+            "<r xmlns:ns1=\"u\" xmlns:ns2=\"v\" ns2:a=\"1\"/>"
+        );
+        // Ein verdecktes Präfix steht nicht mehr für seinen alten
+        // Namensraum (Issue 45).
+        let (document, root) =
+            parsed("<p:r xmlns:p=\"u\"><x xmlns:p=\"v\"><y xmlns=\"u\"/></x></p:r>");
+        assert_eq!(
+            markup(&document, root, false).unwrap(),
+            "<p:r xmlns:p=\"u\"><x xmlns:p=\"v\"><p:y xmlns=\"u\"/></x></p:r>"
+        );
+        assert_eq!(
+            markup(&document, root, true).unwrap(),
+            "<p:r xmlns:p=\"u\"><x xmlns:p=\"v\"><y xmlns=\"u\"/></x></p:r>"
+        );
+        // `xmlns=""` ist gültig, nur ein Präfix lässt sich nicht aufheben.
+        let text = "<r xmlns=\"u\" xmlns:p=\"v\"><p:s xmlns=\"\"/></r>";
+        let (document, root) = parsed(text);
+        assert_eq!(markup(&document, root, true).unwrap(), text);
     }
 
     #[test]
