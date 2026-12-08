@@ -504,7 +504,12 @@ die WPT prüft, HTML aber nicht kennt.
   liest und wählt. Am `form` selbst gehen Indizes und Namen über
   dieselbe Liste, Namen ohne Treffer dann über die `img` des Formulars
   und zuletzt über die *past names map*, die einen alten Namen eines
-  Elements festhält. `fieldset.elements` ist eine `HTMLCollection`.
+  Elements festhält. Wechselt das Element seinen Besitzer beim Einfügen,
+  Entfernen oder über das Attribut `form`, fällt es dort sofort heraus,
+  und diese Schritte gehen dann wie die Regel der Radiogruppe durch den
+  ganzen Baum; wechselt er nur, weil sich die ID ändert, auf die `form`
+  zeigt, merkt das erst das nächste Nachschlagen. `fieldset.elements`
+  ist eine `HTMLCollection`.
 - **Zurücksetzen und Absenden.** `reset()` und Schaltflächen vom Typ
   `reset` feuern `reset` und setzen jedes Element zurück, solange nicht
   schon ein Zurücksetzen läuft. `requestSubmit()` und Schaltflächen zum
@@ -530,9 +535,10 @@ die WPT prüft, HTML aber nicht kennt.
   `selectionDirection`, `setSelectionRange()` und `setRangeText()` an
   `input` (nur Text, Suche, URL, Telefon, Passwort) und `textarea`. Eine
   geänderte Auswahl feuert `select` in einer Task; je Element wartet
-  höchstens eine. Ändert sich der Text eines `textarea` ohne
-  *dirty value flag*, rückt die Auswahl an sein Ende, wenn sie dahinter
-  lag.
+  höchstens eine. Wird der Wert kürzer, etwa über `defaultValue`, die
+  Bereinigung, das Zurücksetzen oder den Text eines `textarea` ohne
+  *dirty value flag*, rückt die Auswahl an sein Ende und bleibt dort,
+  auch wenn er wieder länger wird.
 - **`select` und `option`.** `options` (eine
   `HTMLOptionsCollection` mit `length`, `selectedIndex`, `add()` und
   `remove()`), `selectedOptions`, `selectedIndex`, `value`, `type`,

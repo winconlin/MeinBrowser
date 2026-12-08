@@ -614,6 +614,7 @@ impl Document {
         if *local_name == *"form" && self.is_listed(element) {
             self.unset_parser_inserted(element);
             self.settle_radio_group(element);
+            self.recheck_past_names(element);
         }
         match (self.html_name(element), local_name.as_ascii()) {
             // Ohne *dirty checkedness flag* folgt die *checkedness* dem

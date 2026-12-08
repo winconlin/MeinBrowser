@@ -312,9 +312,11 @@ pub struct Document {
     parser_form_owners: BTreeMap<NodeId, NodeId>,
     parser_form_members: BTreeMap<NodeId, BTreeSet<NodeId>>,
     /// Die *past names map* je `form` und ein Zähler für das Alter ihrer
-    /// Einträge.
+    /// Einträge; dazu umgekehrt je Element die Formulare und Namen, unter
+    /// denen es dort steht.
     past_names: BTreeMap<NodeId, BTreeMap<DomString, forms::PastName>>,
     past_name_clock: u64,
+    past_name_index: BTreeMap<NodeId, BTreeMap<NodeId, BTreeSet<DomString>>>,
 }
 
 impl Default for Document {
@@ -356,6 +358,7 @@ impl Document {
             parser_form_members: BTreeMap::new(),
             past_names: BTreeMap::new(),
             past_name_clock: 0,
+            past_name_index: BTreeMap::new(),
         };
         document.push(Payload::Document);
         document
@@ -853,11 +856,18 @@ impl Document {
             self.update_option_lists(node);
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen.
+            let mut named = Vec::new();
             let mut current = Some(node);
             while let Some(descendant) = current {
                 self.visit(1);
                 self.insertion_steps(descendant);
+                if self.has_past_names(descendant) {
+                    named.push(descendant);
+                }
                 current = self.following(descendant, node);
+            }
+            for element in named {
+                self.recheck_past_names(element);
             }
         }
         self.children_changed_steps(parent);
@@ -928,6 +938,7 @@ impl Document {
         let old_root = self
             .has_parser_form_owners()
             .then(|| self.root_counted(parent));
+        let mut named = Vec::new();
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.visit(1);
@@ -935,7 +946,13 @@ impl Document {
             if let Some(old_root) = old_root {
                 self.form_removing_steps(descendant, node, old_root);
             }
+            if self.has_past_names(descendant) {
+                named.push(descendant);
+            }
             current = self.following(descendant, node);
+        }
+        for element in named {
+            self.recheck_past_names(element);
         }
         self.children_changed_steps(parent);
     }

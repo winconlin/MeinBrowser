@@ -433,25 +433,32 @@ impl Document {
         tally.flush()?;
         let result = match candidates.as_slice() {
             [] => {
-                let owned: BTreeSet<NodeId> = owners
-                    .iter()
-                    .filter(|&&(_, owner)| owner == Some(form))
-                    .map(|&(element, _)| element)
-                    .collect();
-                self.prune_past_names(form, &owned);
-                match self.past_names.get(&form).and_then(|names| names.get(name)) {
-                    Some(entry) => FormNamed::Element(entry.element),
+                let entry = self
+                    .past_names
+                    .get(&form)
+                    .and_then(|names| names.get(name))
+                    .map(|entry| entry.element);
+                match entry {
+                    Some(element)
+                        if owners
+                            .iter()
+                            .any(|&(other, owner)| other == element && owner == Some(form)) =>
+                    {
+                        FormNamed::Element(element)
+                    }
+                    // Hat das Element den Besitzer gewechselt, ohne dass
+                    // [`Document::recheck_past_names`] es sah (über IDs),
+                    // fällt es hier heraus.
+                    Some(element) => {
+                        self.forget_past_names(element, |other| other == form);
+                        FormNamed::None
+                    }
                     None => FormNamed::None,
                 }
             }
             [element] => {
                 let element = *element;
-                self.past_name_clock = self.past_name_clock.wrapping_add(1);
-                let since = self.past_name_clock;
-                self.past_names
-                    .entry(form)
-                    .or_default()
-                    .insert(name.clone(), PastName { element, since });
+                self.remember_past_name(form, name, element);
                 FormNamed::Element(element)
             }
             _ if images => FormNamed::Images,
@@ -460,16 +467,95 @@ impl Document {
         Some(result)
     }
 
-    /// Nimmt aus der *past names map* von `form` die Einträge, deren
-    /// Element `form` nicht mehr besitzt („if an element listed in a form
-    /// element's past names map changes form owner“).
-    fn prune_past_names(&mut self, form: NodeId, owned: &BTreeSet<NodeId>) {
-        if let Some(names) = self.past_names.get_mut(&form) {
-            names.retain(|_, entry| owned.contains(&entry.element));
-            if names.is_empty() {
-                self.past_names.remove(&form);
+    /// Trägt `element` unter `name` in die *past names map* von `form`
+    /// ein; ein älterer Eintrag unter dem Namen fällt weg.
+    fn remember_past_name(&mut self, form: NodeId, name: &DomString, element: NodeId) {
+        self.past_name_clock = self.past_name_clock.wrapping_add(1);
+        let since = self.past_name_clock;
+        let old = self
+            .past_names
+            .entry(form)
+            .or_default()
+            .insert(name.clone(), PastName { element, since });
+        if let Some(old) = old
+            && old.element != element
+            && let Some(forms) = self.past_name_index.get_mut(&old.element)
+        {
+            if let Some(names) = forms.get_mut(&form) {
+                names.remove(name);
+                if names.is_empty() {
+                    forms.remove(&form);
+                }
+            }
+            if forms.is_empty() {
+                self.past_name_index.remove(&old.element);
             }
         }
+        self.past_name_index
+            .entry(element)
+            .or_default()
+            .entry(form)
+            .or_default()
+            .insert(name.clone());
+    }
+
+    /// Nimmt `element` aus der *past names map* jedes Formulars, für das
+    /// `drop` ja sagt.
+    fn forget_past_names(&mut self, element: NodeId, drop: impl Fn(NodeId) -> bool) {
+        let Some(forms) = self.past_name_index.get_mut(&element) else {
+            return;
+        };
+        let stale: Vec<NodeId> = forms.keys().copied().filter(|&form| drop(form)).collect();
+        for form in stale {
+            let Some(names) = forms.remove(&form) else {
+                continue;
+            };
+            if let Some(map) = self.past_names.get_mut(&form) {
+                for name in &names {
+                    map.remove(name);
+                }
+                if map.is_empty() {
+                    self.past_names.remove(&form);
+                }
+            }
+        }
+        if forms.is_empty() {
+            self.past_name_index.remove(&element);
+        }
+    }
+
+    /// Ob `element` in der *past names map* eines Formulars steht.
+    pub(crate) fn has_past_names(&self, element: NodeId) -> bool {
+        self.past_name_index.contains_key(&element)
+    }
+
+    /// Ob das Attribut `local_name` an `element` die *past names map*
+    /// berührt: `form` an einem Element, das dort steht. Dann gehen seine
+    /// Schritte durch den Baum ([`Document::form_owner`]).
+    pub fn may_forget_past_names(&self, element: NodeId, local_name: &DomString) -> bool {
+        *local_name == *"form" && self.has_past_names(element)
+    }
+
+    /// „If an element listed in a form element's past names map changes
+    /// form owner, then its entries must be removed from that map“: nach
+    /// einem Schritt, der den Besitzer von `element` neu bestimmt
+    /// (Einfügen, Entfernen, Attribut `form`), fällt es aus den Maps aller
+    /// anderen Formulare. Der Weg zum Besitzer zählt in
+    /// [`Document::visits`]; die Bindings bezahlen ihn über
+    /// [`crate::TreeSize::options`] oder [`Document::may_forget_past_names`].
+    /// Wechselt der Besitzer nur, weil sich IDs ändern, auf die das
+    /// Attribut `form` zeigt, sieht das erst das nächste Nachschlagen.
+    pub(crate) fn recheck_past_names(&mut self, element: NodeId) {
+        if !self.has_past_names(element) {
+            return;
+        }
+        let owner = self
+            .form_owner(element, &mut |count| {
+                self.visit(count);
+                true
+            })
+            .flatten();
+        self.forget_past_names(element, |form| Some(form) != owner);
     }
 
     /// Die unterstützten Namen eines `form` in ihrer Reihenfolge: je
@@ -487,7 +573,17 @@ impl Document {
             .filter(|&&(_, owner)| owner == Some(form))
             .map(|&(element, _)| element)
             .collect();
-        self.prune_past_names(form, &owned);
+        let gone: BTreeSet<NodeId> = self
+            .past_names
+            .get(&form)
+            .into_iter()
+            .flat_map(|names| names.values())
+            .map(|entry| entry.element)
+            .filter(|element| !owned.contains(element))
+            .collect();
+        for element in gone {
+            self.forget_past_names(element, |other| other == form);
+        }
         let mut past: BTreeMap<NodeId, Vec<(u64, &DomString)>> = BTreeMap::new();
         if let Some(names) = self.past_names.get(&form) {
             for (name, entry) in names {
@@ -834,6 +930,54 @@ mod tests {
             document.form_named_item(form, &name("a"), &mut unlimited),
             Some(FormNamed::None)
         );
+    }
+
+    #[test]
+    fn past_names_end_when_the_owner_changes() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html", &[]);
+        append(&mut document, root, html);
+        let form = element(&mut document, "form", &[("id", "f")]);
+        let other = element(&mut document, "form", &[("id", "g")]);
+        append(&mut document, html, form);
+        append(&mut document, html, other);
+        let input = element(&mut document, "input", &[("name", "old")]);
+        append(&mut document, form, input);
+        let name = |text: &str| DomString::from(text);
+        let named = |document: &mut Document, text: &str| {
+            document.form_named_item(form, &name(text), &mut unlimited)
+        };
+        let remember = |document: &mut Document, text: &str| {
+            set(document, input, "name", text);
+            assert_eq!(named(document, text), Some(FormNamed::Element(input)));
+        };
+        // Entfernt und wieder eingefügt, bevor jemand nachschlägt: Der
+        // Besitzer hat gewechselt, der alte Name ist weg.
+        remember(&mut document, "old");
+        set(&mut document, input, "name", "new");
+        document.remove(input);
+        append(&mut document, form, input);
+        assert_eq!(named(&mut document, "old"), Some(FormNamed::None));
+        // Ebenso über das Attribut `form` hin und zurück.
+        remember(&mut document, "old");
+        set(&mut document, input, "name", "new");
+        set(&mut document, input, "form", "g");
+        unset(&mut document, input, "form");
+        assert_eq!(named(&mut document, "old"), Some(FormNamed::None));
+        // Mit seinem `form` bewegt, bleibt der Besitzer und der Name.
+        remember(&mut document, "old");
+        set(&mut document, input, "name", "new");
+        document.remove(form);
+        append(&mut document, html, form);
+        assert_eq!(named(&mut document, "old"), Some(FormNamed::Element(input)));
+        // Ein Element in der Map zählt beim Messen wie eine `option`: Seine
+        // Schritte gehen durch den ganzen Baum.
+        assert_eq!(document.measure_node(input).options, 1);
+        assert!(document.may_forget_past_names(input, &name("form")));
+        document.remove(input);
+        assert_eq!(document.measure_node(input).options, 0);
+        assert!(document.past_names.is_empty() && document.past_name_index.is_empty());
     }
 
     #[test]

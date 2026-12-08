@@ -849,7 +849,8 @@ impl Document {
     }
 
     /// Bereinigt den Wert eines `input` neu, wie nach einer Änderung von
-    /// `multiple`, `min`, `max` oder `step`.
+    /// `multiple`, `min`, `max` oder `step`, und klemmt die Auswahl an sein
+    /// Ende.
     fn sanitize_input(&mut self, input: NodeId) {
         let Some(element) = self.element(input) else {
             return;
@@ -861,6 +862,7 @@ impl Document {
         if let Some(State::Input { value, .. }) = self.state_mut(input) {
             *value = sanitized;
         }
+        self.clamp_selection(input);
     }
 
     /// Die *attribute change steps* eines `input` für `value`, `type`,
@@ -1017,8 +1019,6 @@ impl Document {
     }
 
     /// Die *children changed steps* eines `textarea`: Ohne *dirty value
-    /// flag* folgt der *raw value* wieder dem Inhalt.
-    /// Die *children changed steps* eines `textarea`: Ohne *dirty value
     /// flag* ist der *raw value* wieder der Text der Kinder. Eine Auswahl
     /// hinter dessen Ende rückt an das Ende; dafür geht es nur durch die
     /// Kinder, wenn die Auswahl nicht am Anfang steht (die Bindings
@@ -1037,11 +1037,7 @@ impl Document {
             return;
         }
         self.visit(self.children(textarea).count());
-        if let Some(clamped) = self.selection(textarea)
-            && let Some(State::TextArea { selection, .. }) = self.state_mut(textarea)
-        {
-            *selection = clamped;
-        }
+        self.clamp_selection(textarea);
     }
 
     // output
@@ -1096,6 +1092,7 @@ impl Document {
                     *raw = None;
                     *dirty = false;
                 }
+                self.clamp_selection(element);
             }
             Some("select") => self.reset_select(element),
             Some("output") => self.set_output_default_override(element, None),
@@ -1136,6 +1133,22 @@ impl Document {
             end: selection.end.min(length),
             direction: selection.direction,
         })
+    }
+
+    /// Klemmt die gespeicherte Auswahl an das Ende des *relevant value*,
+    /// wie es HTML verlangt, wann immer er sich ändert („If the start of
+    /// the selection is now past the end of the relevant value, set it to
+    /// the end“). Ohne das käme eine alte Auswahl zurück, sobald der Wert
+    /// wieder länger wird.
+    fn clamp_selection(&mut self, element: NodeId) {
+        let Some(clamped) = self.selection(element) else {
+            return;
+        };
+        if let Some(State::Input { selection, .. } | State::TextArea { selection, .. }) =
+            self.state_mut(element)
+        {
+            *selection = clamped;
+        }
     }
 
     /// *set the selection range*: `None` als Ende heißt unendlich. Gibt
@@ -1403,6 +1416,36 @@ mod tests {
         );
         set_type(&mut document, "text");
         assert_eq!(value(&document), "#ffffff");
+    }
+
+    #[test]
+    fn a_shorter_value_clamps_the_stored_selection() {
+        let mut document = Document::new();
+        let attributes = vec![Attribute::new(string("value"), string("abcdef"))];
+        let input = document.create_element(Some(Namespace::Html), string("input"), attributes);
+        let selection = |document: &Document, element: NodeId| {
+            document
+                .selection(element)
+                .map(|selection| (selection.start, selection.end))
+        };
+        document.set_selection_range(input, 5, Some(6), SelectionDirection::None);
+        // Ein kürzerer Wert aus dem Attribut klemmt die Auswahl, und sie
+        // bleibt so, wenn der Wert wieder länger wird.
+        document.change_attribute(input, 0, string("x"));
+        assert_eq!(selection(&document, input), Some((1, 1)));
+        document.change_attribute(input, 0, string("abcdef"));
+        assert_eq!(selection(&document, input), Some((1, 1)));
+        // Ebenso beim Zurücksetzen eines `textarea` auf seine Kinder.
+        let textarea = document.create_element(Some(Namespace::Html), string("textarea"), vec![]);
+        let text = document.create_text(string("ab"));
+        document.append(textarea, text).expect("einfügen");
+        document.set_textarea_value(textarea, string("abcdef"));
+        document.set_selection_range(textarea, 4, Some(6), SelectionDirection::None);
+        document.reset_control(textarea);
+        assert_eq!(selection(&document, textarea), Some((2, 2)));
+        let more = document.create_text(string("cdef"));
+        document.append(textarea, more).expect("einfügen");
+        assert_eq!(selection(&document, textarea), Some((2, 2)));
     }
 
     #[test]

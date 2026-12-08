@@ -65,6 +65,9 @@ fn form_owners_and_elements() {
             // Das Attribut `form` setzt den Besitzer neu.
             ("a.setAttribute('form', 'nein'); a.form", "null"),
             ("a.removeAttribute('form'); a.form === f", "true"),
+            // Hin und zurück hat der Besitzer gewechselt: Der alte Name ist
+            // vergessen.
+            ("[f.a, f.neu === a].join()", ",true"),
             ("document.createElement('input').form", "null"),
             (
                 "var l2 = document.createElement('label'); l2.htmlFor = 'a1';\
@@ -273,6 +276,13 @@ fn text_selection() {
             (
                 "i.selectionStart = 4; i.selectionStart + ',' + i.selectionEnd",
                 "4,5",
+            ),
+            // Ein kürzerer Wert klemmt die Auswahl; sie bleibt so, wenn er
+            // wieder länger wird.
+            (
+                "i.defaultValue = 'x'; i.defaultValue = 'Hallo';\
+                 [i.selectionStart, i.selectionEnd].join()",
+                "1,1",
             ),
             // `setRangeText` mit den vier Arten.
             (

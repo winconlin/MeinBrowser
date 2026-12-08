@@ -780,9 +780,10 @@ const BATCH: usize = 64;
 pub struct TreeSize {
     /// Die Knoten, mit denen in Template-Inhalten.
     pub nodes: usize,
-    /// Die HTML-Elemente `option` und `selectedcontent` und die gewählten
-    /// `input`. Ihre Schritte beim Einfügen und Entfernen gehen über das
-    /// ganze `select` oder, für die Regel der Radiogruppe, über den ganzen
+    /// Die HTML-Elemente `option` und `selectedcontent`, die gewählten
+    /// `input` und die Elemente in einer *past names map*. Ihre Schritte
+    /// beim Einfügen und Entfernen gehen über das ganze `select` oder, für
+    /// die Regel der Radiogruppe und den Formularbesitzer, über den ganzen
     /// Baum.
     pub options: usize,
     /// Die Codeeinheiten der Daten, der Namen und der Attribute.
@@ -896,6 +897,7 @@ impl Document {
                 if element.is_html("option")
                     || element.is_html("selectedcontent")
                     || matches!(element.state, State::Input { checked: true, .. })
+                    || self.past_name_index.contains_key(&node)
                 {
                     size.options = 1;
                 }

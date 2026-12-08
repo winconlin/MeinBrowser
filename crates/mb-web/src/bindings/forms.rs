@@ -659,6 +659,7 @@ fn reset_element(
 
 /// Bezahlt den Weg der Regel der Radiogruppe an `element` vorher: die
 /// Vorfahren und den ganzen Baum ([`mb_dom::Document::radio_group`]).
+/// Ebenso viel kostet es höchstens, den Formularbesitzer neu zu finden.
 pub(crate) fn charge_radio_group(
     agent: &Agent,
     document: &Document,

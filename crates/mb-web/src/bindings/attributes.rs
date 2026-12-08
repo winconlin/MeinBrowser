@@ -181,8 +181,10 @@ pub(crate) fn change(
 
 /// Bezahlt vorher, was die *attribute change steps* von HTML nach einer
 /// Änderung des Attributs `local_name` an `node` durch den Baum gehen
-/// können: bisher nur die Regel der Radiogruppe
-/// ([`mb_dom::Document::may_settle_radio_group`]). `no_namespace` sagt, ob
+/// können: die Regel der Radiogruppe
+/// ([`mb_dom::Document::may_settle_radio_group`]) und der neue
+/// Formularbesitzer eines Elements in einer *past names map*
+/// ([`mb_dom::Document::may_forget_past_names`]). `no_namespace` sagt, ob
 /// das Attribut keinen Namensraum hat.
 fn charge_attribute_steps(
     agent: &Agent,
@@ -192,7 +194,10 @@ fn charge_attribute_steps(
     local_name: &DomString,
 ) -> Completion<()> {
     let document = host.document.borrow();
-    if no_namespace && document.may_settle_radio_group(node, local_name) {
+    if no_namespace
+        && (document.may_settle_radio_group(node, local_name)
+            || document.may_forget_past_names(node, local_name))
+    {
         super::forms::charge_radio_group(agent, &document, node)?;
     }
     Ok(())
