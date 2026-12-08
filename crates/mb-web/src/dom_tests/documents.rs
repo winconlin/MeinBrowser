@@ -261,6 +261,16 @@ fn documents_without_browsing_context_run_no_scripts() {
                 "try { new Document().open(); 'nein' } catch (e) { e.name }",
                 "InvalidStateError",
             ),
+            // Links und Formulare dort *cannot navigate*: Das Fenster
+            // bleibt, wo es ist, und `submit` kommt nicht.
+            (
+                "h.body.innerHTML = '<a href=\"#weg\">x</a><form><button>b</button></form>';                 h.body.firstChild.click(); location.hash",
+                "",
+            ),
+            (
+                "var submits = 0; var f = h.querySelector('form');                 f.addEventListener('submit', function (e) { submits++; e.preventDefault(); });                 f.requestSubmit(); h.querySelector('button').click(); submits",
+                "0",
+            ),
         ],
     );
     assert_eq!(log(&mut page), "2,4");

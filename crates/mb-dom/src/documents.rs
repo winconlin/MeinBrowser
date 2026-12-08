@@ -285,32 +285,43 @@ impl Document {
     }
 
     /// Schritt 3 von *adopt* für einen Knoten ohne Elternknoten.
+    ///
+    /// Ein Template-Inhalt ist kein Nachkomme und bekommt sein Dokument in
+    /// den *adopting steps* des Templates. Verschachtelte Inhalte kommen
+    /// auf eine Arbeitsliste statt in eine Rekursion, damit die Tiefe der
+    /// Verschachtelung den Stapel nicht wachsen lässt.
     pub(crate) fn adopt_detached(&mut self, node: NodeId, document: NodeId) {
-        let document = self.document_of(document);
-        if self.node_document(node) == Some(document) {
-            return;
-        }
-        // Sammlungen unter `node` fragen je nach Dokument anders.
-        self.tree_version = self.tree_version.wrapping_add(1);
-        // Erst alle Dokumente setzen, dann die *adopting steps*; ein
-        // Template-Inhalt ist kein Nachkomme und bekommt sein Dokument dort.
-        let mut templates = Vec::new();
-        let mut current = Some(node);
-        while let Some(descendant) = current {
-            self.visit(1);
-            self.set_owner(descendant, document);
-            let attrs: Vec<NodeId> = self.attr_nodes_of(descendant).collect();
-            for attr in attrs {
-                self.set_owner(attr, document);
+        let mut pending = vec![(node, self.document_of(document))];
+        while let Some((root, document)) = pending.pop() {
+            if self.node_document(root) == Some(document) {
+                continue;
             }
-            if let Some(contents) = self.template_contents(descendant) {
-                templates.push(contents);
+            // Sammlungen unter `root` fragen je nach Dokument anders.
+            self.tree_version = self.tree_version.wrapping_add(1);
+            // Erst alle Dokumente setzen, dann die *adopting steps*.
+            let mut templates = Vec::new();
+            let mut current = Some(root);
+            while let Some(descendant) = current {
+                self.visit(1);
+                self.set_owner(descendant, document);
+                let attrs: Vec<NodeId> = self.attr_nodes_of(descendant).collect();
+                for attr in attrs {
+                    self.set_owner(attr, document);
+                }
+                if let Some(contents) = self.template_contents(descendant) {
+                    templates.push(contents);
+                }
+                current = self.following(descendant, root);
             }
-            current = self.following(descendant, node);
-        }
-        for contents in templates {
-            let owner = self.template_contents_owner(document);
-            self.adopt_detached(contents, owner);
+            if !templates.is_empty() {
+                let owner = self.template_contents_owner(document);
+                pending.extend(
+                    templates
+                        .into_iter()
+                        .rev()
+                        .map(|contents| (contents, owner)),
+                );
+            }
         }
     }
 
@@ -412,6 +423,38 @@ mod tests {
         assert_ne!(moved, inert);
         assert_ne!(moved, other);
         assert!(!document.is_html_document(contents));
+    }
+
+    #[test]
+    fn deeply_nested_template_contents_move_without_recursion() {
+        // So tief, dass eine Rekursion je Ebene den Stapel des Testthreads
+        // sprengen würde.
+        const DEPTH: usize = 100_000;
+        let mut document = Document::new();
+        let outer = element(&mut document, "template");
+        let outer_contents = document.template_contents(outer).unwrap();
+        let inert = document.node_document(outer_contents).unwrap();
+        // Von innen nach außen gebaut, damit kein Einfügen die ganze Kette
+        // der Vorfahren abläuft.
+        let template = document.in_document(inert, |document| element(document, "template"));
+        let innermost = document.template_contents(template).unwrap();
+        let mut nested = template;
+        for _ in 1..DEPTH {
+            let wrapper = document.in_document(inert, |document| element(document, "template"));
+            let contents = document.template_contents(wrapper).unwrap();
+            document.append(contents, nested).unwrap();
+            nested = wrapper;
+        }
+        document.append(outer_contents, nested).unwrap();
+        let other = document.create_document(false, ContentType::ApplicationXml, true);
+        document.adopt(outer, other).unwrap();
+        let moved = document.node_document(innermost).unwrap();
+        assert_eq!(
+            document.node_document(document.template_contents(outer).unwrap()),
+            Some(moved)
+        );
+        assert_ne!(moved, other);
+        assert!(!document.is_html_document(innermost));
     }
 
     #[test]

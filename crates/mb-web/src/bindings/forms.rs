@@ -545,8 +545,9 @@ pub(crate) fn submit_form(
     form: NodeId,
     submitter: Option<NodeId>,
 ) -> Completion<()> {
-    // *cannot navigate*
-    if !host.document.borrow().is_connected(form) {
+    // *cannot navigate*: nicht verbunden oder in einem Dokument ohne
+    // Browsing-Kontext.
+    if !host.document.borrow().is_connected(form) || !host.has_browsing_context(form) {
         return Ok(());
     }
     if !host.submitting.borrow_mut().insert(form) {
