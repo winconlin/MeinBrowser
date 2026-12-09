@@ -7,8 +7,9 @@
 //! den eingebauten Objekten. Das globale Objekt hat die Werteigenschaften
 //! aus Abschnitt 19.1, die Funktionen aus 19.2, die Konstruktoren aus
 //! 19.3 und die Objekte aus 19.4, die es schon gibt, und die Eigenschaften
-//! des Hosts. [[GlobalThisValue]] ist immer das
-//! globale Objekt.
+//! des Hosts. [[GlobalThisValue]] ist das globale Objekt, außer der Host
+//! gibt ein anderes Objekt dafür, etwa ein Browser den `WindowProxy` seines
+//! Fensters ([`Host::create_global_this_value`](crate::host::Host::create_global_this_value)).
 //!
 //! Die globale Umgebung besteht wie in der Spezifikation aus einem
 //! Objekt-Record über dem globalen Objekt und einem deklarativen Record für
@@ -33,8 +34,9 @@ use crate::object::{
 use crate::operations::{define_property_or_throw, get, has_own_property, has_property, set};
 use crate::value::Value;
 
-/// Ein Realm des Agents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ein Realm des Agents. Die Ordnung ist die des Anlegens; so taugt die
+/// Nummer als Schlüssel einer `BTreeMap` (RS-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RealmId(usize);
 
 impl RealmId {
@@ -376,8 +378,11 @@ impl Intrinsic {
 
 pub(crate) struct Realm {
     intrinsics: BTreeMap<Intrinsic, Persistent>,
-    /// [[GlobalObject]], zugleich [[GlobalThisValue]].
+    /// [[GlobalObject]].
     global_object: Persistent,
+    /// [[GlobalThisValue]] der globalen Umgebung: das globale Objekt oder,
+    /// wenn der Host es so will, ein anderes Objekt.
+    global_this: Persistent,
     /// [[DeclarativeRecord]] der globalen Umgebung.
     declarative: BTreeMap<Vec<u16>, Binding>,
     /// Der Zustand von `Math.random`: Jeder Realm hat seine eigene Folge
@@ -438,6 +443,9 @@ impl Agent {
     /// Intrinsics aus [`Intrinsic`], das globale Objekt vom Host
     /// ([`Host::create_global_object`](crate::host::Host::create_global_object))
     /// oder als gewöhnliches Objekt mit %Object.prototype% als Prototyp,
+    /// [[GlobalThisValue]] vom Host
+    /// ([`Host::create_global_this_value`](crate::host::Host::create_global_this_value))
+    /// oder das globale Objekt,
     /// SetDefaultGlobalBindings (Abschnitt 9.3.3) für die Eigenschaften, die es schon gibt, und
     /// zuletzt die Eigenschaften des Hosts
     /// ([`Host::define_global_properties`](crate::host::Host::define_global_properties)).
@@ -457,13 +465,15 @@ impl Agent {
 
     fn create_realm_with(&mut self, pause_stress: bool) -> Completion<RealmId> {
         let realm = RealmId(self.realms.len());
-        let global_object = self.scope(|agent, scope| {
+        let (global_object, global_this) = self.scope(|agent, scope| {
             let undefined = agent.heap().local(scope, Value::UNDEFINED);
-            agent.heap_mut().persist(undefined)
+            let heap = agent.heap_mut();
+            (heap.persist(undefined), heap.persist(undefined))
         });
         self.realms.push(Realm {
             intrinsics: BTreeMap::new(),
             global_object,
+            global_this,
             declarative: BTreeMap::new(),
             random: builtins::random_seed(),
             platform: BTreeMap::new(),
@@ -502,6 +512,7 @@ impl Agent {
             heap.release(binding.value);
         }
         heap.release(old.global_object);
+        heap.release(old.global_this);
         for (_, objects) in old.platform {
             heap.release(objects.interface);
             heap.release(objects.prototype);
@@ -523,11 +534,13 @@ impl Agent {
         }
     }
 
-    /// Setzt [[GlobalObject]] des Realms, während er entsteht.
-    fn set_global_object(&mut self, realm: RealmId, global: Local<'_>) {
+    /// Setzt [[GlobalObject]] und [[GlobalThisValue]] des Realms, während
+    /// er entsteht (SetRealmGlobalObject, Abschnitt 9.3.3).
+    fn set_global_object(&mut self, realm: RealmId, global: Local<'_>, this_value: Local<'_>) {
         let (realms, heap) = self.realms_and_heap();
         if let Some(entry) = realms.get(realm.0) {
             heap.set_persistent(&entry.global_object, global);
+            heap.set_persistent(&entry.global_this, this_value);
         }
     }
 
@@ -562,6 +575,16 @@ impl Agent {
     pub fn global_object<'s>(&self, scope: &'s Scope, realm: RealmId) -> Local<'s> {
         let value = self.realm(realm).map_or(Value::UNDEFINED, |realm| {
             self.heap().get_persistent(&realm.global_object)
+        });
+        self.heap().local(scope, value)
+    }
+
+    /// [[GlobalThisValue]] der globalen Umgebung des Realms: `this` auf
+    /// oberster Ebene eines Skripts, in nicht strikten Funktionen ohne
+    /// `this` und `globalThis`.
+    pub fn global_this<'s>(&self, scope: &'s Scope, realm: RealmId) -> Local<'s> {
+        let value = self.realm(realm).map_or(Value::UNDEFINED, |realm| {
+            self.heap().get_persistent(&realm.global_this)
         });
         self.heap().local(scope, value)
     }
@@ -853,7 +876,11 @@ fn initialize_realm(agent: &mut Agent, scope: &Scope, realm: RealmId) -> Complet
             ordinary_object_create(agent, scope, Some(prototype))?
         }
     };
-    agent.set_global_object(realm, global);
+    let this_value = match agent.host() {
+        Some(host) => host.create_global_this_value(agent, scope, realm, global)?,
+        None => None,
+    };
+    agent.set_global_object(realm, global, this_value.unwrap_or(global));
     set_default_global_bindings(agent, scope, realm, global)?;
     if let Some(host) = agent.host() {
         host.define_global_properties(agent, scope, realm)?;
@@ -911,10 +938,12 @@ fn set_default_global_bindings(
     let infinity = agent.heap().local(scope, Value::number(f64::INFINITY));
     let nan = agent.heap().local(scope, Value::number(f64::NAN));
     let undefined = agent.heap().local(scope, Value::UNDEFINED);
-    // globalThis ist schreibbar und konfigurierbar, die übrigen
-    // Werteigenschaften sind keines von beiden. Aufzählbar ist keine.
+    // globalThis ist [[GlobalThisValue]], schreibbar und konfigurierbar,
+    // die übrigen Werteigenschaften sind keines von beiden. Aufzählbar ist
+    // keine.
+    let this_value = agent.global_this(scope, realm);
     let properties = [
-        ("globalThis", global, true),
+        ("globalThis", this_value, true),
         ("Infinity", infinity, false),
         ("NaN", nan, false),
         ("undefined", undefined, false),

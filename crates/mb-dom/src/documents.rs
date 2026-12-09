@@ -74,6 +74,8 @@ pub(crate) struct DocumentData {
     /// Ob es selbst so ein Dokument ist („a Document created by this
     /// algorithm“).
     pub(crate) inert: bool,
+    /// Bei so einem Dokument das Dokument, für das es entstand, als Nummer.
+    pub(crate) template_owner: Option<u32>,
 }
 
 impl DocumentData {
@@ -85,6 +87,7 @@ impl DocumentData {
             xml_document,
             inert_template_document: None,
             inert: false,
+            template_owner: None,
         }
     }
 }
@@ -139,6 +142,26 @@ impl Document {
         document
     }
 
+    /// Das erste Dokument eines neuen Browsing-Kontexts (HTML, *create a
+    /// new browsing context and document*, *initial about:blank*): *type*
+    /// „html“, *content type* `text/html`, *mode* „quirks“, mit `html`,
+    /// `head` und `body`, aber ohne Doctype (*populate with html/head/body*).
+    pub fn create_blank_document(&mut self) -> NodeId {
+        let document = self.create_document(true, ContentType::TextHtml, false);
+        self.set_quirks_mode(document, QuirksMode::Quirks);
+        self.in_document(document, |store| {
+            let mut element = |name: &str| {
+                store.create_element(Some(Namespace::Html), DomString::from(name), Vec::new())
+            };
+            let (html, head, body) = (element("html"), element("head"), element("body"));
+            for (parent, child) in [(document, html), (html, head), (html, body)] {
+                let appended = store.append(parent, child);
+                debug_assert!(appended.is_ok(), "ein neues Dokument hat Platz");
+            }
+        });
+        document
+    }
+
     /// Legt den Knoten eines Dokuments an, der sein eigenes Dokument ist.
     pub(crate) fn push_document(&mut self, data: DocumentData) -> NodeId {
         let index = self.next_index();
@@ -150,6 +173,26 @@ impl Document {
     pub fn node_document(&self, node: NodeId) -> Option<NodeId> {
         let owner = *self.owner.get(self.slot(node)?)?;
         self.id(owner)
+    }
+
+    /// Das Dokument, in dem der Knoten entstand, auch wenn er inzwischen zu
+    /// einem anderen gehört; bei einem Dokument es selbst. Danach richtet
+    /// sich der Realm seines Objekts in JavaScript (DOM, *create an
+    /// element*: der Realm des *node document* beim Anlegen). `None` für
+    /// einen unbekannten Knoten.
+    pub fn created_in(&self, node: NodeId) -> Option<NodeId> {
+        let creator = *self.created_in.get(self.slot(node)?)?;
+        self.id(creator)
+    }
+
+    /// Bei einem *associated inert template document* das Dokument, für
+    /// dessen `template` es entstand; `None` für andere Dokumente.
+    pub fn template_owner(&self, document: NodeId) -> Option<NodeId> {
+        let data = match self.payload(document)? {
+            Payload::Document(data) => data,
+            _ => return None,
+        };
+        self.id(data.template_owner?)
     }
 
     /// Das Dokument eines Knotens, für einen unbekannten das der Seite.
@@ -262,6 +305,7 @@ impl Document {
         }
         let mut inert_data = DocumentData::new(data.html, ContentType::ApplicationXml, false);
         inert_data.inert = true;
+        inert_data.template_owner = Some(document.index);
         let inert = self.push_document(inert_data);
         if let Some(data) = self.document_data_mut(document) {
             data.inert_template_document = Some(inert.index);
@@ -393,6 +437,54 @@ mod tests {
         assert_eq!(document.parent(div), None);
         assert_eq!(document.node_document(span), Some(root));
         assert_eq!(document.adopt(other, root), Err(DomError::NotSupported));
+    }
+
+    #[test]
+    fn nodes_remember_where_they_were_created() {
+        let mut document = Document::new();
+        let root = document.root();
+        let other = document.create_html_document(None);
+        let div = document.in_document(other, |document| element(document, "div"));
+        let p = document.in_document(other, |document| element(document, "p"));
+        document.append(div, p).unwrap();
+        document.adopt(div, root).unwrap();
+        assert_eq!(document.node_document(p), Some(root));
+        assert_eq!(document.created_in(p), Some(other));
+        assert_eq!(document.created_in(div), Some(other));
+        assert_eq!(document.created_in(other), Some(other));
+        assert_eq!(document.created_in(root), Some(root));
+        // Ein Template-Inhalt entsteht im Dokument für Template-Inhalte, das
+        // weiß, für welches Dokument es da ist.
+        let template = document.in_document(other, |document| element(document, "template"));
+        let contents = document.template_contents(template).expect("Inhalt");
+        let inert = document.created_in(contents).expect("Dokument");
+        assert_ne!(inert, other);
+        assert_eq!(document.template_owner(inert), Some(other));
+        assert_eq!(document.template_owner(other), None);
+    }
+
+    #[test]
+    fn a_blank_document_has_html_head_and_body() {
+        let mut document = Document::new();
+        let blank = document.create_blank_document();
+        assert_eq!(document.quirks_mode(blank), QuirksMode::Quirks);
+        assert!(document.is_html_document(blank));
+        assert_eq!(document.content_type(blank), ContentType::TextHtml);
+        let html = document.first_child(blank).expect("html");
+        assert_eq!(document.children(blank).count(), 1);
+        let names: Vec<String> = document
+            .children(html)
+            .map(|child| {
+                document
+                    .element(child)
+                    .expect("Element")
+                    .local_name
+                    .to_string_lossy()
+            })
+            .collect();
+        assert_eq!(names, ["head", "body"]);
+        assert_eq!(document.node_document(html), Some(blank));
+        assert!(document.is_connected(html));
     }
 
     #[test]

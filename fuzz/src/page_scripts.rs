@@ -288,5 +288,15 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             "a,2,undefined,[object WindowProperties],true,false,false,true,1,form,undefined,true,true"
         );
+
+        // Frames mit eigenem Fenster und Realm, ein Frame im Frame, ein
+        // Skript dort, dessen Zeitgeber mit dem Frame endet, und ein neues
+        // Fenster mit `load` beim Wiedereinfügen (Schritt 20c).
+        let mut page = seed("frames");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "true,true,1,1,true,true,message,true,,,,load,true,0"
+        );
     }
 }

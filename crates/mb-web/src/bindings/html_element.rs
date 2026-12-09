@@ -541,10 +541,20 @@ element!(HTML_IMAGE_ELEMENT = "HTMLImageElement": HTML_ELEMENT, html_image {
     "longDesc" = "longdesc": UrlKind,
     "border" = "border": NullToEmpty,
 });
-element!(HTML_I_FRAME_ELEMENT = "HTMLIFrameElement": HTML_ELEMENT, mixins [
-    &html_iframe::ATTRIBUTES,
-    &token_list::IFRAME_TOKEN_LISTS,
-]);
+static I_FRAME_OBJECT: Builtin = interface_object("HTMLIFrameElement", 0, illegal_constructor);
+
+/// `HTMLIFrameElement` mit dem Zugang zu seinem Frame
+/// ([`super::iframe`]).
+pub(crate) static HTML_I_FRAME_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[
+        &html_iframe::ATTRIBUTES,
+        &token_list::IFRAME_TOKEN_LISTS,
+        &super::iframe::ATTRIBUTES,
+    ],
+    operations: &super::iframe::OPERATIONS,
+    ..Interface::new("HTMLIFrameElement", &I_FRAME_OBJECT)
+};
 reflect!(html_iframe for HTML_I_FRAME_ELEMENT {
     "src" = "src": UrlKind,
     "srcdoc" = "srcdoc": Str,
@@ -1572,7 +1582,8 @@ static SCRIPT_STATIC_OPERATIONS: [Builtin; 1] = [entry("supports", 1, supports)]
 // HTMLBaseElement
 
 /// `href` an `base`: der Wert gegen die *fallback base URL* des Dokuments
-/// aufgelöst, hier seine URL; lässt er sich nicht lesen, er selbst.
+/// aufgelöst ([`WindowHost::fallback_base_url`]); lässt er sich nicht
+/// lesen, er selbst.
 fn get_base_href<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -1580,8 +1591,12 @@ fn get_base_href<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &HTML_BASE_ELEMENT)?;
     let value = attribute_value(agent, &host, node, "href")?.unwrap_or_default();
-    let url =
-        Url::parse_with_encoding(&value.to_string_lossy(), Some(&host.url()), host.encoding());
+    let fallback = host.fallback_base_url(node);
+    let url = Url::parse_with_encoding(
+        &value.to_string_lossy(),
+        Some(&fallback),
+        host.encoding_of(node),
+    );
     match url {
         Ok(url) => str_value(agent, scope, &url.serialize(false)),
         Err(_) => dom_string_value(agent, scope, &value),

@@ -27,6 +27,7 @@ use super::host::{
 use super::inserted;
 use super::modules::{LoadFile, ModuleScript, Modules};
 use super::parser;
+use super::windows::NewWindow;
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
 use crate::bindings::event_handlers;
 
@@ -57,7 +58,12 @@ const EXHAUSTED_MS: f64 = 1.0;
 /// seinem Host.
 pub(crate) struct Scripts {
     agent: Agent,
+    /// Der Realm des obersten Fensters.
     realm: RealmId,
+    /// Der Realm, an dessen Fenster eine Ausnahme der laufenden Task kommt
+    /// (*report an exception*): der des Skripts oder Zeitgebers, sonst der
+    /// des obersten Fensters.
+    task_realm: RealmId,
     host: Rc<WindowHost>,
     task_steps: u64,
     /// Die Quote der Task oder des Skripts, das gerade läuft. Auch die
@@ -109,15 +115,27 @@ impl Scripts {
         let host = Rc::new(WindowHost::new(
             scripting.clock,
             Modules::new(load, base),
-            info,
+            &info,
         ));
         agent.set_host(Rc::<WindowHost>::clone(&host));
         let realm = agent.create_realm().ok()?;
-        host.set_realm(realm);
+        let document = info.document.borrow().root();
+        host.add_window(NewWindow {
+            realm,
+            document,
+            parent: None,
+            container: None,
+            depth: 0,
+            url: info.url,
+            encoding: info.encoding,
+            base: info.base,
+            readiness: DocumentReadiness::Loading,
+        });
         let steps = scripting.task_steps.min(scripting.page_steps);
         Some(Scripts {
             agent,
             realm,
+            task_realm: realm,
             host,
             task_steps: scripting.task_steps,
             budget: Rc::new(Budget::new(steps)),
@@ -162,16 +180,18 @@ impl Scripts {
         match script.0 {
             // *error to rethrow*: ohne den Wert selbst, nur mit der Meldung.
             Err(failure) if failure.kind == ReportKind::Exception => {
+                let realm = self.realm;
                 self.run_host_steps(|agent, scope, host| {
                     let null = agent.heap().local(scope, Value::NULL);
-                    report_error(agent, scope, host, failure.message, null)
+                    report_error(agent, scope, host, realm, failure.message, null)
                 });
             }
             Err(failure) => self.host.report(failure.kind, failure.message),
             Ok(module) => {
                 let budget = Rc::clone(&self.budget);
                 let agent = &mut self.agent;
-                let result = self.host.ignoring_destructive_writes(|| {
+                let top = self.host.top();
+                let result = self.host.ignoring_destructive_writes(&top, || {
                     agent.with_execution_budget(budget, |agent| {
                         agent.scope(|agent, scope| {
                             let promise = agent.evaluate_module(scope, module)?;
@@ -199,6 +219,7 @@ impl Scripts {
         let mut index = 0;
         while index < self.evaluations.len() && !self.stopped {
             let host = Rc::clone(&self.host);
+            let realm = self.realm;
             let evaluations = &self.evaluations;
             let budget = Rc::clone(&self.budget);
             let result = self.agent.with_execution_budget(budget, |agent| {
@@ -213,7 +234,7 @@ impl Scripts {
                         Some(PromiseState::Rejected) => {
                             let reason = agent.promise_result(scope, promise);
                             if let Some(reason) = reason {
-                                report_value(agent, scope, &host, reason)?;
+                                report_value(agent, scope, &host, realm, reason)?;
                             }
                             Ok(Some(()))
                         }
@@ -234,7 +255,7 @@ impl Scripts {
 
     /// Wie weit das Dokument geladen ist.
     pub(crate) fn readiness(&self) -> DocumentReadiness {
-        self.host.readiness()
+        self.host.top().readiness()
     }
 
     /// *execute the script element* für ein klassisches Skript des Parsers,
@@ -266,11 +287,15 @@ impl Scripts {
     }
 
     /// *execute the script element* für ein klassisches Skript mit der
-    /// Quote, die gerade gilt: Ließ es sich nicht laden, kommt `error` an
-    /// das Element (mit der URL im Bericht). Sonst läuft es mit dem Element
-    /// als `document.currentScript`, und ein externes bekommt danach
-    /// `load`.
+    /// Quote, die gerade gilt, im Fenster seines Dokuments: Hat das keinen
+    /// Browsing-Kontext mehr, läuft es nicht. Ließ es sich nicht laden,
+    /// kommt `error` an das Element (mit der URL im Bericht). Sonst läuft
+    /// es mit dem Element als `document.currentScript`, und ein externes
+    /// bekommt danach `load`.
     fn execute_classic(&mut self, element: NodeId, source: Option<&[u16]>, url: Option<&str>) {
+        let Some(window) = self.host.browsing_window(element) else {
+            return;
+        };
         let Some(source) = source else {
             self.host.report(
                 ReportKind::LoadFailed,
@@ -281,14 +306,18 @@ impl Scripts {
             });
             return;
         };
-        let old = self.host.current_script.replace(Some(element));
+        let old = window.current_script.replace(Some(element));
+        let previous = std::mem::replace(&mut self.task_realm, window.realm);
         if url.is_some() {
             let host = Rc::clone(&self.host);
-            host.ignoring_destructive_writes(|| self.run_classic_script(source));
+            host.ignoring_destructive_writes(&window, || {
+                self.run_classic_script(window.realm, source)
+            });
         } else {
-            self.run_classic_script(source);
+            self.run_classic_script(window.realm, source);
         }
-        self.host.current_script.set(old);
+        self.task_realm = previous;
+        window.current_script.set(old);
         if url.is_some() {
             self.run_host_steps(|agent, scope, host| {
                 fire_at_element(agent, scope, host, element, "load")
@@ -313,7 +342,7 @@ impl Scripts {
         base: &Url,
     ) -> Option<DocumentParser> {
         parser.enter_script();
-        self.host.parser.borrow_mut().lend(parser);
+        self.host.top().parser.borrow_mut().lend(parser);
         match prepared {
             Prepared::Inline(source) => self.execute_script(element, Some(&source), None),
             prepared => {
@@ -329,7 +358,7 @@ impl Scripts {
         }
         self.with_parser(DocumentParser::leave_script);
         loop {
-            let blocking = self.host.parser.borrow_mut().blocking.take();
+            let blocking = self.host.top().parser.borrow_mut().blocking.take();
             let Some(blocking) = blocking else {
                 break;
             };
@@ -341,12 +370,12 @@ impl Scripts {
             );
             self.with_parser(DocumentParser::leave_script);
         }
-        self.host.parser.borrow_mut().take()
+        self.host.top().parser.borrow_mut().take()
     }
 
     /// Wendet `change` auf den Parser an, den der Host geliehen hat.
     fn with_parser(&self, change: fn(&mut DocumentParser)) {
-        if let Some(parser) = self.host.parser.borrow_mut().parser_mut() {
+        if let Some(parser) = self.host.top().parser.borrow_mut().parser_mut() {
             change(parser);
         }
     }
@@ -362,7 +391,13 @@ impl Scripts {
         self.start_budget();
         self.apply_parsed_handlers();
         self.run_host_steps(|agent, scope, host| {
-            update_readiness(agent, scope, host, DocumentReadiness::Interactive)
+            update_readiness(
+                agent,
+                scope,
+                host,
+                &host.top(),
+                DocumentReadiness::Interactive,
+            )
         });
         self.run_deferred();
     }
@@ -371,7 +406,7 @@ impl Scripts {
     /// `async` in ihrer Reihenfolge, jedes mit eigener Quote, dann eine
     /// Task für `DOMContentLoaded`.
     fn run_deferred(&mut self) {
-        let deferred = std::mem::take(&mut self.host.parser.borrow_mut().deferred);
+        let deferred = std::mem::take(&mut self.host.top().parser.borrow_mut().deferred);
         for script in deferred {
             if self.stopped {
                 break;
@@ -415,16 +450,21 @@ impl Scripts {
         state.pending_async = state.pending_async.saturating_sub(1);
     }
 
-    /// Bereitet die `script` vor, die das Dokument gemeldet hat, außerhalb
-    /// von JavaScript: an den Pausen des Parsers, nach dessen eigenen
-    /// Mikroaufgaben. Eine eigene Quote wie ein Skript des Parsers.
-    pub(crate) fn run_inserted_scripts(&mut self) {
-        if self.stopped || !self.host.document.borrow().has_scripts_to_prepare() {
+    /// Bereitet die `script` vor und legt die Frames an oder räumt sie ab,
+    /// die das Dokument gemeldet hat, außerhalb von JavaScript: an den
+    /// Pausen des Parsers, nach dessen eigenen Mikroaufgaben. Eine eigene
+    /// Quote wie ein Skript des Parsers.
+    pub(crate) fn run_post_connection(&mut self) {
+        let waiting = {
+            let document = self.host.document.borrow();
+            document.has_post_connection() || document.has_removed_frames()
+        };
+        if self.stopped || !waiting {
             return;
         }
         self.start_budget();
         self.apply_parsed_handlers();
-        self.run_host_steps(inserted::run_inserted_scripts);
+        self.run_host_steps(inserted::run_post_connection);
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
@@ -498,16 +538,15 @@ impl Scripts {
         }
     }
 
-    /// Führt ein klassisches Skript aus (*run a classic script*) und danach
-    /// einen Microtask-Checkpoint (*clean up after running script*), mit
-    /// der Quote, die gerade gilt. Ein früher Fehler und eine Ausnahme
-    /// werden gemeldet.
-    fn run_classic_script(&mut self, source: &[u16]) {
+    /// Führt ein klassisches Skript in `realm` aus (*run a classic
+    /// script*) und danach einen Microtask-Checkpoint (*clean up after
+    /// running script*), mit der Quote, die gerade gilt. Ein früher Fehler
+    /// und eine Ausnahme werden gemeldet.
+    fn run_classic_script(&mut self, realm: RealmId, source: &[u16]) {
         if self.stopped {
             return;
         }
         let budget = Rc::clone(&self.budget);
-        let realm = self.realm;
         let result = self.agent.scope(|agent, scope| {
             agent
                 .evaluate_script_within(scope, realm, source, budget)
@@ -522,7 +561,7 @@ impl Scripts {
         match result {
             Ok(()) => {}
             Err(ScriptError::Syntax(error)) => {
-                let realm = self.realm;
+                let realm = self.task_realm;
                 self.run_host_steps(|agent, scope, host| {
                     inserted::report_syntax_error(agent, scope, host, realm, error)
                 });
@@ -541,8 +580,9 @@ impl Scripts {
             Abrupt::Throw => {
                 let host = Rc::clone(&self.host);
                 let budget = Rc::clone(&self.budget);
+                let realm = self.task_realm;
                 let result = self.agent.with_execution_budget(budget, |agent| {
-                    agent.scope(|agent, scope| report_exception(agent, scope, &host))
+                    agent.scope(|agent, scope| report_exception(agent, scope, &host, realm))
                 });
                 if let Err(abrupt) = result {
                     // Wirft *report an exception* selbst, ist das nicht
@@ -620,7 +660,7 @@ impl Scripts {
         }
         // Kopien von `script`, die sie einfügen, laufen jetzt, ohne eigenen
         // Checkpoint; ihre Mikroaufgaben warten auf den nächsten.
-        self.run_host_steps(inserted::run_inserted_scripts);
+        self.run_host_steps(inserted::run_post_connection);
         if self.stopped {
             return;
         }
@@ -735,6 +775,28 @@ impl Scripts {
             }
             return;
         }
+        self.task_realm = self.realm;
+        // Eine Task eines Elements läuft nur, solange sein Dokument einen
+        // Browsing-Kontext hat (*element task*, *fully active*).
+        let element = match &task {
+            Task::Script { element, .. }
+            | Task::Module { element, .. }
+            | Task::ElementError(element)
+            | Task::Select(element) => Some(*element),
+            _ => None,
+        };
+        if let Some(element) = element
+            && !self.host.has_browsing_context(element)
+        {
+            if matches!(task, Task::Script { .. } | Task::Module { .. }) {
+                self.script_task_done();
+            }
+            if let Task::Select(element) = task {
+                self.host.take_select(element);
+            }
+            self.queue_load_when_ready();
+            return;
+        }
         match task {
             Task::Timer { id, nesting } => {
                 self.host.nesting.set(Some(nesting));
@@ -762,13 +824,15 @@ impl Scripts {
             }),
             Task::ContentLoaded => {
                 self.run_host_steps(|agent, scope, host| {
-                    fire_at_document(agent, scope, host, "DOMContentLoaded", true)
+                    let document = host.top().document;
+                    fire_at_document(agent, scope, host, document, "DOMContentLoaded", true)
                 });
                 self.content_loaded = true;
             }
             Task::Load => self.run_host_steps(|agent, scope, host| {
-                update_readiness(agent, scope, host, DocumentReadiness::Complete)?;
-                fire_load(agent, scope, host)
+                let top = host.top();
+                update_readiness(agent, scope, host, &top, DocumentReadiness::Complete)?;
+                fire_load(agent, scope, host, &top)
             }),
             Task::Select(element) => {
                 self.host.take_select(element);
@@ -776,12 +840,19 @@ impl Scripts {
                     crate::bindings::forms::fire_select(agent, scope, host, element)
                 });
             }
-            Task::HashChange { old_url, new_url } => {
-                self.run_host_steps(|agent, scope, host| {
-                    crate::bindings::location::fire_hash_change(
-                        agent, scope, host, &old_url, &new_url,
-                    )
-                });
+            Task::HashChange {
+                window,
+                old_url,
+                new_url,
+            } => {
+                let window = self.host.window(window).filter(|window| window.is_active());
+                if let Some(window) = window {
+                    self.run_host_steps(|agent, scope, host| {
+                        crate::bindings::location::fire_hash_change(
+                            agent, scope, host, &window, &old_url, &new_url,
+                        )
+                    });
+                }
             }
             Task::Reopened => {
                 // Das Dokument lädt von Neuem: `DOMContentLoaded` und
@@ -800,12 +871,30 @@ impl Scripts {
     }
 
     /// Die Task eines Zeitgebers (HTML, *timer initialization steps*,
-    /// Schritt 9): Gibt es ihn noch, ruft sie seine Funktion mit dem
-    /// globalen Objekt als `this` und seinen Argumenten oder führt seinen
-    /// Quelltext als klassisches Skript aus. Danach läuft er wieder an
-    /// (`setInterval`) oder verschwindet aus der Liste der aktiven.
+    /// Schritt 9): Gibt es ihn noch und hat sein Fenster noch einen
+    /// Browsing-Kontext, ruft sie seine Funktion mit dem `WindowProxy` als
+    /// `this` und seinen Argumenten oder führt seinen Quelltext als
+    /// klassisches Skript im Realm des Fensters aus. Danach läuft er wieder
+    /// an (`setInterval`) oder verschwindet aus der Liste der aktiven.
     fn fire_timer(&mut self, id: i32) {
-        let realm = self.realm;
+        let window = {
+            let state = self.host.state.borrow();
+            state.timers.get(&id).map(|timer| timer.window)
+        };
+        let Some(window) = window.and_then(|window| self.host.window(window)) else {
+            return;
+        };
+        // Ein Fenster ohne Browsing-Kontext führt keine Tasks mehr aus; ein
+        // Zeitgeber, den ein Skript danach noch anlegte, verschwindet.
+        if !window.is_active() {
+            let removed = self.host.state.borrow_mut().timers.remove(&id);
+            if let Some(timer) = removed {
+                release_timer(&mut self.agent, timer);
+            }
+            return;
+        }
+        let realm = window.realm;
+        self.task_realm = realm;
         let host = Rc::clone(&self.host);
         let budget = &self.budget;
         let result = self.agent.scope(|agent, scope| {
@@ -823,7 +912,7 @@ impl Scripts {
             };
             let budget = Rc::clone(budget);
             if is_callable(agent.heap(), agent.heap().get(handler)) {
-                let global = agent.global_object(scope, realm);
+                let global = agent.global_this(scope, realm);
                 Some(
                     agent
                         .with_execution_budget(budget, |agent| {

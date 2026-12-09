@@ -53,9 +53,9 @@ use mb_js::platform::{
     Attribute, Indexed, Interface, Named, create_platform_object, illegal_constructor, slot,
     this_object, throw_type_error,
 };
+use mb_js::realm::RealmId;
 use mb_js::value::Value;
 
-use super::event_target::realm_of;
 use super::node::wrap;
 use super::{
     cell_len, cell_number, cell_set_number, dom_string_value, entry, interface_object, is_cell,
@@ -251,7 +251,7 @@ pub(crate) fn collection<'s>(
     host.charge_dom_bytes(COLLECTION_BYTES.saturating_add(units.saturating_mul(2)))?;
     let id = host.collections.borrow().entries.len();
     let number_id = u32::try_from(id).map_err(|_| Abrupt::OutOfMemory)?;
-    let realm = realm_of(agent, host)?;
+    let realm = host.node_realm(root);
     let interface = match key.1 {
         Members::ChildNodes | Members::ElementNodes(_) => &NODE_LIST,
         Members::Elements(_) => &HTML_COLLECTION,
@@ -274,15 +274,14 @@ pub(crate) fn collection<'s>(
     Ok(object)
 }
 
-/// Ein festes `NodeList` mit `nodes` (`querySelectorAll`): ein neues
-/// Objekt, dessen Knoten sich nicht mehr ändern.
+/// Ein festes `NodeList` mit `nodes` (`querySelectorAll`) im Realm
+/// `realm`: ein neues Objekt, dessen Knoten sich nicht mehr ändern.
 pub(crate) fn static_list<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
-    host: &WindowHost,
+    realm: RealmId,
     nodes: &[NodeId],
 ) -> Completion<Local<'s>> {
-    let realm = realm_of(agent, host)?;
     let len = nodes.len().checked_mul(2).ok_or(Abrupt::OutOfMemory)?;
     let cell = new_cell(agent, scope, len)?;
     for (position, node) in nodes.iter().enumerate() {
@@ -483,8 +482,7 @@ fn wrap_at<'s>(
     let Some(node) = node else {
         return Ok(None);
     };
-    let realm = realm_of(agent, &host)?;
-    wrap(agent, scope, &host, realm, node).map(Some)
+    wrap(agent, scope, &host, node).map(Some)
 }
 
 /// Die Länge als `unsigned long`.
@@ -536,10 +534,7 @@ fn named_getter<'s>(
     let named = named_items(agent, &host, id)?;
     spend_units(agent, name.len())?;
     match named.by_name.get(&DomString::from_code_units(name)) {
-        Some(&node) => {
-            let realm = realm_of(agent, &host)?;
-            wrap(agent, scope, &host, realm, node).map(Some)
-        }
+        Some(&node) => wrap(agent, scope, &host, node).map(Some),
         None => Ok(None),
     }
 }
@@ -610,10 +605,7 @@ fn named_item<'s>(
     let host = window_host(agent)?;
     let named = named_items(agent, &host, id)?;
     match named.by_name.get(&key) {
-        Some(&node) => {
-            let realm = realm_of(agent, &host)?;
-            wrap(agent, scope, &host, realm, node)
-        }
+        Some(&node) => wrap(agent, scope, &host, node),
         None => Ok(null(agent, scope)),
     }
 }
@@ -728,10 +720,7 @@ fn controls_lookup<'s>(
     };
     match found.as_slice() {
         [] => Ok(None),
-        [node] => {
-            let realm = realm_of(agent, &host)?;
-            wrap(agent, scope, &host, realm, *node).map(Some)
-        }
+        [node] => wrap(agent, scope, &host, *node).map(Some),
         _ => collection(
             agent,
             scope,

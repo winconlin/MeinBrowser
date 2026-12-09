@@ -103,7 +103,8 @@
 //! und `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
 //! `open`, `close`, `write` und `writeln` treiben den Parser des Dokuments
 //! an ([`crate::script::parser`]); an einem HTML-Dokument ohne
-//! Browsing-Kontext werfen sie bis Schritt 20c *NotSupportedError*. `open`
+//! Browsing-Kontext werfen sie *NotSupportedError*, am Dokument eines
+//! Frames melden sie, dass das noch fehlt, und tun nichts. `open`
 //! mit drei Argumenten wäre `window.open`, das es noch nicht gibt: Es
 //! meldet das und gibt *null*. Ohne Trusted Types ist jedes Argument von
 //! `write` ein DOMString.
@@ -124,7 +125,6 @@ use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_erro
 use super::collections::{Members, collection};
 use super::dom_implementation::IMPLEMENTATION_GETTER;
 use super::event_handlers;
-use super::event_target::realm_of;
 use super::focus;
 use super::html_element;
 use super::location;
@@ -307,6 +307,7 @@ fn construct<'s>(
         host.document
             .borrow_mut()
             .create_document(false, ContentType::ApplicationXml, false);
+    host.set_document_realm(node, call.realm);
     host.charge_growth()?;
     super::node::wrap_new(agent, scope, call, &host, &DOCUMENT, node)
 }
@@ -378,12 +379,8 @@ fn get_character_set<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    // Nur das Dokument des Fensters kam aus Bytes; die anderen sind UTF-8.
-    let encoding = if host.has_browsing_context(this) {
-        host.encoding()
-    } else {
-        mb_encoding::Encoding::Utf8
-    };
+    // Nur das Dokument der Seite kam aus Bytes; die anderen sind UTF-8.
+    let encoding = host.encoding_of(this);
     str_value(agent, scope, encoding.name())
 }
 
@@ -525,12 +522,10 @@ fn get_ready_state<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    // Andere Dokumente lädt kein Parser; sie sind gleich `complete`.
-    let readiness = if host.has_browsing_context(this) {
-        host.readiness()
-    } else {
-        DocumentReadiness::Complete
-    };
+    // Dokumente ohne Fenster lädt kein Parser; sie sind gleich `complete`.
+    let readiness = host
+        .window_of_document(this)
+        .map_or(DocumentReadiness::Complete, |window| window.readiness());
     let state = match readiness {
         DocumentReadiness::Loading => "loading",
         DocumentReadiness::Interactive => "interactive",
@@ -580,11 +575,11 @@ fn get_current_script<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    // Skripte laufen nur im Dokument des Fensters.
+    // Skripte laufen nur in Dokumenten mit Fenster.
     let script = host
-        .current_script
-        .get()
-        .filter(|_| host.has_browsing_context(this));
+        .window_of_document(this)
+        .filter(|window| window.is_active())
+        .and_then(|window| window.current_script.get());
     wrap_option(agent, scope, &host, script)
 }
 
@@ -594,11 +589,15 @@ fn get_default_view<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    // Nur das Dokument des Fensters hat einen Browsing-Kontext.
-    if !host.has_browsing_context(this) {
-        return wrap_option(agent, scope, &host, None);
+    // Der `WindowProxy` des Fensters, solange das Dokument einen
+    // Browsing-Kontext hat.
+    match host
+        .window_of_document(this)
+        .filter(|window| window.is_active())
+    {
+        Some(window) => Ok(agent.global_this(scope, window.realm)),
+        None => wrap_option(agent, scope, &host, None),
     }
-    Ok(agent.global_object(scope, call.realm))
 }
 
 /// `createElement(localName, options)` (DOM, Abschnitt 4.5).
@@ -826,7 +825,7 @@ fn create_event<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _) = this_document(agent, scope, call)?;
+    let (host, this) = this_document(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let name = call.argument(agent, scope, 0);
     let name = idl::to_dom_string(agent, scope, name)?;
@@ -839,7 +838,8 @@ fn create_event<'s>(
             DomError::NotSupported,
         ));
     };
-    let realm = realm_of(agent, &host)?;
+    // Das Ereignis entsteht im Realm des Dokuments (*relevant realm*).
+    let realm = host.node_realm(this);
     ui_events::create_blank_event(agent, scope, realm, interface)
 }
 
@@ -1060,15 +1060,16 @@ fn adopt_node<'s>(
 }
 
 /// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument.
-/// Einen Parser gibt es bisher nur für das Dokument des Fensters; an den
-/// anderen werfen sie *NotSupportedError*.
+/// Einen Parser gibt es bisher nur für das Dokument des obersten Fensters;
+/// an Dokumenten ohne Fenster werfen sie *NotSupportedError*, an denen von
+/// Frames melden sie, dass das noch fehlt, und tun nichts (`false`).
 fn require_html(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
     this: NodeId,
-) -> Completion<()> {
+) -> Completion<bool> {
     if !host.document.borrow().is_html_document(this) {
         return Err(throw_dom_exception(
             agent,
@@ -1078,15 +1079,19 @@ fn require_html(
             "Ein XML-Dokument kann nicht geschrieben werden.",
         ));
     }
-    if !host.has_browsing_context(this) {
+    let Some(window) = host.browsing_window(this) else {
         return Err(throw_dom_error(
             agent,
             scope,
             call.realm,
             DomError::NotSupported,
         ));
+    };
+    if !window.is_top() {
+        parser::frame_unsupported(host);
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }
 
 /// `open()` (HTML, Abschnitt 8.4.2): Mit höchstens zwei Argumenten, die
@@ -1111,8 +1116,9 @@ fn open<'s>(
         let value = call.argument(agent, scope, index);
         to_dom_string(agent, scope, value)?;
     }
-    require_html(agent, scope, call, &host, this)?;
-    parser::open(agent, scope, &host)?;
+    if require_html(agent, scope, call, &host, this)? {
+        parser::open(agent, scope, &host)?;
+    }
     wrap_option(agent, scope, &host, Some(this))
 }
 
@@ -1123,8 +1129,9 @@ fn close<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    require_html(agent, scope, call, &host, this)?;
-    parser::close(agent, scope, &host)?;
+    if require_html(agent, scope, call, &host, this)? {
+        parser::close(agent, scope, &host)?;
+    }
     Ok(idl::undefined(agent, scope))
 }
 
@@ -1168,7 +1175,8 @@ fn document_write<'s>(
     if line_feed {
         text.push('\n');
     }
-    require_html(agent, scope, call, &host, this)?;
-    parser::write(agent, scope, &host, &text)?;
+    if require_html(agent, scope, call, &host, this)? {
+        parser::write(agent, scope, &host, &text)?;
+    }
     Ok(idl::undefined(agent, scope))
 }

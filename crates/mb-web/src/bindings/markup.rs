@@ -250,6 +250,10 @@ fn parse_xml_fragment(
         host.document
             .borrow_mut()
             .create_document(false, ContentType::ApplicationXml, false);
+    // Was dort entsteht, zieht in das Dokument des Kontexts und gehört zu
+    // dessen Realm, wie beim HTML-Fragment.
+    let owner = host.document.borrow().document_of(context);
+    host.set_document_realm(temporary, host.realm_of_document(owner));
     let parsed = mb_xml::parse_into(
         &mut host.document.borrow_mut(),
         temporary,

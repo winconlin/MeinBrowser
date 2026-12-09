@@ -72,7 +72,7 @@ use super::document::DOCUMENT;
 use super::element::{HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT};
 use super::event::{self, ERROR_EVENT};
 use super::event_target::{
-    clear_handler, handler_value, listener_callback, realm_of, set_handler, set_listener_callback,
+    clear_handler, handler_value, listener_callback, set_handler, set_listener_callback,
 };
 use super::node::{node_of, wrap};
 use super::window::WINDOW;
@@ -81,6 +81,7 @@ use super::{
     spend_nodes, str_value,
 };
 use crate::script::host::{WindowHost, report_exception_at, window_host};
+use crate::script::windows::window_id;
 
 /// Ruft `$callback!` mit den Namen von GlobalEventHandlers auf.
 macro_rules! global_event_handlers {
@@ -437,20 +438,22 @@ fn target<'s>(
         return Ok(Some(this));
     }
     let host = window_host(agent)?;
-    if node_of(agent, scope, this).is_some_and(|node| !host.has_browsing_context(node)) {
+    let Some(node) = node_of(agent, scope, this) else {
         return Ok(None);
-    }
-    window_of(agent, scope, &host).map(Some)
+    };
+    Ok(window_of(agent, scope, &host, node))
 }
 
-/// Das globale Objekt der Seite.
+/// Der `WindowProxy` des Fensters, dessen Dokument `node` enthält; ohne
+/// Browsing-Kontext `None`.
 fn window_of<'s>(
-    agent: &mut Agent,
+    agent: &Agent,
     scope: &'s Scope,
-    host: &Rc<WindowHost>,
-) -> Completion<Local<'s>> {
-    let realm = realm_of(agent, host)?;
-    Ok(agent.global_object(scope, realm))
+    host: &WindowHost,
+    node: NodeId,
+) -> Option<Local<'s>> {
+    let window = host.browsing_window(node)?;
+    Some(agent.global_this(scope, window.realm))
 }
 
 /// *event handler processing algorithm* für den Wert `callback` am Ziel
@@ -580,16 +583,12 @@ fn content_target<'s>(
     node: NodeId,
     window: bool,
 ) -> Completion<Option<Local<'s>>> {
-    let realm = realm_of(agent, host)?;
     if !window {
-        return wrap(agent, scope, host, realm, node).map(Some);
+        return wrap(agent, scope, host, node).map(Some);
     }
     // Ein `body` in einem Dokument ohne Browsing-Kontext ist in keinem
     // aktiven Dokument: Sein Ziel ist *null*.
-    if !host.has_browsing_context(node) {
-        return Ok(None);
-    }
-    Ok(Some(agent.global_object(scope, realm)))
+    Ok(window_of(agent, scope, host, node))
 }
 
 /// Setzt den Wert des Handlers `name` an `target` auf einen rohen Handler
@@ -816,22 +815,29 @@ pub(crate) fn current_value<'s>(
     } else {
         &EVENT_PARAMETERS
     };
-    let realm = realm_of(agent, host)?;
+    // Übersetzt wird im Realm des Dokuments (*relevant settings object*
+    // des Dokuments oder des Fensters), die Datei ist seine URL.
+    let window_state = window_id(agent, scope, target).and_then(|id| host.window(id));
     let mut objects = Vec::new();
-    if !window && let Some(node) = node_of(agent, scope, target) {
-        let (root, form) = {
-            let document = host.document.borrow();
-            (
-                document.document_of(node),
-                form_owner(agent, &document, node)?,
-            )
-        };
-        objects.push(wrap(agent, scope, host, realm, root)?);
-        if let Some(form) = form {
-            objects.push(wrap(agent, scope, host, realm, form)?);
+    let (realm, document) = match (&window_state, node_of(agent, scope, target)) {
+        (Some(window), _) => (window.realm, window.document),
+        (None, Some(node)) => {
+            let (root, form) = {
+                let document = host.document.borrow();
+                (
+                    document.document_of(node),
+                    form_owner(agent, &document, node)?,
+                )
+            };
+            objects.push(wrap(agent, scope, host, root)?);
+            if let Some(form) = form {
+                objects.push(wrap(agent, scope, host, form)?);
+            }
+            objects.push(target);
+            (host.node_realm(root), root)
         }
-        objects.push(target);
-    }
+        (None, None) => return Ok(None),
+    };
     match compile_event_handler(agent, scope, realm, &name, parameters, &body, &objects) {
         Ok(function) => {
             set_listener_callback(agent, listener, function);
@@ -839,8 +845,8 @@ pub(crate) fn current_value<'s>(
         }
         Err(Abrupt::Throw) => {
             set_listener_callback(agent, listener, null(agent, scope));
-            let filename = host.url().serialize(false);
-            report_exception_at(agent, scope, host, &filename)?;
+            let filename = host.document_url(document).serialize(false);
+            report_exception_at(agent, scope, host, realm, &filename)?;
             Ok(None)
         }
         Err(abrupt) => Err(abrupt),

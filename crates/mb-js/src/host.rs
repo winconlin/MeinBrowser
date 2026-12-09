@@ -72,6 +72,52 @@ pub trait Host: Any {
         Ok(None)
     }
 
+    /// [[GlobalThisValue]] eines neuen Realms, wenn es ein anderes Objekt
+    /// als das globale sein soll: „If the host requires that the `this`
+    /// binding in *realm*'s global scope return an object other than the
+    /// global object, let *thisValue* be such an object created in a
+    /// host-defined manner“ (InitializeHostDefinedRealm, Abschnitt 9.3.1).
+    /// Ein Browser gibt hier den `WindowProxy` seines `Window`
+    /// ([`crate::platform::create_window_proxy`]).
+    ///
+    /// Der Realm hat dann alle Intrinsics und sein globales Objekt
+    /// `global`, aber noch keine globalen Eigenschaften. Der Hook führt kein
+    /// JavaScript aus; endet er abrupt, gibt es den Realm nicht. Die Vorgabe
+    /// `None` steht für das globale Objekt selbst.
+    fn create_global_this_value<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        realm: RealmId,
+        global: Local<'_>,
+    ) -> Completion<Option<Local<'s>>> {
+        let _ = (agent, scope, realm, global);
+        Ok(None)
+    }
+
+    /// Wie viele Fenster der `WindowProxy` des globalen Objekts `window`
+    /// unter den Indizes 0, 1, … zeigt (HTML, Abschnitt 7.2.3, die
+    /// *document-tree child navigables* seines Dokuments). Der Hook führt
+    /// kein JavaScript aus. Die Vorgabe ist 0.
+    fn window_proxy_length(&self, agent: &mut Agent, window: Local<'_>) -> Completion<u32> {
+        let _ = (agent, window);
+        Ok(0)
+    }
+
+    /// Der `WindowProxy` unter dem Index `index` des `WindowProxy` des
+    /// globalen Objekts `window`, `None`, wenn es dort keins gibt. Der Hook
+    /// führt kein JavaScript aus. Die Vorgabe ist `None`.
+    fn window_proxy_child<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        window: Local<'_>,
+        index: u32,
+    ) -> Completion<Option<Local<'s>>> {
+        let _ = (agent, scope, window, index);
+        Ok(None)
+    }
+
     /// „Create any host-defined global object properties on *global*“
     /// (InitializeHostDefinedRealm, Abschnitt 9.3.1, vorletzter Schritt).
     /// Der Realm hat dann alle Intrinsics, sein globales Objekt und die

@@ -130,8 +130,10 @@ fn parse_from_string<'s>(
         .document
         .borrow_mut()
         .create_document(html, content_type, false);
-    let url = host.url().clone();
+    // URL und Realm kommen vom Fenster des `DOMParser`.
+    let url = host.window_or_top(call.realm).url();
     host.set_other_document_url(document, url);
+    host.set_document_realm(document, call.realm);
     if html {
         parse_html(agent, &host, document, &string)?;
     } else {
@@ -166,8 +168,12 @@ fn parse_html(
             // keinen Browsing-Kontext.
             Written::Script(script) => {
                 let base = host.base_of(script);
-                let prepared =
-                    crate::script::element::prepare(&mut host.document.borrow_mut(), script, &base);
+                let prepared = crate::script::element::prepare(
+                    &mut host.document.borrow_mut(),
+                    script,
+                    &base,
+                    false,
+                );
                 debug_assert!(matches!(prepared, crate::script::element::Prepared::Skip));
             }
             Written::Finished | Written::InsertionPoint => return Ok(()),

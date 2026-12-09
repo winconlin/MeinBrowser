@@ -43,7 +43,7 @@ use mb_js::platform::idl;
 use super::document::DOCUMENT;
 use super::element::HTML_ELEMENT;
 use super::event;
-use super::event_target::{dispatch, realm_of};
+use super::event_target::dispatch;
 use super::node::{this_node, wrap_option};
 use super::ui_events;
 use super::{boolean, measure, null};
@@ -211,8 +211,12 @@ fn fire_focus_event(
     bubbles: bool,
     related: Option<NodeId>,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
-    let view = agent.global_object(scope, realm);
+    // Das Ereignis entsteht im Realm des Ziels, `view` ist sein Fenster.
+    let realm = host.node_realm(target);
+    let view = match host.browsing_window(target) {
+        Some(window) => agent.global_this(scope, window.realm),
+        None => null(agent, scope),
+    };
     let related = match related {
         Some(related) => wrap_option(agent, scope, host, Some(related))?,
         None => null(agent, scope),

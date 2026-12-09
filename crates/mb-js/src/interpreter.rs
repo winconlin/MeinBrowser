@@ -1113,13 +1113,13 @@ fn enter_function(
     }
     let (code, pool) = compiled(agent, scope, shared)?;
     // OrdinaryCallBindThis: Im nicht strikten Modus wird *undefined* und
-    // *null* zum globalen Objekt, ein primitiver Wert zu seinem Wrapper aus
+    // *null* zu [[GlobalThisValue]] des Realms, ein primitiver Wert zu seinem Wrapper aus
     // dem Realm der Funktion. Pfeilfunktionen lesen das Register nie.
     let value = agent.heap().get(this);
     let this = if code.is_strict() {
         this
     } else if value.is_undefined() || value.is_null() {
-        agent.global_object(scope, realm)
+        agent.global_this(scope, realm)
     } else {
         to_object(agent, scope, realm, this)?
     };

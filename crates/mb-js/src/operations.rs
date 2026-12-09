@@ -4,22 +4,23 @@
 //! Call und Construct aus Rust-Code beginnen je einen neuen Lauf des
 //! Interpreters.
 //!
-//! HostEnsureCanAddPrivateElement (Abschnitt 7.3.29) lehnt nur für
-//! Exoten des Hosts ab, wie `WindowProxy` und `Location` im HTML Standard;
-//! solche Objekte gibt es noch nicht, darum fehlt der Schritt.
+//! HostEnsureCanAddPrivateElement (Abschnitt 7.3.29) lehnt nach HTML für
+//! einen `WindowProxy` ab ([`crate::object::window_proxy_target`]); für
+//! `Location`, das HTML ebenso nennt, noch nicht, weil `Location` hier ein
+//! gewöhnliches Plattformobjekt ist.
 
 #![forbid(unsafe_code)]
 
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::conversion::to_length;
 use crate::descriptor::PropertyDescriptor;
-use crate::function::is_constructor;
+use crate::function::{get_function_realm, is_constructor};
 use crate::heap::{Heap, Local, ObjectClass, Scope};
 use crate::interpreter::{call_function, construct_function};
 use crate::key::{PropertyKey, WellKnownSymbol};
 use crate::object::{
     self, PrivateElement, Room, array_create_with, has_call, private_element_find,
-    private_element_write, proxy_target,
+    private_element_write, proxy_target, window_proxy_target,
 };
 use crate::realm::{Intrinsic, RealmId};
 use crate::reference::{get_value, to_object_base};
@@ -117,6 +118,16 @@ pub fn call<'s>(
         return Err(agent.throw_error(ErrorKind::TypeError));
     }
     call_function(agent, scope, function, this, arguments)
+}
+
+/// GetFunctionRealm (Abschnitt 7.3.24) für den Host: der Realm der
+/// Funktion `function`, bei gebundenen Funktionen und Proxys der ihres
+/// Ziels; für andere Objekte und einen widerrufenen Proxy `fallback`. HTML
+/// braucht ihn etwa für den Realm eines Listeners (*report an exception*
+/// in *inner invoke*).
+pub fn function_realm(agent: &Agent, function: Local<'_>, fallback: RealmId) -> RealmId {
+    let heap = agent.heap();
+    get_function_realm(heap, heap.get(function), fallback).unwrap_or(fallback)
 }
 
 /// Construct (Abschnitt 7.3.14) aus Rust-Code; ohne `new_target` gilt
@@ -513,7 +524,8 @@ pub(crate) fn private_field_add(
 
 /// PrivateMethodOrAccessorAdd (Abschnitt 7.3.28), mit einem Feld auch
 /// PrivateFieldAdd: Gibt es den Namen am Objekt schon, ist das ein
-/// TypeError.
+/// TypeError, ebenso an einem `WindowProxy` (HostEnsureCanAddPrivateElement
+/// nach HTML).
 pub(crate) fn private_method_or_accessor_add(
     agent: &mut Agent,
     scope: &Scope,
@@ -521,6 +533,10 @@ pub(crate) fn private_method_or_accessor_add(
     name: Local<'_>,
     element: PrivateElement<'_>,
 ) -> Completion<()> {
+    let heap = agent.heap();
+    if window_proxy_target(heap, heap.get(object)).is_some() {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
     if private_element_find(agent.heap(), scope, object, name).is_some() {
         return Err(agent.throw_error(ErrorKind::TypeError));
     }

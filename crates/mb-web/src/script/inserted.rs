@@ -1,11 +1,19 @@
-//! Skripte, die ein Skript einfügt (HTML, Abschnitt 4.12.1.1).
+//! Skripte und Frames, die ein Skript einfügt (HTML, Abschnitt 4.12.1.1
+//! und 4.8.5).
 //!
 //! Das Dokument meldet ein `script`, wenn seine *post-connection steps*
-//! oder *children changed steps* es vorbereiten wollen
-//! ([`mb_dom::Document::take_scripts_to_prepare`]). Nach jedem Algorithmus,
-//! der den Baum ändert, bereiten die Bindings die gemeldeten Skripte vor
-//! ([`run_inserted_scripts`]), die Ereignisschleife nach den Mikroaufgaben
-//! des Dokuments und die Seite an jeder Pause des Parsers.
+//! oder *children changed steps* es vorbereiten wollen, und ein `iframe`,
+//! das in ein Dokument kommt oder es verlässt
+//! ([`mb_dom::Document::take_post_connection`],
+//! [`mb_dom::Document::take_removed_frames`]). Nach jedem Algorithmus, der
+//! den Baum ändert, arbeiten die Bindings die Meldungen ab
+//! ([`run_post_connection`]), die Ereignisschleife nach den Mikroaufgaben
+//! des Dokuments und die Seite an jeder Pause des Parsers: erst die Frames,
+//! die gingen ([`super::frames`]), dann die Skripte und Frames, die kamen.
+//!
+//! Ein Skript läuft im Realm des Fensters seines Dokuments. Module und
+//! Importmaps gibt es bisher nur im obersten Fenster; in einem Frame
+//! meldet die Seite sie als nicht unterstützt.
 //!
 //! - Ein eingebettetes klassisches Skript läuft sofort, mitten im Aufruf,
 //!   der es einfügte (*immediately execute the script element, even if
@@ -36,26 +44,46 @@ use mb_url::Url;
 
 use super::ReportKind;
 use super::element::{self, ModuleSource, Prepared};
+use super::frames::{connect_frame, disconnect_frame};
 use super::host::{Task, WindowHost, error_name, report_error, report_exception};
 use super::modules::{self, ModuleScript};
-use crate::bindings::event_target::realm_of;
+use super::windows::WindowState;
 
-/// Bereitet die `script` vor, die das Dokument seit dem letzten Mal
-/// gemeldet hat, in ihrer Reihenfolge, und führt aus, was sofort läuft.
-/// Die Liste wird vorher ganz herausgenommen: Fügt ein Skript dabei selbst
-/// Skripte ein, laufen die in seinem Aufruf, vor den übrigen hier, wie im
-/// Standard.
-pub(crate) fn run_inserted_scripts(
+/// Räumt die Frames ab, die das Dokument verlassen haben, bereitet dann die
+/// `script` vor, die das Dokument seit dem letzten Mal gemeldet hat, und
+/// legt die Fenster der `iframe` an, in ihrer Reihenfolge; was sofort
+/// läuft, läuft. Die Listen werden vorher ganz herausgenommen: Fügt ein
+/// Skript dabei selbst Skripte ein, laufen die in seinem Aufruf, vor den
+/// übrigen hier, wie im Standard.
+pub(crate) fn run_post_connection(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
-    if !host.document.borrow().has_scripts_to_prepare() {
-        return Ok(());
+    let (removed, connected) = {
+        let mut document = host.document.borrow_mut();
+        if !document.has_post_connection() && !document.has_removed_frames() {
+            return Ok(());
+        }
+        (
+            document.take_removed_frames(),
+            document.take_post_connection(),
+        )
+    };
+    for iframe in removed {
+        disconnect_frame(agent, host, iframe);
     }
-    let scripts = host.document.borrow_mut().take_scripts_to_prepare();
-    for script in scripts {
-        prepare_and_run(agent, scope, host, script)?;
+    for node in connected {
+        let frame = host
+            .document
+            .borrow()
+            .element(node)
+            .is_some_and(|element| element.is_html("iframe"));
+        if frame {
+            connect_frame(agent, scope, host, node)?;
+        } else {
+            prepare_and_run(agent, scope, host, node)?;
+        }
     }
     Ok(())
 }
@@ -75,17 +103,38 @@ fn prepare_and_run(
     host: &Rc<WindowHost>,
     script: NodeId,
 ) -> Completion<()> {
-    let base = host.document_base();
-    let prepared = element::prepare(&mut host.document.borrow_mut(), script, &base);
+    let window = host.browsing_window(script);
+    let base = match &window {
+        Some(window) if window.is_top() => host.document_base(),
+        Some(window) => host.window_base(window),
+        None => host.base_of(script),
+    };
+    let prepared = element::prepare(
+        &mut host.document.borrow_mut(),
+        script,
+        &base,
+        window.is_some(),
+    );
+    let Some(window) = window else {
+        return agent.spend_host_steps(1);
+    };
+    if !window.is_top() && matches!(prepared, Prepared::Module { .. } | Prepared::ImportMap(_)) {
+        spend_units(agent, 0)?;
+        host.report(
+            ReportKind::Unsupported,
+            "Module und Importmaps in Frames noch nicht".to_owned(),
+        );
+        return Ok(());
+    }
     match prepared {
         Prepared::Skip => agent.spend_host_steps(1),
         Prepared::Inline(source) => {
             spend_units(agent, source.len())?;
-            run_classic(agent, scope, host, script, &source)
+            run_classic(agent, scope, host, &window, script, &source)
         }
         Prepared::External { url, encoding, .. } => {
             spend_units(agent, 0)?;
-            let source = host.load_classic_script(&url, encoding);
+            let source = host.load_classic_script(&url, encoding, window.encoding());
             spend_units(agent, source.as_ref().map_or(0, Vec::len))?;
             host.queue_script_task(Task::Script {
                 element: script,
@@ -106,8 +155,7 @@ fn prepare_and_run(
                     Err(url)
                 }
             };
-            let realm = realm_of(agent, host)?;
-            let graph = load_module_graph(agent, host, realm, source)?;
+            let graph = load_module_graph(agent, host, window.realm, source)?;
             host.queue_script_task(Task::Module {
                 element: script,
                 external,
@@ -128,20 +176,21 @@ fn prepare_and_run(
     }
 }
 
-/// *execute the script element* für ein eingebettetes klassisches Skript,
-/// während schon JavaScript läuft: mit dem Element als
+/// *execute the script element* für ein eingebettetes klassisches Skript
+/// im Fenster `window`, während schon JavaScript läuft: mit dem Element als
 /// `document.currentScript` und ohne Checkpoint danach.
 pub(super) fn run_classic(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    window: &WindowState,
     element: NodeId,
     source: &[u16],
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
-    let old = host.current_script.replace(Some(element));
+    let realm = window.realm;
+    let old = window.current_script.replace(Some(element));
     let result = agent.evaluate_script(scope, realm, source).map(|_| ());
-    host.current_script.set(old);
+    window.current_script.set(old);
     match result {
         Ok(()) => Ok(()),
         Err(ScriptError::Syntax(error)) => report_syntax_error(agent, scope, host, realm, error),
@@ -151,15 +200,17 @@ pub(super) fn run_classic(
             report_unsupported(host, position);
             Ok(())
         }
-        Err(ScriptError::Abrupt(Abrupt::Throw)) => match report_exception(agent, scope, host) {
-            // Wirft *report an exception* selbst, ist das nicht mehr zu
-            // melden.
-            Err(Abrupt::Throw) => {
-                let _ = agent.take_exception(scope);
-                Ok(())
+        Err(ScriptError::Abrupt(Abrupt::Throw)) => {
+            match report_exception(agent, scope, host, realm) {
+                // Wirft *report an exception* selbst, ist das nicht mehr zu
+                // melden.
+                Err(Abrupt::Throw) => {
+                    let _ = agent.take_exception(scope);
+                    Ok(())
+                }
+                other => other,
             }
-            other => other,
-        },
+        }
         Err(ScriptError::Abrupt(abrupt)) => Err(abrupt),
     }
 }
@@ -192,7 +243,7 @@ pub(super) fn report_syntax_error(
         Some(value) => value,
         None => agent.heap().local(scope, Value::NULL),
     };
-    report_error(agent, scope, host, message, value)
+    report_error(agent, scope, host, realm, message, value)
 }
 
 /// Lädt den Graphen eines Modulskripts, eingebettet mit seinem Quelltext

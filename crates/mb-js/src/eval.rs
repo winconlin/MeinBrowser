@@ -123,7 +123,7 @@ fn evaluate<'s>(
         // Der Code liest `this` aus dem Kontext.
         Some(direct) => (agent.heap().local(scope, Value::UNDEFINED), direct.context),
         None => (
-            agent.global_object(scope, realm),
+            agent.global_this(scope, realm),
             agent.heap().local(scope, Value::UNDEFINED),
         ),
     };

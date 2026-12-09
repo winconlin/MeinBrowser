@@ -397,7 +397,8 @@ pub(crate) fn query_selector_all<'s, const I: usize>(
     let text = to_dom_string(agent, scope, call.arguments[0])?;
     let list = selectors::parse(agent, scope, call.realm, &text)?;
     let found = selectors::scope_match(agent, &host, &list, node, false)?;
-    static_list(agent, scope, &host, &found)
+    let realm = host.node_realm(node);
+    static_list(agent, scope, realm, &found)
 }
 
 // Knoten einfügen

@@ -80,7 +80,6 @@ use mb_js::platform::{
     Attribute, Constant, Interface, create_platform_object, create_platform_object_for,
     illegal_constructor, implements, slot, this_object, throw_type_error,
 };
-use mb_js::realm::RealmId;
 use mb_js::value::Value;
 
 use super::attr::{ATTR, attr_name, set_existing_value};
@@ -91,7 +90,7 @@ use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::document_type::DOCUMENT_TYPE;
 use super::element::{ELEMENT, html_uppercased_qualified_name};
 use super::event_handlers;
-use super::event_target::{EVENT_TARGET, realm_of};
+use super::event_target::EVENT_TARGET;
 use super::html_element::html_interface;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
@@ -99,7 +98,7 @@ use super::{
     to_nullable_dom_string, tree_bytes,
 };
 use crate::script::host::{WindowHost, window_host};
-use crate::script::inserted::run_inserted_scripts;
+use crate::script::inserted::run_post_connection;
 
 /// Der Platz mit der Nummer des Knotens.
 pub(crate) const INDEX: usize = 0;
@@ -223,21 +222,22 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
     })
 }
 
-/// Der Wrapper von `node` im Realm `realm`: beim ersten Mal neu, danach
-/// immer derselbe. Einen unbekannten Knoten gibt es nicht; dann wirft es
-/// einen TypeError. Der erste Wrapper eines Elements aktiviert die Handler
-/// aus seinen Attributen ([`event_handlers::activate_on_wrap`]).
+/// Der Wrapper von `node`: beim ersten Mal neu, im Realm des Dokuments,
+/// in dem der Knoten entstand ([`WindowHost::node_realm`]), danach immer
+/// derselbe. Einen unbekannten Knoten gibt es nicht; dann wirft es einen
+/// TypeError. Der erste Wrapper eines Elements aktiviert die Handler aus
+/// seinen Attributen ([`event_handlers::activate_on_wrap`]).
 pub(crate) fn wrap<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     host: &WindowHost,
-    realm: RealmId,
     node: NodeId,
 ) -> Completion<Local<'s>> {
     if let Some(handle) = host.wrappers.borrow().get(&node) {
         let heap = agent.heap();
         return Ok(heap.local(scope, heap.get_persistent(handle)));
     }
+    let realm = host.node_realm(node);
     let interface = interface_for(&host.document.borrow(), node);
     let Some(interface) = interface else {
         return Err(throw_type_error(agent));
@@ -345,21 +345,23 @@ fn charge_textarea(agent: &Agent, document: &Document, parent: Option<NodeId>) -
 }
 
 /// Nach einem Algorithmus, der den Baum oder Daten ändert: bezahlt neue
-/// Knoten aus [`crate::DOM_BYTES`] und bereitet die `script` vor, die das
-/// Dokument dabei gemeldet hat; eingebettete laufen gleich
+/// Knoten aus [`crate::DOM_BYTES`], räumt die Frames ab, die das Dokument
+/// verließen, bereitet die `script` vor und legt die Frames an, die es
+/// dabei gemeldet hat; eingebettete Skripte laufen gleich
 /// ([`crate::script::inserted`]). Danach kann JavaScript gelaufen sein,
 /// also hält der Aufrufer dabei keine Anleihe am Dokument. Ist der
-/// Speicher erschöpft, fallen die gemeldeten Skripte weg.
+/// Speicher erschöpft, fallen die gemeldeten Skripte und neuen Frames weg;
+/// die Frames, die gingen, räumt der nächste Aufruf ab.
 pub(crate) fn finish_mutation(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
     if let Err(abrupt) = host.charge_growth() {
-        drop(host.document.borrow_mut().take_scripts_to_prepare());
+        drop(host.document.borrow_mut().take_post_connection());
         return Err(abrupt);
     }
-    run_inserted_scripts(agent, scope, host)
+    run_post_connection(agent, scope, host)
 }
 
 /// Zählt den Unterschied zwischen alten und neuen Daten eines Knotens
@@ -447,10 +449,7 @@ pub(crate) fn wrap_option<'s>(
     node: Option<NodeId>,
 ) -> Completion<Local<'s>> {
     match node {
-        Some(node) => {
-            let realm = realm_of(agent, host)?;
-            wrap(agent, scope, host, realm, node)
-        }
+        Some(node) => wrap(agent, scope, host, node),
         None => Ok(null(agent, scope)),
     }
 }

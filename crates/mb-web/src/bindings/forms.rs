@@ -130,7 +130,7 @@ use super::attributes::{attribute_value, set_attribute_value};
 use super::collections::{self, Members};
 use super::element::HTML_ELEMENT;
 use super::event;
-use super::event_target::{dispatch, fire_event, realm_of};
+use super::event_target::{dispatch, fire_event};
 use super::html_element::{
     HTML_BUTTON_ELEMENT, HTML_FIELD_SET_ELEMENT, HTML_FORM_ELEMENT, HTML_INPUT_ELEMENT,
     HTML_LABEL_ELEMENT, HTML_LEGEND_ELEMENT, HTML_METER_ELEMENT, HTML_OBJECT_ELEMENT,
@@ -418,8 +418,7 @@ fn form_named_getter<'s>(
     let members = match found {
         FormNamed::None => return Ok(None),
         FormNamed::Element(node) => {
-            let realm = realm_of(agent, &host)?;
-            return wrap(agent, scope, &host, realm, node).map(Some);
+            return wrap(agent, scope, &host, node).map(Some);
         }
         FormNamed::List => Members::Radio(ElementFilter::FormNamed(name)),
         FormNamed::Images => Members::Radio(ElementFilter::FormNamedImages(name)),
@@ -565,11 +564,11 @@ fn fire_submit(
     form: NodeId,
     submitter: Option<NodeId>,
 ) -> Completion<bool> {
-    let realm = realm_of(agent, host)?;
+    let realm = host.node_realm(form);
     let submitter = wrap_option(agent, scope, host, submitter)?;
     let (event, record) = ui_events::create_submit_event(agent, scope, realm, submitter)?;
     event::set_trusted(agent, record);
-    let target = wrap(agent, scope, host, realm, form)?;
+    let target = wrap(agent, scope, host, form)?;
     dispatch(agent, scope, host, event, target, false)
 }
 

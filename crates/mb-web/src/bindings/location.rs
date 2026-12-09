@@ -36,28 +36,39 @@
 //! (Schritt 20). Ohne Session History gibt es kein `popstate`, ohne Layout
 //! kein Scrollen zum Fragment.
 //!
+//! Jedes Fenster hat sein eigenes `Location`-Objekt in seinem Realm, für
+//! die URL seines Dokuments.
+//!
 //! Abweichungen: Die Operationen und `toString` stehen am Prototyp statt
 //! als [LegacyUnforgeable] am Objekt, denn die Plattform kennt das nur für
 //! Attribute; `valueOf` und `@@toPrimitive` am Objekt fehlen ebenso wie
-//! `ancestorOrigins` (es gibt noch kein `DOMStringList`). Ohne Frames gibt
-//! es keine Prüfungen über Ursprünge hinweg.
+//! `ancestorOrigins` (es gibt noch kein `DOMStringList`). Frames anderer
+//! Herkunft gibt es noch nicht, also auch keine Prüfungen über Ursprünge
+//! hinweg.
 
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
 
+use mb_dom::NodeId;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
-use mb_js::platform::{Attribute, Interface, idl, illegal_constructor, throw_dom_exception};
+use mb_js::platform::{
+    Attribute, Interface, idl, illegal_constructor, this_object, throw_dom_exception,
+    throw_type_error,
+};
 use mb_url::Url;
 
 use super::associated::{Associated, associated, this_associated};
 use super::event;
-use super::event_target::{dispatch, realm_of};
+use super::event_target::dispatch;
+use super::node::node_of;
 use super::ui_events;
+use super::window::WINDOW;
 use super::{entry, interface_object, require_arguments, str_value};
 use crate::script::host::WindowHost;
+use crate::script::windows::{WindowState, window_id};
 
 static OBJECT: Builtin = interface_object("Location", 0, illegal_constructor);
 
@@ -164,19 +175,19 @@ pub(crate) static LOCATION: Interface = Interface {
 pub(crate) static LOCATION_GETTER: Builtin = entry("get location", 0, get_location);
 pub(crate) static LOCATION_SETTER: Builtin = entry("set location", 1, set_location);
 
-/// Das `Location`-Objekt des Fensters; es gibt nur eins, am Dokument wie
-/// am Fenster.
+/// Das `Location`-Objekt des Fensters mit dem Dokument `document`; es
+/// gibt nur eins, am Dokument wie am Fenster.
 fn location_object<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     host: &WindowHost,
+    document: NodeId,
 ) -> Completion<Local<'s>> {
-    let root = host.document.borrow().root();
     associated(
         agent,
         scope,
         host,
-        root,
+        document,
         Associated::Location,
         &LOCATION,
         &[],
@@ -189,22 +200,28 @@ fn get_location<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let host = crate::script::host::window_host(agent)?;
-    if without_browsing_context(agent, scope, call, &host) {
-        return Ok(agent.heap().local(scope, mb_js::value::Value::NULL));
+    match location_document(agent, scope, call, &host)? {
+        Some(document) => location_object(agent, scope, &host, document),
+        None => Ok(agent.heap().local(scope, mb_js::value::Value::NULL)),
     }
-    location_object(agent, scope, &host)
 }
 
-/// Ob `this` ein Dokument ohne Browsing-Kontext ist: Dessen `location` ist
-/// *null* (HTML: nur ein *fully active* Dokument hat eins).
-fn without_browsing_context(
-    agent: &Agent,
+/// Das Dokument, dessen `Location` `this` meint: bei einem Fenster sein
+/// Dokument, bei einem Dokument es selbst, wenn es einen Browsing-Kontext
+/// hat; sonst `None` (HTML: nur ein *fully active* Dokument hat eins).
+fn location_document(
+    agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
-) -> bool {
-    super::node::node_of(agent, scope, call.this)
-        .is_some_and(|node| !host.has_browsing_context(node))
+) -> Completion<Option<NodeId>> {
+    if let Some(node) = node_of(agent, scope, call.this) {
+        return Ok(host.has_browsing_context(node).then_some(node));
+    }
+    let window = this_object(agent, scope, call, &WINDOW)?;
+    Ok(window_id(agent, scope, window)
+        .and_then(|id| host.window(id))
+        .map(|window| window.document))
 }
 
 /// [PutForwards=href]: setzt `href` am `Location`-Objekt.
@@ -216,12 +233,14 @@ fn set_location<'s>(
     require_arguments(agent, call, 1)?;
     let host = crate::script::host::window_host(agent)?;
     // [PutForwards]: Ist `location` kein Objekt, wirft das einen TypeError.
-    if without_browsing_context(agent, scope, call, &host) {
-        return Err(mb_js::platform::throw_type_error(agent));
-    }
+    let window = location_document(agent, scope, call, &host)?
+        .and_then(|document| host.window_of_document(document));
+    let Some(window) = window else {
+        return Err(throw_type_error(agent));
+    };
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
-    set_href(agent, scope, call, &host, &value)?;
+    set_href(agent, scope, call, &host, &window, &value)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -232,13 +251,17 @@ fn usv_argument(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> Completio
     Ok(String::from_utf16_lossy(&units))
 }
 
+/// `this` als `Location`, mit dem Host und dem Fenster, zu dem es gehört.
 fn this_location(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
-) -> Completion<Rc<WindowHost>> {
-    let (host, _, _) = this_associated(agent, scope, call, &LOCATION)?;
-    Ok(host)
+) -> Completion<(Rc<WindowHost>, Rc<WindowState>)> {
+    let (host, _, document) = this_associated(agent, scope, call, &LOCATION)?;
+    match host.window_of_document(document) {
+        Some(window) => Ok((host, window)),
+        None => Err(throw_type_error(agent)),
+    }
 }
 
 fn get_part<'s>(
@@ -247,9 +270,9 @@ fn get_part<'s>(
     call: &BuiltinCall<'_, '_>,
     part: Part,
 ) -> Completion<Local<'s>> {
-    let host = this_location(agent, scope, call)?;
+    let (_, window) = this_location(agent, scope, call)?;
     let text = {
-        let url = host.url();
+        let url = window.url();
         match part {
             Part::Href => url.href(),
             Part::Origin => url.origin().to_string(),
@@ -274,15 +297,15 @@ fn set_part<'s>(
     call: &BuiltinCall<'_, '_>,
     part: Part,
 ) -> Completion<Local<'s>> {
-    let host = this_location(agent, scope, call)?;
+    let (host, window) = this_location(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
     if part == Part::Href {
-        set_href(agent, scope, call, &host, &value)?;
+        set_href(agent, scope, call, &host, &window, &value)?;
         return Ok(idl::undefined(agent, scope));
     }
-    let current = host.url().clone();
+    let current = window.url();
     let mut copy = current.clone();
     match part {
         Part::Protocol => {
@@ -325,23 +348,24 @@ fn set_part<'s>(
         }
         Part::Href | Part::Origin => {}
     }
-    navigate(agent, scope, call, &host, copy)?;
+    navigate(agent, scope, call, &host, &window, copy)?;
     Ok(idl::undefined(agent, scope))
 }
 
-/// `href = value`: löst `value` gegen die Basis-URL des Dokuments auf und
-/// navigiert; eine ungültige URL wirft *SyntaxError*.
+/// `href = value`: löst `value` gegen die Basis-URL des Dokuments von
+/// `window` auf und navigiert; eine ungültige URL wirft *SyntaxError*.
 fn set_href(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &Rc<WindowHost>,
+    window: &WindowState,
     value: &str,
 ) -> Completion<()> {
-    let base = host.document_base();
-    let url = Url::parse_with_encoding(value, Some(&base), host.encoding())
+    let base = host.window_base(window);
+    let url = Url::parse_with_encoding(value, Some(&base), window.encoding())
         .map_err(|_| syntax_error(agent, scope, call))?;
-    navigate(agent, scope, call, host, url)
+    navigate(agent, scope, call, host, window, url)
 }
 
 /// `assign(url)` und `replace(url)`; ohne Session History sind beide
@@ -351,11 +375,11 @@ fn assign<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let host = this_location(agent, scope, call)?;
+    let (host, window) = this_location(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
-    set_href(agent, scope, call, &host, &value)?;
+    set_href(agent, scope, call, &host, &window, &value)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -369,57 +393,59 @@ fn reload<'s>(
     Err(not_supported(agent, scope, call))
 }
 
-/// *Location-object navigate*: Unterscheidet sich `url` von der URL des
-/// Dokuments nur im Fragment und hat eins, springt es dorthin; sonst wirft
-/// es *NotSupportedError*.
+/// *Location-object navigate* im Fenster `window`: Unterscheidet sich
+/// `url` von der URL seines Dokuments nur im Fragment und hat eins,
+/// springt es dorthin; sonst wirft es *NotSupportedError*.
 fn navigate(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
+    window: &WindowState,
     url: Url,
 ) -> Completion<()> {
-    if is_fragment_navigation(host, &url) {
-        navigate_to_fragment(host, url);
+    if is_fragment_navigation(window, &url) {
+        navigate_to_fragment(host, window, url);
         return Ok(());
     }
     Err(not_supported(agent, scope, call))
 }
 
-/// Ob die Navigation zu `url` ein Sprung zu einem Fragment des Dokuments
-/// ist: `url` hat ein Fragment und ist ohne Fragmente gleich der URL des
-/// Dokuments.
-pub(crate) fn is_fragment_navigation(host: &WindowHost, url: &Url) -> bool {
-    url.fragment().is_some() && url.equals(&host.url(), true)
+/// Ob die Navigation von `window` zu `url` ein Sprung zu einem Fragment
+/// seines Dokuments ist: `url` hat ein Fragment und ist ohne Fragmente
+/// gleich der URL des Dokuments.
+pub(crate) fn is_fragment_navigation(window: &WindowState, url: &Url) -> bool {
+    url.fragment().is_some() && url.equals(&window.url(), true)
 }
 
-/// *navigate to a fragment*: Die URL des Dokuments wird `url`; hat sich
-/// das Fragment geändert, kommt `hashchange` in einer Task.
-pub(crate) fn navigate_to_fragment(host: &WindowHost, url: Url) {
-    let old = host.url().clone();
+/// *navigate to a fragment* in `window`: Die URL des Dokuments wird `url`;
+/// hat sich das Fragment geändert, kommt `hashchange` in einer Task.
+pub(crate) fn navigate_to_fragment(host: &WindowHost, window: &WindowState, url: Url) {
+    let old = window.url();
     let changed = old.fragment() != url.fragment();
     let new_url = url.serialize(false);
-    host.set_url(url);
+    window.set_url(url);
     if changed {
-        host.queue_hash_change(old.serialize(false), new_url);
+        host.queue_hash_change(window.id, old.serialize(false), new_url);
     }
 }
 
 /// Die Task für `hashchange`: ein `HashChangeEvent` des Browsers am
-/// Fenster.
+/// Fenster `window`.
 pub(crate) fn fire_hash_change(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    window: &WindowState,
     old_url: &str,
     new_url: &str,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
+    let realm = window.realm;
     let (hash_change, record) =
         ui_events::create_hash_change(agent, scope, realm, old_url, new_url)?;
     event::set_trusted(agent, record);
-    let window = agent.global_object(scope, realm);
-    dispatch(agent, scope, host, hash_change, window, false)?;
+    let target = agent.global_this(scope, realm);
+    dispatch(agent, scope, host, hash_change, target, false)?;
     Ok(())
 }
 

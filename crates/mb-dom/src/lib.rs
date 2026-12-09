@@ -264,6 +264,9 @@ pub struct Document {
     payload: Vec<Payload>,
     /// Das Dokument jedes Knotens (*node document*), als Nummer.
     owner: Vec<u32>,
+    /// Das Dokument, in dem jeder Knoten entstand, als Nummer; es bleibt,
+    /// wenn er umzieht ([`Document::created_in`]).
+    created_in: Vec<u32>,
     /// Das Dokument, in dem neue Knoten entstehen
     /// ([`Document::set_creation_document`]).
     creation_document: u32,
@@ -280,9 +283,13 @@ pub struct Document {
     /// Ereignisschleife gibt, liegen sie hier, bis jemand
     /// [`Document::perform_microtask_checkpoint`] aufruft.
     microtasks: VecDeque<html::Microtask>,
-    /// Die `script`, die vorzubereiten sind
-    /// ([`Document::take_scripts_to_prepare`]).
-    scripts_to_prepare: Vec<NodeId>,
+    /// Die `script`, die vorzubereiten sind, und die `iframe`, die ins
+    /// Dokument kamen, in der Reihenfolge ihrer Schritte
+    /// ([`Document::take_post_connection`]).
+    post_connection: Vec<NodeId>,
+    /// Die `iframe`, die das Dokument verlassen haben
+    /// ([`Document::take_removed_frames`]).
+    removed_frames: Vec<NodeId>,
     /// Die Attr-Knoten der Attribute an Elementen, nach Element,
     /// Namensraum und lokalem Namen; diese drei bestimmen ein Attribut in
     /// der Liste eines Elements.
@@ -341,13 +348,15 @@ impl Document {
             next_sibling: Vec::new(),
             payload: Vec::new(),
             owner: Vec::new(),
+            created_in: Vec::new(),
             creation_document: 0,
             namespaces: Vec::new(),
             namespace_numbers: BTreeMap::new(),
             journal: Vec::new(),
             tree_version: 0,
             microtasks: VecDeque::new(),
-            scripts_to_prepare: Vec::new(),
+            post_connection: Vec::new(),
+            removed_frames: Vec::new(),
             attr_nodes: BTreeMap::new(),
             focused: None,
             attribute_versions: BTreeMap::new(),
@@ -447,6 +456,7 @@ impl Document {
         let index = self.next_index();
         self.generation.push(0);
         self.owner.push(owner);
+        self.created_in.push(owner);
         self.parent.push(NONE);
         self.first_child.push(NONE);
         self.last_child.push(NONE);

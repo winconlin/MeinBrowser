@@ -24,6 +24,16 @@
 //! aufrufen. Die Werte eines Schritts liegen in einem eigenen Bereich; nur
 //! das Ergebnis kommt in den des Aufrufers.
 //!
+//! Ein `WindowProxy` (HTML, Abschnitt 7.2.3) ist hier ein Proxy, der statt
+//! eines Handlers die Marke [`WINDOW_PROXY`] trägt; sein Ziel ist das
+//! `Window`, an das er weiterreicht ([`create_window_proxy`]). Jede interne
+//! Methode prüft die Marke zuerst und folgt dann den Schritten aus HTML für
+//! ein `Window` desselben Ursprungs, denn andere Ursprünge gibt es noch
+//! nicht: Fast alles geht ohne Prüfung an das `Window`; Array-Indizes
+//! nennen die Fenster der Frames im Dokument, die der Host kennt
+//! ([`crate::host::Host::window_proxy_child`]). Skripte sehen ihn nie als
+//! Proxy, denn es gibt keine Falle, die JavaScript ausführt.
+//!
 //! Neue Objekte für den Handler, die Beschreibung für `defineProperty` und
 //! das Array der Argumente für `apply` und `construct`, entstehen im
 //! aktuellen Realm ([`Agent::current_realm`]), wie die Spezifikation es
@@ -56,6 +66,9 @@ const FLAGS: usize = 2;
 const CALL: i32 = 1;
 /// Der Proxy hat [[Construct]].
 const CONSTRUCT: i32 = 2;
+/// Die Marke im Feld [[ProxyHandler]] eines `WindowProxy`: kein Objekt und
+/// nicht *null*, also nie der Handler eines Proxys aus JavaScript.
+const WINDOW_PROXY: i32 = 1;
 
 /// Was ein Schritt eines Proxys ergibt.
 pub(crate) enum Step<T> {
@@ -152,6 +165,92 @@ pub(crate) fn revoke(heap: &Heap, value: Value<'_>) {
         heap.set_proxy_field(object, TARGET, Value::NULL);
         heap.set_proxy_field(object, HANDLER, Value::NULL);
     }
+}
+
+/// Ein neuer `WindowProxy` für das globale Objekt `window` (HTML,
+/// Abschnitt 7.2.3): ein Proxy ohne [[Call]] und [[Construct]] mit der
+/// Marke [`WINDOW_PROXY`] statt eines Handlers.
+pub(crate) fn create_window_proxy<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    window: Local<'_>,
+) -> Completion<Local<'s>> {
+    if !is_object(agent.heap().get(window)) {
+        return type_error(agent);
+    }
+    let shape = agent.empty_shape(scope);
+    let proxy = agent
+        .heap_mut()
+        .alloc_object(scope, ObjectClass::Proxy, 0, shape, None)?;
+    let heap = agent.heap();
+    if let Kind::Object(cell) = heap.get(proxy).kind() {
+        heap.set_proxy_field(cell, TARGET, heap.get(window));
+        heap.set_proxy_field(cell, HANDLER, Value::int32(WINDOW_PROXY));
+        heap.set_proxy_field(cell, FLAGS, Value::int32(0));
+    }
+    Ok(proxy)
+}
+
+/// Das `Window` hinter dem `WindowProxy` `value` ([[Window]]); `None` für
+/// andere Werte, auch für andere Proxys.
+pub(crate) fn window_proxy_target<'h>(heap: &'h Heap, value: Value<'_>) -> Option<Value<'h>> {
+    let Kind::Object(object) = value.kind() else {
+        return None;
+    };
+    if heap.object_class(object) != Some(ObjectClass::Proxy) {
+        return None;
+    }
+    let marked = heap
+        .proxy_field(object, HANDLER)
+        .and_then(Value::as_int32)
+        .is_some_and(|mark| mark == WINDOW_PROXY);
+    if marked {
+        heap.proxy_field(object, TARGET)
+    } else {
+        None
+    }
+}
+
+/// Ist `cursor` ein `WindowProxy`, das `Window` dahinter in `scope`.
+fn window_of<'s>(heap: &Heap, scope: &'s Scope, cursor: Local<'_>) -> Option<Local<'s>> {
+    window_proxy_target(heap, heap.get(cursor)).map(|window| heap.local(scope, window))
+}
+
+/// Ist `cursor` ein `WindowProxy`, schreibt es sein `Window` hinein, damit
+/// die interne Methode dort weitergeht, und gibt `true`.
+fn forward_window(heap: &Heap, cursor: Local<'_>) -> bool {
+    match window_proxy_target(heap, heap.get(cursor)) {
+        Some(window) => {
+            heap.set(cursor, window);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Der `WindowProxy` unter dem Index `index` des `WindowProxy` von
+/// `window`, vom Host.
+fn window_child<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    window: Local<'_>,
+    index: u32,
+) -> Completion<Option<Local<'s>>> {
+    match agent.host() {
+        Some(host) => host.window_proxy_child(agent, scope, window, index),
+        None => Ok(None),
+    }
+}
+
+/// Ob der `WindowProxy` in `cursor` unter dem Index `index` ein Fenster
+/// zeigt.
+fn has_window_child(agent: &mut Agent, cursor: Local<'_>, index: u32) -> Completion<bool> {
+    agent.scope(|agent, inner| -> Completion<bool> {
+        let Some(window) = window_of(agent.heap(), inner, cursor) else {
+            return Ok(false);
+        };
+        Ok(window_child(agent, inner, window, index)?.is_some())
+    })
 }
 
 /// Ein Schritt eines Proxys: ein Lauf mit eigenem Bereich für die Werte,
@@ -307,6 +406,10 @@ pub(super) fn get_prototype_of<'s>(
     scope: &'s Scope,
     cursor: Local<'_>,
 ) -> Completion<Step<Option<Local<'s>>>> {
+    // [[GetPrototypeOf]] eines WindowProxy: die des `Window`.
+    if forward_window(agent.heap(), cursor) {
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "getPrototypeOf")? else {
             return Ok(Step::Forward);
@@ -336,6 +439,11 @@ pub(super) fn set_prototype_of(
     cursor: Local<'_>,
     prototype: Option<Local<'_>>,
 ) -> Completion<Step<bool>> {
+    // SetImmutablePrototype(this, V): Der Prototyp ist der des `Window`, und
+    // das hat einen unveränderlichen; dort gibt es dasselbe Ergebnis.
+    if forward_window(agent.heap(), cursor) {
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "setPrototypeOf")? else {
             return Ok(Step::Forward);
@@ -368,6 +476,9 @@ pub(super) fn set_prototype_of(
 
 /// [[IsExtensible]] (Abschnitt 10.5.3).
 pub(super) fn is_extensible(agent: &mut Agent, cursor: Local<'_>) -> Completion<Step<bool>> {
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        return Ok(Step::Done(true));
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "isExtensible")? else {
             return Ok(Step::Forward);
@@ -383,6 +494,9 @@ pub(super) fn is_extensible(agent: &mut Agent, cursor: Local<'_>) -> Completion<
 
 /// [[PreventExtensions]] (Abschnitt 10.5.4).
 pub(super) fn prevent_extensions(agent: &mut Agent, cursor: Local<'_>) -> Completion<Step<bool>> {
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        return Ok(Step::Done(false));
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "preventExtensions")? else {
             return Ok(Step::Forward);
@@ -403,6 +517,19 @@ pub(super) fn get_own_property<'s>(
     cursor: Local<'_>,
     key: PropertyKey<'_>,
 ) -> Completion<Step<Option<PropertyDescriptor<'s>>>> {
+    // Ein Index nennt das Fenster eines Frames, als Eigenschaft, die
+    // konfigurierbar ist; das verletzt die Invarianten von JavaScript mit
+    // Absicht. Sonst OrdinaryGetOwnProperty des `Window`.
+    if let Some(window) = window_of(agent.heap(), scope, cursor) {
+        let PropertyKey::Index(index) = key else {
+            forward_window(agent.heap(), cursor);
+            return Ok(Step::Forward);
+        };
+        let child = window_child(agent, scope, window, index)?;
+        return Ok(Step::Done(
+            child.map(|child| PropertyDescriptor::data(child, false, true, true)),
+        ));
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "getOwnPropertyDescriptor")? else {
             return Ok(Step::Forward);
@@ -467,6 +594,14 @@ pub(super) fn define_own_property(
     key: PropertyKey<'_>,
     descriptor: &PropertyDescriptor<'_>,
 ) -> Completion<Step<bool>> {
+    // Indizes lassen sich nicht anlegen; sonst wie am `Window`.
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        if matches!(key, PropertyKey::Index(_)) {
+            return Ok(Step::Done(false));
+        }
+        forward_window(agent.heap(), cursor);
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "defineProperty")? else {
             return Ok(Step::Forward);
@@ -522,6 +657,18 @@ pub(super) fn has_property(
     cursor: Local<'_>,
     key: PropertyKey<'_>,
 ) -> Completion<Step<bool>> {
+    // OrdinaryHasProperty mit [[GetOwnProperty]] des WindowProxy: ein
+    // Frame unter dem Index, sonst wie am `Window`, das keine Indizes hat.
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        if let PropertyKey::Index(index) = key {
+            let found = has_window_child(agent, cursor, index)?;
+            if found {
+                return Ok(Step::Done(true));
+            }
+        }
+        forward_window(agent.heap(), cursor);
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "has")? else {
             return Ok(Step::Forward);
@@ -558,6 +705,17 @@ pub(super) fn get<'s>(
     key: PropertyKey<'_>,
     receiver: Local<'_>,
 ) -> Completion<Step<Local<'s>>> {
+    // OrdinaryGet mit [[GetOwnProperty]] des WindowProxy: ein Frame unter
+    // dem Index, sonst wie am `Window`, mit demselben Empfänger.
+    if let Some(window) = window_of(agent.heap(), scope, cursor) {
+        if let PropertyKey::Index(index) = key
+            && let Some(child) = window_child(agent, scope, window, index)?
+        {
+            return Ok(Step::Done(child));
+        }
+        forward_window(agent.heap(), cursor);
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "get")? else {
             return Ok(Step::Forward);
@@ -596,6 +754,15 @@ pub(super) fn set(
     value: Local<'_>,
     receiver: Local<'_>,
 ) -> Completion<Step<bool>> {
+    // Ein Index lässt sich nicht setzen; sonst OrdinarySet des `Window` mit
+    // demselben Empfänger.
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        if matches!(key, PropertyKey::Index(_)) {
+            return Ok(Step::Done(false));
+        }
+        forward_window(agent.heap(), cursor);
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "set")? else {
             return Ok(Step::Forward);
@@ -632,6 +799,16 @@ pub(super) fn delete(
     cursor: Local<'_>,
     key: PropertyKey<'_>,
 ) -> Completion<Step<bool>> {
+    // Ein Index geht nur zu löschen, wenn dort kein Frame ist; sonst wie
+    // am `Window`.
+    if window_proxy_target(agent.heap(), agent.heap().get(cursor)).is_some() {
+        if let PropertyKey::Index(index) = key {
+            let found = has_window_child(agent, cursor, index)?;
+            return Ok(Step::Done(!found));
+        }
+        forward_window(agent.heap(), cursor);
+        return Ok(Step::Forward);
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "deleteProperty")? else {
             return Ok(Step::Forward);
@@ -688,6 +865,17 @@ pub(super) fn own_property_keys<'s>(
     scope: &'s Scope,
     cursor: Local<'_>,
 ) -> Completion<Step<Vec<PropertyKey<'s>>>> {
+    // Erst die Indizes der Frames, dann die Schlüssel des `Window`.
+    if let Some(window) = window_of(agent.heap(), scope, cursor) {
+        let length = match agent.host() {
+            Some(host) => host.window_proxy_length(agent, window)?,
+            None => 0,
+        };
+        agent.spend_execution_steps(u64::from(length))?;
+        let mut keys: Vec<PropertyKey<'s>> = (0..length).map(PropertyKey::Index).collect();
+        keys.extend(super::own_property_keys(agent, scope, window)?);
+        return Ok(Step::Done(keys));
+    }
     step(agent, |agent, inner| {
         let Some(trap) = trap(agent, inner, cursor, "ownKeys")? else {
             return Ok(Step::Forward);
