@@ -49,6 +49,7 @@ use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
 use crate::bindings::document_type::DOCUMENT_TYPE;
 use crate::bindings::dom_implementation::{DOM_IMPLEMENTATION, XML_DOCUMENT};
+use crate::bindings::dom_parsing::{DOM_PARSER, XML_SERIALIZER};
 use crate::bindings::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
@@ -1082,6 +1083,8 @@ impl Host for WindowHost {
             &DOCUMENT,
             &XML_DOCUMENT,
             &DOM_IMPLEMENTATION,
+            &DOM_PARSER,
+            &XML_SERIALIZER,
             &DOCUMENT_TYPE,
             &DOCUMENT_FRAGMENT,
             &ELEMENT,

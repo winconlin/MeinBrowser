@@ -9,7 +9,8 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 19a `reflect.rs` und `html_element.rs`, seit 19b `attr.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
-`location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`),
+`location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`
+und `dom_parsing.rs`),
 die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
@@ -17,7 +18,8 @@ und `crates/mb-dom/src/attributes.rs`, seit 19b auch
 seit 19c `crates/mb-dom/src/serialize.rs` und
 `crates/mb-dom/src/interaction.rs`, seit 19d `crates/mb-dom/src/forms.rs`
 (Formularbesitzer) und `crates/mb-dom/src/input.rs` (Werte und Auswahl
-im Text), seit 20a `crates/mb-dom/src/documents.rs` (mehrere Dokumente).
+im Text), seit 20a `crates/mb-dom/src/documents.rs` (mehrere Dokumente)
+und die *XML serialization* in `crates/mb-xml/src/serialize.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
 Die Bindings sind von Hand geschrieben, in der Form, die
@@ -33,9 +35,10 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
 | `CustomEvent`, `UIEvent`, `FocusEvent`, `MouseEvent`, `WheelEvent`, `KeyboardEvent`, `CompositionEvent`, `TextEvent`, `HashChangeEvent`, `BeforeUnloadEvent` | seit 19c alle Mitglieder mit den alten `init…Event`, Konstruktoren außer bei `TextEvent` und `BeforeUnloadEvent` ([Markup, Ereignisse und Interaktion](#markup-ereignisse-und-interaktion-19c)) |
 | `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`; navigiert wird nur zu einem Fragment |
-| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild` |
-| `Document` | seit 20a der Konstruktor und `implementation` ([Mehrere Dokumente](#mehrere-dokumente-20a)); seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
+| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild`, seit 20a `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace` |
+| `Document` | seit 20a der Konstruktor und `implementation` ([Mehrere Dokumente](#mehrere-dokumente-20a)); seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 20a `rootElement` aus SVG 2, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DOMImplementation`, `XMLDocument` | seit 20a alle Mitglieder |
+| `DOMParser`, `XMLSerializer` | seit 20a alle Mitglieder ([DOMParser und XMLSerializer](#domparser-und-xmlserializer-20a)) |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
 | `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
@@ -612,12 +615,67 @@ ein Knoten der Art `Document` mit eigenen Angaben.
   den Speicher der Seite; ein neues Dokument bezahlt seine Knoten wie
   jeder andere Knoten. Der Speicher gibt Dokumente so wenig frei wie
   andere Knoten.
+- **Links und Formulare** in einem Dokument ohne Browsing-Kontext
+  *cannot navigate*: `click()` an einem Link ändert das Fenster nicht,
+  und ein Formular schickt dort kein `submit`.
 - Abweichungen: `open`, `write` und `close` werfen an einem
   HTML-Dokument ohne Browsing-Kontext `NotSupportedError`, bis 20c
   Browsing-Kontexte bringt; ein `base` zählt in diesen Dokumenten noch
-  nicht. `innerHTML` und `outerHTML` an Elementen eines XML-Dokuments
-  werfen bis 20a-2 `NotSupportedError` (*XML serialization* und der
-  Fragment-Parser für XML).
+  nicht.
+
+## DOMParser und XMLSerializer (20a)
+
+Seit 20a-2 (`bindings/dom_parsing.rs`, *XML serialization* in
+`crates/mb-xml/src/serialize.rs`):
+
+- **`DOMParser.parseFromString()`** legt ein neues Dokument im Speicher
+  der Seite an, mit dem *content type* aus dem zweiten Argument und der
+  URL des Fensters; ein anderer Typ wirft einen TypeError. HTML parst der
+  Dokumentparser mit abgeschalteten Skripten in Stücken zu 4096 Zeichen
+  oder Knoten, die er nach jedem Stück bezahlt; `noscript` ist dort also
+  gewöhnliches Markup, und ohne Doctype ist der Modus „BackCompat“. XML
+  liest mb-xml am Stück; danach bezahlt die Seite die Knoten und die
+  Zeichen, die Entitäten eingesetzt haben. Ein Fehler im XML lässt nur
+  ein Element `parsererror` im Namensraum von Mozilla mit der Meldung als
+  Text übrig. Jedes `script` im neuen Dokument gilt als gestartet und
+  läuft auch im Dokument des Fensters nicht. Das Dokument hat die
+  Schnittstelle `Document`, nicht `XMLDocument`, wie die WPT es erwarten.
+- **`XMLSerializer.serializeToString()`** gibt die *XML serialization*
+  ohne *require well-formed*; ein `Attr` gibt die leere Zeichenkette.
+- **Markup in XML-Dokumenten.** Die Getter von `innerHTML` und
+  `outerHTML` serialisieren dort als XML mit *require well-formed*; was
+  kein wohlgeformtes XML ergäbe, wirft `InvalidStateError`. Die Setter
+  und `insertAdjacentHTML` parsen mit dem *XML fragment parsing
+  algorithm*: Das Markup kommt zwischen Start- und End-Tag des Kontexts,
+  der jedes Präfix und den Standardnamensraum deklariert, die dort
+  gelten, in ein neues Dokument; ein Fehler wirft `SyntaxError`, und die
+  Kinder des Wurzelelements ziehen in ein `DocumentFragment`. Skripte
+  darin gelten als gestartet.
+- **Namensräume an `Node`.** `lookupPrefix`, `lookupNamespaceURI` und
+  `isDefaultNamespace` folgen *locate a namespace* und *locate a
+  namespace prefix* (mb-dom `node_api.rs`) und bezahlen jedes Element auf
+  dem Weg nach oben.
+- **`Document.rootElement`** (SVG 2) ist das Dokumentelement, wenn es ein
+  `svg` aus SVG ist, sonst *null*.
+- **Grenzen.** Der Serialisierer kommt ohne Rekursion aus; er bezahlt
+  jeden Knoten, jedes Attribut und je 16 Codeeinheiten der Ausgabe einen
+  Schritt. Geschwister teilen sich die Tabelle der Präfixe, bis eins sie
+  ändert; erst die Kopie kostet.
+- Abweichungen wie in Browsern (WPT
+  `XMLSerializer-serializeToString.html`): Ein Attribut ohne Namensraum
+  mit dem Namen `xmlns` gilt wie eine Deklaration des
+  Standardnamensraums, und ein Attribut behält sein Präfix nur, wenn es
+  dort noch für keinen Namensraum gilt. Zwei Fälle dieser Datei bleiben
+  offen, weil sie anderen Fällen derselben Datei oder dem Standard
+  widersprechen (ein ungenutztes Präfix soll trotzdem ersetzt werden;
+  `xmlns=""` soll an einem Element ohne Namensraum bleiben).
+- Mit *require well-formed*, also in `innerHTML` und `outerHTML`, weicht
+  der Serialisierer vom Standard ab, wo dieser kein gültiges oder ein
+  anderes XML ergäbe: Ein erzeugtes Präfix überspringt Präfixe, die dort
+  schon gebunden sind, ein verdecktes Präfix steht nicht mehr für seinen
+  alten Namensraum, und `xmlns=""` ist erlaubt (nur ein Präfix lässt sich
+  nicht aufheben). `XMLSerializer` folgt in den ersten beiden Fällen dem
+  Standard, wie die WPT es festhalten (DOM Parsing Issues 44 und 45).
 
 ## Selektoren
 
@@ -818,8 +876,6 @@ Später oder auf anderen Spuren:
   (Shadow DOM), `document.all`
 - `moveBefore` aus `ParentNode`, das Knoten verschiebt, ohne sie zu
   entfernen und wieder einzufügen
-- `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`, die
-  Attribute für Namensräume lesen
 - der Konstruktor von `ProcessingInstruction` und ihre Pseudo-Attribute,
   die der DOM Standard erst seit Kurzem hat
 - Die Tabelle der Namensräume hält URLs als UTF-8; ein Namensraum mit
@@ -848,8 +904,7 @@ Später oder auf anderen Spuren:
   andere Fenster und `download`; `valueOf`, `@@toPrimitive` und die
   Operationen von `Location` als [LegacyUnforgeable] am Objekt (die
   Laufzeit kennt das nur für Attribute) und `ancestorOrigins` (es gibt
-  noch kein `DOMStringList`); *XML serialization* und der Fragment-Parser
-  für XML; `label` und `summary` als Aktivierung; Fokus nach CSS über
+  noch kein `DOMStringList`); `label` und `summary` als Aktivierung; Fokus nach CSS über
   `hidden` hinaus, Reihenfolge mit
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
@@ -863,10 +918,13 @@ Später oder auf anderen Spuren:
   `#rrggbb` und `#rgb`), `dirName`, der Setter für Indizes an `select`
   und `HTMLOptionsCollection`, die Wiederherstellung von Formularen und
   die Eingabe über Tastatur und Maus
-- Aus 20a: `DOMParser` und `XMLSerializer` (20a-2), `open`, `write` und
-  `close` an HTML-Dokumenten ohne Browsing-Kontext (20c), `base` in
-  anderen Dokumenten als dem des Fensters, und ein Speicher, der
-  Dokumente und Knoten wieder freigibt
+- Aus 20a: `open`, `write` und `close` an HTML-Dokumenten ohne
+  Browsing-Kontext (20c), `base` in anderen Dokumenten als dem des
+  Fensters, ein Speicher, der Dokumente und Knoten wieder freigibt,
+  Trusted Types in `parseFromString`, `createContextualFragment` (Ranges,
+  Codex), `setHTMLUnsafe()`, `parseHTMLUnsafe()` und die anderen neuen
+  Methoden für Markup, und Seiten aus `.xhtml`-Dateien, die der
+  WPT-Läufer noch nicht lädt
 
 ## Prüfung
 
@@ -998,8 +1056,13 @@ Später oder auf anderen Spuren:
   mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
   zugleich kommen. `cargo test -p mb-dom documents` prüft seit 20a das
   Dokument neuer Knoten, das Übernehmen samt Attributen, Template-Inhalte
-  in ihrem trägen Dokument, die Kopie eines Dokuments und das Gerüst von
-  `createHTMLDocument`.
+  in ihrem trägen Dokument, auch tief verschachtelte, die Kopie eines
+  Dokuments und das Gerüst von `createHTMLDocument`. `cargo test -p
+  mb-xml serialize` prüft seit 20a-2 die *XML serialization*: Namensräume
+  und Maskieren hin und zurück, Präfixe, leere HTML-Elemente,
+  *require well-formed*, Template-Inhalte, die Arbeit und tiefe Bäume;
+  `cargo test -p mb-web dom_parsing` `DOMParser`, `XMLSerializer`, die
+  Suche nach Namensräumen und Markup in XML-Dokumenten.
   `cargo test -p mb-html fragment_parser` prüft, dass der Fragment-Parser
   in Stücken denselben Baum baut wie am Stück und nach der verlangten
   Menge neuer Knoten anhält, auch wenn sie lange Attribute tragen;

@@ -292,8 +292,8 @@ nennt.
 
 ### Auswahl
 
-Neun Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
-`html/dom/reflection-` (seit Schritt 19a; nur die Dateien
+Zehn Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`domparsing/` (seit Schritt 20a), `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
 `html/dom/reflection-*.html`, ohne Unterverzeichnisse),
 `html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
@@ -305,8 +305,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.873 Dateien. Die
-Testdaten enthalten die neun Bereiche und die 33 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.957 Dateien. Die
+Testdaten enthalten die zehn Bereiche und die 33 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -369,22 +369,27 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `dom/events` | 178 | 125 | 543 von 761 | 71,3 % |
-| `dom/nodes` | 360 | 307 | 8.010 von 9.937 | 80,6 % |
+| `dom/nodes` | 360 | 309 | 8.122 von 9.946 | 81,6 % |
+| `domparsing` | 84 | 56 | 265 von 1.928 | 13,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/forms` | 504 | 437 | 2.174 von 4.825 | 45,0 % |
-| `html/semantics/scripting-1` | 493 | 385 | 1.466 von 2.826 | 51,8 % |
+| `html/semantics/scripting-1` | 493 | 385 | 1.474 von 2.826 | 52,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 133 von 267 | 49,8 % |
+| `html/webappapis/scripting` | 112 | 76 | 138 von 267 | 51,6 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
 | `webidl/ecmascript-binding` | 44 | 35 | 164 von 269 | 60,9 % |
-| **alle** | 1.873 | 1.486 | 73.501 von 80.525 | 91,2 % |
+| **alle** | 1.957 | 1.544 | 73.891 von 82.462 | 89,6 % |
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, gut dreimal so
-viele wie die übrigen acht Bereiche zusammen; ihr Anteil sagt also wenig
-über den Rest. Ohne sie bestehen 12.580 von 19.223 Untertests (65,4 %),
-Harness OK in 1.475 von 1.862 Dateien; vor Schritt 20a waren es 7.715 von
-14.907 (51,8 %) und 1.464. Ohne sie und ohne die Formulare bestehen
-10.406 von 14.398 (72,3 %), Harness OK in 1.038; vor Schritt 19d
+viele wie die übrigen neun Bereiche zusammen; ihr Anteil sagt also wenig
+über den Rest. Ohne sie bestehen 12.970 von 21.160 Untertests (61,2 %),
+Harness OK in 1.533 von 1.946 Dateien; ohne den neuen Bereich
+`domparsing/` sind es 12.705 von 19.232 (66,0 %) und 1.477 von 1.862,
+nach dem ersten Teil von 20a waren es 12.580 von 19.223 (65,4 %) und
+1.475, vor Schritt 20a 7.715 von 14.907 (51,8 %) und 1.464. Ohne sie und
+ohne die Formulare bestehen 10.796 von 16.335 (66,0 %), Harness OK in
+1.096; ohne `domparsing/` 10.531 von 14.407 (73,0 %) und 1.040, nach dem
+ersten Teil von 20a 10.406 von 14.398 (72,3 %) und 1.038; vor Schritt 19d
 waren es 5.486 von 10.081 (54,4 %) und 1.026, danach
 5.541 von 10.082 (55,0 %) und 1.027; vor Schritt 19c 4.798 (47,7 %) und
 1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
@@ -394,9 +399,9 @@ früher abbrachen, jetzt weiter kommen. In den Formularen bestanden vor
 eine weniger ist, liegt an Dateien zum Absenden, die auf eine Navigation
 warten, die `submit()` noch nicht macht.
 
-Der Release-Build braucht für alle 1.873 Dateien gut dreieinhalb Minuten
+Der Release-Build brauchte am 8.12.2026 für alle 1.957 Dateien gut zweieinhalb Minuten
 auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
-242 TIMEOUT und in 145 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+251 TIMEOUT und in 162 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -538,7 +543,26 @@ besteht 434 statt 1 von zuvor 2 Untertests, `DOMImplementation-hasFeature.html`
 `the-template-element/` besteht `template-content.html` 216 statt 0, dazu
 die Tests zum Dokument der Template-Inhalte, soweit sie keine Frames
 brauchen. Weiter scheitern Tests, die ein Dokument in einem `iframe`
-laden (20c), und solche mit `DOMParser` (20a-2).
+laden (20c).
+
+Mit `DOMParser`, `XMLSerializer`, Markup in XML-Dokumenten und der Suche
+nach Namensräumen (zweiter Teil von 20a, [m2-dom-bindings.md](m2-dom-bindings.md#domparser-und-xmlserializer-20a))
+bestehen in den übrigen Bereichen 125 Untertests mehr, keine Datei
+weniger. `Node-lookupNamespaceURI.html` besteht 75 statt 0 von 75, die
+Selektortests mit Namensräumen in XML laufen jetzt durch
+(`ParentNode-querySelector-namespace-tagname-attribute.html` von ERROR zu
+OK), und unter `the-template-element/` bestehen die Tests zum Serialisieren
+in XHTML-Dokumenten. Der neue Bereich `domparsing/` besteht 265 von 1.928
+Untertests, Harness OK in 56 von 84 Dateien; vorher waren es 110 und 54.
+Ganz bestehen etwa `DOMParser-parseFromString-xml.html`,
+`DOMParser-parseFromString-xml-parsererror.html`,
+`DOMParser-parseFromString-html.html` und
+`DOMParser-parseFromString-xml-scripting-support-disabled.html`;
+`XMLSerializer-serializeToString.html` besteht 31 von 33 (zu den beiden
+übrigen siehe m2-dom-bindings.md). Die meisten übrigen Untertests dort
+gehören zu Vorschlägen (`tentative/`, Trusted Types, `setHTMLUnsafe()`
+und die anderen neuen Methoden für Markup), zu
+`createContextualFragment` (Ranges) oder brauchen Frames.
 
 ## Befunde
 

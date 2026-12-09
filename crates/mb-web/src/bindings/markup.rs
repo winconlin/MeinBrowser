@@ -22,26 +22,34 @@
 //! geparsten Markup gelten als schon gestartet
 //! ([`ScriptingMode::Inert`]) und laufen nie.
 //!
-//! Für XML-Dokumente fehlen *XML serialization* und der Fragment-Parser
-//! für XML; dort werfen Getter und Setter *NotSupportedError*. Shadow
-//! Roots gibt es noch nicht, also auch nicht ihr `innerHTML`.
+//! In XML-Dokumenten (seit 20a) serialisieren die Getter als XML mit
+//! *require well-formed* ([`mb_xml::serialize`]); was nicht wohlgeformt
+//! wäre, wirft *InvalidStateError*. Die Setter parsen mit dem *XML
+//! fragment parsing algorithm*: Das Markup kommt zwischen Start- und
+//! End-Tag des Kontexts mit allen Namensräumen, die dort gelten, in ein
+//! neues Dokument; ein Fehler wirft *SyntaxError*. Shadow Roots gibt es
+//! noch nicht, also auch nicht ihr `innerHTML`.
 
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
 
 use mb_base::DomString;
-use mb_dom::{Document, DomError, Namespace, NodeId, NodeKind};
+use std::collections::BTreeSet;
+
+use mb_dom::{ContentType, Document, DomError, Namespace, NodeId, NodeKind, ScriptFlags};
 use mb_html::{FragmentParser, Options, ScriptingMode};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{idl, implements, throw_dom_exception, throw_type_error};
+use mb_xml::SerializeError;
 
+use super::dom_parsing::serialize_well_formed;
 use super::element::ELEMENT;
 use super::node::{charge_mutation, finish_mutation, node_argument, this_node, wrap_option};
 use super::{
-    dom_string_value, entry, measure, require_arguments, spend_units, throw_dom_error,
+    dom_string_value, entry, measure, require_arguments, spend_nodes, spend_units, throw_dom_error,
     to_dom_string, to_dom_string_null_empty,
 };
 use crate::script::host::WindowHost;
@@ -110,9 +118,15 @@ fn get_inner_html<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
-    let markup = serialize(agent, scope, call, &host, node, |document, work| {
-        document.serialize_children(node, true, work)
-    })?;
+    let markup = serialize(
+        agent,
+        scope,
+        call,
+        &host,
+        node,
+        |document, work| document.serialize_children(node, true, work),
+        |document, work| mb_xml::serialize_children(document, node, true, work),
+    )?;
     dom_string_value(agent, scope, &markup)
 }
 
@@ -124,36 +138,45 @@ fn get_outer_html<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
-    let markup = serialize(agent, scope, call, &host, node, |document, work| {
-        document.serialize_outer(node, true, work)
-    })?;
+    let markup = serialize(
+        agent,
+        scope,
+        call,
+        &host,
+        node,
+        |document, work| document.serialize_outer(node, true, work),
+        |document, work| mb_xml::serialize(document, node, true, work),
+    )?;
     dom_string_value(agent, scope, &markup)
 }
 
-/// Serialisiert mit `run` und bezahlt die Arbeit dabei. Skripte laufen,
-/// solange es diese Bindings gibt; der Text in `noscript` kommt also roh
-/// heraus.
+/// Serialisiert in einem HTML-Dokument mit `html`, sonst mit `xml`, und
+/// bezahlt die Arbeit dabei. Skripte laufen, solange es diese Bindings
+/// gibt; der Text in `noscript` kommt also roh heraus.
 fn serialize(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
     node: NodeId,
-    run: impl FnOnce(&Document, &mut dyn FnMut(usize) -> bool) -> Option<DomString>,
+    html: impl FnOnce(&Document, &mut dyn FnMut(usize) -> bool) -> Option<DomString>,
+    xml: impl FnOnce(&Document, &mut dyn FnMut(usize) -> bool) -> Result<DomString, SerializeError>,
 ) -> Completion<DomString> {
-    if !host.document.borrow().is_html_document(node) {
-        return Err(xml_not_supported(agent, scope, call));
-    }
     let document = host.document.borrow();
-    measure(agent, |work| run(&document, work))
-}
-
-fn xml_not_supported(
-    agent: &mut Agent,
-    scope: &Scope,
-    call: &BuiltinCall<'_, '_>,
-) -> mb_js::agent::Abrupt {
-    throw_dom_error(agent, scope, call.realm, DomError::NotSupported)
+    if document.is_html_document(node) {
+        return measure(agent, |work| html(&document, work));
+    }
+    let markup = serialize_well_formed(agent, &document, xml)?;
+    drop(document);
+    markup.ok_or_else(|| {
+        throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            "InvalidStateError",
+            "Das Markup wäre kein wohlgeformtes XML.",
+        )
+    })
 }
 
 // Schreiben
@@ -171,7 +194,7 @@ fn parse_fragment(
     markup: &DomString,
 ) -> Completion<NodeId> {
     if !host.document.borrow().is_html_document(context) {
-        return Err(xml_not_supported(agent, scope, call));
+        return parse_xml_fragment(agent, scope, call, host, context, markup);
     }
     spend_units(agent, markup.len())?;
     // Was bis hier entstand, ist bezahlt; ab hier ist neu, was der Parser
@@ -195,6 +218,178 @@ fn parse_fragment(
             return Ok(parser.fragment());
         }
     }
+}
+
+/// *XML fragment parsing algorithm* mit dem Element `context`: das Markup
+/// zwischen Start- und End-Tag des Kontexts, mit den Namensräumen, die
+/// dort gelten, in einem neuen Dokument. Ein Fehler wirft *SyntaxError*;
+/// sonst kommen die Kinder des Wurzelelements in ein neues
+/// `DocumentFragment` im Dokument des Kontexts. Skripte darin gelten als
+/// gestartet.
+fn parse_xml_fragment(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    context: NodeId,
+    markup: &DomString,
+) -> Completion<NodeId> {
+    spend_units(agent, markup.len())?;
+    host.charge_growth()?;
+    let tags = {
+        let document = host.document.borrow();
+        measure(agent, |work| context_tags(&document, context, work))?
+    };
+    let Some((start, end)) = tags else {
+        return Err(xml_syntax_error(agent, scope, call));
+    };
+    let mut text = start;
+    text.push_str(&markup.to_string_lossy());
+    text.push_str(&end);
+    let temporary =
+        host.document
+            .borrow_mut()
+            .create_document(false, ContentType::ApplicationXml, false);
+    let parsed = mb_xml::parse_into(
+        &mut host.document.borrow_mut(),
+        temporary,
+        &text,
+        &mb_xml::Options::default(),
+    );
+    spend_units(agent, parsed.expanded)?;
+    charge_written_nodes(agent, host, 0)?;
+    let root = {
+        let document = host.document.borrow();
+        document.document_element(temporary).filter(|&root| {
+            document.first_child(temporary) == Some(root) && document.next_sibling(root).is_none()
+        })
+    };
+    let root = match (parsed.error, root) {
+        (None, Some(root)) => root,
+        _ => return Err(xml_syntax_error(agent, scope, call)),
+    };
+    let mut store = host.document.borrow_mut();
+    let source = store.template_contents(root).unwrap_or(root);
+    let fragment = store.in_document(context, Document::create_fragment);
+    let mut moved = 0usize;
+    while let Some(child) = store.first_child(source) {
+        moved = moved.saturating_add(1);
+        let appended = store.append(fragment, child);
+        debug_assert!(
+            appended.is_ok(),
+            "ein Fragment nimmt jeden Knoten aus einem Element"
+        );
+        if appended.is_err() {
+            break;
+        }
+    }
+    let mut current = store.first_child(fragment);
+    while let Some(node) = current {
+        moved = moved.saturating_add(1);
+        if let Some(flags) = store.script_flags(node) {
+            store.set_script_flags(
+                node,
+                ScriptFlags {
+                    already_started: true,
+                    ..flags
+                },
+            );
+        }
+        current = store.following(node, fragment);
+    }
+    drop(store);
+    spend_nodes(agent, moved)?;
+    Ok(fragment)
+}
+
+/// Start- und End-Tag von `context` für den XML-Parser: der qualifizierte
+/// Name, dazu jedes Präfix und der Standardnamensraum, die dort gelten
+/// (*locate a namespace*), vom nächsten Element aus gesucht.
+fn context_tags(
+    document: &Document,
+    context: NodeId,
+    work: &mut dyn FnMut(usize) -> bool,
+) -> Option<Option<(String, String)>> {
+    let Some(name) = document.qualified_name(context) else {
+        return Some(None);
+    };
+    let name = name.to_string_lossy();
+    let mut seen: BTreeSet<Option<DomString>> = BTreeSet::new();
+    let mut declarations: Vec<(Option<DomString>, DomString)> = Vec::new();
+    let mut declare = |prefix: Option<DomString>, value: DomString| {
+        let reserved = prefix
+            .as_ref()
+            .is_some_and(|prefix| *prefix == "xml" || *prefix == "xmlns");
+        if !reserved && seen.insert(prefix.clone()) && !value.is_empty() {
+            declarations.push((prefix, value));
+        }
+    };
+    let mut current = Some(context);
+    while let Some(node) = current {
+        if !work(1) {
+            return None;
+        }
+        let element = document.element(node)?;
+        if let Some(url) = element
+            .namespace
+            .and_then(|namespace| document.namespace_url(namespace))
+        {
+            declare(element.prefix.clone(), DomString::from(url));
+        }
+        for attribute in &element.attributes {
+            if attribute.namespace != Some(Namespace::Xmlns) {
+                continue;
+            }
+            match &attribute.prefix {
+                Some(prefix) if *prefix == "xmlns" => {
+                    declare(Some(attribute.local_name.clone()), attribute.value.clone());
+                }
+                None if attribute.local_name == "xmlns" => {
+                    declare(None, attribute.value.clone());
+                }
+                _ => {}
+            }
+        }
+        current = document
+            .parent(node)
+            .filter(|&parent| document.element(parent).is_some());
+    }
+    let mut start = format!("<{name}");
+    for (prefix, value) in declarations {
+        match prefix {
+            Some(prefix) => {
+                start.push_str(" xmlns:");
+                start.push_str(&prefix.to_string_lossy());
+            }
+            None => start.push_str(" xmlns"),
+        }
+        start.push_str("=\"");
+        for character in value.to_string_lossy().chars() {
+            match character {
+                '&' => start.push_str("&amp;"),
+                '<' => start.push_str("&lt;"),
+                '"' => start.push_str("&quot;"),
+                other => start.push(other),
+            }
+        }
+        start.push('"');
+    }
+    start.push('>');
+    Some(Some((start, format!("</{name}>"))))
+}
+
+fn xml_syntax_error(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> mb_js::agent::Abrupt {
+    throw_dom_exception(
+        agent,
+        scope,
+        call.realm,
+        "SyntaxError",
+        "Das Markup ist kein wohlgeformtes XML.",
+    )
 }
 
 /// `innerHTML` schreiben: Das Fragment ersetzt alle Kinder, bei einem

@@ -268,5 +268,15 @@ mod tests {
             ),
             "true"
         );
+
+        // DOMParser und XMLSerializer, Markup in einem XML-Dokument und die
+        // Suche nach Namensräumen; das Skript aus dem HTML läuft nicht.
+        let mut page = seed("dom-parsing");
+        assert_eq!(kinds(&page), []);
+        let root = "<q:r xmlns:q=\"urn:q\" xmlns=\"urn:d\"><q:t/><u/><v/></q:r>";
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            format!("{root},{root},parsererror,q,urn:d,true,SyntaxError")
+        );
     }
 }

@@ -135,11 +135,34 @@ pub fn url(data: &[u8]) {
     assert_eq!(pairs, mb_url::form_urlencoded::parse(serialized.as_bytes()));
 }
 
+/// Work for one XML serialization; see `mb_xml::serialize`.
+const MAX_SERIALIZE_STEPS: usize = 1 << 20;
+
 pub fn xml(data: &[u8]) {
     if data.len() > MAX_INPUT {
         return;
     }
-    black_box(mb_xml::parse(data, &mb_xml::Options::default()));
+    let parsed = mb_xml::parse(data, &mb_xml::Options::default());
+    let document = &parsed.document;
+    let root = document.root();
+    let serialize = |well_formed: bool| {
+        let mut steps = 0usize;
+        let mut work = |cost: usize| {
+            steps = steps.saturating_add(cost);
+            steps <= MAX_SERIALIZE_STEPS
+        };
+        mb_xml::serialize(document, root, well_formed, &mut work)
+    };
+    black_box(serialize(false));
+    // What serializes as well-formed XML from a well-formed document parses
+    // again.
+    if parsed.error.is_none()
+        && let Ok(markup) = serialize(true)
+    {
+        let text = markup.to_string_lossy();
+        let again = mb_xml::parse(text.as_bytes(), &mb_xml::Options::default());
+        assert_eq!(again.error, None, "{text}");
+    }
 }
 
 pub fn png(data: &[u8]) {

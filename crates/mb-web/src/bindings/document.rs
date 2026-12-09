@@ -77,6 +77,9 @@
 //!   [SameObject] readonly attribute HTMLCollection anchors;
 //!   [SameObject] readonly attribute HTMLCollection applets;
 //! };
+//! partial interface Document { // SVG 2, Abschnitt 5.13
+//!   readonly attribute SVGSVGElement? rootElement;
+//! };
 //! ```
 //!
 //! Die Sammlungen sind lebende `HTMLCollection` am Dokument
@@ -150,6 +153,7 @@ static INPUT_ENCODING_GETTER: Builtin = entry("get inputEncoding", 0, get_charac
 static CONTENT_TYPE_GETTER: Builtin = entry("get contentType", 0, get_content_type);
 static DOCTYPE_GETTER: Builtin = entry("get doctype", 0, get_doctype);
 static DOCUMENT_ELEMENT_GETTER: Builtin = entry("get documentElement", 0, get_document_element);
+static ROOT_ELEMENT_GETTER: Builtin = entry("get rootElement", 0, get_root_element);
 static READY_STATE_GETTER: Builtin = entry("get readyState", 0, get_ready_state);
 static TITLE_GETTER: Builtin = entry("get title", 0, get_title);
 static TITLE_SETTER: Builtin = entry("set title", 1, set_title);
@@ -159,7 +163,7 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 30] = [
+static ATTRIBUTES: [Attribute; 31] = [
     Attribute::readonly("implementation", &IMPLEMENTATION_GETTER),
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
@@ -204,6 +208,7 @@ static ATTRIBUTES: [Attribute; 30] = [
         unforgeable: true,
     },
     Attribute::readonly("activeElement", &ACTIVE_ELEMENT_GETTER),
+    Attribute::readonly("rootElement", &ROOT_ELEMENT_GETTER),
 ];
 
 static ACTIVE_ELEMENT_GETTER: Builtin = entry("get activeElement", 0, focus::get_active_element);
@@ -411,6 +416,21 @@ fn get_document_element<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     top_level(agent, scope, call, Document::document_element)
+}
+
+/// `rootElement`: das Dokumentelement, wenn es ein `svg` aus SVG ist.
+fn get_root_element<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    top_level(agent, scope, call, |document, this| {
+        document.document_element(this).filter(|&root| {
+            document.element(root).is_some_and(|element| {
+                element.namespace == Some(Namespace::Svg) && element.local_name == *"svg"
+            })
+        })
+    })
 }
 
 fn get_head<'s>(

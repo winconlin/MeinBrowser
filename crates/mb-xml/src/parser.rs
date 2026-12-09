@@ -77,13 +77,14 @@ pub(crate) struct Parser {
 
 /// Liest das Dokument `text` in den Dokumentknoten `document_node` des
 /// Speichers `document`. Den ersten fatalen Fehler gibt es zurück; bis
-/// dahin steht der Baum im Dokument.
+/// dahin steht der Baum im Dokument. Dazu, wie viele Zeichen Entitäten
+/// eingesetzt haben.
 pub(crate) fn run(
     mut document: Document,
     document_node: NodeId,
     text: &str,
     namespaces: bool,
-) -> (Document, Option<XmlError>) {
+) -> (Document, Option<XmlError>, usize) {
     let previous = document.set_creation_document(document_node);
     // Abschnitt 2.11: Zeilenenden werden zu U+000A.
     let mut chars: Vec<char> = Vec::with_capacity(text.len());
@@ -133,7 +134,8 @@ pub(crate) fn run(
     };
     let error = message.map(|message| parser.error(message));
     parser.document.set_creation_document(previous);
-    (parser.document, error)
+    let expanded = budget.saturating_sub(parser.budget);
+    (parser.document, error, expanded)
 }
 
 const ILLEGAL_CHARACTER: &str = "unzulässiges Zeichen";
