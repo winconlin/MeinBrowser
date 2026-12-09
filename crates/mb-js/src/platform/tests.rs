@@ -521,6 +521,61 @@ fn map_delete(agent: &mut Agent, scope: &Scope, map: Local<'_>, name: &[u16]) ->
     crate::operations::delete_property_or_throw(agent, scope, store, key)
 }
 
+static NAMED_GLOBAL_OBJECT: Builtin = Builtin {
+    name: "TestNamedGlobal",
+    length: 0,
+    constructor: true,
+    behaviour: illegal_constructor,
+};
+static NAMED_GLOBAL_OPERATIONS: [Builtin; 2] =
+    [entry("nameIt", 2, name_it), entry("unname", 1, unname)];
+static NAMED_GLOBAL_NAMED: Named = Named {
+    names: map_names,
+    getter: map_value,
+    setter: None,
+    deleter: None,
+    unenumerable: true,
+    override_builtins: false,
+};
+
+/// `TestNamedGlobal`: ein globales Objekt mit benannten Eigenschaften wie
+/// `Window`, aus einem gewöhnlichen Objekt im Platz 0, das `nameIt(name,
+/// value)` und `unname(name)` ändern.
+static NAMED_GLOBAL: Interface = Interface {
+    parent: Some(&TARGET),
+    operations: &NAMED_GLOBAL_OPERATIONS,
+    global: true,
+    named: Some(&NAMED_GLOBAL_NAMED),
+    ..Interface::new("TestNamedGlobal", &NAMED_GLOBAL_OBJECT)
+};
+
+fn name_it<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &NAMED_GLOBAL)?;
+    let store = slot(agent, scope, this, 0);
+    let name = call.argument(agent, scope, 0);
+    let key = crate::conversion::to_property_key(agent, scope, name)?;
+    let value = call.argument(agent, scope, 1);
+    crate::operations::create_data_property_or_throw(agent, scope, store, key, value)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+fn unname<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &NAMED_GLOBAL)?;
+    let store = slot(agent, scope, this, 0);
+    let name = call.argument(agent, scope, 0);
+    let key = crate::conversion::to_property_key(agent, scope, name)?;
+    crate::operations::delete_property_or_throw(agent, scope, store, key)?;
+    Ok(idl::undefined(agent, scope))
+}
+
 /// Der Host der Testplattform: ein globales `TestGlobal` und alle
 /// Schnittstellen als globale Eigenschaften.
 struct Platform;
@@ -551,6 +606,33 @@ impl Host for Platform {
             &MAP,
             &DOM_EXCEPTION,
         ] {
+            define_interface(agent, scope, realm, interface)?;
+        }
+        Ok(())
+    }
+}
+
+/// Ein Host mit dem globalen `TestNamedGlobal`.
+struct NamedPlatform;
+
+impl Host for NamedPlatform {
+    fn create_global_object<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        realm: RealmId,
+    ) -> Completion<Option<Local<'s>>> {
+        let store = ordinary_object_create(agent, scope, None)?;
+        create_global_object(agent, scope, realm, &NAMED_GLOBAL, &[store]).map(Some)
+    }
+
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        for interface in [&TARGET, &NAMED_GLOBAL] {
             define_interface(agent, scope, realm, interface)?;
         }
         Ok(())
@@ -793,6 +875,76 @@ fn the_global_object_is_a_platform_object() {
         &[
             "Object.setPrototypeOf(globalThis, TestGlobal.prototype) === globalThis",
             "Object.setPrototypeOf(Base.prototype, null) === Base.prototype",
+        ],
+    );
+}
+
+#[test]
+fn named_properties_object_follows_webidl() {
+    let (mut agent, realm) = agent_with(Rc::new(NamedPlatform), false);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "var npo = Object.getPrototypeOf(TestNamedGlobal.prototype); \
+             npo !== TestTarget.prototype \
+             && Object.getPrototypeOf(npo) === TestTarget.prototype",
+            "Object.prototype.toString.call(npo) === '[object TestNamedGlobalProperties]'",
+            "var d = Object.getOwnPropertyDescriptor(npo, Symbol.toStringTag); \
+             d.value === 'TestNamedGlobalProperties' && !d.writable && !d.enumerable \
+             && d.configurable",
+            "Reflect.ownKeys(npo).length === 1 && Reflect.ownKeys(npo)[0] === Symbol.toStringTag",
+            "nameIt('x', 5); x === 5 && 'x' in globalThis && !globalThis.hasOwnProperty('x')",
+            "typeof y === 'undefined' && !('y' in globalThis)",
+            "var d = Object.getOwnPropertyDescriptor(npo, 'x'); \
+             d.value === 5 && d.writable && !d.enumerable && d.configurable",
+            "Object.getOwnPropertyNames(npo).length === 0",
+            "var keys = []; for (var k in globalThis) keys.push(k); keys.indexOf('x') < 0",
+            "unname('x'); typeof x === 'undefined' && !('x' in npo)",
+            // Weiter oben in der Kette verdeckt eine Eigenschaft den Namen.
+            "nameIt('ping', 1); nameIt('toString', 2); typeof ping === 'function' \
+             && Object.getOwnPropertyDescriptor(npo, 'ping') === undefined \
+             && npo.toString === Object.prototype.toString",
+            // Eigene Eigenschaften des globalen Objekts und solche von
+            // `TestNamedGlobal.prototype` verdecken ihn nur davor.
+            "var z = 1; nameIt('z', 2); z === 1 && npo.z === 2",
+            "TestNamedGlobal.prototype.w = 'proto'; nameIt('w', 3); \
+             w === 'proto' && npo.w === 3",
+            "nameIt(0, 'null'); globalThis[0] === 'null' && npo[0] === 'null'",
+            // Zuweisen legt eine eigene Eigenschaft am globalen Objekt an.
+            "nameIt('v', 4); v = 7; globalThis.hasOwnProperty('v') && v === 7 && npo.v === 4",
+            "nameIt('u', 4); var r = Object.create(npo); r.u = 10; \
+             r.hasOwnProperty('u') && r.u === 10 && npo.u === 4",
+            "nameIt('t', 4); npo.t = 5; npo.t === 4 && !Reflect.set(npo, 't', 5) \
+             && !Reflect.set(npo, 'nichts', 5) && !npo.hasOwnProperty('nichts')",
+            "!Reflect.defineProperty(npo, 't', { value: 1 }) \
+             && !Reflect.defineProperty(npo, 'nichts', { value: 1 })",
+            "!Reflect.deleteProperty(npo, 't') && !Reflect.deleteProperty(npo, 'nichts') \
+             && !Reflect.deleteProperty(npo, Symbol.toStringTag) && npo.t === 4",
+            "!Reflect.preventExtensions(npo) && Object.isExtensible(npo)",
+            "Object.setPrototypeOf(npo, TestTarget.prototype) === npo \
+             && !Reflect.setPrototypeOf(npo, Object.prototype)",
+        ],
+    );
+    for source in [
+        "'use strict'; npo.t = 1",
+        "'use strict'; delete npo.t",
+        "Object.defineProperty(npo, 'q', { value: 1 })",
+        "Object.preventExtensions(npo)",
+        "Object.setPrototypeOf(npo, {})",
+        "Object.getOwnPropertyDescriptor(globalThis, 'nameIt').value.call(npo, 'a', 1)",
+        "new TestNamedGlobal()",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
+    // Das globale Objekt selbst hat gewöhnliche interne Methoden.
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Reflect.defineProperty(globalThis, 'neu', { value: 1, configurable: true }) \
+             && delete globalThis.neu",
+            "nameIt('s', 1); Object.getOwnPropertyDescriptor(globalThis, 's') === undefined",
         ],
     );
 }

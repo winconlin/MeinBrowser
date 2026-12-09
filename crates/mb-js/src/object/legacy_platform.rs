@@ -11,6 +11,14 @@
 //! und [[HasProperty]] sind die gewöhnlichen mit diesem [[GetOwnProperty]];
 //! die Schleifen in `object.rs` halten dafür bei einem solchen Objekt an
 //! ([`super::is_legacy_platform`]).
+//!
+//! Denselben Weg nimmt das Objekt der benannten Eigenschaften eines
+//! globalen Objekts (Abschnitt 3.7.4, `WindowProperties` zwischen
+//! `Window.prototype` und `EventTarget.prototype`): Es zeigt die benannten
+//! Eigenschaften des globalen Objekts seines Realms
+//! ([`named_properties_get_own_property`]), nimmt keine Eigenschaft an und
+//! gibt keine her; [[OwnPropertyKeys]] und [[Set]] sind die gewöhnlichen
+//! mit diesem [[GetOwnProperty]].
 
 #![forbid(unsafe_code)]
 
@@ -23,7 +31,8 @@ use crate::compare::same_value;
 use crate::descriptor::PropertyDescriptor;
 use crate::heap::{Local, Scope};
 use crate::key::PropertyKey;
-use crate::platform::{Indexed, Interface, Named, platform_interface};
+use crate::platform::{Indexed, Interface, Named, named_properties_of, platform_interface};
+use crate::realm::RealmId;
 use crate::value::{Kind, Value};
 
 /// Die Schnittstelle des Objekts mit ihren indizierten und benannten
@@ -76,14 +85,16 @@ fn named_visible(
     if named.override_builtins {
         return Ok(true);
     }
-    // Ein Objekt der benannten Eigenschaften (das eines globalen Objekts)
-    // gibt es noch nicht; also zählt jede Eigenschaft der Kette.
+    // Jede Eigenschaft der Kette zählt, außer an einem Objekt der
+    // benannten Eigenschaften.
     let mut prototype = get_prototype_of(agent, scope, object)?;
     while let Some(current) = prototype {
         // Ein Proxy kann die Kette beliebig lang machen; jeder Schritt
         // kostet.
         agent.spend_host_steps(1)?;
-        if any_get_own_property(agent, scope, current, key)?.is_some() {
+        if named_properties(agent, current).is_none()
+            && any_get_own_property(agent, scope, current, key)?.is_some()
+        {
             return Ok(false);
         }
         prototype = get_prototype_of(agent, scope, current)?;
@@ -91,8 +102,61 @@ fn named_visible(
     Ok(true)
 }
 
+/// Die Schnittstelle und der Realm, wenn `object` ein Objekt der benannten
+/// Eigenschaften ist.
+fn named_properties(agent: &Agent, object: Local<'_>) -> Option<(&'static Interface, RealmId)> {
+    match agent.heap().get(object).kind() {
+        Kind::Object(cell) => named_properties_of(agent, cell),
+        _ => None,
+    }
+}
+
+/// [[GetOwnProperty]] eines Objekts der benannten Eigenschaften (Abschnitt
+/// 3.7.4.1) mit dem globalen Objekt seines Realms. Die Sichtbarkeit prüft
+/// es wie Gecko und die WPT
+/// (`html/browsers/the-window-object/named-access-on-the-window-object/prototype.html`)
+/// nur an der Kette über ihm: Eine Eigenschaft von `EventTarget.prototype`
+/// oder `Object.prototype` verdeckt einen Namen, eine eigene des globalen
+/// Objekts oder von `Window.prototype` nicht. Die Spezifikation fragt im
+/// *named property visibility algorithm* auch die beiden; über das globale
+/// Objekt selbst findet die Suche sie ohnehin zuerst.
+fn named_properties_get_own_property<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    object: Local<'_>,
+    key: PropertyKey<'_>,
+    interface: &'static Interface,
+    realm: RealmId,
+) -> Completion<Option<PropertyDescriptor<'s>>> {
+    let (Some(named), Some(name)) = (interface.named(), name_of(agent, key)) else {
+        return Ok(ordinary_get_own_property(agent.heap(), scope, object, key));
+    };
+    let mut prototype = get_prototype_of(agent, scope, object)?;
+    while let Some(current) = prototype {
+        agent.spend_host_steps(1)?;
+        if any_get_own_property(agent, scope, current, key)?.is_some() {
+            return Ok(ordinary_get_own_property(agent.heap(), scope, object, key));
+        }
+        prototype = get_prototype_of(agent, scope, current)?;
+    }
+    let global = agent.global_object(scope, realm);
+    if matches!(agent.heap().get(global).kind(), Kind::Object(_))
+        && let Some(value) = (named.getter)(agent, scope, global, &name)?
+    {
+        return Ok(Some(PropertyDescriptor::data(
+            value,
+            true,
+            !named.unenumerable,
+            true,
+        )));
+    }
+    Ok(ordinary_get_own_property(agent.heap(), scope, object, key))
+}
+
 /// LegacyPlatformObjectGetOwnProperty (Abschnitt 3.9.7); [[GetOwnProperty]]
-/// (Abschnitt 3.9.1) ist der Aufruf mit `ignore_named` *false*.
+/// (Abschnitt 3.9.1) ist der Aufruf mit `ignore_named` *false*. Für ein
+/// Objekt der benannten Eigenschaften gilt `ignore_named` nicht: Sein
+/// [[Set]] ist OrdinarySet mit seinem [[GetOwnProperty]].
 pub(super) fn get_own_property<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -100,6 +164,9 @@ pub(super) fn get_own_property<'s>(
     key: PropertyKey<'_>,
     ignore_named: bool,
 ) -> Completion<Option<PropertyDescriptor<'s>>> {
+    if let Some((interface, realm)) = named_properties(agent, object) {
+        return named_properties_get_own_property(agent, scope, object, key, interface, realm);
+    }
     let Some(hooks) = hooks(agent, object) else {
         return Ok(ordinary_get_own_property(agent.heap(), scope, object, key));
     };
@@ -138,6 +205,11 @@ pub(super) fn define_own_property(
     key: PropertyKey<'_>,
     descriptor: &PropertyDescriptor<'_>,
 ) -> Completion<bool> {
+    // Ein Objekt der benannten Eigenschaften nimmt nichts an (Abschnitt
+    // 3.7.4.2).
+    if named_properties(agent, object).is_some() {
+        return Ok(false);
+    }
     if let Some(hooks) = hooks(agent, object) {
         if hooks.indexed.is_some() && matches!(key, PropertyKey::Index(_)) {
             return Ok(false);
@@ -211,6 +283,11 @@ pub(super) fn delete(
     object: Local<'_>,
     key: PropertyKey<'_>,
 ) -> Completion<bool> {
+    // Ein Objekt der benannten Eigenschaften gibt nichts her (Abschnitt
+    // 3.7.4.3).
+    if named_properties(agent, object).is_some() {
+        return Ok(false);
+    }
     if let Some(hooks) = hooks(agent, object) {
         if let (Some(indexed), PropertyKey::Index(index)) = (hooks.indexed, key) {
             return Ok(index >= (indexed.length)(agent, scope, object)?);

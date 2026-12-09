@@ -33,6 +33,17 @@
 //! };
 //! ```
 //!
+//! Benannte Elemente (HTML, Abschnitt 7.2.2.3, *named access on the
+//! Window object*): Ein Element mit einer ID und ein `embed`, `form`, `img`
+//! oder `object` mit einem Attribut `name` im Dokument des Fensters
+//! erscheinen unter diesem Namen am Objekt der benannten Eigenschaften
+//! (`WindowProperties`, WebIDL Abschnitt 3.7.4) zwischen `Window.prototype`
+//! und `EventTarget.prototype`; ein Name mit mehreren Elementen gibt eine
+//! lebende `HTMLCollection`. Eigene Eigenschaften des globalen Objekts,
+//! etwa aus `var`, und alles an `Window.prototype` gehen vor, was an
+//! `EventTarget.prototype` und `Object.prototype` steht, auch. Frames und
+//! ihre Namen kommen mit den Browsing-Kontexten.
+//!
 //! Ohne Navigation und Frames ist WindowProxy nicht vom `Window` zu
 //! unterscheiden; `window` und `self` geben das globale Objekt. Die Seite
 //! ist immer ein Fenster der obersten Ebene ohne Frames und ohne Öffner:
@@ -46,6 +57,8 @@
 
 #![forbid(unsafe_code)]
 
+use mb_base::DomString;
+use mb_dom::ElementFilter;
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
@@ -53,15 +66,16 @@ use mb_js::key::PropertyKey;
 use mb_js::operations::{create_data_property_or_throw, is_callable};
 use mb_js::platform::idl::{self, Integer};
 use mb_js::platform::{
-    Attribute, Interface, illegal_constructor, slot, this_object, throw_type_error,
+    Attribute, Interface, Named, illegal_constructor, slot, this_object, throw_type_error,
 };
 use mb_js::value::Value;
 
+use super::collections::{Members, WindowNamed, collection, window_named};
 use super::event_handlers;
-use super::event_target::EVENT_TARGET;
+use super::event_target::{EVENT_TARGET, realm_of};
 use super::location;
-use super::node::wrap_option;
-use super::{entry, interface_object, require_arguments};
+use super::node::{wrap, wrap_option};
+use super::{entry, interface_object, measure, require_arguments, spend_units};
 use crate::script::host::{report_value, window_host};
 
 /// Der Platz des globalen Objekts mit dem *current event*.
@@ -129,6 +143,17 @@ static OPERATIONS: [Builtin; 6] = [
     entry("queueMicrotask", 1, queue_microtask),
 ];
 
+/// [LegacyUnenumerableNamedProperties] und `getter object (DOMString
+/// name)` ohne Bezeichner.
+static NAMED: Named = Named {
+    names: supported_names,
+    getter: named_value,
+    setter: None,
+    deleter: None,
+    unenumerable: true,
+    override_builtins: false,
+};
+
 /// Die Schnittstelle `Window`.
 pub(crate) static WINDOW: Interface = Interface {
     parent: Some(&EVENT_TARGET),
@@ -136,8 +161,62 @@ pub(crate) static WINDOW: Interface = Interface {
     mixin_attributes: &event_handlers::WINDOW_MIXINS,
     operations: &OPERATIONS,
     global: true,
+    named: Some(&NAMED),
     ..Interface::new("Window", &OBJECT)
 };
+
+/// Die *supported property names* des Fensters (HTML, Abschnitt
+/// 7.2.2.3): die Namen der benannten Elemente im Dokument in
+/// Baumreihenfolge. Das Objekt der benannten Eigenschaften zählt sie nicht
+/// als eigene Schlüssel; sie stehen hier für die Vollständigkeit der
+/// Schnittstelle.
+fn supported_names(
+    agent: &mut Agent,
+    _scope: &Scope,
+    _window: Local<'_>,
+) -> Completion<Vec<Vec<u16>>> {
+    let host = window_host(agent)?;
+    let document = host.document.borrow();
+    let root = document.root();
+    let names = measure(agent, |work| document.window_names(root, work))?;
+    let units = names
+        .iter()
+        .fold(0usize, |sum, name| sum.saturating_add(name.len()));
+    spend_units(agent, units)?;
+    Ok(names
+        .iter()
+        .map(|name| name.code_units().collect())
+        .collect())
+}
+
+/// *determine the value of a named property* (HTML, Abschnitt 7.2.2.3)
+/// ohne Frames: das eine Element mit dem Namen, bei mehreren eine
+/// `HTMLCollection` am Dokument, deren Filter genau sie findet, sonst
+/// `None`.
+fn named_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    _window: Local<'_>,
+    name: &[u16],
+) -> Completion<Option<Local<'s>>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let host = window_host(agent)?;
+    let name = DomString::from_code_units(name);
+    let root = host.document.borrow().root();
+    match window_named(agent, &host, root, &name)? {
+        WindowNamed::None => Ok(None),
+        WindowNamed::One(node) => {
+            let realm = realm_of(agent, &host)?;
+            wrap(agent, scope, &host, realm, node).map(Some)
+        }
+        WindowNamed::Many => {
+            let members = Members::Elements(ElementFilter::WindowNamed(name));
+            collection(agent, scope, &host, root, members).map(Some)
+        }
+    }
+}
 
 /// Die Getter von `window`, `self`, `frames`, `top` und `parent`: das
 /// globale Objekt selbst. Ohne Frames ist die Seite ihr eigenes oberstes

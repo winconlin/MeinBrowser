@@ -31,11 +31,12 @@
 //! Was es noch nicht gibt: [LegacyNoInterfaceObject], Operationen mit
 //! [LegacyUnforgeable], Overloads (eine Operation wählt selbst nach ihren
 //! Argumenten), Deklarationen mit iterable (außer *value iterators*),
-//! maplike und setlike, Setter indizierter Eigenschaften, das Objekt der
-//! benannten Eigenschaften eines globalen Objekts und
+//! maplike und setlike, Setter indizierter Eigenschaften und
 //! Callback-Schnittstellen. Plattformobjekte mit indizierten und benannten
 //! Eigenschaften (*legacy platform objects*) stehen in
-//! `object/legacy_platform.rs`.
+//! `object/legacy_platform.rs`, ebenso die internen Methoden des Objekts
+//! der benannten Eigenschaften einer Schnittstelle mit [Global]
+//! ([`create_named_properties_object`]).
 
 #![forbid(unsafe_code)]
 
@@ -544,7 +545,14 @@ fn create_objects(
     } else {
         None
     };
-    // Schritt 12, *create an interface prototype object*.
+    // Schritt 12, *create an interface prototype object*: Eine
+    // Schnittstelle mit [Global] und benannten Eigenschaften hat dazwischen
+    // ihr Objekt der benannten Eigenschaften.
+    let prototype_parent = if interface.global && interface.named().is_some() {
+        create_named_properties_object(agent, scope, realm, interface, number, prototype_parent)?
+    } else {
+        prototype_parent
+    };
     let prototype = ordinary_object_create(agent, scope, Some(prototype_parent))?;
     if !interface.unscopables.is_empty() {
         let unscopables = ordinary_object_create(agent, scope, None)?;
@@ -614,6 +622,74 @@ fn create_objects(
         }
     }
     Ok(())
+}
+
+/// *create a named properties object* (Abschnitt 3.7.4) für `interface`
+/// mit [Global] und benannten Eigenschaften im Realm `realm`: ein
+/// Plattformobjekt mit `proto` als unveränderlichem Prototyp, das keine
+/// Schnittstelle implementiert. Sein internes Feld hält statt der Nummer
+/// der Schnittstelle `-1 - number`, sein erster Platz die Nummer des Realms
+/// ([`named_properties_of`]); seine internen Methoden stehen in
+/// `object/legacy_platform.rs`. Die *class string* ist der Name der
+/// Schnittstelle mit `Properties`, für `Window` also `WindowProperties`.
+fn create_named_properties_object<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    interface: &'static Interface,
+    number: i32,
+    proto: Local<'_>,
+) -> Completion<Local<'s>> {
+    let marker = (-1i32).checked_sub(number).ok_or(OutOfMemory)?;
+    let realm_number = i32::try_from(realm.index()).map_err(|_| OutOfMemory)?;
+    let shape = agent.empty_shape(scope);
+    let object =
+        agent
+            .heap_mut()
+            .alloc_object(scope, ObjectClass::Platform, INLINE, shape, Some(proto))?;
+    // Die *class string* (Abschnitt 3.7.4) als @@toStringTag (Abschnitt
+    // 3.7), solange das Objekt noch gewöhnliche interne Methoden hat; sein
+    // eigenes [[DefineOwnProperty]] nimmt später nichts mehr an.
+    let mut class_string = units(interface.name);
+    class_string.extend(units("Properties"));
+    let tag = agent.heap_mut().alloc_string(scope, &class_string)?;
+    let key = PropertyKey::Symbol(agent.well_known_symbol(scope, WellKnownSymbol::ToStringTag));
+    let descriptor = PropertyDescriptor::data(tag, false, false, true);
+    define_property_or_throw(agent, scope, object, key, &descriptor)?;
+    let heap = agent.heap();
+    if let Kind::Object(cell) = heap.get(object).kind() {
+        heap.set_platform_field(cell, INTERFACE, Value::int32(marker));
+        heap.set_platform_field(cell, INTERFACE + 1, Value::int32(realm_number));
+        heap.mark_legacy_platform(cell);
+    }
+    // [[SetPrototypeOf]] (Abschnitt 3.7.4.4); einen Realm, dessen Kette
+    // veränderlich ist, gibt es nicht.
+    make_prototype_immutable(agent, object);
+    Ok(object)
+}
+
+/// Die Schnittstelle und der Realm des Objekts der benannten
+/// Eigenschaften `object` ([`create_named_properties_object`]), `None` für
+/// jede andere Zelle.
+pub(crate) fn named_properties_of(
+    agent: &Agent,
+    object: Ref<'_>,
+) -> Option<(&'static Interface, RealmId)> {
+    let heap = agent.heap();
+    if heap.object_class(object) != Some(ObjectClass::Platform) {
+        return None;
+    }
+    let marker = heap.platform_field(object, INTERFACE)?.as_int32()?;
+    if marker >= 0 {
+        return None;
+    }
+    let number = (-1i32).checked_sub(marker)?;
+    let interface = agent
+        .interfaces
+        .get(usize::try_from(number).ok()?)
+        .copied()?;
+    let realm = heap.platform_field(object, INTERFACE + 1)?.as_int32()?;
+    Some((interface, RealmId::from_index(usize::try_from(realm).ok()?)))
 }
 
 /// *define the constants* (Abschnitt 3.7.5): nicht beschreibbar, nicht
@@ -739,7 +815,10 @@ fn new_platform_object<'s>(
         for (index, &value) in slots.iter().enumerate() {
             heap.set_platform_field(cell, index + 1, heap.get(value));
         }
-        if interface.indexed().is_some() || interface.named().is_some() {
+        // Das globale Objekt hat gewöhnliche interne Methoden; seine
+        // benannten Eigenschaften stehen am Objekt der benannten
+        // Eigenschaften in seiner Prototypkette (Abschnitt 3.7.4).
+        if !interface.global && (interface.indexed().is_some() || interface.named().is_some()) {
             heap.mark_legacy_platform(cell);
         }
     }

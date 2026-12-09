@@ -231,7 +231,16 @@ pub enum ElementFilter {
     Options,
     /// Davon die gewählten (`selectedOptions`).
     SelectedOptions,
+    /// Die benannten Objekte eines Fensters mit diesem Namen (HTML §7.2.2.3,
+    /// *named objects*), soweit sie Elemente sind: die mit dieser ID und
+    /// die `embed`, `form`, `img` und `object` im HTML-Namensraum mit
+    /// diesem Attribut `name`. Der leere Name passt zu keinem.
+    WindowNamed(DomString),
 }
+
+/// Die lokalen Namen der HTML-Elemente, die ihr Attribut `name` als
+/// benannte Eigenschaft des Fensters zeigen (HTML §7.2.2.3).
+const WINDOW_NAMED_ELEMENTS: [&str; 4] = ["embed", "form", "img", "object"];
 
 impl ElementFilter {
     /// `document.images`
@@ -294,6 +303,7 @@ enum Matcher {
         attribute: Option<&'static str>,
     },
     Name(DomString),
+    WindowNamed(DomString),
 }
 
 /// So viele verglichene Codeeinheiten zählen beim Suchen wie ein besuchter
@@ -1187,6 +1197,8 @@ impl Document {
                 attribute: *attribute,
             },
             ElementFilter::Name(name) => Matcher::Name(name.clone()),
+            ElementFilter::WindowNamed(name) if name.is_empty() => Matcher::None,
+            ElementFilter::WindowNamed(name) => Matcher::WindowNamed(name.clone()),
             // Die Formularsammlungen gehen eigene Wege (`forms.rs`).
             ElementFilter::FormElements
             | ElementFilter::FormNamed(_)
@@ -1312,7 +1324,65 @@ impl Document {
                     _ => (false, scanned),
                 }
             }
+            Matcher::WindowNamed(name) => {
+                let mut cost = element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE);
+                let mut equal = |value: Option<&DomString>| match value {
+                    Some(value) if value.len() == name.len() => {
+                        cost = cost.saturating_add(name.len());
+                        value == name
+                    }
+                    _ => false,
+                };
+                let matched = equal(element.attribute("id"))
+                    || (element.namespace == Some(Namespace::Html)
+                        && WINDOW_NAMED_ELEMENTS
+                            .iter()
+                            .any(|local_name| element.local_name == **local_name)
+                        && equal(element.attribute("name")));
+                (matched, cost)
+            }
         }
+    }
+
+    /// Die Namen der benannten Objekte eines Fensters, das `document` zeigt,
+    /// soweit sie Elemente sind (HTML §7.2.2.3, *supported property
+    /// names*): je Element in Baumreihenfolge die ID und, für `embed`,
+    /// `form`, `img` und `object` im HTML-Namensraum, ein nicht leeres
+    /// Attribut `name`, jeder Name einmal. Meldet die Arbeit wie
+    /// [`Document::filter_elements`].
+    pub fn window_names(
+        &self,
+        document: NodeId,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Vec<DomString>> {
+        let mut tally = Tally::new(work);
+        let mut seen: BTreeSet<&DomString> = BTreeSet::new();
+        let mut names = Vec::new();
+        let mut current = self.first_child(document);
+        while let Some(node) = current {
+            tally.visit()?;
+            if let Some(element) = self.element(node) {
+                tally.add(
+                    element.attributes.len().saturating_mul(UNITS_PER_ATTRIBUTE) / UNITS_PER_NODE,
+                )?;
+                let named = element.namespace == Some(Namespace::Html)
+                    && WINDOW_NAMED_ELEMENTS
+                        .iter()
+                        .any(|local_name| element.local_name == **local_name);
+                let name = element
+                    .attribute("name")
+                    .filter(|name| named && !name.is_empty());
+                for name in [self.element_id(node), name].into_iter().flatten() {
+                    if seen.insert(name) {
+                        tally.add(name.len() / UNITS_PER_NODE)?;
+                        names.push(name.clone());
+                    }
+                }
+            }
+            current = self.following(node, document);
+        }
+        tally.flush()?;
+        Some(names)
     }
 
     /// Die Elemente der Sammlung unter `root` in Baumreihenfolge, ohne

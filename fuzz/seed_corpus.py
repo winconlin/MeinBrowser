@@ -731,6 +731,15 @@ def main():
           "try { r.innerHTML = '<a>'; } catch (err) { log.push(err.name); }"
           "document.getElementById('p').textContent = log.join();"
           "</script>")
+    write("page-scripts", "window-names", "<!doctype html><body><div id=a></div><img name=b>"
+          "<form name=b></form><a name=c></a><script>var log = [], w = Object.getPrototypeOf(Window.prototype);"
+          "log.push(a.id, b.length, typeof c, Object.prototype.toString.call(w));"
+          "var o = document.createElement('object'); o.name = 'named'; document.body.append(o);"
+          "log.push(o === window.named, Reflect.defineProperty(w, 'named', {}), Reflect.deleteProperty(w, 'named'));"
+          "o.id = 'addEventListener'; log.push(addEventListener === EventTarget.prototype.addEventListener);"
+          "var list = b; b[0].remove(); log.push(list.length, b.localName);"
+          "o.remove(); log.push(typeof window.named, 'b' in w); b = 1; log.push(window.hasOwnProperty('b'));"
+          "</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

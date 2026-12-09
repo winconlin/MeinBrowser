@@ -73,6 +73,7 @@ pub const SOURCES: [Source; 11] = [
             "/dom/events/",
             "/dom/nodes/",
             "/domparsing/",
+            "/html/browsers/the-window-object/named-access-on-the-window-object/",
             "/html/dom/reflection-*.html",
             "/html/semantics/forms/",
             "/html/semantics/scripting-1/",

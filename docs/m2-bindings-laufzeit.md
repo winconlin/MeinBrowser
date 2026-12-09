@@ -258,6 +258,39 @@ Plattformobjekt der Schnittstelle mit [Global]:
   Objekt (Abschnitt 3.7.6, Schritt 1.1.2.1), Aufrufe wie `hello()` oder
   `(0, setInterval)(…)` gehen also.
 
+Hat die Schnittstelle mit [Global] benannte Eigenschaften (`named`, seit
+20b `Window`), steht zwischen ihrem Prototyp und dem ihrer
+Elternschnittstelle ihr Objekt der benannten Eigenschaften (*named
+properties object*, Abschnitt 3.7.4), für `Window` also `WindowProperties`
+zwischen `Window.prototype` und `EventTarget.prototype`. Das globale
+Objekt selbst hat dann gewöhnliche interne Methoden:
+
+- Es entsteht mit dem Prototyp der Schnittstelle
+  (`create_named_properties_object`), implementiert keine Schnittstelle
+  (die Markenprüfung scheitert) und hat einen unveränderlichen Prototyp.
+  Seine einzige eigene Eigenschaft ist @@toStringTag mit der *class
+  string*, etwa `WindowProperties`.
+- [[GetOwnProperty]] fragt für jeden Schlüssel außer Symbolen den Getter
+  aus `named` mit dem globalen Objekt seines Realms. Ein Name ist
+  sichtbar, wenn ihn keine Eigenschaft weiter oben in der Kette verdeckt,
+  also an `EventTarget.prototype` oder `Object.prototype`; er ist dann
+  eine Dateneigenschaft {w: true, e: !`unenumerable`, c: true}. Eigene
+  Eigenschaften des globalen Objekts und solche an `Window.prototype`
+  findet jede Suche über das globale Objekt ohnehin vorher; dass sie den
+  Namen am Objekt selbst nicht verdecken, wie es der *named property
+  visibility algorithm* mit dem globalen Objekt verlangen würde, hält
+  `named-access-on-the-window-object/prototype.html` der WPT fest, wie
+  Gecko es tut.
+- [[DefineOwnProperty]], [[Delete]] und [[PreventExtensions]] geben
+  *false*; [[OwnPropertyKeys]] ist gewöhnlich, nennt also keinen Namen,
+  und [[Set]] ist OrdinarySet mit diesem [[GetOwnProperty]]. Eine
+  Zuweisung an einen Namen über das globale Objekt legt dort eine eigene
+  Eigenschaft an, die ihn von da an verdeckt.
+- In mb-js ist es ein Plattformobjekt, dessen internes Feld statt der
+  Nummer der Schnittstelle `-1 - Nummer` hält und dessen erster Platz die
+  Nummer des Realms; es nimmt dieselben Wege wie die *legacy platform
+  objects* (`object/legacy_platform.rs`).
+
 Welche Schnittstellen ein Realm als globale Eigenschaft sieht, bestimmt
 der Host in `define_global_properties` mit `define_interface(agent, scope,
 realm, &SCHNITTSTELLE)` ({w: true, e: false, c: true}). Für [Exposed]
@@ -294,8 +327,9 @@ hat.
 - `iterable` mit Paaren, `async iterable`, `maplike`, `setlike` und die
   Iteratorprototypen; es gibt nur den *value iterator*
 - Setter und Deleter für Indizes (für Namen gibt es sie seit 19b, siehe
-  `Named::setter` und `Named::deleter`), das Objekt der benannten
-  Eigenschaften des globalen Objekts und `document.all`
+  `Named::setter` und `Named::deleter`) und `document.all`
+- Ein Realm, dessen globale Prototypkette veränderlich ist (*is global
+  prototype chain mutable*, etwa für ShadowRealm)
 - Callback-Schnittstellen in der Laufzeit: `EventListener` mit
   `handleEvent` behandelt das Binding von `EventTarget` bisher selbst
 - Namespaces (etwa `console`, `CSS`)
@@ -307,7 +341,8 @@ hat.
 - `cargo test -p mb-js platform` prüft die Laufzeit mit einer kleinen
   Testplattform: Deskriptoren, Reihenfolge der Schlüssel, Konstruktoren mit
   und ohne new.target, Unterklassen, Markenprüfung, [LegacyUnforgeable],
-  das globale Objekt mit [Global], DOMException, Plätze über Sammlungen
+  das globale Objekt mit [Global] und das Objekt seiner benannten
+  Eigenschaften mit allen internen Methoden, DOMException, Plätze über Sammlungen
   des Garbage Collectors (auch im Belastungsmodus), Indizes und Namen mit
   ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen.
 - Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`

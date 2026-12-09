@@ -116,7 +116,8 @@ impl Members {
             | ElementFilter::ClassNames(text)
             | ElementFilter::Name(text)
             | ElementFilter::FormNamed(text)
-            | ElementFilter::FormNamedImages(text) => text.len(),
+            | ElementFilter::FormNamedImages(text)
+            | ElementFilter::WindowNamed(text) => text.len(),
             ElementFilter::NamespaceAndLocalName {
                 namespace,
                 local_name,
@@ -153,6 +154,26 @@ struct Computed {
     named: Option<Rc<NamedItems>>,
 }
 
+/// Was ein Name am `window` bedeutet ([`window_named`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowNamed {
+    /// Kein Element trägt ihn.
+    None,
+    /// Genau eins.
+    One(NodeId),
+    /// Mehrere; der Wert ist eine `HTMLCollection`.
+    Many,
+}
+
+/// Ein nachgeschlagener Name am `window`.
+struct WindowLookup {
+    /// [`mb_dom::Document::tree_version`] beim Nachschlagen.
+    version: u64,
+    root: NodeId,
+    name: DomString,
+    found: WindowNamed,
+}
+
 /// Die Sammlungen einer Seite.
 #[derive(Default)]
 pub(crate) struct Collections {
@@ -160,6 +181,8 @@ pub(crate) struct Collections {
     entries: Vec<Entry>,
     /// Die zuletzt ausgerechneten Listen, die jüngste vorn.
     recent: VecDeque<Computed>,
+    /// Die zuletzt nachgeschlagenen Namen am `window`, der jüngste vorn.
+    window_lookups: VecDeque<WindowLookup>,
 }
 
 static LIST_OBJECT: Builtin = interface_object("NodeList", 0, illegal_constructor);
@@ -340,6 +363,50 @@ fn nodes(agent: &Agent, host: &WindowHost, id: usize) -> Completion<Rc<[NodeId]>
     });
     collections.recent.truncate(RECENT);
     Ok(nodes)
+}
+
+/// Die benannten Objekte des Fensters mit dem Namen `name` im Dokument
+/// `root` (HTML §7.2.2.3), soweit sie Elemente sind. Ein Zugriff über den
+/// Namen fragt oft mehrmals hintereinander (HasBinding, dann
+/// GetBindingValue); darum hält die Seite die letzten [`RECENT`] Antworten
+/// vor, solange sich der Baum nicht ändert. Das Ausrechnen geht einmal
+/// durch das ganze Dokument und kostet wie eine Sammlung.
+pub(crate) fn window_named(
+    agent: &Agent,
+    host: &WindowHost,
+    root: NodeId,
+    name: &DomString,
+) -> Completion<WindowNamed> {
+    spend_units(agent, name.len())?;
+    let document = host.document.borrow();
+    let version = document.tree_version();
+    let mut collections = host.collections.borrow_mut();
+    let lookups = &mut collections.window_lookups;
+    lookups.retain(|lookup| lookup.version == version);
+    if let Some(position) = lookups
+        .iter()
+        .position(|lookup| lookup.root == root && lookup.name == *name)
+        && let Some(lookup) = lookups.remove(position)
+    {
+        let found = lookup.found;
+        lookups.push_front(lookup);
+        return Ok(found);
+    }
+    let filter = ElementFilter::WindowNamed(name.clone());
+    let nodes = measure(agent, |work| document.filter_elements(root, &filter, work))?;
+    let found = match nodes[..] {
+        [] => WindowNamed::None,
+        [node] => WindowNamed::One(node),
+        _ => WindowNamed::Many,
+    };
+    lookups.push_front(WindowLookup {
+        version,
+        root,
+        name: name.clone(),
+        found,
+    });
+    lookups.truncate(RECENT);
+    Ok(found)
 }
 
 /// Die benannten Elemente der Sammlung `id`.

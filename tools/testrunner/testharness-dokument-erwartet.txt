@@ -6,17 +6,18 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 1957 Dateien, Harness OK in 1544; bestanden 73891 von 82462 Untertests
-# dom/events	178	125	543	761
-# dom/nodes	360	309	8122	9946
-# domparsing	84	56	265	1928
+# 1975 Dateien, Harness OK in 1564; bestanden 73998 von 82581 Untertests
+# dom/events	178	129	543	783
+# dom/nodes	360	310	8126	9946
+# domparsing	84	57	266	1928
+# html/browsers/the-window-object/named-access-on-the-window-object	18	14	75	94
 # html/dom/reflection	11	11	60921	61302
-# html/semantics/forms	504	437	2174	4825
+# html/semantics/forms	504	437	2196	4828
 # html/semantics/scripting-1	493	385	1474	2826
 # html/webappapis/dynamic-markup-insertion	155	97	69	315
-# html/webappapis/scripting	112	76	138	267
+# html/webappapis/scripting	112	76	141	267
 # html/webappapis/timers	16	13	21	23
-# webidl/ecmascript-binding	44	35	164	269
+# webidl/ecmascript-binding	44	35	166	269
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
 dom/events/AddEventListenerOptions-passive.any.js	OK	5	5
 dom/events/AddEventListenerOptions-signal.any.js	OK	2	11
@@ -155,19 +156,19 @@ dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	TIMEOUT	0	
 dom/events/scrolling/scroll-cross-origin-iframes.html	TIMEOUT	0	1
 dom/events/scrolling/scroll-event-fired-to-element.html	OK	0	4
 dom/events/scrolling/scroll-event-fired-to-iframe.html	TIMEOUT	0	4
-dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	OK	0	1
+dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html	TIMEOUT	0	1
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	OK	0	2
-dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html	ERROR	0	0
+dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html	OK	0	2
 dom/events/scrolling/scrollend-event-fired-after-snap.html	OK	0	2
 dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html	OK	0	1
-dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	ERROR	0	0
-dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	ERROR	0	0
+dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html	OK	0	8
+dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html	OK	0	8
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	ERROR	0	0
 dom/events/scrolling/scrollend-event-fired-to-document.html	OK	0	2
-dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html	ERROR	0	0
+dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html	OK	0	1
 dom/events/scrolling/scrollend-event-fired-to-window.html	OK	0	1
 dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html	OK	0	1
 dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html	ERROR	0	0
@@ -175,13 +176,13 @@ dom/events/scrolling/scrollend-event-fires-to-iframe-window.html	ERROR	0	0
 dom/events/scrolling/scrollend-event-for-user-scroll.html	OK	0	5
 dom/events/scrolling/scrollend-event-handler-content-attributes.html	OK	0	4
 dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html	OK	0	3
-dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html	OK	0	4
+dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html	ERROR	0	4
 dom/events/scrolling/scrollend-fires-to-text-input.html	ERROR	0	5
-dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html	ERROR	0	0
+dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html	OK	0	1
 dom/events/scrolling/visibility-hidden-scrolls.html	OK	0	2
 dom/events/scrolling/wheel-event-composed.html	ERROR	0	1
 dom/events/scrolling/wheel-event-no-scroll-after-prevent-default.html	OK	0	1
-dom/events/scrolling/wheel-event-transactions-basic.html	ERROR	0	0
+dom/events/scrolling/wheel-event-transactions-basic.html	OK	0	3
 dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html	OK	0	1
 dom/events/scrolling/wheel-event-transactions-target-display-change.html	OK	0	2
 dom/events/scrolling/wheel-event-transactions-target-elements.html	OK	0	1
@@ -462,7 +463,7 @@ dom/nodes/insertion-removing-steps/Node-appendChild-script-and-div-from-fragment
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-iframe.html	OK	3	4
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-source-from-fragment.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html	OK	0	5
-dom/nodes/insertion-removing-steps/Node-appendChild-script-in-script.html	ERROR	0	1
+dom/nodes/insertion-removing-steps/Node-appendChild-script-in-script.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-with-mutation-observer-takeRecords.html	OK	0	1
 dom/nodes/insertion-removing-steps/Node-appendChild-text-and-script-in-style.html	ERROR	0	1
 dom/nodes/insertion-removing-steps/Node-appendChild-text-in-script.html	OK	1	1
@@ -547,11 +548,11 @@ dom/nodes/post-connection-steps-shadow-tree.html	OK	0	1
 dom/nodes/prepend-on-Document.html	OK	5	5
 dom/nodes/processing-instruction-attributes.html	OK	10	140
 dom/nodes/query-target-in-load-event.html	TIMEOUT	0	1
-dom/nodes/querySelector-empty-id.html	OK	0	1
-dom/nodes/querySelector-id-nth-child.html	OK	1	2
+dom/nodes/querySelector-empty-id.html	OK	1	1
+dom/nodes/querySelector-id-nth-child.html	OK	2	2
 dom/nodes/querySelector-mixed-case.html	OK	1	1
 dom/nodes/remove-and-adopt-thcrash.html	OK	0	1
-dom/nodes/remove-next-sibling-during-replace-with.html	OK	0	1
+dom/nodes/remove-next-sibling-during-replace-with.html	OK	1	1
 dom/nodes/remove-unscopable.html	OK	6	6
 dom/nodes/rootNode.html	OK	4	5
 dom/nodes/svg-template-querySelector.html	OK	3	3
@@ -635,10 +636,28 @@ domparsing/tentative/stream-sanitizer-customized-builtins.html	ERROR	0	0
 domparsing/tentative/stream-sanitizer-img-ctor.html	OK	0	65
 domparsing/tentative/stream-sanitizer-resource-fetch.html	OK	0	18
 domparsing/tentative/stream-tokenizer-context.html	TIMEOUT	0	45
-domparsing/tentative/unclosed-script-already-started.html	ERROR	0	4
+domparsing/tentative/unclosed-script-already-started.html	OK	1	4
 domparsing/unsafe-and-trusted-types-external-scripts-async.html	ERROR	0	0
 domparsing/xml-parse-serialize-roundtrip.html	OK	2	2
 domparsing/xmldomparser.html	OK	1	1
+html/browsers/the-window-object/named-access-on-the-window-object/basics.html	OK	6	6
+html/browsers/the-window-object/named-access-on-the-window-object/changing.html	OK	5	5
+html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html	TIMEOUT	0	1
+html/browsers/the-window-object/named-access-on-the-window-object/doc-no-window.html	OK	1	1
+html/browsers/the-window-object/named-access-on-the-window-object/existing-prop.html	OK	4	4
+html/browsers/the-window-object/named-access-on-the-window-object/id-non-html-elements.html	OK	30	30
+html/browsers/the-window-object/named-access-on-the-window-object/live-collection.html	OK	1	2
+html/browsers/the-window-object/named-access-on-the-window-object/multi-match.html	OK	1	1
+html/browsers/the-window-object/named-access-on-the-window-object/name-attribute-elements.html	OK	3	3
+html/browsers/the-window-object/named-access-on-the-window-object/named-objects.html	TIMEOUT	5	6
+html/browsers/the-window-object/named-access-on-the-window-object/navigated-named-objects.window.js	TIMEOUT	0	12
+html/browsers/the-window-object/named-access-on-the-window-object/nested-context.html	OK	2	2
+html/browsers/the-window-object/named-access-on-the-window-object/prototype.html	OK	4	4
+html/browsers/the-window-object/named-access-on-the-window-object/removing.html	OK	2	2
+html/browsers/the-window-object/named-access-on-the-window-object/scoped-to-associated-document.html	OK	6	6
+html/browsers/the-window-object/named-access-on-the-window-object/strict-mode-redefine-readonly-property.html	OK	1	1
+html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html	TIMEOUT	3	7
+html/browsers/the-window-object/named-access-on-the-window-object/window-null-names.html	OK	1	1
 html/dom/reflection-embedded.html	OK	9221	9429
 html/dom/reflection-forms-weekmonth.html	OK	1583	1618
 html/dom/reflection-forms.html	OK	8743	8817
@@ -702,7 +721,7 @@ html/semantics/forms/form-control-infrastructure/form_owner_and_table_2.html	OK	
 html/semantics/forms/form-control-infrastructure/form_owner_and_table_3.html	OK	1	1
 html/semantics/forms/form-submission-0/FormDataEvent.window.js	OK	0	2
 html/semantics/forms/form-submission-0/SubmitEvent.window.js	OK	6	7
-html/semantics/forms/form-submission-0/action-encoding.html	OK	0	1
+html/semantics/forms/form-submission-0/action-encoding.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/constructing-form-data-set.html	ERROR	0	13
 html/semantics/forms/form-submission-0/form-data-set-empty-file.window.js	TIMEOUT	0	4
 html/semantics/forms/form-submission-0/form-data-set-usv.html	OK	0	2
@@ -710,7 +729,7 @@ html/semantics/forms/form-submission-0/form-double-submit-2.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/form-double-submit-3.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/form-double-submit-default-action.html	TIMEOUT	0	5
 html/semantics/forms/form-submission-0/form-double-submit-input-type-change.html	TIMEOUT	0	20
-html/semantics/forms/form-submission-0/form-double-submit-multiple-targets.html	ERROR	0	1
+html/semantics/forms/form-submission-0/form-double-submit-multiple-targets.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/form-double-submit-preventdefault-click.html	TIMEOUT	0	3
 html/semantics/forms/form-submission-0/form-double-submit-preventdefault.html	TIMEOUT	0	2
 html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html	TIMEOUT	0	36
@@ -724,7 +743,7 @@ html/semantics/forms/form-submission-0/form-submitters.html	OK	5	5
 html/semantics/forms/form-submission-0/getactionurl.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/historical.window.js	OK	0	1
 html/semantics/forms/form-submission-0/implicit-submission.optional.html	OK	0	3
-html/semantics/forms/form-submission-0/jsurl-form-submit.tentative.html	OK	0	1
+html/semantics/forms/form-submission-0/jsurl-form-submit.tentative.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/jsurl-navigation-then-form-submit.html	TIMEOUT	0	1
 html/semantics/forms/form-submission-0/multipart-formdata.window.js	ERROR	0	2
 html/semantics/forms/form-submission-0/newline-normalization.html	OK	0	12
@@ -826,10 +845,10 @@ html/semantics/forms/the-form-element/form-indexed-property-names.html	OK	1	1
 html/semantics/forms/the-form-element/form-length.html	OK	1	1
 html/semantics/forms/the-form-element/form-nameditem.html	OK	17	17
 html/semantics/forms/the-form-element/form-requestsubmit.html	ERROR	5	10
-html/semantics/forms/the-input-element/anchor-active-contenteditable.html	ERROR	0	0
+html/semantics/forms/the-input-element/anchor-active-contenteditable.html	OK	0	1
 html/semantics/forms/the-input-element/anchor-contenteditable-navigate.html	OK	0	1
 html/semantics/forms/the-input-element/button.html	OK	4	5
-html/semantics/forms/the-input-element/change-set-value.html	OK	0	2
+html/semantics/forms/the-input-element/change-set-value.html	OK	1	2
 html/semantics/forms/the-input-element/change-to-empty-value.html	OK	0	1
 html/semantics/forms/the-input-element/checkable-active-onblur-with-click.html	OK	1	7
 html/semantics/forms/the-input-element/checkable-active-onblur.html	OK	0	2
@@ -846,7 +865,7 @@ html/semantics/forms/the-input-element/color.html	OK	16	27
 html/semantics/forms/the-input-element/color.window.js	ERROR	0	0
 html/semantics/forms/the-input-element/date-readonly-keyboard.html	OK	0	1
 html/semantics/forms/the-input-element/date.html	OK	6	6
-html/semantics/forms/the-input-element/datetime-local-trailing-zeros.html	OK	0	1
+html/semantics/forms/the-input-element/datetime-local-trailing-zeros.html	OK	1	1
 html/semantics/forms/the-input-element/datetime-local-valueasdate.html	OK	0	1
 html/semantics/forms/the-input-element/datetime-local.html	OK	17	17
 html/semantics/forms/the-input-element/datetime-weekmonth.html	OK	10	14
@@ -907,7 +926,7 @@ html/semantics/forms/the-input-element/month.html	OK	14	15
 html/semantics/forms/the-input-element/number-constraint-validation.html	OK	0	5
 html/semantics/forms/the-input-element/number-disabled.html	OK	1	1
 html/semantics/forms/the-input-element/number-invalid-scientific-key-events.html	OK	0	4
-html/semantics/forms/the-input-element/number-lang-change.html	ERROR	0	2
+html/semantics/forms/the-input-element/number-lang-change.html	OK	0	2
 html/semantics/forms/the-input-element/number.html	OK	34	34
 html/semantics/forms/the-input-element/password-delete-space.html	OK	0	1
 html/semantics/forms/the-input-element/password.html	OK	5	5
@@ -916,7 +935,7 @@ html/semantics/forms/the-input-element/pattern_attribute_v_flag.html	OK	0	3
 html/semantics/forms/the-input-element/radio-click-events.html	OK	3	4
 html/semantics/forms/the-input-element/radio-disconnected-group-owner.html	OK	2	8
 html/semantics/forms/the-input-element/radio-double-activate-pseudo.html	OK	0	1
-html/semantics/forms/the-input-element/radio-focus-navigation-checked.html	OK	0	5
+html/semantics/forms/the-input-element/radio-focus-navigation-checked.html	OK	1	5
 html/semantics/forms/the-input-element/radio-focus-navigation-disabled.html	OK	0	1
 html/semantics/forms/the-input-element/radio-focus-navigation-group-first-focus.html	OK	0	1
 html/semantics/forms/the-input-element/radio-focus-navigation-group-focusable-focus.html	OK	0	2
@@ -925,7 +944,7 @@ html/semantics/forms/the-input-element/radio-form-owner.html	OK	1	1
 html/semantics/forms/the-input-element/radio-groupname-case.html	OK	7	7
 html/semantics/forms/the-input-element/radio-input-cancel.html	OK	2	2
 html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html	OK	0	1
-html/semantics/forms/the-input-element/radio-morphed.html	OK	0	1
+html/semantics/forms/the-input-element/radio-morphed.html	OK	1	1
 html/semantics/forms/the-input-element/radio-multiple-selected.html	OK	0	1
 html/semantics/forms/the-input-element/radio.html	OK	11	12
 html/semantics/forms/the-input-element/range-2.html	OK	5	5
@@ -944,10 +963,10 @@ html/semantics/forms/the-input-element/show-picker-user-gesture.html	OK	0	63
 html/semantics/forms/the-input-element/telephone.html	OK	13	13
 html/semantics/forms/the-input-element/text.html	OK	6	18
 html/semantics/forms/the-input-element/time-2.html	OK	17	17
-html/semantics/forms/the-input-element/time-datalist-crash.html	OK	0	1
+html/semantics/forms/the-input-element/time-datalist-crash.html	OK	1	1
 html/semantics/forms/the-input-element/time-focus-dynamic-value-change.html	OK	0	1
 html/semantics/forms/the-input-element/time.html	OK	9	32
-html/semantics/forms/the-input-element/type-change-file-to-text-crash.html	OK	0	1
+html/semantics/forms/the-input-element/type-change-file-to-text-crash.html	OK	1	1
 html/semantics/forms/the-input-element/type-change-in-keypress-listener.html	OK	0	1
 html/semantics/forms/the-input-element/type-change-state-weekmonth.html	OK	82	82
 html/semantics/forms/the-input-element/type-change-state.html	OK	380	380
@@ -991,7 +1010,7 @@ html/semantics/forms/the-output-element/output-validity.html	OK	0	1
 html/semantics/forms/the-output-element/output.html	OK	1	1
 html/semantics/forms/the-progress-element/progress-2.html	OK	4	4
 html/semantics/forms/the-progress-element/progress-max-setting.html	OK	1	1
-html/semantics/forms/the-progress-element/progress.html	OK	0	11
+html/semantics/forms/the-progress-element/progress.html	OK	11	11
 html/semantics/forms/the-progress-element/progress.window.js	OK	2	2
 html/semantics/forms/the-progress-element/serialization-regression-test.html	OK	1	1
 html/semantics/forms/the-select-element/common-HTMLOptionsCollection-add.html	OK	3	3
@@ -1010,7 +1029,7 @@ html/semantics/forms/the-select-element/customizable-select-multiple-popup/selec
 html/semantics/forms/the-select-element/customizable-select/base-appearance-inheritance.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/button-in-popover.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/checkmark-animation.html	OK	0	1
-html/semantics/forms/the-select-element/customizable-select/nested-options.html	ERROR	1	1
+html/semantics/forms/the-select-element/customizable-select/nested-options.html	OK	2	3
 html/semantics/forms/the-select-element/customizable-select/option-color-inheritance.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/option-disabled-invalid-nesting.html	OK	1	1
 html/semantics/forms/the-select-element/customizable-select/option-disabled-optgroup-wrapper.html	OK	3	3
@@ -1048,7 +1067,7 @@ html/semantics/forms/the-select-element/customizable-select/select-optgroup-tabi
 html/semantics/forms/the-select-element/customizable-select/select-option-arrow-scroll.optional.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-option-hover-styles.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-options-id.html	OK	3	3
-html/semantics/forms/the-select-element/customizable-select/select-parsing.html	OK	15	17
+html/semantics/forms/the-select-element/customizable-select/select-parsing.html	OK	17	17
 html/semantics/forms/the-select-element/customizable-select/select-pick-option-dirtiness.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-pick-option-keydown.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-picker-animations.html	OK	0	1
@@ -1065,7 +1084,7 @@ html/semantics/forms/the-select-element/customizable-select/select-pseudo-light-
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-display.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-move-remove.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-size.html	OK	0	3
-html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-top-layer.html	OK	0	4
+html/semantics/forms/the-select-element/customizable-select/select-pseudo-open-top-layer.html	ERROR	0	4
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-open.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-size-change.html	OK	1	1
 html/semantics/forms/the-select-element/customizable-select/select-synthetic-events.html	OK	0	2
@@ -1098,7 +1117,7 @@ html/semantics/forms/the-select-element/filterable-select/filterable-select-keyb
 html/semantics/forms/the-select-element/filterable-select/select-beforefilter.tentative.html	OK	0	1
 html/semantics/forms/the-select-element/inserted-or-removed.html	OK	5	5
 html/semantics/forms/the-select-element/option-selectedness-script-mutation.html	OK	5	5
-html/semantics/forms/the-select-element/select-add-optgroup.html	OK	0	1
+html/semantics/forms/the-select-element/select-add-optgroup.html	OK	1	1
 html/semantics/forms/the-select-element/select-add.html	OK	2	2
 html/semantics/forms/the-select-element/select-ancestor-subtree-removal.html	OK	3	3
 html/semantics/forms/the-select-element/select-ask-for-reset.html	OK	4	4
@@ -1129,7 +1148,7 @@ html/semantics/forms/the-select-element/select-user-selection-dirtiness.html	OK	
 html/semantics/forms/the-select-element/select-validity-option-descendants.html	OK	0	4
 html/semantics/forms/the-select-element/select-validity.html	OK	0	6
 html/semantics/forms/the-select-element/select-validity.tentative.html	OK	0	2
-html/semantics/forms/the-select-element/select-value-option.tentative.html	OK	0	1
+html/semantics/forms/the-select-element/select-value-option.tentative.html	OK	1	1
 html/semantics/forms/the-select-element/select-value.html	OK	4	4
 html/semantics/forms/the-select-element/select-willvalidate-readonly-attribute.html	OK	0	1
 html/semantics/forms/the-select-element/selected-index.html	OK	14	14
@@ -1810,7 +1829,7 @@ html/webappapis/scripting/event-loops/raf-from-animation-event-serviced-in-same-
 html/webappapis/scripting/event-loops/task_microtask_ordering.html	OK	1	2
 html/webappapis/scripting/event-loops/update-the-rendering-resize-autofocus.html	TIMEOUT	0	1
 html/webappapis/scripting/events/body-onload.html	OK	1	1
-html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	OK	0	4
+html/webappapis/scripting/events/compile-event-handler-lexical-scopes-form-owner.html	OK	3	4
 html/webappapis/scripting/events/compile-event-handler-lexical-scopes.html	OK	0	3
 html/webappapis/scripting/events/compile-event-handler-settings-objects.html	TIMEOUT	0	3
 html/webappapis/scripting/events/compile-event-handler-symbol-unscopables.html	OK	3	3
@@ -1936,7 +1955,7 @@ webidl/ecmascript-binding/attributes-accessors-unique-function-objects.html	OK	1
 webidl/ecmascript-binding/builtin-function-properties.any.js	OK	0	3
 webidl/ecmascript-binding/class-string-interface.any.js	OK	0	8
 webidl/ecmascript-binding/class-string-iterator-prototype-object.any.js	ERROR	0	0
-webidl/ecmascript-binding/class-string-named-properties-object.window.js	OK	0	2
+webidl/ecmascript-binding/class-string-named-properties-object.window.js	OK	2	2
 webidl/ecmascript-binding/constructors.html	TIMEOUT	0	1
 webidl/ecmascript-binding/default-iterator-object.html	OK	0	3
 webidl/ecmascript-binding/default-toJSON-cross-realm.html	TIMEOUT	0	2

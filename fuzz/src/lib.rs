@@ -153,7 +153,7 @@ pub fn xml(data: &[u8]) {
         };
         mb_xml::serialize(document, root, well_formed, &mut work)
     };
-    black_box(serialize(false));
+    let _ = black_box(serialize(false));
     // What serializes as well-formed XML from a well-formed document parses
     // again.
     if parsed.error.is_none()
