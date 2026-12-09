@@ -47,11 +47,12 @@
 
 use std::rc::Rc;
 
+use mb_dom::NodeKind;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::compare::{is_strictly_equal, same_value};
 use mb_js::heap::{Local, Scope};
-use mb_js::operations::{call, get, is_callable};
+use mb_js::operations::{call, function_realm, get, is_callable};
 use mb_js::platform::idl;
 use mb_js::platform::{
     Interface, create_platform_object_for, implements, set_slot, slot, this_object,
@@ -71,6 +72,7 @@ use super::{
     is_object, measure, new_cell, require_arguments, spend_nodes, spend_units,
 };
 use crate::script::host::{WindowHost, report_exception, window_host};
+use crate::script::windows::window_id;
 
 /// Der Platz eines Ziels mit seiner Liste der Listener.
 pub(crate) const LISTENERS: usize = 1;
@@ -557,9 +559,9 @@ fn dispatch_event<'s>(
 }
 
 /// *get the parent* eines Ziels (DOM, Abschnitt 2.7; HTML für `Document`):
-/// für einen Knoten sein Elternknoten, für das Dokument des Fensters das
-/// Fenster, außer bei `load`; sonst nichts. Andere Dokumente haben keinen
-/// Browsing-Kontext und so kein Fenster.
+/// für einen Knoten sein Elternknoten, für ein Dokument mit
+/// Browsing-Kontext der `WindowProxy` seines Fensters, außer bei `load`;
+/// sonst nichts.
 fn get_the_parent<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -572,15 +574,56 @@ fn get_the_parent<'s>(
     };
     let (parent, is_document) = {
         let document = host.document.borrow();
-        (document.parent(node), node == document.root())
-    };
-    let Some(realm) = host.realm() else {
-        return Ok(None);
+        (
+            document.parent(node),
+            document.kind(node) == Some(NodeKind::Document),
+        )
     };
     match parent {
-        Some(parent) => wrap(agent, scope, host, realm, parent).map(Some),
-        None if is_document && !is_load => Ok(Some(agent.global_object(scope, realm))),
+        Some(parent) => wrap(agent, scope, host, parent).map(Some),
+        None if is_document && !is_load => {
+            let window = host
+                .window_of_document(node)
+                .filter(|window| window.is_active());
+            Ok(window.map(|window| agent.global_this(scope, window.realm)))
+        }
         None => Ok(None),
+    }
+}
+
+/// Das Ziel, wie Skripte es sehen: für ein `Window` sein `WindowProxy`
+/// (HTML, Abschnitt 7.2.3), sonst `target` selbst. So ist etwa
+/// `event.target` nach `window.dispatchEvent()` wieder `window`.
+pub(crate) fn exposed_target<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    target: Local<'_>,
+) -> Local<'s> {
+    match window_id(agent, scope, target).and_then(|id| host.window(id)) {
+        Some(window) => agent.global_this(scope, window.realm),
+        None => {
+            let heap = agent.heap();
+            heap.local(scope, heap.get(target))
+        }
+    }
+}
+
+/// Der Realm von `target` (*relevant realm*): für einen Knoten der seines
+/// Wrappers, für ein `Window` sein eigener; für andere Ziele kennt der Host
+/// ihn nicht und nimmt den des obersten Fensters.
+pub(crate) fn relevant_realm(
+    agent: &Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    target: Local<'_>,
+) -> RealmId {
+    if let Some(node) = node_of(agent, scope, target) {
+        return host.node_realm(node);
+    }
+    match window_id(agent, scope, target).and_then(|id| host.window(id)) {
+        Some(window) => window.realm,
+        None => host.top().realm,
     }
 }
 
@@ -599,6 +642,7 @@ pub(crate) fn dispatch(
     target: Local<'_>,
     legacy_target_override: bool,
 ) -> Completion<bool> {
+    let target = exposed_target(agent, scope, host, target);
     let record = event::record(agent, scope, event);
     event::update_flags(agent, record, event::DISPATCH, 0);
     let mut activated = None;
@@ -644,12 +688,9 @@ fn dispatch_steps(
     legacy_target_override: bool,
     activated: &mut Option<Activation>,
 ) -> Completion<()> {
-    let target_override = if legacy_target_override {
-        let realm = host.realm().ok_or_else(|| throw_type_error(agent))?;
-        let root = host.document.borrow().root();
-        wrap(agent, scope, host, realm, root)?
-    } else {
-        target
+    let target_override = match window_id(agent, scope, target).and_then(|id| host.window(id)) {
+        Some(window) if legacy_target_override => wrap(agent, scope, host, window.document)?,
+        _ => target,
     };
     let event_type = cell_get(agent, scope, record, event::TYPE);
     // Nur eine Art mit vier Codeeinheiten kann `load` sein; so kostet eine
@@ -773,10 +814,16 @@ fn invoke(
         if flags & ONCE != 0 {
             remove_listener(agent, scope, current, listener)?;
         }
-        // *inner invoke*, Schritte 8 bis 10: Das Fenster merkt sich das
-        // Ereignis für `window.event`. Ohne Frames gehört jeder Listener
-        // zum Realm des Hosts.
-        let global = host.realm().map(|realm| agent.global_object(scope, realm));
+        // *inner invoke*, Schritte 8 bis 10: Das Fenster des Listeners
+        // merkt sich das Ereignis für `window.event`. Der Realm eines
+        // Handlers ist der seines Ziels.
+        let realm = if flags & HANDLER != 0 {
+            relevant_realm(agent, scope, host, current)
+        } else {
+            let callback = cell_get(agent, scope, listener, LISTENER_CALLBACK);
+            function_realm(agent, callback, host.top().realm)
+        };
+        let global = Some(agent.global_object(scope, realm));
         let previous_event = global.map(|global| slot(agent, scope, global, CURRENT_EVENT));
         if let Some(global) = global {
             set_slot(agent, global, CURRENT_EVENT, event);
@@ -807,10 +854,10 @@ fn invoke(
         match result {
             Ok(()) => {}
             // *report an exception* und weiter mit dem nächsten Listener.
-            Err(Abrupt::Throw) => report_exception(agent, scope, host)?,
+            Err(Abrupt::Throw) => report_exception(agent, scope, host, realm)?,
             Err(abrupt) => return Err(abrupt),
         }
-        clean_up_after_callback(agent, scope, host)?;
+        clean_up_after_callback(agent, scope, host, realm)?;
         if event::flags(agent, record) & event::STOP_IMMEDIATE_PROPAGATION != 0 {
             break;
         }
@@ -827,11 +874,12 @@ fn clean_up_after_callback(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
 ) -> Completion<()> {
     loop {
         match agent.run_jobs() {
             Ok(()) => return Ok(()),
-            Err(Abrupt::Throw) => report_exception(agent, scope, host)?,
+            Err(Abrupt::Throw) => report_exception(agent, scope, host, realm)?,
             Err(abrupt) => return Err(abrupt),
         }
     }
@@ -861,8 +909,8 @@ fn call_listener(
 }
 
 /// *fire an event* (DOM, Abschnitt 2.10) mit einem `Event` des Browsers an
-/// `target` im Realm des Hosts. Gibt zurück, ob es nicht abgebrochen
-/// wurde.
+/// `target`, im Realm des Ziels ([`relevant_realm`]). Gibt zurück, ob es
+/// nicht abgebrochen wurde.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fire_event(
     agent: &mut Agent,
@@ -874,14 +922,9 @@ pub(crate) fn fire_event(
     cancelable: bool,
     legacy_target_override: bool,
 ) -> Completion<bool> {
-    let realm = realm_of(agent, host)?;
+    let realm = relevant_realm(agent, scope, host, target);
     let (event, record) =
         event::create_event(agent, scope, realm, &EVENT, event_type, bubbles, cancelable)?;
     event::set_trusted(agent, record);
     dispatch(agent, scope, host, event, target, legacy_target_override)
-}
-
-/// Der Realm des Hosts; ohne ihn wirft es einen TypeError.
-pub(crate) fn realm_of(agent: &mut Agent, host: &WindowHost) -> Completion<RealmId> {
-    host.realm().ok_or_else(|| throw_type_error(agent))
 }

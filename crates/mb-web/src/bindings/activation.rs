@@ -44,7 +44,7 @@ use mb_url::Url;
 
 use super::element::HTML_ELEMENT;
 use super::event;
-use super::event_target::{dispatch, fire_event, realm_of};
+use super::event_target::{dispatch, fire_event};
 use super::forms;
 use super::html_element::HTML_INPUT_ELEMENT;
 use super::location;
@@ -182,7 +182,7 @@ pub(crate) fn finish(
                 return Ok(());
             }
             let target = wrap_option(agent, scope, host, Some(node))?;
-            let realm = realm_of(agent, host)?;
+            let realm = host.node_realm(node);
             let (input, record) =
                 event::create_event(agent, scope, realm, &event::EVENT, "input", true, false)?;
             event::update_flags(agent, record, event::COMPOSED, 0);
@@ -261,12 +261,13 @@ pub(crate) fn check_radio(
 }
 
 /// *follow the hyperlink* von `a`, `area` oder SVG-`a`, bisher nur zu einem
-/// Fragment desselben Dokuments und nur im eigenen Fenster. Ein Link in
-/// einem Dokument ohne Browsing-Kontext *cannot navigate*.
+/// Fragment desselben Dokuments, im eigenen Fenster, dem Elternfenster
+/// (`_parent`) oder dem obersten (`_top`). Ein Link in einem Dokument ohne
+/// Browsing-Kontext *cannot navigate*.
 fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completion<()> {
-    if !host.has_browsing_context(node) {
+    let Some(window) = host.browsing_window(node) else {
         return Ok(());
-    }
+    };
     let (href, target) = {
         let document = host.document.borrow();
         let Some(element) = document.element(node) else {
@@ -291,21 +292,29 @@ fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completio
     let Some(href) = href else {
         return Ok(());
     };
-    // Ein anderes Browserfenster gibt es nicht.
-    if let Some(target) = target {
-        let target = target.to_string_lossy().to_ascii_lowercase();
-        if !matches!(target.as_str(), "" | "_self" | "_parent" | "_top") {
-            return Ok(());
-        }
-    }
+    // Ein anderes Browserfenster und Frames mit Namen gibt es noch nicht.
+    let target = target.map(|target| target.to_string_lossy().to_ascii_lowercase());
+    let chosen = match target.as_deref() {
+        None | Some("" | "_self") => Some(Rc::clone(&window)),
+        Some("_parent") => window
+            .parent
+            .and_then(|parent| host.window(parent))
+            .or_else(|| Some(Rc::clone(&window))),
+        Some("_top") => Some(host.top()),
+        Some(_) => None,
+    };
+    let Some(chosen) = chosen.filter(|chosen| chosen.is_active()) else {
+        return Ok(());
+    };
     spend_units(agent, href.len())?;
-    let base = host.document_base();
-    let Ok(url) = Url::parse_with_encoding(&href.to_string_lossy(), Some(&base), host.encoding())
+    // Der Link löst gegen sein eigenes Dokument auf.
+    let base = host.window_base(&window);
+    let Ok(url) = Url::parse_with_encoding(&href.to_string_lossy(), Some(&base), window.encoding())
     else {
         return Ok(());
     };
-    if location::is_fragment_navigation(host, &url) {
-        location::navigate_to_fragment(host, url);
+    if location::is_fragment_navigation(&chosen, &url) {
+        location::navigate_to_fragment(host, &chosen, url);
     }
     Ok(())
 }
@@ -347,8 +356,13 @@ fn fire_synthetic_click(
     host: &Rc<WindowHost>,
     node: NodeId,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
-    let view = agent.global_object(scope, realm);
+    // Das Ereignis entsteht im Realm des Elements; `view` ist das Fenster
+    // seines Dokuments, ohne Browsing-Kontext *null*.
+    let realm = host.node_realm(node);
+    let view = match host.browsing_window(node) {
+        Some(window) => agent.global_this(scope, window.realm),
+        None => agent.heap().local(scope, mb_js::value::Value::NULL),
+    };
     let (click, record) = ui_events::create_mouse_event(agent, scope, realm, "click", view)?;
     event::update_flags(agent, record, event::COMPOSED, 0);
     let target = wrap_option(agent, scope, host, Some(node))?;

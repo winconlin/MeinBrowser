@@ -10,7 +10,7 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
 `location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`
-und `dom_parsing.rs`),
+und `dom_parsing.rs`, seit 20c `iframe.rs`),
 die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
@@ -57,7 +57,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
-| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)) |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)) |
+| `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
 
 ## Wrapper
 
@@ -602,7 +603,9 @@ ein Knoten der Art `Document` mit eigenen Angaben.
   Art, Modus und *content type* des Originals. Am Fenster ist
   `HTMLDocument` ein anderer Name für `Document`.
 - **Ohne Browsing-Kontext.** Nur das Dokument des Fensters hat einen
-  Browsing-Kontext. In den anderen ist Scripting abgeschaltet: Ein
+  Browsing-Kontext, seit 20c auch die Dokumente von Frames
+  ([Fenster und Frames](#fenster-und-frames-20c)). In den anderen ist
+  Scripting abgeschaltet: Ein
   `script` wird beim Einfügen gestartet (*already started*), läuft aber
   nicht, auch nicht, wenn es später in das Dokument des Fensters kommt;
   Handler aus Attributen haben keinen Wert und werden nicht übersetzt.
@@ -619,9 +622,8 @@ ein Knoten der Art `Document` mit eigenen Angaben.
   *cannot navigate*: `click()` an einem Link ändert das Fenster nicht,
   und ein Formular schickt dort kein `submit`.
 - Abweichungen: `open`, `write` und `close` werfen an einem
-  HTML-Dokument ohne Browsing-Kontext `NotSupportedError`, bis 20c
-  Browsing-Kontexte bringt; ein `base` zählt in diesen Dokumenten noch
-  nicht.
+  HTML-Dokument ohne Browsing-Kontext `NotSupportedError`; ein `base`
+  zählt in diesen Dokumenten noch nicht.
 
 ## DOMParser und XMLSerializer (20a)
 
@@ -707,9 +709,77 @@ benannten Eigenschaften in mb-js, siehe
   Ein Name im Skript fragt oft mehrmals hintereinander (HasBinding, dann
   GetBindingValue); darum hält die Seite die letzten acht Antworten vor,
   solange sich weder Baum noch Attribute ändern.
-- **Frames.** Namen von Browsing-Kontexten (*document-tree child
-  navigable target name property set*) und der `WindowProxy` eines
-  Frames als Wert kommen mit den Frames (20c).
+- **Frames.** Seit 20c gehen Frames mit diesem Namen den Elementen vor
+  (*document-tree child navigable target name property set*): Der Wert ist
+  der `WindowProxy` des ersten in Baumreihenfolge. Der Name eines Frames
+  ist bisher das Attribut `name` seines `iframe`, auch wenn es sich
+  später ändert; `window.name` gibt es noch nicht. Ein `iframe` mit ID
+  bleibt unter der ID das Element.
+
+## Fenster und Frames (20c)
+
+Seit 20c hat jedes `iframe` in einem Dokument mit Browsing-Kontext ein
+eigenes Fenster mit eigenem Realm (`script/windows.rs`,
+`script/frames.rs`, `bindings/iframe.rs`; den `WindowProxy` beschreibt
+[m2-bindings-laufzeit.md](m2-bindings-laufzeit.md#der-windowproxy-seit-20c)).
+
+- **Fenster der Seite.** Die Seite führt eine Tabelle ihrer Fenster:
+  Realm, Dokument, `iframe`, Elternfenster, URL, Basis-URL, Kodierung,
+  `readyState`, ob es noch einen Browsing-Kontext hat und seine Kinder in
+  Baumreihenfolge. Das oberste Fenster hat die Nummer 0; das `Window`
+  trägt seine Nummer im ersten Platz. Skripte sehen jedes Fenster nur
+  als seinen `WindowProxy`: `window`, `self`, `frames`, `top`, `parent`,
+  `contentWindow`, `defaultView`, `this` und `globalThis`.
+- **Neue Frames.** Kommt ein `iframe` in ein Dokument mit
+  Browsing-Kontext, auch durch den Parser, bekommt es ein Fenster mit
+  einem leeren Dokument `about:blank` (`html`, `head`, `body`, *quirks
+  mode*, `readyState` „complete“) und neuem Realm (*create a new child
+  navigable*). Dessen Basis-URL ist die des Dokuments, in dem das
+  `iframe` steckt (*about base URL*). Hat das `iframe` kein `srcdoc` und
+  fehlt `src`, ist leer oder *matches about:blank*, kommt `load` sofort
+  beim Einfügen an das `iframe`; sonst bleibt das erste `about:blank`, bis
+  20c-2 und 20d `srcdoc`, Dateien und Navigation bringen.
+- **Entfernte Frames.** Verlässt ein `iframe` das Dokument, verliert sein
+  Fenster den Browsing-Kontext, mit allen Fenstern darin (*destroy a
+  child navigable*): `contentWindow` und `contentDocument` werden *null*,
+  `parent`, `top` und `frameElement` des alten Fensters *null*, sein
+  Dokument hat kein `defaultView` mehr, seine Zeitgeber enden, und Tasks
+  seiner Elemente laufen nicht mehr. Fügt ein Skript das `iframe` wieder
+  ein, bekommt es ein neues Fenster.
+- **Realms.** Ein Knoten gehört dem Realm des Dokuments, in dem er
+  entstand, auch wenn er später in ein anderes Dokument zieht; sein
+  Wrapper entsteht dort, mit den Prototypen dieses Realms. Ein Skript
+  läuft im Realm des Fensters seines Dokuments, ein Zeitgeber in dem des
+  Fensters, an dem er gestellt wurde. Eine Ausnahme kommt als `error` an
+  das Fenster des Realms, in dem das Skript oder der Zeitgeber lief.
+  Ereignisse, die der Browser feuert, entstehen im Realm ihres Ziels
+  (*relevant realm*); `window.event` setzt das Fenster aus dem Realm des
+  Listeners (*function realm*, bei Handlern der Realm ihres Ziels).
+- **Ereignisse.** Ereignisse in einem Frame steigen bis zu dessen
+  Dokument und Fenster auf, nicht über das `iframe` hinaus.
+- **Attribute.** `length` ist die Zahl der Frames im Dokument des
+  Fensters, die Indizes am `WindowProxy` nennen ihre Fenster in
+  Baumreihenfolge. `top` ist das oberste Fenster, `parent` das, in dessen
+  Dokument das `iframe` steckt, im obersten Fenster es selbst;
+  `frameElement` ist das `iframe`, im obersten Fenster *null*. Unter dem
+  Attribut `name` ihres `iframe` stehen Frames auch am `window`
+  ([Benannte Elemente](#benannte-elemente-am-window-20b)).
+  `getSVGDocument()` gibt *null*, denn SVG-Dokumente lädt kein Frame.
+- **Grenzen.** Eine Seite legt höchstens 256 Fenster an, das oberste
+  mitgezählt (`MAX_FRAMES`), und Frames stecken höchstens 10 tief
+  (`MAX_FRAME_DEPTH`, wie Gecko). Darüber bleibt ein `iframe` ohne
+  Fenster. Es zählt jedes Fenster, das je entstand, denn der Speicher gibt
+  weder Knoten noch Realms frei; ein Realm belegt gemessen etwa 350 KB im
+  Heap, ohne Grenze wäre der Heap nach rund 750 Frames voll. Ein neuer
+  Realm kostet 20.000 Arbeitsschritte (`REALM_STEPS`), gemessen etwa so
+  lange wie ebenso viele Schritte eines Skripts, und sein Dokument seine
+  Knoten.
+- Abweichungen bis 20c-2: `srcdoc`, Dateien in `src` und Navigation in
+  Frames laden nichts; Module und Importmaps in Frames, `open`, `write`
+  und `close` an ihren Dokumenten meldet die Seite als nicht unterstützt;
+  `postMessage` und `window.name` fehlen noch.
+  `unhandledrejection` kommt immer an das oberste Fenster. Frames anderer
+  Herkunft gibt es bis M3 nicht, also auch keine Prüfung der Herkunft.
 
 ## Selektoren
 
@@ -953,15 +1023,19 @@ Später oder auf anderen Spuren:
   und `HTMLOptionsCollection`, die Wiederherstellung von Formularen und
   die Eingabe über Tastatur und Maus
 - Aus 20a: `open`, `write` und `close` an HTML-Dokumenten ohne
-  Browsing-Kontext (20c), `base` in anderen Dokumenten als dem des
+  Browsing-Kontext, `base` in anderen Dokumenten als dem des
   Fensters, ein Speicher, der Dokumente und Knoten wieder freigibt,
   Trusted Types in `parseFromString`, `createContextualFragment` (Ranges,
   Codex), `setHTMLUnsafe()`, `parseHTMLUnsafe()` und die anderen neuen
   Methoden für Markup, und Seiten aus `.xhtml`-Dateien, die der
   WPT-Läufer noch nicht lädt
-- Aus 20b: Namen von Frames am `window` (20c) und die benannten
-  Eigenschaften von `Document` (`document.formName`,
-  [LegacyOverrideBuiltIns])
+- Aus 20b: die benannten Eigenschaften von `Document`
+  (`document.formName`, [LegacyOverrideBuiltIns])
+- Aus 20c: `srcdoc`, Dateien und Navigation in Frames, `postMessage`,
+  `window.name`, Module, Importmaps, `open`, `write` und `close` in Frames
+  (20c-2 und 20d); `unhandledrejection` am Fenster des Realms; Frames
+  anderer Herkunft (M3); ein Speicher, der Realms entfernter Frames
+  freigibt
 
 ## Prüfung
 

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mb_base::Budget;
-use mb_dom::{Document, NodeId};
+use mb_dom::{Change, Document, NodeId};
 use mb_encoding::Encoding;
 use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind};
 use mb_js::builtin::create_builtin_closure;
@@ -33,7 +33,7 @@ use mb_js::value::{Kind, Value};
 use mb_url::Url;
 
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
-use super::parser::ParserSlot;
+use super::windows::{NewWindow, WindowState, window_id};
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::associated::Associated;
 use crate::bindings::attr::{ATTR, NAMED_NODE_MAP};
@@ -54,9 +54,10 @@ use crate::bindings::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
-use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event, realm_of};
+use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::location::LOCATION;
+use crate::bindings::measure;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
@@ -64,7 +65,7 @@ use crate::bindings::ui_events::{
     KEYBOARD_EVENT, MOUSE_EVENT, SUBMIT_EVENT, TEXT_EVENT, UI_EVENT, WHEEL_EVENT,
 };
 use crate::bindings::window::WINDOW;
-use crate::page::BaseTracker;
+use crate::page::{BaseTracker, classify_change};
 
 /// So viele Arbeitsschritte darf die Meldung für einen geworfenen Wert
 /// kosten (ToString, das ein Objekt mit eigener `toString` aufruft).
@@ -78,6 +79,8 @@ const MESSAGE_UNITS: usize = 4096;
 /// Ein Zeitgeber aus `setTimeout` oder `setInterval` in der *map of active
 /// timers* (HTML, Abschnitt 8.6).
 pub(super) struct Timer {
+    /// Das Fenster, zu dessen `Window` er gehört.
+    pub(super) window: usize,
     /// Eine Funktion oder eine Zeichenkette mit Quelltext.
     pub(super) handler: Persistent,
     pub(super) arguments: Vec<Persistent>,
@@ -131,9 +134,14 @@ pub(super) enum Task {
     /// Dateiende verarbeitet hat und das Dokument `interactive` ist: die
     /// `defer`-Skripte, dann `DOMContentLoaded` und `load` von Neuem.
     Reopened,
-    /// Das Ereignis `hashchange` nach dem Sprung zu einem anderen Fragment
-    /// (*DOM manipulation task source*).
-    HashChange { old_url: String, new_url: String },
+    /// Das Ereignis `hashchange` am Fenster mit der Nummer `window` nach
+    /// dem Sprung zu einem anderen Fragment (*DOM manipulation task
+    /// source*).
+    HashChange {
+        window: usize,
+        old_url: String,
+        new_url: String,
+    },
     /// Das Ereignis `select` an einem `input` oder `textarea`, dessen
     /// Auswahl sich geändert hat (*user interaction task source*).
     Select(NodeId),
@@ -206,18 +214,26 @@ pub(crate) struct WindowHost {
     pub(super) state: RefCell<State>,
     /// Modulkarte, Importmap und was sonst zu Modulen gehört.
     pub(super) modules: RefCell<Modules>,
-    /// Das Dokument der Seite.
+    /// Der Speicher mit allen Dokumenten der Seite.
     pub(crate) document: Rc<RefCell<Document>>,
-    /// Die URL des Dokuments (DOM, *URL*); sie ändert sich beim Sprung zu
-    /// einem Fragment ([`crate::bindings::location`]).
-    url: RefCell<Url>,
+    /// Die Fenster der Seite nach ihrer Nummer, das oberste zuerst
+    /// ([`super::windows`]).
+    windows: RefCell<Vec<Rc<WindowState>>>,
+    /// Das Fenster jedes Dokuments, das eins hat oder hatte.
+    document_windows: RefCell<BTreeMap<NodeId, usize>>,
+    /// Das Fenster jedes Realms.
+    realm_windows: RefCell<BTreeMap<RealmId, usize>>,
+    /// Das Fenster jedes `iframe`, das gerade eins zeigt.
+    pub(crate) frames: RefCell<BTreeMap<NodeId, usize>>,
+    /// Wie viele Fenster je angelegt wurden, auch solche, die es nicht mehr
+    /// gibt ([`super::windows::MAX_FRAMES`]).
+    pub(crate) created_windows: Cell<usize>,
+    /// Der Realm der Dokumente ohne Fenster, die Skripte anlegten, etwa mit
+    /// `createHTMLDocument()`: der, in dem ihr Objekt entstand.
+    document_realms: RefCell<BTreeMap<NodeId, RealmId>>,
     /// Die URLs der anderen Dokumente im Speicher, die nicht
     /// `about:blank` haben ([`WindowHost::document_url`]).
     other_urls: RefCell<BTreeMap<NodeId, Url>>,
-    /// Die Kodierung des Dokuments (DOM, *encoding*).
-    encoding: Encoding,
-    /// Hält die Basis-URL mit dem Journal des Dokuments auf dem Stand.
-    base_url: RefCell<BaseTracker>,
     /// Der Wrapper jedes Knotens, der schon einen bekam. Wrapper bleiben,
     /// solange die Seite lebt, wie die Knoten im Speicher des Dokuments.
     pub(crate) wrappers: RefCell<BTreeMap<NodeId, Persistent>>,
@@ -236,14 +252,6 @@ pub(crate) struct WindowHost {
     /// gelöscht hat: Mit dem ersten Wrapper gelten sie nicht wieder
     /// ([`crate::bindings::event_handlers::erase_unwrapped`]).
     pub(crate) erased_handlers: RefCell<BTreeSet<NodeId>>,
-    /// *current document readiness*
-    readiness: Cell<DocumentReadiness>,
-    /// Das `script`, das gerade läuft (`document.currentScript`).
-    pub(crate) current_script: Cell<Option<NodeId>>,
-    /// Der Realm des Fensters, sobald es ihn gibt.
-    realm: Cell<Option<RealmId>>,
-    /// *error reporting mode* des globalen Objekts.
-    error_reporting: Cell<bool>,
     /// Wie viele Bytes Skripte im Dokument belegt haben, und wie viele sie
     /// dürfen ([`super::Scripting::dom_bytes`]).
     dom_bytes: Cell<u64>,
@@ -258,13 +266,6 @@ pub(crate) struct WindowHost {
     /// Bis zu welcher Nummer die Knoten des Dokuments bezahlt sind oder
     /// vom Parser stammen ([`WindowHost::charge_growth`]).
     dom_counted: Cell<usize>,
-    /// Der Parser des Dokuments, solange ein Skript des Parsers läuft, mit
-    /// den Skripten, die auf ihn warten.
-    pub(crate) parser: RefCell<ParserSlot>,
-    /// *ignore-destructive-writes counter*: Solange ein externes Skript
-    /// oder ein Modul läuft, öffnet `document.write()` das Dokument nicht
-    /// neu.
-    pub(crate) ignore_destructive_writes: Cell<u32>,
     /// Die Elemente, deren `click()` gerade läuft (*click in progress
     /// flag*).
     pub(crate) clicking: RefCell<BTreeSet<NodeId>>,
@@ -293,7 +294,7 @@ pub(crate) struct HostDocument {
 }
 
 impl WindowHost {
-    pub(super) fn new(clock: Clock, modules: Modules, info: HostDocument) -> WindowHost {
+    pub(super) fn new(clock: Clock, modules: Modules, info: &HostDocument) -> WindowHost {
         let counted = info.document.borrow().len();
         WindowHost {
             clock,
@@ -312,27 +313,24 @@ impl WindowHost {
                 pending_async: 0,
             }),
             modules: RefCell::new(modules),
-            document: info.document,
-            url: RefCell::new(info.url),
+            document: Rc::clone(&info.document),
+            windows: RefCell::new(Vec::new()),
+            document_windows: RefCell::new(BTreeMap::new()),
+            realm_windows: RefCell::new(BTreeMap::new()),
+            frames: RefCell::new(BTreeMap::new()),
+            created_windows: Cell::new(0),
+            document_realms: RefCell::new(BTreeMap::new()),
             other_urls: RefCell::new(BTreeMap::new()),
-            encoding: info.encoding,
-            base_url: RefCell::new(info.base),
             wrappers: RefCell::new(BTreeMap::new()),
             collections: RefCell::new(Collections::default()),
             associated: RefCell::new(BTreeMap::new()),
             handler_attributes: RefCell::new(BTreeSet::new()),
             erased_handlers: RefCell::new(BTreeSet::new()),
-            readiness: Cell::new(DocumentReadiness::Loading),
-            current_script: Cell::new(None),
-            realm: Cell::new(None),
-            error_reporting: Cell::new(false),
             dom_bytes: Cell::new(0),
             dom_limit: info.dom_limit,
             parser_limit: info.parser_limit,
             written_bytes: Cell::new(0),
             dom_counted: Cell::new(counted),
-            parser: RefCell::new(ParserSlot::default()),
-            ignore_destructive_writes: Cell::new(0),
             clicking: RefCell::new(BTreeSet::new()),
             submitting: RefCell::new(BTreeSet::new()),
             resetting: RefCell::new(BTreeSet::new()),
@@ -345,26 +343,122 @@ impl WindowHost {
         self.clock
     }
 
-    /// Der Realm des Fensters; `None`, bis er angelegt ist.
-    pub(crate) fn realm(&self) -> Option<RealmId> {
-        self.realm.get()
+    /// Legt ein Fenster an ([`super::windows`]). Seine Nummer ist die Zahl
+    /// der Fenster davor; die bekam das globale Objekt seines Realms schon
+    /// beim Anlegen ([`Host::create_global_object`]). Ein Frame kommt zu
+    /// den Kindern seines Elternfensters.
+    pub(super) fn add_window(&self, info: NewWindow) -> Rc<WindowState> {
+        let mut windows = self.windows.borrow_mut();
+        let id = windows.len();
+        let window = Rc::new(WindowState::new(id, info));
+        self.document_windows
+            .borrow_mut()
+            .insert(window.document, id);
+        self.realm_windows.borrow_mut().insert(window.realm, id);
+        if let Some(container) = window.container {
+            self.frames.borrow_mut().insert(container, id);
+        }
+        if let Some(parent) = window.parent.and_then(|parent| windows.get(parent)) {
+            parent.children.borrow_mut().push(id);
+        }
+        windows.push(Rc::clone(&window));
+        self.created_windows
+            .set(self.created_windows.get().saturating_add(1));
+        window
     }
 
-    pub(super) fn set_realm(&self, realm: RealmId) {
-        self.realm.set(Some(realm));
+    /// Das Fenster mit der Nummer `id`.
+    pub(crate) fn window(&self, id: usize) -> Option<Rc<WindowState>> {
+        self.windows.borrow().get(id).cloned()
     }
 
-    /// Die URL des Dokuments.
-    pub(crate) fn url(&self) -> std::cell::Ref<'_, Url> {
-        self.url.borrow()
+    /// Die Nummer, die das nächste Fenster bekommt.
+    pub(super) fn next_window_id(&self) -> usize {
+        self.windows.borrow().len()
     }
 
-    /// Die URL des Dokuments `document`: für das des Fensters
-    /// [`WindowHost::url`], für die anderen die gesetzte, sonst
-    /// `about:blank`.
+    /// Das oberste Fenster, das der Seite. [`super::Scripts::new`] legt es
+    /// gleich nach seinem Realm an, bevor ein Skript laufen kann.
+    pub(crate) fn top(&self) -> Rc<WindowState> {
+        let windows = self.windows.borrow();
+        let top = windows
+            .first()
+            .expect("das oberste Fenster entsteht mit dem Agent");
+        Rc::clone(top)
+    }
+
+    /// Das Fenster, dessen Dokument `document` ist, auch wenn es nicht mehr
+    /// aktiv ist.
+    pub(crate) fn window_of_document(&self, document: NodeId) -> Option<Rc<WindowState>> {
+        let id = *self.document_windows.borrow().get(&document)?;
+        self.window(id)
+    }
+
+    /// Das aktive Fenster des Dokuments von `node`, also sein
+    /// Browsing-Kontext.
+    pub(crate) fn browsing_window(&self, node: NodeId) -> Option<Rc<WindowState>> {
+        let document = self.document.borrow().node_document(node)?;
+        self.window_of_document(document)
+            .filter(|window| window.is_active())
+    }
+
+    /// Das Fenster, dessen `Window` das globale Objekt von `realm` ist.
+    pub(crate) fn window_of_realm(&self, realm: RealmId) -> Option<Rc<WindowState>> {
+        let id = *self.realm_windows.borrow().get(&realm)?;
+        self.window(id)
+    }
+
+    /// Das Fenster von `realm`, sonst das oberste. Jeder Realm der Seite
+    /// gehört zu einem Fenster; das oberste ist nur die Rückfallebene.
+    pub(crate) fn window_or_top(&self, realm: RealmId) -> Rc<WindowState> {
+        self.window_of_realm(realm).unwrap_or_else(|| self.top())
+    }
+
+    /// Der Realm, zu dem das Dokument `document` gehört (der Realm seines
+    /// Objekts): der seines Fensters; bei einem *inert template document*
+    /// der des Dokuments, für dessen `template` es entstand; bei einem, das
+    /// ein Skript anlegte, der, in dem das geschah; sonst der des obersten
+    /// Fensters.
+    pub(crate) fn realm_of_document(&self, document: NodeId) -> RealmId {
+        let owner = self
+            .document
+            .borrow()
+            .template_owner(document)
+            .unwrap_or(document);
+        if let Some(window) = self.window_of_document(owner) {
+            return window.realm;
+        }
+        if let Some(&realm) = self.document_realms.borrow().get(&owner) {
+            return realm;
+        }
+        self.top().realm
+    }
+
+    /// Merkt sich den Realm eines Dokuments ohne Fenster, das ein Skript in
+    /// `realm` anlegte (`createHTMLDocument()`, `new Document()`,
+    /// `DOMParser`).
+    pub(crate) fn set_document_realm(&self, document: NodeId, realm: RealmId) {
+        if !self.document_windows.borrow().contains_key(&document) {
+            self.document_realms.borrow_mut().insert(document, realm);
+        }
+    }
+
+    /// Der Realm des Objekts von `node` (*relevant realm*): der seines
+    /// Dokuments, als er entstand. Er bleibt, auch wenn der Knoten in ein
+    /// Dokument eines anderen Fensters umzieht, wie in den Browsern.
+    pub(crate) fn node_realm(&self, node: NodeId) -> RealmId {
+        let creator = {
+            let document = self.document.borrow();
+            document.created_in(node).unwrap_or_else(|| document.root())
+        };
+        self.realm_of_document(creator)
+    }
+
+    /// Die URL des Dokuments `document`: die seines Fensters, für die
+    /// anderen die gesetzte, sonst `about:blank`.
     pub(crate) fn document_url(&self, document: NodeId) -> Url {
-        if self.document.borrow().root() == document {
-            return self.url().clone();
+        if let Some(window) = self.window_of_document(document) {
+            return window.url();
         }
         self.other_urls
             .borrow()
@@ -373,55 +467,58 @@ impl WindowHost {
             .unwrap_or_else(about_blank)
     }
 
-    /// Setzt die URL eines anderen Dokuments als das des Fensters.
+    /// Setzt die URL eines Dokuments ohne Fenster.
     pub(crate) fn set_other_document_url(&self, document: NodeId, url: Url) {
-        if self.document.borrow().root() != document {
+        if !self.document_windows.borrow().contains_key(&document) {
             self.other_urls.borrow_mut().insert(document, url);
         }
     }
 
-    /// Ob das Dokument von `node` einen Browsing-Kontext hat: Das hat nur
-    /// das Dokument des Fensters. In den anderen sind Skripte abgeschaltet
-    /// (HTML, *scripting is disabled*).
+    /// Ob das Dokument von `node` einen Browsing-Kontext hat: das der Seite
+    /// und die der Frames, solange ihr `iframe` im Dokument steckt. In den
+    /// anderen sind Skripte abgeschaltet (HTML, *scripting is disabled*).
     pub(crate) fn has_browsing_context(&self, node: NodeId) -> bool {
-        let document = self.document.borrow();
-        document.node_document(node) == Some(document.root())
+        self.browsing_window(node).is_some()
     }
 
-    /// Die Basis-URL für `node`: im Dokument des Fensters
-    /// [`WindowHost::document_base`], in den anderen bisher die URL ihres
+    /// Die Basis-URL für `node`: in einem Dokument mit Fenster
+    /// [`WindowHost::window_base`], in den anderen bisher die URL ihres
     /// Dokuments (*fallback base URL*); ein `base` zählt dort noch nicht.
     pub(crate) fn base_of(&self, node: NodeId) -> Url {
-        if self.has_browsing_context(node) {
-            return self.document_base();
-        }
         let document = self.document.borrow().document_of(node);
-        self.document_url(document)
-    }
-
-    /// Die Kodierung des Dokuments von `node`: Dokumente, die Skripte
-    /// anlegen, haben UTF-8.
-    pub(crate) fn encoding_of(&self, node: NodeId) -> Encoding {
-        if self.has_browsing_context(node) {
-            self.encoding
-        } else {
-            Encoding::Utf8
+        match self.window_of_document(document) {
+            Some(window) => self.window_base(&window),
+            None => self.document_url(document),
         }
     }
 
-    /// Setzt die URL des Dokuments (*navigate to a fragment*); ohne `base`
-    /// folgt ihr die Basis-URL.
-    pub(crate) fn set_url(&self, url: Url) {
-        self.base_url.borrow_mut().set_document_url(&url);
-        *self.url.borrow_mut() = url;
+    /// Die *fallback base URL* des Dokuments von `node`: bei einem Frame mit
+    /// `about:blank` die Basis-URL des Dokuments, in dem er entstand
+    /// (*about base URL*), sonst die URL des Dokuments.
+    pub(crate) fn fallback_base_url(&self, node: NodeId) -> Url {
+        let document = self.document.borrow().document_of(node);
+        match self.window_of_document(document) {
+            Some(window) => window.fallback_base(),
+            None => self.document_url(document),
+        }
     }
 
-    /// Stellt das Ereignis `hashchange` mit alter und neuer URL in die
-    /// Warteschlange (*DOM manipulation task source*).
-    pub(crate) fn queue_hash_change(&self, old_url: String, new_url: String) {
-        self.state
-            .borrow_mut()
-            .queue(Task::HashChange { old_url, new_url });
+    /// Die Kodierung des Dokuments von `node`: die seines Fensters;
+    /// Dokumente, die Skripte anlegen, haben UTF-8.
+    pub(crate) fn encoding_of(&self, node: NodeId) -> Encoding {
+        let document = self.document.borrow().document_of(node);
+        self.window_of_document(document)
+            .map_or(Encoding::Utf8, |window| window.encoding())
+    }
+
+    /// Stellt das Ereignis `hashchange` am Fenster `window` mit alter und
+    /// neuer URL in die Warteschlange (*DOM manipulation task source*).
+    pub(crate) fn queue_hash_change(&self, window: usize, old_url: String, new_url: String) {
+        self.state.borrow_mut().queue(Task::HashChange {
+            window,
+            old_url,
+            new_url,
+        });
     }
 
     /// Stellt das Ereignis `select` an `element` in die Warteschlange,
@@ -441,26 +538,84 @@ impl WindowHost {
         self.pending_select.borrow_mut().remove(&element);
     }
 
-    /// Die Kodierung des Dokuments.
-    pub(crate) fn encoding(&self) -> Encoding {
-        self.encoding
+    /// Die Basis-URL des Dokuments von `window` nach allen Änderungen bis
+    /// jetzt.
+    pub(crate) fn window_base(&self, window: &WindowState) -> Url {
+        self.drain_journal();
+        window.base(&self.document.borrow())
     }
 
-    /// Wie weit das Dokument geladen ist.
-    pub(crate) fn readiness(&self) -> DocumentReadiness {
-        self.readiness.get()
-    }
-
-    /// Die Basis-URL des Dokuments nach allen Änderungen bis jetzt; auch
-    /// die Module lösen danach auf. Nimmt dafür das Journal des Dokuments
-    /// heraus, das sonst mit jeder Änderung wüchse.
+    /// Die Basis-URL des Dokuments der Seite nach allen Änderungen bis
+    /// jetzt; auch die Module lösen danach auf.
     pub(crate) fn document_base(&self) -> Url {
-        let base = {
-            let mut document = self.document.borrow_mut();
-            self.base_url.borrow_mut().base(&mut document).clone()
-        };
+        let base = self.window_base(&self.top());
         self.modules.borrow_mut().set_document_base(base.clone());
         base
+    }
+
+    /// Die Fenster der Frames im Dokument von `window`, in der Reihenfolge
+    /// ihrer `iframe` im Baum (*document-tree child navigables*). Die Liste
+    /// bleibt, bis sich der Baum ändert; das Sortieren kostet Quote nach
+    /// den Knoten, die es ansieht.
+    pub(crate) fn child_windows(
+        &self,
+        agent: &Agent,
+        window: &WindowState,
+    ) -> Completion<Vec<usize>> {
+        let version = self.document.borrow().tree_version();
+        if let Some((cached, list)) = &*window.ordered.borrow()
+            && *cached == version
+        {
+            return Ok(list.clone());
+        }
+        let containers: Vec<(NodeId, usize)> = window
+            .children
+            .borrow()
+            .iter()
+            .filter_map(|&id| Some((self.window(id)?.container?, id)))
+            .collect();
+        let mut keyed = Vec::with_capacity(containers.len());
+        if containers.len() > 1 {
+            let document = self.document.borrow();
+            for (container, id) in containers {
+                let path = measure(agent, |work| tree_path(&document, container, work))?;
+                keyed.push((path, id));
+            }
+            keyed.sort();
+        } else {
+            keyed.extend(containers.into_iter().map(|(_, id)| (Vec::new(), id)));
+        }
+        let list: Vec<usize> = keyed.into_iter().map(|(_, id)| id).collect();
+        *window.ordered.borrow_mut() = Some((version, list.clone()));
+        Ok(list)
+    }
+
+    /// Verteilt die Einträge im Journal des Speichers auf die Fenster der
+    /// Dokumente, die sie betreffen ([`WindowState::note_change`]), und
+    /// nimmt sie heraus; sonst wüchse es mit jeder Änderung. Änderungen an
+    /// Dokumenten ohne Fenster zählen für keine Basis-URL.
+    fn drain_journal(&self) {
+        let mut document = self.document.borrow_mut();
+        let changes = document.take_changes();
+        if changes.is_empty() {
+            return;
+        }
+        let windows = self.windows.borrow();
+        let by_document = self.document_windows.borrow();
+        for change in changes {
+            let node = match change {
+                Change::Inserted(node) | Change::Attributes(node) | Change::Data(node) => node,
+                Change::Removed { parent, .. } => parent,
+            };
+            let Some(owner) = document.node_document(node) else {
+                continue;
+            };
+            let window = by_document.get(&owner).and_then(|&id| windows.get(id));
+            if let Some(window) = window {
+                let (inserted, moved) = classify_change(&document, change, owner);
+                window.note_change(inserted, moved);
+            }
+        }
     }
 
     /// Bezahlt `bytes` neue Bytes im Dokument aus der Grenze
@@ -539,10 +694,14 @@ impl WindowHost {
     }
 
     /// Führt `run` aus, während der *ignore-destructive-writes counter*
-    /// um eins höher steht (*execute the script element* für ein externes
-    /// Skript oder ein Modul).
-    pub(crate) fn ignoring_destructive_writes<T>(&self, run: impl FnOnce() -> T) -> T {
-        let counter = &self.ignore_destructive_writes;
+    /// des Dokuments von `window` um eins höher steht (*execute the script
+    /// element* für ein externes Skript oder ein Modul).
+    pub(crate) fn ignoring_destructive_writes<T>(
+        &self,
+        window: &WindowState,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        let counter = &window.ignore_destructive_writes;
         counter.set(counter.get().saturating_add(1));
         let result = run();
         counter.set(counter.get().saturating_sub(1));
@@ -608,11 +767,14 @@ impl WindowHost {
     }
 
     /// Die *timer initialization steps* (HTML, Abschnitt 8.6) für einen
-    /// neuen Zeitgeber; `this` ist beim Aufruf immer das globale Objekt.
-    /// Gibt seine Nummer zurück.
+    /// neuen Zeitgeber am `Window` des Fensters `window`; `this` ist beim
+    /// Aufruf immer sein `WindowProxy`. Gibt seine Nummer zurück. Die
+    /// Nummern zählen für alle Fenster der Seite zusammen; HTML verlangt nur,
+    /// dass sie je `Window` eindeutig sind.
     pub(crate) fn initialize_timer(
         &self,
         agent: &mut Agent,
+        window: usize,
         handler: Local<'_>,
         timeout: i32,
         arguments: &[Local<'_>],
@@ -635,6 +797,7 @@ impl WindowHost {
         let nesting = level.saturating_add(1);
         let heap = agent.heap_mut();
         let timer = Timer {
+            window,
             handler: heap.persist(handler),
             arguments: arguments
                 .iter()
@@ -670,11 +833,39 @@ impl WindowHost {
         }
     }
 
-    /// Nimmt den Zeitgeber `id` aus der *map of active timers*
-    /// (`clearTimeout`, `clearInterval`), falls es ihn gibt.
-    pub(crate) fn clear_timer(&self, agent: &mut Agent, id: i32) {
-        let removed = self.state.borrow_mut().timers.remove(&id);
+    /// Nimmt den Zeitgeber `id` des Fensters `window` aus der *map of
+    /// active timers* (`clearTimeout`, `clearInterval`), falls es ihn dort
+    /// gibt.
+    pub(crate) fn clear_timer(&self, agent: &mut Agent, window: usize, id: i32) {
+        let removed = {
+            let mut state = self.state.borrow_mut();
+            match state.timers.get(&id) {
+                Some(timer) if timer.window == window => state.timers.remove(&id),
+                _ => None,
+            }
+        };
         if let Some(timer) = removed {
+            release_timer(agent, timer);
+        }
+    }
+
+    /// Nimmt alle Zeitgeber des Fensters `window` aus der Liste, etwa wenn
+    /// sein Frame das Dokument verlässt (*destroy a document*: *clear the
+    /// map of active timers*).
+    pub(crate) fn clear_window_timers(&self, agent: &mut Agent, window: usize) {
+        let removed: Vec<Timer> = {
+            let mut state = self.state.borrow_mut();
+            let ids: Vec<i32> = state
+                .timers
+                .iter()
+                .filter(|(_, timer)| timer.window == window)
+                .map(|(&id, _)| id)
+                .collect();
+            ids.iter()
+                .filter_map(|id| state.timers.remove(id))
+                .collect()
+        };
+        for timer in removed {
             release_timer(agent, timer);
         }
     }
@@ -719,14 +910,15 @@ impl WindowHost {
 
     /// Lädt ein klassisches Skript aus dem Budget der Seite und dekodiert
     /// es: Eine Byte-Order-Mark geht vor `encoding`, ohne `encoding` gilt
-    /// die des Dokuments (*fetch a classic script*).
+    /// `fallback`, die des Dokuments (*fetch a classic script*).
     pub(super) fn load_classic_script(
         &self,
         url: &Url,
         encoding: Option<Encoding>,
+        fallback: Encoding,
     ) -> Option<Vec<u16>> {
         let bytes = self.modules.borrow().load(url)?;
-        let (text, _) = mb_encoding::decode(&bytes, encoding.unwrap_or(self.encoding));
+        let (text, _) = mb_encoding::decode(&bytes, encoding.unwrap_or(fallback));
         Some(text.encode_utf16().collect())
     }
 
@@ -766,16 +958,16 @@ impl WindowHost {
 }
 
 /// *report an exception* (HTML, Abschnitt 8.1.4.7) für die Ausnahme, die
-/// der Agent nach [`Abrupt::Throw`] hält, mit einem Objekt aus dem Realm
-/// des Fensters für eine Ausnahme der Engine.
+/// der Agent nach [`Abrupt::Throw`] hält, am globalen Objekt von `realm`,
+/// mit einem Objekt aus diesem Realm für eine Ausnahme der Engine.
 pub(crate) fn report_exception(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
     match agent.take_exception_value(scope, realm)? {
-        Some(value) => report_value(agent, scope, host, value),
+        Some(value) => report_value(agent, scope, host, realm, value),
         None => Ok(()),
     }
 }
@@ -787,44 +979,47 @@ pub(crate) fn report_exception_at(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
     filename: &str,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
     match agent.take_exception_value(scope, realm)? {
         Some(value) => {
             let message = describe(agent, scope, value)?;
-            report_error_from(agent, scope, host, message, value, filename)
+            report_error_from(agent, scope, host, realm, message, value, filename)
         }
         None => Ok(()),
     }
 }
 
-/// *report an exception* für den Wert `value`, auch aus `reportError`,
-/// mit seiner Beschreibung als Meldung ([`report_error`]).
+/// *report an exception* für den Wert `value` am globalen Objekt von
+/// `realm`, auch aus `reportError`, mit seiner Beschreibung als Meldung
+/// ([`report_error`]).
 pub(crate) fn report_value(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
     value: Local<'_>,
 ) -> Completion<()> {
     let message = describe(agent, scope, value)?;
-    report_error(agent, scope, host, message, value)
+    report_error(agent, scope, host, realm, message, value)
 }
 
 /// Der Rest von *report an exception*: Außerhalb des *error reporting
 /// mode* kommt ein `ErrorEvent` namens `error` mit `message` und `error` an
-/// das Fenster; bricht kein Listener es ab, kommt die Meldung in den
-/// Bericht. Wirft ein Listener dabei selbst, kommt das nur in den Bericht.
-/// Verbraucht ein Listener die Quote, steht die Meldung trotzdem im
-/// Bericht, und die Quote meldet sich danach.
+/// das Fenster von `realm`; bricht kein Listener es ab, kommt die Meldung
+/// in den Bericht. Wirft ein Listener dabei selbst, kommt das nur in den
+/// Bericht. Verbraucht ein Listener die Quote, steht die Meldung trotzdem
+/// im Bericht, und die Quote meldet sich danach.
 pub(crate) fn report_error(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
     message: String,
     error: Local<'_>,
 ) -> Completion<()> {
-    report_error_from(agent, scope, host, message, error, "")
+    report_error_from(agent, scope, host, realm, message, error, "")
 }
 
 /// [`report_error`] mit der Datei `filename` im `ErrorEvent`.
@@ -832,15 +1027,17 @@ fn report_error_from(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
     message: String,
     error: Local<'_>,
     filename: &str,
 ) -> Completion<()> {
+    let window = host.window_or_top(realm);
     let mut after = Ok(());
-    if !host.error_reporting.get() {
-        host.error_reporting.set(true);
-        let fired = fire_error_event(agent, scope, host, &message, filename, error);
-        host.error_reporting.set(false);
+    if !window.error_reporting.get() {
+        window.error_reporting.set(true);
+        let fired = fire_error_event(agent, scope, host, &window, &message, filename, error);
+        window.error_reporting.set(false);
         match fired {
             Ok(false) => return Ok(()),
             Ok(true) => {}
@@ -855,30 +1052,33 @@ fn report_error_from(
     after
 }
 
-/// Das `ErrorEvent` aus *report an exception*: vertrauenswürdig,
-/// abbrechbar, mit der Datei `filename` (bisher meist leer) und ohne
-/// Position. Gibt zurück, ob es nicht abgebrochen wurde.
+/// Das `ErrorEvent` aus *report an exception* an `window`:
+/// vertrauenswürdig, abbrechbar, mit der Datei `filename` (bisher meist
+/// leer) und ohne Position. Gibt zurück, ob es nicht abgebrochen wurde.
 fn fire_error_event(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    window: &WindowState,
     message: &str,
     filename: &str,
     error: Local<'_>,
 ) -> Completion<bool> {
-    let realm = realm_of(agent, host)?;
+    let realm = window.realm;
     let (event, record) =
         event::create_event(agent, scope, realm, &ERROR_EVENT, "error", false, true)?;
     event::set_error_fields(agent, scope, record, message, filename, error)?;
     event::set_trusted(agent, record);
-    let global = agent.global_object(scope, realm);
-    dispatch(agent, scope, host, event, global, false)
+    let target = agent.global_this(scope, realm);
+    dispatch(agent, scope, host, event, target, false)
 }
 
 /// Für ein abgelehntes Promise, das bis zu seiner Task keinen Handler
 /// bekam (HTML, *notify about rejected promises*, Schritt 5.4): ein
 /// `PromiseRejectionEvent` namens `unhandledrejection` an das Fenster;
-/// bricht kein Listener es ab, kommt der Grund in den Bericht.
+/// bricht kein Listener es ab, kommt der Grund in den Bericht. Die Liste
+/// gilt für die ganze Seite, und welchem Realm ein Promise angehört, weiß
+/// der Host nicht; das Ereignis kommt darum an das oberste Fenster.
 pub(super) fn notify_rejection(
     agent: &mut Agent,
     scope: &Scope,
@@ -886,7 +1086,7 @@ pub(super) fn notify_rejection(
     promise: Local<'_>,
     reason: Local<'_>,
 ) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
+    let realm = host.top().realm;
     let (event, record) = event::create_event(
         agent,
         scope,
@@ -898,8 +1098,8 @@ pub(super) fn notify_rejection(
     )?;
     event::set_rejection_fields(agent, record, promise, reason);
     event::set_trusted(agent, record);
-    let global = agent.global_object(scope, realm);
-    if !dispatch(agent, scope, host, event, global, false)? {
+    let target = agent.global_this(scope, realm);
+    if !dispatch(agent, scope, host, event, target, false)? {
         return Ok(());
     }
     if host.reports_full() {
@@ -911,30 +1111,39 @@ pub(super) fn notify_rejection(
     Ok(())
 }
 
-/// *update the current document readiness* (HTML, Abschnitt 3.1.3): Ändert
-/// sie sich, kommt `readystatechange` an das Dokument.
+/// *update the current document readiness* (HTML, Abschnitt 3.1.3) für das
+/// Dokument von `window`: Ändert sie sich, kommt `readystatechange` an das
+/// Dokument.
 pub(super) fn update_readiness(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    window: &WindowState,
     readiness: DocumentReadiness,
 ) -> Completion<()> {
-    if host.readiness.replace(readiness) == readiness {
+    if window.replace_readiness(readiness) == readiness {
         return Ok(());
     }
-    fire_at_document(agent, scope, host, "readystatechange", false)
+    fire_at_document(
+        agent,
+        scope,
+        host,
+        window.document,
+        "readystatechange",
+        false,
+    )
 }
 
-/// Ein einfaches Ereignis an das Dokument.
+/// Ein einfaches Ereignis an das Dokument `document`.
 pub(super) fn fire_at_document(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    document: NodeId,
     event_type: &str,
     bubbles: bool,
 ) -> Completion<()> {
-    let root = host.document.borrow().root();
-    let document = wrap_option(agent, scope, host, Some(root))?;
+    let document = wrap_option(agent, scope, host, Some(document))?;
     fire_event(
         agent, scope, host, document, event_type, bubbles, false, false,
     )?;
@@ -955,12 +1164,16 @@ pub(super) fn fire_at_element(
     Ok(())
 }
 
-/// `load` am Fenster mit dem Dokument als Ziel (*legacy target override*,
-/// HTML, *the end*, Schritt 7.4).
-pub(super) fn fire_load(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
-    let realm = realm_of(agent, host)?;
-    let window = agent.global_object(scope, realm);
-    fire_event(agent, scope, host, window, "load", false, false, true)?;
+/// `load` am Fenster `window` mit seinem Dokument als Ziel (*legacy
+/// target override*, HTML, *the end*, Schritt 7.4).
+pub(super) fn fire_load(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    window: &WindowState,
+) -> Completion<()> {
+    let target = agent.global_this(scope, window.realm);
+    fire_event(agent, scope, host, target, "load", false, false, true)?;
     Ok(())
 }
 
@@ -1035,14 +1248,60 @@ pub(crate) fn window_host(agent: &mut Agent) -> Completion<Rc<WindowHost>> {
 }
 
 impl Host for WindowHost {
-    /// Das globale Objekt ist ein Plattformobjekt `Window`.
+    /// Das globale Objekt ist ein Plattformobjekt `Window`; sein Platz
+    /// [`WINDOW_ID`] hält die Nummer des Fensters, das gleich zu seinem
+    /// Realm entsteht ([`WindowHost::add_window`]).
     fn create_global_object<'s>(
         &self,
         agent: &mut Agent,
         scope: &'s Scope,
         realm: RealmId,
     ) -> Completion<Option<Local<'s>>> {
-        platform::create_global_object(agent, scope, realm, &WINDOW, &[]).map(Some)
+        let id = u32::try_from(self.next_window_id()).map_err(|_| Abrupt::OutOfMemory)?;
+        let id = agent.heap().local(scope, Value::number(f64::from(id)));
+        platform::create_global_object(agent, scope, realm, &WINDOW, &[id]).map(Some)
+    }
+
+    /// `this` im globalen Gültigkeitsbereich ist der `WindowProxy` des
+    /// `Window` (HTML, Abschnitt 8.1.3.1, *create a new realm*).
+    fn create_global_this_value<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        _: RealmId,
+        global: Local<'_>,
+    ) -> Completion<Option<Local<'s>>> {
+        platform::create_window_proxy(agent, scope, global).map(Some)
+    }
+
+    /// Die Zahl der Frames im Dokument des Fensters von `window`.
+    fn window_proxy_length(&self, agent: &mut Agent, window: Local<'_>) -> Completion<u32> {
+        let id = agent.scope(|agent, scope| window_id(agent, scope, window));
+        let Some(window) = id.and_then(|id| self.window(id)) else {
+            return Ok(0);
+        };
+        let children = self.child_windows(agent, &window)?;
+        Ok(u32::try_from(children.len()).unwrap_or(u32::MAX))
+    }
+
+    /// Der `WindowProxy` des Frames `index` im Dokument des Fensters von
+    /// `window`, in der Reihenfolge des Baums.
+    fn window_proxy_child<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        window: Local<'_>,
+        index: u32,
+    ) -> Completion<Option<Local<'s>>> {
+        let Some(window) = window_id(agent, scope, window).and_then(|id| self.window(id)) else {
+            return Ok(None);
+        };
+        let children = self.child_windows(agent, &window)?;
+        let child = usize::try_from(index)
+            .ok()
+            .and_then(|index| children.get(index))
+            .and_then(|&id| self.window(id));
+        Ok(child.map(|child| agent.global_this(scope, child.realm)))
     }
 
     /// Die Schnittstellen des Fensters, Eltern vor Kindern.
@@ -1173,6 +1432,17 @@ impl Host for WindowHost {
         request: &ModuleRequest,
         payload: LoadPayload,
     ) -> Completion<()> {
+        // Module gibt es bisher nur im obersten Fenster: Die Modulkarte
+        // gehört zu ihm, und ein Modul aus einem anderen Realm hätte dort
+        // fremde Intrinsics.
+        let realm = match referrer {
+            Referrer::Module(module) => agent.module_realm(module),
+            Referrer::Realm(realm) => Some(realm),
+        };
+        if realm != Some(self.top().realm) {
+            let error = Err(agent.throw_error(ErrorKind::TypeError));
+            return agent.finish_loading_imported_module(scope, referrer, request, payload, error);
+        }
         // Die Basis-URL kann sich seit dem letzten Blick geändert haben.
         self.document_base();
         let result = modules::load_imported_module(&self.modules, agent, scope, referrer, request);
@@ -1230,6 +1500,34 @@ impl Host for WindowHost {
             }
         }
     }
+}
+
+/// Die Stelle von `node` im Baum als Folge der Plätze unter den
+/// Geschwistern, von der Wurzel an. In Baumreihenfolge stehen die Folgen
+/// lexikographisch; so sortiert, kann kein Vergleich scheitern. Meldet die
+/// gezählten Geschwister an `work`.
+fn tree_path(
+    document: &Document,
+    node: NodeId,
+    work: &mut dyn FnMut(usize) -> bool,
+) -> Option<Vec<usize>> {
+    let mut path = Vec::new();
+    let mut current = node;
+    while let Some(parent) = document.parent(current) {
+        let mut index = 0usize;
+        let mut sibling = document.previous_sibling(current);
+        while let Some(previous) = sibling {
+            index = index.saturating_add(1);
+            sibling = document.previous_sibling(previous);
+        }
+        if !work(index.saturating_add(1)) {
+            return None;
+        }
+        path.push(index);
+        current = parent;
+    }
+    path.reverse();
+    Some(path)
 }
 
 /// Die URL `about:blank`.

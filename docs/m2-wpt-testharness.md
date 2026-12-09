@@ -292,11 +292,13 @@ nennt.
 
 ### Auswahl
 
-Elf Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
-`domparsing/` (seit Schritt 20a),
-`html/browsers/the-window-object/named-access-on-the-window-object/` (seit
-Schritt 20b), `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
+Zwölf Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`domparsing/` (seit Schritt 20a), `html/browsers/` (seit Schritt 20c;
+davor seit 20b nur
+`html/browsers/the-window-object/named-access-on-the-window-object/`),
+`html/dom/reflection-` (seit Schritt 19a; nur die Dateien
 `html/dom/reflection-*.html`, ohne Unterverzeichnisse),
+`html/semantics/embedded-content/the-iframe-element/` (seit Schritt 20c),
 `html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
@@ -307,8 +309,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.975 Dateien. Die
-Testdaten enthalten die elf Bereiche und die 33 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.745 Dateien. Die
+Testdaten enthalten die zwölf Bereiche und die 39 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -370,18 +372,29 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 129 | 543 von 783 | 69,3 % |
-| `dom/nodes` | 360 | 310 | 8.126 von 9.946 | 81,7 % |
-| `domparsing` | 84 | 57 | 266 von 1.928 | 13,7 % |
-| `html/browsers/the-window-object/named-access-on-the-window-object` | 18 | 14 | 75 von 94 | 79,7 % |
+| `dom/events` | 178 | 131 | 547 von 789 | 69,3 % |
+| `dom/nodes` | 360 | 316 | 8.171 von 9.947 | 82,1 % |
+| `domparsing` | 84 | 58 | 267 von 1.928 | 13,8 % |
+| `html/browsers` | 659 | 311 | 383 von 1.715 | 22,3 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/forms` | 504 | 437 | 2.196 von 4.828 | 45,4 % |
-| `html/semantics/scripting-1` | 493 | 385 | 1.474 von 2.826 | 52,1 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 141 von 267 | 52,8 % |
-| `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 35 | 166 von 269 | 61,7 % |
-| **alle** | 1.975 | 1.564 | 73.998 von 82.581 | 89,6 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 68 | 24 von 193 | 12,4 % |
+| `html/semantics/forms` | 504 | 436 | 2.196 von 4.828 | 45,4 % |
+| `html/semantics/scripting-1` | 493 | 376 | 1.480 von 2.840 | 52,1 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 74 von 315 | 23,4 % |
+| `html/webappapis/scripting` | 112 | 79 | 147 von 270 | 54,4 % |
+| `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
+| `webidl/ecmascript-binding` | 44 | 36 | 186 von 275 | 67,6 % |
+| **alle** | 2.745 | 1.934 | 74.418 von 84.427 | 88,1 % |
+
+Die beiden neuen Bereiche aus 20c brauchen vor allem, was erst noch kommt:
+Dateien und `srcdoc` in Frames, Navigation, `window.open`,
+`postMessage` und Frames anderer Herkunft. Ohne sie (aber mit
+`named-access-on-the-window-object/`, das jetzt zu `html/browsers`
+gehört) bestehen in den 1.975 Dateien von vorher 74.089 von 82.613
+Untertests, Harness OK in 1.569; ohne die Reflexionstests 13.168 von
+21.311 (61,8 %) in 1.558 von 1.964 Dateien. Vor Schritt 20c waren es
+73.998 von 82.581 und 1.564, ohne die Reflexionstests 13.077 von 21.279
+(61,5 %) und 1.553.
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, knapp dreimal so
 viele wie die übrigen zehn Bereiche zusammen; ihr Anteil sagt also wenig
@@ -408,10 +421,11 @@ früher abbrachen, jetzt weiter kommen. In den Formularen bestanden vor
 eine weniger ist, liegt an Dateien zum Absenden, die auf eine Navigation
 warten, die `submit()` noch nicht macht.
 
-Der Release-Build brauchte am 9.12.2026 für alle 1.975 Dateien knapp zwei Minuten
+Der Release-Build brauchte am 9.12.2026 für alle 2.745 Dateien gut zwei Minuten
 auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
-259 TIMEOUT und in 152 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
-Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
+508 TIMEOUT und in 303 ERROR. Die meisten Dateien mit TIMEOUT warten auf
+Dateien in Frames oder auf Navigation, brauchen Programme des Servers
+(`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
 Elements oder Shadow DOM. Viele Untertests scheitern aus demselben Grund:
@@ -604,6 +618,37 @@ jetzt weiter bis zu dem, was fehlt:
   einer Funktion `add_cleanup` an Rollen und `popover`, die es nicht gibt
   (ERROR statt OK).
 
+Mit Fenstern und Frames (erster Teil von 20c,
+[m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c))
+bestehen in den Dateien von vorher 91 Untertests mehr, und keine Datei
+besteht weniger. 36 Dateien bestehen mehr, etwa
+`webidl/ecmascript-binding/window-named-properties-object.html` (10 statt
+0 von 13), `es-exceptions/exceptions.html` (12 von 12 statt TIMEOUT), die
+vier `window-onerror-with-cross-frame-event-listeners-*.html`,
+`reporterror-cross-realm-method.html` und
+`settimeout-detached-iframe.html`; die Zeitgeber mit Rückrufen aus einem
+anderen Realm laufen jetzt zu Ende (OK statt TIMEOUT). In
+`named-access-on-the-window-object/` sind es 78 statt 75 von 94, weil
+Frames dort jetzt unter ihrem Namen stehen. Vorher bestanden dort vier
+Untertests nur, weil `contentWindow` fehlte und *undefined* gab wie der
+Name, den es noch nicht gab; ohne die Namen der Frames gingen sie
+verloren. 18 Dateien gehen im Status zurück, ohne einen bestandenen
+Untertest zu verlieren:
+
+- 13 Dateien in `the-template-element/` (über `testInIFrame` aus
+  `html/resources/common.js`), `reparent-form-during-planned-navigation-task.html`
+  und `remove-initial-about-blankness.window.js` laden eine Datei in ein
+  `iframe` und warten auf dessen `load` (TIMEOUT statt OK). Vorher
+  scheiterten sie sofort an `contentDocument`, das es nicht gab. Das
+  kommt mit dem zweiten Teil von 20c.
+- `execution-timing/094.html` und `101.html` schreiben mit `open` und
+  `write` in das Dokument eines Frames, was die Seite noch als nicht
+  unterstützt meldet (TIMEOUT statt OK), ebenso im zweiten Teil.
+- `module/inactive-context-import.html` besteht seinen Untertest jetzt,
+  endet aber mit ERROR: Der dynamische Import im entfernten Frame wird
+  abgelehnt, und `unhandledrejection` kommt noch immer an das oberste
+  Fenster, wo testharness.js es als Fehler zählt.
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -641,8 +686,9 @@ Im Dokument:
 
 - Kein `variant=` und keine `<meta name="variant">`; jede Datei läuft
   einmal, ohne Anfrage in der URL.
-- Kein `location`, keine Frames, kein `postMessage`; Tests, die das
-  brauchen, laufen in die Zeitgrenze oder scheitern.
+- Kein `location` außer zu Fragmenten, Frames nur mit dem ersten
+  `about:blank`, kein `postMessage`; Tests, die mehr brauchen, laufen in
+  die Zeitgrenze oder scheitern.
 - Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
 - Keine XML-Dokumente.
@@ -652,5 +698,5 @@ Im Dokument:
 
 Für beide Läufer wären `variant=`, die Ersetzungen des Servers und für die
 Shell Dateien für Module als Modul die nächsten Schritte, im Dokument dazu
-`location`, Frames und Skripte in XML-Dokumenten, wenn `mb-web` sie
-kann.
+Navigation, Dateien in Frames und Skripte in XML-Dokumenten, wenn
+`mb-web` sie kann.

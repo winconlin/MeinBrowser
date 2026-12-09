@@ -33,10 +33,14 @@
 //! wird `interactive`, und eine Task ([`Task::Reopened`]) bringt `defer`,
 //! `DOMContentLoaded` und `load` noch einmal.
 //!
+//! Das alles gilt bisher nur für das Dokument des obersten Fensters; der
+//! Parser und seine Skripte gehören zu ihm ([`super::windows`]).
+//!
 //! Noch nicht umgesetzt: `open` zwischen den Pausen des Parsers aus dem
-//! Netz, ohne dass eines seiner Skripte läuft (ihn abzubrechen fehlt), und
-//! `open` mit drei Argumenten (`window.open`). Beides kommt als nicht
-//! unterstützt in den Bericht.
+//! Netz, ohne dass eines seiner Skripte läuft (ihn abzubrechen fehlt),
+//! `open` mit drei Argumenten (`window.open`) und `open`, `write` und
+//! `close` an den Dokumenten von Frames. Das kommt als nicht unterstützt
+//! in den Bericht.
 
 #![forbid(unsafe_code)]
 
@@ -54,7 +58,7 @@ use super::host::{Task, WindowHost, fire_at_element, update_readiness};
 use super::inserted;
 use super::{Deferred, DocumentReadiness, ReportKind};
 use crate::bindings::event_handlers;
-use crate::bindings::event_target::{erase_listeners, realm_of};
+use crate::bindings::event_target::erase_listeners;
 use crate::bindings::node::{charge_mutation, finish_mutation};
 use crate::bindings::spend_nodes;
 
@@ -122,21 +126,26 @@ pub(crate) fn schedule(
             encoding,
             timing,
         } => {
-            let source = host.load_classic_script(&url, encoding);
+            let source = host.load_classic_script(&url, encoding, host.top().encoding());
             let url = url.serialize(false);
             match timing {
                 Timing::Blocking => {
-                    host.parser.borrow_mut().blocking = Some(Blocking {
+                    host.top().parser.borrow_mut().blocking = Some(Blocking {
                         element,
                         source,
                         url,
                     });
                 }
-                Timing::Defer => host.parser.borrow_mut().deferred.push(Deferred::Classic {
-                    element,
-                    source,
-                    url,
-                }),
+                Timing::Defer => host
+                    .top()
+                    .parser
+                    .borrow_mut()
+                    .deferred
+                    .push(Deferred::Classic {
+                        element,
+                        source,
+                        url,
+                    }),
                 Timing::Async | Timing::InOrder => host.queue_script_task(Task::Script {
                     element,
                     source,
@@ -150,7 +159,7 @@ pub(crate) fn schedule(
                 ModuleSource::Inline(text) => Ok(text.as_slice()),
                 ModuleSource::External(url) => Err(url),
             };
-            let realm = realm_of(agent, host)?;
+            let realm = host.top().realm;
             let script = inserted::load_module_graph(agent, host, realm, source)?;
             match timing {
                 Timing::Async | Timing::InOrder => host.queue_script_task(Task::Module {
@@ -159,11 +168,15 @@ pub(crate) fn schedule(
                     script,
                 }),
                 Timing::Blocking | Timing::Defer => {
-                    host.parser.borrow_mut().deferred.push(Deferred::Module {
-                        element,
-                        external,
-                        script,
-                    });
+                    host.top()
+                        .parser
+                        .borrow_mut()
+                        .deferred
+                        .push(Deferred::Module {
+                            element,
+                            external,
+                            script,
+                        });
                 }
             }
         }
@@ -186,7 +199,7 @@ pub(crate) fn write(
     text: &DomString,
 ) -> Completion<()> {
     if !has_insertion_point(host) {
-        if host.ignore_destructive_writes.get() > 0 {
+        if host.top().ignore_destructive_writes.get() > 0 {
             return Ok(());
         }
         open(agent, scope, host)?;
@@ -200,10 +213,10 @@ pub(crate) fn write(
     let count = u64::try_from(units).unwrap_or(u64::MAX);
     agent.spend_host_steps(count)?;
     host.charge_written_bytes(count.saturating_mul(2))?;
-    if let Some(parser) = host.parser.borrow_mut().parser_mut() {
+    if let Some(parser) = host.top().parser.borrow_mut().parser_mut() {
         parser.write(text.code_points());
     }
-    if host.parser.borrow().blocking.is_some() {
+    if host.top().parser.borrow().blocking.is_some() {
         return Ok(());
     }
     process(agent, scope, host, Until::InsertionPoint)
@@ -211,7 +224,8 @@ pub(crate) fn write(
 
 /// Ob der Parser des Dokuments da ist und eine Einfügestelle hat.
 fn has_insertion_point(host: &WindowHost) -> bool {
-    host.parser
+    host.top()
+        .parser
         .borrow_mut()
         .parser_mut()
         .is_some_and(|parser| parser.has_insertion_point())
@@ -225,6 +239,7 @@ fn has_insertion_point(host: &WindowHost) -> bool {
 /// wartet auf Geschriebenes; das Dokument lädt wieder (`loading`).
 pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
     let nesting = host
+        .top()
         .parser
         .borrow_mut()
         .parser_mut()
@@ -234,7 +249,7 @@ pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> C
         // Der Parser des Netzes ist noch nicht fertig, aber kein Skript von
         // ihm läuft, etwa eines, das ein DOM-Algorithmus an einer Pause
         // einfügte. Ihn abzubrechen fehlt noch.
-        None if host.readiness() == DocumentReadiness::Loading => {
+        None if host.top().readiness() == DocumentReadiness::Loading => {
             host.report(
                 ReportKind::Unsupported,
                 "document.open() zwischen den Skripten des Parsers".to_owned(),
@@ -259,11 +274,12 @@ pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> C
         });
         // Wie der Parser der Seite hat er seine eigene Grenze.
         parser.limit_bytes(host.parser_limit);
-        let mut slot = host.parser.borrow_mut();
+        let top = host.top();
+        let mut slot = top.parser.borrow_mut();
         slot.lend(parser);
         slot.blocking = None;
     }
-    update_readiness(agent, scope, host, DocumentReadiness::Loading)
+    update_readiness(agent, scope, host, &host.top(), DocumentReadiness::Loading)
 }
 
 /// `document.open()` mit drei Argumenten, also `window.open`: Das gibt es
@@ -272,6 +288,15 @@ pub(crate) fn open_window(host: &WindowHost) {
     host.report(
         ReportKind::Unsupported,
         "document.open() mit drei Argumenten (window.open fehlt noch)".to_owned(),
+    );
+}
+
+/// `open()`, `write()` und `close()` an dem Dokument eines Frames: Das
+/// fehlt noch, und der Bericht sagt es.
+pub(crate) fn frame_unsupported(host: &WindowHost) {
+    host.report(
+        ReportKind::Unsupported,
+        "document.open(), write() und close() in Frames".to_owned(),
     );
 }
 
@@ -296,8 +321,7 @@ fn erase_all_listeners(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) 
             event_handlers::erase_unwrapped(agent, host, node)?;
         }
     }
-    let realm = realm_of(agent, host)?;
-    let window = agent.global_object(scope, realm);
+    let window = agent.global_this(scope, host.top().realm);
     erase_listeners(agent, scope, window)
 }
 
@@ -305,14 +329,14 @@ fn erase_all_listeners(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) 
 /// Parser von `document.open()` bekommt ein explizites Dateiende. Wartet
 /// kein Skript, verarbeitet er alles bis dorthin, und dann kommt *the end*.
 pub(crate) fn close(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
-    let closed = match host.parser.borrow_mut().parser_mut() {
+    let closed = match host.top().parser.borrow_mut().parser_mut() {
         Some(parser) if parser.is_script_created() => {
             parser.close();
             true
         }
         _ => false,
     };
-    if !closed || host.parser.borrow().blocking.is_some() {
+    if !closed || host.top().parser.borrow().blocking.is_some() {
         return Ok(());
     }
     process(agent, scope, host, Until::End)
@@ -344,7 +368,7 @@ fn process(
         // Was Skripte bis hier anlegten, ist bezahlt; ab hier ist neu, was
         // der Parser anlegt.
         host.charge_growth()?;
-        let Some(mut parser) = host.parser.borrow_mut().take() else {
+        let Some(mut parser) = host.top().parser.borrow_mut().take() else {
             break;
         };
         let written = {
@@ -357,7 +381,7 @@ fn process(
         let grown = parser.take_growth();
         // Ein fertiger Parser gehört nicht mehr zum Dokument.
         if written != Written::Finished {
-            host.parser.borrow_mut().lend(parser);
+            host.top().parser.borrow_mut().lend(parser);
         }
         charge_written_nodes(agent, host, grown)?;
         event_handlers::apply_parsed(agent, scope, host)?;
@@ -370,8 +394,9 @@ fn process(
             }
             Written::Script(script) => {
                 run_written_script(agent, scope, host, script)?;
-                if host.parser.borrow().blocking.is_some() {
+                if host.top().parser.borrow().blocking.is_some() {
                     let nesting = host
+                        .top()
                         .parser
                         .borrow_mut()
                         .parser_mut()
@@ -384,7 +409,7 @@ fn process(
             }
         }
     }
-    inserted::run_inserted_scripts(agent, scope, host)?;
+    inserted::run_post_connection(agent, scope, host)?;
     if finished {
         the_end(agent, scope, host)?;
     }
@@ -398,7 +423,7 @@ fn process(
 /// Ende der Eingabe. Das wiederholt sich, solange wieder eins wartet.
 fn run_blocking_scripts(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
     loop {
-        let blocking = host.parser.borrow_mut().blocking.take();
+        let blocking = host.top().parser.borrow_mut().blocking.take();
         let Some(blocking) = blocking else {
             return Ok(());
         };
@@ -428,8 +453,9 @@ fn run_external(
         return fire_at_element(agent, scope, host, blocking.element, "error");
     };
     inserted::spend_units(agent, source.len())?;
-    host.ignoring_destructive_writes(|| {
-        inserted::run_classic(agent, scope, host, blocking.element, &source)
+    let top = host.top();
+    host.ignoring_destructive_writes(&top, || {
+        inserted::run_classic(agent, scope, host, &top, blocking.element, &source)
     })?;
     fire_at_element(agent, scope, host, blocking.element, "load")
 }
@@ -439,7 +465,13 @@ fn run_external(
 /// `interactive`. Die `defer`-Skripte, `DOMContentLoaded` und `load`
 /// kommen in einer Task danach ([`Task::Reopened`]).
 fn the_end(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> Completion<()> {
-    let result = update_readiness(agent, scope, host, DocumentReadiness::Interactive);
+    let result = update_readiness(
+        agent,
+        scope,
+        host,
+        &host.top(),
+        DocumentReadiness::Interactive,
+    );
     host.state.borrow_mut().queue(Task::Reopened);
     result
 }
@@ -470,7 +502,7 @@ fn run_written_script(
     host: &Rc<WindowHost>,
     script: NodeId,
 ) -> Completion<()> {
-    inserted::run_inserted_scripts(agent, scope, host)?;
+    inserted::run_post_connection(agent, scope, host)?;
     with_parser(host, DocumentParser::enter_script);
     let result = prepare_and_run(agent, scope, host, script);
     with_parser(host, DocumentParser::leave_script);
@@ -484,21 +516,22 @@ fn prepare_and_run(
     script: NodeId,
 ) -> Completion<()> {
     let base = host.document_base();
-    let prepared = element::prepare(&mut host.document.borrow_mut(), script, &base);
+    let scripting = host.has_browsing_context(script);
+    let prepared = element::prepare(&mut host.document.borrow_mut(), script, &base, scripting);
     if let Prepared::Inline(source) = &prepared {
         inserted::spend_units(agent, source.len())?;
     } else {
         inserted::spend_units(agent, 0)?;
     }
     match schedule(agent, host, script, prepared, &base)? {
-        Some(source) => inserted::run_classic(agent, scope, host, script, &source),
+        Some(source) => inserted::run_classic(agent, scope, host, &host.top(), script, &source),
         None => Ok(()),
     }
 }
 
 /// Wendet `change` auf den geliehenen Parser an, wenn er da ist.
 fn with_parser(host: &WindowHost, change: fn(&mut DocumentParser)) {
-    if let Some(parser) = host.parser.borrow_mut().parser_mut() {
+    if let Some(parser) = host.top().parser.borrow_mut().parser_mut() {
         change(parser);
     }
 }

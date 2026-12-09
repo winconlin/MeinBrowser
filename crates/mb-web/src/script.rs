@@ -52,12 +52,14 @@
 
 pub(crate) mod element;
 mod event_loop;
+pub(crate) mod frames;
 pub(crate) mod host;
 pub(crate) mod import_map;
 pub(crate) mod inserted;
 pub(crate) mod json;
 mod modules;
 pub(crate) mod parser;
+pub(crate) mod windows;
 
 #[cfg(test)]
 mod tests;

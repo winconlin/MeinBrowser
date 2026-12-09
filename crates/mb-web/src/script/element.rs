@@ -4,7 +4,7 @@
 //! Der Parser hält am Ende jedes HTML-`script` an
 //! ([`mb_html::DocumentParser`]); die Seite ruft dann [`prepare`] und führt
 //! aus, was es ergibt. Fügen Skripte ein `script` ein oder ändern seine
-//! Kinder, meldet das Dokument es ([`Document::take_scripts_to_prepare`]),
+//! Kinder, meldet das Dokument es ([`Document::take_post_connection`]),
 //! und `super::inserted` bereitet es vor. Die Merkmale *already started*,
 //! *parser-inserted* und *force async* hält das Dokument
 //! ([`mb_dom::ScriptFlags`]). Lokale Dateien liegen sofort vor, also ist ein
@@ -101,10 +101,16 @@ pub(crate) enum ModuleSource {
 }
 
 /// *prepare the script element* für ein HTML-`script` mit `base` als
-/// Basis-URL des Dokuments. Setzt die Merkmale des Elements, wie der
-/// Standard es verlangt; was ausgeführt wird, entscheidet der Aufrufer nach
-/// dem Ergebnis.
-pub(crate) fn prepare(document: &mut Document, node: NodeId, base: &Url) -> Prepared {
+/// Basis-URL des Dokuments; `scripting` sagt, ob sein Dokument einen
+/// Browsing-Kontext hat. Setzt die Merkmale des Elements, wie der Standard
+/// es verlangt; was ausgeführt wird, entscheidet der Aufrufer nach dem
+/// Ergebnis.
+pub(crate) fn prepare(
+    document: &mut Document,
+    node: NodeId,
+    base: &Url,
+    scripting: bool,
+) -> Prepared {
     let Some(mut flags) = document.script_flags(node) else {
         return Prepared::Skip;
     };
@@ -152,9 +158,9 @@ pub(crate) fn prepare(document: &mut Document, node: NodeId, base: &Url) -> Prep
     }
     flags.already_started = true;
     document.set_script_flags(node, flags);
-    // Skripte laufen nur im Dokument des Fensters; in den anderen ohne
+    // Skripte laufen nur in Dokumenten mit Fenster; in den anderen ohne
     // Browsing-Kontext sind sie abgeschaltet (*scripting is disabled*).
-    if document.node_document(node) != Some(document.root()) {
+    if !scripting {
         return Prepared::Skip;
     }
     // `nomodule` und das alte `for`/`event` gelten nur für klassische

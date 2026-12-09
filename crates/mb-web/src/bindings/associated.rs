@@ -16,7 +16,6 @@ use mb_js::builtin::BuiltinCall;
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Interface, create_platform_object, slot, this_object, throw_type_error};
 
-use super::event_target::realm_of;
 use super::node::{node_of, wrap};
 use crate::script::host::{WindowHost, window_host};
 
@@ -58,8 +57,8 @@ pub(crate) fn associated<'s>(
         return Ok(heap.local(scope, heap.get_persistent(handle)));
     }
     host.charge_dom_bytes(ASSOCIATED_BYTES)?;
-    let realm = realm_of(agent, host)?;
-    let owner = wrap(agent, scope, host, realm, element)?;
+    let realm = host.node_realm(element);
+    let owner = wrap(agent, scope, host, element)?;
     let mut slots = Vec::with_capacity(extra.len().saturating_add(1));
     slots.push(owner);
     slots.extend_from_slice(extra);

@@ -408,5 +408,5 @@ fn scripts_are_marked_as_parsed() {
         document.script_flags(script),
         Some(mb_dom::ScriptFlags::PARSER_INSERTED)
     );
-    assert!(document.take_scripts_to_prepare().is_empty());
+    assert!(document.take_post_connection().is_empty());
 }

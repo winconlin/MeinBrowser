@@ -9,8 +9,10 @@
 //! das Dokument die Merkmale *already started*, *parser-inserted* und
 //! *force async* ([`ScriptFlags`]) und merkt sich, welche Skripte nach
 //! ihren *post-connection steps* oder *children changed steps* vorzubereiten
-//! sind ([`Document::take_scripts_to_prepare`]); vorbereiten und ausführen
-//! kann nur, wer JavaScript ausführt. Dazu kommen Zustände, die Selektoren
+//! sind ([`Document::take_post_connection`]); vorbereiten und ausführen
+//! kann nur, wer JavaScript ausführt. Ebenso meldet es jedes `iframe`, das
+//! ins Dokument kommt oder es verlässt (Abschnitt 4.8.5): Die Frames dazu
+//! legt der Host an und räumt sie ab ([`Document::take_removed_frames`]). Dazu kommen Zustände, die Selektoren
 //! abfragen (*checkedness*, *actually disabled*, *heading level*). Noch nicht
 //! umgesetzt: die Formularzuordnung (*reset the form owner*), *process
 //! internal resource links*, die Schritte beim Verschieben (*moving steps*,
@@ -245,18 +247,33 @@ impl Document {
         }
     }
 
-    /// Die `script`, die seit dem letzten Aufruf vorzubereiten sind, in der
-    /// Reihenfolge ihrer Schritte. Wer Skripte ausführt, ruft das nach
-    /// jeder Änderung am Baum und bereitet sie dann vor (*prepare the
-    /// script element*); ob sie noch im Dokument sind, prüft das
-    /// Vorbereiten.
-    pub fn take_scripts_to_prepare(&mut self) -> Vec<NodeId> {
-        std::mem::take(&mut self.scripts_to_prepare)
+    /// Die `script`, die seit dem letzten Aufruf vorzubereiten sind, und
+    /// die `iframe`, die seitdem in ein Dokument kamen, in der Reihenfolge
+    /// ihrer Schritte. Wer Skripte ausführt, ruft das nach jeder Änderung
+    /// am Baum und bereitet sie dann vor (*prepare the script element*)
+    /// oder legt den Frame an (*the iframe HTML element post-connection
+    /// steps*); ob sie noch im Dokument sind, prüft er dabei.
+    pub fn take_post_connection(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.post_connection)
     }
 
-    /// Ob `script`s darauf warten, vorbereitet zu werden.
-    pub fn has_scripts_to_prepare(&self) -> bool {
-        !self.scripts_to_prepare.is_empty()
+    /// Ob `script` oder `iframe` auf [`Document::take_post_connection`]
+    /// warten.
+    pub fn has_post_connection(&self) -> bool {
+        !self.post_connection.is_empty()
+    }
+
+    /// Die `iframe`, die seit dem letzten Aufruf ein Dokument verlassen
+    /// haben (*the iframe HTML element removing steps*): Ihre Frames sind
+    /// abzuräumen (*destroy a child navigable*), bevor die Elemente aus
+    /// [`Document::take_post_connection`] drankommen.
+    pub fn take_removed_frames(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.removed_frames)
+    }
+
+    /// Ob `iframe` auf [`Document::take_removed_frames`] warten.
+    pub fn has_removed_frames(&self) -> bool {
+        !self.removed_frames.is_empty()
     }
 
     /// *The script HTML element post-connection steps*: Ein Skript, das
@@ -265,9 +282,9 @@ impl Document {
         if self
             .script_flags(script)
             .is_some_and(|flags| !flags.parser_inserted)
-            && self.scripts_to_prepare.last() != Some(&script)
+            && self.post_connection.last() != Some(&script)
         {
-            self.scripts_to_prepare.push(script);
+            self.post_connection.push(script);
         }
     }
 
@@ -548,7 +565,7 @@ impl Document {
     pub(crate) fn has_post_connection_steps(&self, node: NodeId) -> bool {
         matches!(
             self.html_name(node),
-            Some("option" | "selectedcontent" | "script")
+            Some("option" | "selectedcontent" | "script" | "iframe")
         )
     }
 
@@ -566,6 +583,8 @@ impl Document {
                 }
             }
             Some("script") => self.script_post_connection_steps(node),
+            // Den Frame legt der Host an.
+            Some("iframe") => self.post_connection.push(node),
             _ => {}
         }
     }
@@ -590,11 +609,16 @@ impl Document {
         if self.focused() == Some(node) {
             self.set_focused(None);
         }
-        if self.html_name(node) == Some("option") {
-            for select in self.update_nearest_ancestor_select(node) {
-                self.microtasks
-                    .push_back(Microtask::UpdateSelectedcontents(select));
+        match self.html_name(node) {
+            Some("option") => {
+                for select in self.update_nearest_ancestor_select(node) {
+                    self.microtasks
+                        .push_back(Microtask::UpdateSelectedcontents(select));
+                }
             }
+            // Den Frame räumt der Host ab.
+            Some("iframe") => self.removed_frames.push(node),
+            _ => {}
         }
     }
 
@@ -1765,6 +1789,34 @@ mod tests {
     }
 
     #[test]
+    fn frames_are_reported_on_connection_and_removal() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html", &[]);
+        append(&mut document, root, html);
+        let div = element(&mut document, "div", &[]);
+        let frame = element(&mut document, "iframe", &[]);
+        let script = element(&mut document, "script", &[]);
+        append(&mut document, div, frame);
+        append(&mut document, div, script);
+        // Ohne Dokument nichts.
+        assert!(!document.has_post_connection());
+        append(&mut document, html, div);
+        assert!(document.has_post_connection());
+        assert_eq!(document.take_post_connection(), [frame, script]);
+        assert!(!document.has_removed_frames());
+        document.remove(div);
+        assert_eq!(document.take_removed_frames(), [frame]);
+        assert!(!document.has_removed_frames());
+        // Ein `iframe` in einem anderen Namensraum ist keins.
+        let svg =
+            document.create_element(Some(Namespace::Svg), DomString::from("iframe"), Vec::new());
+        append(&mut document, html, svg);
+        document.remove(svg);
+        assert!(!document.has_post_connection() && !document.has_removed_frames());
+    }
+
+    #[test]
     fn scripts_wait_for_preparation() {
         let mut document = Document::new();
         let root = document.root();
@@ -1784,15 +1836,15 @@ mod tests {
         // die Liste, auch wenn seine Kinder sich ändern.
         let text = document.create_text(DomString::from("code"));
         append(&mut document, script, text);
-        assert!(!document.has_scripts_to_prepare());
+        assert!(!document.has_post_connection());
         append(&mut document, html, script);
-        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        assert_eq!(document.take_post_connection(), [script]);
         document.set_data(text, DomString::from("anders"));
         let more = document.create_text(DomString::from("!"));
         append(&mut document, script, more);
         document.remove(more);
         // Gleiche Einträge hintereinander kommen nur einmal.
-        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        assert_eq!(document.take_post_connection(), [script]);
         // Ein Skript eines Parsers bleibt draußen, auch mit `src`.
         let parsed = element(&mut document, "script", &[]);
         document.set_script_flags(parsed, ScriptFlags::PARSER_INSERTED);
@@ -1801,7 +1853,7 @@ mod tests {
             parsed,
             Attribute::new(DomString::from("src"), DomString::from("a.js")),
         );
-        assert!(!document.has_scripts_to_prepare());
+        assert!(!document.has_post_connection());
         // `src` an einem Skript im Dokument bringt es in die Liste, `async`
         // nimmt *force async*.
         document.append_attribute(
@@ -1812,7 +1864,7 @@ mod tests {
             script,
             Attribute::new(DomString::from("async"), DomString::new()),
         );
-        assert_eq!(document.take_scripts_to_prepare(), [script]);
+        assert_eq!(document.take_post_connection(), [script]);
         assert_eq!(
             document.script_flags(script).map(|f| f.force_async),
             Some(false)
@@ -1827,7 +1879,7 @@ mod tests {
         append(&mut document, fragment, div);
         append(&mut document, fragment, second);
         append(&mut document, html, fragment);
-        assert_eq!(document.take_scripts_to_prepare(), [first, second]);
+        assert_eq!(document.take_post_connection(), [first, second]);
         // Die Kopie übernimmt nur *already started*.
         document.set_script_flags(
             parsed,
@@ -1850,6 +1902,6 @@ mod tests {
             document.create_element(Some(Namespace::Svg), DomString::from("script"), Vec::new());
         append(&mut document, html, svg);
         assert_eq!(document.script_flags(svg), None);
-        assert!(!document.has_scripts_to_prepare());
+        assert!(!document.has_post_connection());
     }
 }

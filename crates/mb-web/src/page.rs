@@ -199,10 +199,10 @@ fn is_css_type(value: Option<String>) -> bool {
     value.is_none_or(|value| value.is_empty() || value.eq_ignore_ascii_case("text/css"))
 }
 
-/// Die Knoten in Baumreihenfolge.
-fn tree_order(document: &Document) -> Vec<NodeId> {
+/// Die Knoten unter `root` in Baumreihenfolge.
+fn tree_order(document: &Document, root: NodeId) -> Vec<NodeId> {
     let mut order = Vec::new();
-    let mut stack = vec![document.root()];
+    let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         order.push(node);
         let children: Vec<NodeId> = document.children(node).collect();
@@ -294,8 +294,8 @@ impl Page {
         };
         shared.borrow_mut().perform_microtask_checkpoint();
         let document = shared.borrow();
-        let base = document_base(&document, &url);
         let root = document.root();
+        let base = document_base(&document, root, &url);
         let quirks = document.quirks_mode(root) == QuirksMode::Quirks;
         let info = DocumentInfo {
             quirks_mode: document.quirks_mode(root),
@@ -309,7 +309,7 @@ impl Page {
             left: MAX_IMPORTS,
         };
         let mut sheets = Vec::new();
-        for node in tree_order(&document) {
+        for node in tree_order(&document, root) {
             let Some(element) = document.element(node) else {
                 continue;
             };
@@ -660,7 +660,14 @@ fn parse_with_scripts(
                     document.borrow_mut().perform_microtask_checkpoint();
                     prepare_reported_scripts(&mut scripts, &document);
                     let base = scripts.base();
-                    let prepared = element::prepare(&mut document.borrow_mut(), node, &base);
+                    let prepared = {
+                        let mut document = document.borrow_mut();
+                        // Der Parser der Seite baut das Dokument des
+                        // obersten Fensters, nicht aber einen
+                        // Template-Inhalt.
+                        let scripting = document.node_document(node) == Some(document.root());
+                        element::prepare(&mut document, node, &base, scripting)
+                    };
                     if prepared == Prepared::Skip {
                         continue;
                     }
@@ -707,16 +714,25 @@ fn finish_document(
     (document, encoding, scripts)
 }
 
-/// Bereitet die `script` vor, die das Dokument während des Parsens meldet,
-/// etwa Kopien in einem `selectedcontent`. Kann die Seite keine Skripte
-/// ausführen, fallen sie weg.
+/// Bereitet die `script` vor und legt die Fenster der `iframe` an, die
+/// das Dokument während des Parsens meldet, etwa Kopien in einem
+/// `selectedcontent` oder Frames im Markup. Kann die Seite keine Skripte
+/// ausführen, fallen sie weg; ohne Skripte sieht niemand die Fenster.
 fn prepare_reported_scripts(scripts: &mut ScriptsOnDemand, document: &RefCell<Document>) {
-    if !document.borrow().has_scripts_to_prepare() {
+    let waiting = {
+        let document = document.borrow();
+        document.has_post_connection() || document.has_removed_frames()
+    };
+    if !waiting {
         return;
     }
     match scripts.get() {
-        Some(scripts) => scripts.run_inserted_scripts(),
-        None => drop(document.borrow_mut().take_scripts_to_prepare()),
+        Some(scripts) => scripts.run_post_connection(),
+        None => {
+            let mut document = document.borrow_mut();
+            drop(document.take_post_connection());
+            drop(document.take_removed_frames());
+        }
     }
 }
 
@@ -737,7 +753,7 @@ pub(crate) struct BaseTracker {
 }
 
 impl BaseTracker {
-    fn new(url: &Url) -> BaseTracker {
+    pub(crate) fn new(url: &Url) -> BaseTracker {
         BaseTracker {
             url: url.clone(),
             base: url.clone(),
@@ -756,35 +772,67 @@ impl BaseTracker {
         }
     }
 
-    /// Die Basis-URL nach dem letzten Aufruf von [`BaseTracker::base`].
+    /// Die URL, gegen die `base` auflöst und die ohne `base` gilt (*fallback
+    /// base URL*).
+    pub(crate) fn fallback(&self) -> &Url {
+        &self.url
+    }
+
+    /// Die Basis-URL nach dem letzten Aufruf von [`BaseTracker::resolve`].
     pub(crate) fn current(&self) -> &Url {
         &self.base
     }
 
-    /// Die Basis-URL nach den Änderungen am Dokument seit dem letzten
-    /// Aufruf, die das Journal des Dokuments nennt; nimmt die Einträge
-    /// heraus.
-    pub(crate) fn base(&mut self, document: &mut Document) -> &Url {
-        for change in document.take_changes() {
-            match change {
-                Change::Inserted(node)
-                    if document
-                        .element(node)
-                        .is_some_and(|element| element.is_html("base"))
-                        && document.node_document(node) == Some(document.root()) =>
-                {
-                    self.seen = true;
-                    self.dirty = true;
-                }
-                Change::Inserted(_) | Change::Data(_) => {}
-                Change::Removed { .. } | Change::Attributes(_) => self.dirty |= self.seen,
-            }
+    /// Merkt sich eine Änderung aus dem Journal des Speichers: `inserted`,
+    /// wenn ein HTML-`base` in das Dokument kam, `moved`, wenn Knoten
+    /// irgendwo umzogen oder Attribute sich änderten. Das Zweite zählt erst,
+    /// sobald es ein `base` gab.
+    pub(crate) fn note_change(&mut self, inserted: bool, moved: bool) {
+        if inserted {
+            self.seen = true;
+            self.dirty = true;
+        } else if moved {
+            self.dirty |= self.seen;
         }
+    }
+
+    /// Die Basis-URL des Dokuments `root` nach den gemerkten Änderungen.
+    pub(crate) fn resolve(&mut self, document: &Document, root: NodeId) -> &Url {
         if self.dirty {
-            self.base = document_base(document, &self.url);
+            self.base = document_base(document, root, &self.url);
             self.dirty = false;
         }
         &self.base
+    }
+
+    /// Die Basis-URL des Dokuments der Seite nach den Änderungen am
+    /// Speicher seit dem letzten Aufruf, die das Journal nennt; nimmt die
+    /// Einträge heraus. Nur solange es kein anderes Dokument mit Fenster
+    /// gibt, also bevor Skripte laufen.
+    pub(crate) fn base(&mut self, document: &mut Document) -> &Url {
+        let root = document.root();
+        for change in document.take_changes() {
+            let (inserted, moved) = classify_change(document, change, root);
+            self.note_change(inserted, moved);
+        }
+        self.resolve(document, root)
+    }
+}
+
+/// Was eine Änderung aus dem Journal für die Basis-URL des Dokuments
+/// `root` bedeutet: ob ein HTML-`base` hineinkam, und ob etwas umzog oder
+/// Attribute sich änderten.
+pub(crate) fn classify_change(document: &Document, change: Change, root: NodeId) -> (bool, bool) {
+    match change {
+        Change::Inserted(node) => (
+            document
+                .element(node)
+                .is_some_and(|element| element.is_html("base"))
+                && document.node_document(node) == Some(root),
+            false,
+        ),
+        Change::Data(_) => (false, false),
+        Change::Removed { .. } | Change::Attributes(_) => (false, true),
     }
 }
 
@@ -868,10 +916,11 @@ fn device(viewport: Viewport, scripting: bool) -> Device {
     }
 }
 
-/// Die Basis-URL: `href` des ersten `<base>` mit `href`, sonst die URL des
-/// Dokuments (HTML, *document base URL*).
-fn document_base(document: &Document, url: &Url) -> Url {
-    tree_order(document)
+/// Die Basis-URL des Dokuments `root`: `href` des ersten `<base>` mit
+/// `href`, sonst `url`, die URL des Dokuments oder seine *fallback base URL*
+/// (HTML, *document base URL*).
+fn document_base(document: &Document, root: NodeId, url: &Url) -> Url {
+    tree_order(document, root)
         .into_iter()
         .filter_map(|node| document.element(node))
         .find(|element| element.is_html("base") && element.attribute("href").is_some())

@@ -30,7 +30,6 @@ use mb_js::platform::{Interface, Named, illegal_constructor};
 use super::associated::{Associated, associated, owner_of};
 use super::attributes::{attribute_value_of, remove_attribute_value_of, set_attribute_value_of};
 use super::element::HTML_ELEMENT;
-use super::event_target::realm_of;
 use super::node::this_node;
 use super::{
     dom_string_value, entry, interface_object, spend_nodes, spend_units, throw_dom_error,
@@ -131,7 +130,7 @@ fn set_named(
     let local_name = match dataset::checked_attribute_name(name) {
         Ok(local_name) => local_name,
         Err(error) => {
-            let realm = realm_of(agent, &host)?;
+            let realm = host.node_realm(element);
             return Err(throw_dom_error(agent, scope, realm, error));
         }
     };

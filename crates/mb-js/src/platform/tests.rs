@@ -639,6 +639,57 @@ impl Host for NamedPlatform {
     }
 }
 
+/// Ein Host wie [`NamedPlatform`], dessen [[GlobalThisValue]] ein
+/// `WindowProxy` ist; unter den Indizes bis `frames` zeigt er wieder sich
+/// selbst.
+struct ProxyPlatform {
+    frames: std::cell::Cell<u32>,
+}
+
+impl Host for ProxyPlatform {
+    fn create_global_object<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        realm: RealmId,
+    ) -> Completion<Option<Local<'s>>> {
+        NamedPlatform.create_global_object(agent, scope, realm)
+    }
+
+    fn create_global_this_value<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        _realm: RealmId,
+        global: Local<'_>,
+    ) -> Completion<Option<Local<'s>>> {
+        create_window_proxy(agent, scope, global).map(Some)
+    }
+
+    fn window_proxy_length(&self, _agent: &mut Agent, _window: Local<'_>) -> Completion<u32> {
+        Ok(self.frames.get())
+    }
+
+    fn window_proxy_child<'s>(
+        &self,
+        agent: &mut Agent,
+        scope: &'s Scope,
+        _window: Local<'_>,
+        index: u32,
+    ) -> Completion<Option<Local<'s>>> {
+        Ok((index < self.frames.get()).then(|| agent.global_this(scope, RealmId::from_index(0))))
+    }
+
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        NamedPlatform.define_global_properties(agent, scope, realm)
+    }
+}
+
 /// Ein Host, der nur DOMException zeigt, mit gewöhnlichem globalem Objekt.
 struct Shell;
 
@@ -945,6 +996,73 @@ fn named_properties_object_follows_webidl() {
             "Reflect.defineProperty(globalThis, 'neu', { value: 1, configurable: true }) \
              && delete globalThis.neu",
             "nameIt('s', 1); Object.getOwnPropertyDescriptor(globalThis, 's') === undefined",
+        ],
+    );
+}
+
+#[test]
+fn window_proxy_forwards_to_window() {
+    let host = Rc::new(ProxyPlatform {
+        frames: std::cell::Cell::new(0),
+    });
+    let (mut agent, realm) = agent_with(Rc::<ProxyPlatform>::clone(&host), true);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "this === globalThis && typeof globalThis === 'object' \
+             && !Array.isArray(globalThis)",
+            "(function () { return this; })() === globalThis \
+             && (0, eval)('this') === globalThis",
+            "(function () { 'use strict'; return this; })() === undefined",
+            "Object.getPrototypeOf(globalThis) === TestNamedGlobal.prototype",
+            "var a = 1; globalThis.a === 1 && 'a' in globalThis \
+             && Object.getOwnPropertyDescriptor(globalThis, 'a').value === 1",
+            "globalThis.b = 2; b === 2",
+            "Reflect.defineProperty(globalThis, 'c', { value: 3, configurable: true }) \
+             && c === 3 && delete globalThis.c && typeof c === 'undefined'",
+            "!Reflect.preventExtensions(globalThis) && Object.isExtensible(globalThis)",
+            "Object.setPrototypeOf(globalThis, TestNamedGlobal.prototype) === globalThis \
+             && !Reflect.setPrototypeOf(globalThis, {})",
+            // Operationen nehmen den WindowProxy als sein `Window`.
+            "nameIt.call(globalThis, 'x', 5); globalThis.x === 5 && x === 5",
+            "Object.prototype.toString.call(globalThis) === '[object TestNamedGlobal]'",
+            "globalThis[0] === undefined && !(0 in globalThis) \
+             && Reflect.ownKeys(globalThis).indexOf('0') < 0",
+            "!Reflect.set(globalThis, 0, 1) && !Reflect.defineProperty(globalThis, '0', { value: 1 }) \
+             && Reflect.deleteProperty(globalThis, 0) && globalThis[0] === undefined",
+        ],
+    );
+    assert_eq!(
+        run(&mut agent, realm, "'use strict'; globalThis[0] = 1"),
+        "TypeError"
+    );
+    // HostEnsureCanAddPrivateElement: kein privates Feld am WindowProxy,
+    // auch nicht über einen Konstruktor, der ihn als `this` bekommt.
+    check(
+        &mut agent,
+        realm,
+        &[
+            "class Base { constructor(o) { return o; } }\
+             class Stamp extends Base { #p = 1; static has(o) { return #p in o; } }\
+             var thrown; try { new Stamp(globalThis); } catch (e) { thrown = e; }\
+             thrown instanceof TypeError && !Stamp.has(globalThis)",
+            "var plain = {}; new Stamp(plain); Stamp.has(plain)",
+        ],
+    );
+    host.frames.set(2);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "globalThis[1] === globalThis && 0 in globalThis && !(2 in globalThis)",
+            "var d = Object.getOwnPropertyDescriptor(globalThis, 0); \
+             d.value === globalThis && !d.writable && d.enumerable && d.configurable",
+            "var k = Reflect.ownKeys(globalThis); k[0] === '0' && k[1] === '1' && k[2] !== '2'",
+            "Object.keys(globalThis).slice(0, 2).join() === '0,1'",
+            "!Reflect.deleteProperty(globalThis, 0) && globalThis[0] === globalThis",
+            "var o = Object.create(globalThis); o[1] === globalThis && o.a === 1 && 1 in o",
+            "!Reflect.set(globalThis, 1, 2) && globalThis[1] === globalThis",
         ],
     );
 }

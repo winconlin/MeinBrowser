@@ -300,6 +300,43 @@ wie `Option` legt `define_legacy_factory_function` an (seit 19d), einen
 [LegacyWindowAlias] wie `HTMLDocument` für `Document`
 `define_legacy_window_alias` (seit 20a).
 
+### Der `WindowProxy` (seit 20c)
+
+Ein Browser zeigt Skripten nie das `Window` selbst, sondern seinen
+`WindowProxy` (HTML, Abschnitt 7.2.3). Der Host gibt ihn mit dem Hook
+`Host::create_global_this_value` als [[GlobalThisValue]] des Realms
+(`platform::create_window_proxy`); mb-js nimmt ihn dann für `this` auf
+oberster Ebene, in nicht strikten Funktionen ohne `this`, im indirekten
+`eval` und als `globalThis` (`Agent::global_this`). Das globale Objekt
+bleibt [[GlobalObject]], seine Variablen also am `Window`.
+
+- In mb-js ist der `WindowProxy` ein Proxy ohne [[Call]] und
+  [[Construct]], der statt eines Handlers eine Marke trägt
+  (`object/proxy.rs`). Jede interne Methode prüft die Marke zuerst und
+  folgt den Schritten aus HTML für ein `Window` desselben Ursprungs, denn
+  andere Ursprünge gibt es noch nicht. Keine Falle führt JavaScript aus,
+  also sieht kein Skript ihn als Proxy.
+- Array-Indizes nennen die Fenster der Frames im Dokument (*document-tree
+  child navigables*). Wie viele es sind und welches unter einem Index
+  steht, fragt mb-js den Host (`Host::window_proxy_length`,
+  `Host::window_proxy_child`). Ein solcher Index ist eine Eigenschaft
+  {w: false, e: true, c: true}, die sich weder setzen noch definieren
+  noch löschen lässt; [[OwnPropertyKeys]] nennt die Indizes zuerst. Ein
+  Index ohne Fenster ist nicht da und lässt sich ebenso wenig setzen.
+- [[GetPrototypeOf]], [[Get]], [[Set]] und die übrigen Methoden gehen an
+  das `Window`; [[SetPrototypeOf]] ist das des `Window` mit seinem
+  unveränderlichen Prototyp, [[PreventExtensions]] gibt *false*,
+  [[IsExtensible]] *true*.
+- WebIDL nimmt den `WindowProxy` überall wie sein `Window`: als `this`
+  einer Operation oder eines Getters, bei der Markenprüfung, für die
+  Plätze und für die Schnittstelle (`platform::window_proxy_window`).
+- HostEnsureCanAddPrivateElement: Ein privates Feld oder eine private
+  Methode an einem `WindowProxy` wirft einen TypeError
+  (`operations.rs`), wie HTML es verlangt.
+- *function realm*: `operations::function_realm` gibt den Realm einer
+  Funktion, auch durch gebundene Funktionen und Proxys hindurch; damit
+  findet ein Binding etwa den Realm, in dem ein Ereignis entsteht.
+
 Das erste Binding von Hand ist `Window` in
 `crates/mb-web/src/bindings/window.rs` (Schritt 17b,
 [m2-ereignisschleife.md](m2-ereignisschleife.md)). Eine Operation, die den
@@ -342,7 +379,8 @@ hat.
   Testplattform: Deskriptoren, Reihenfolge der Schlüssel, Konstruktoren mit
   und ohne new.target, Unterklassen, Markenprüfung, [LegacyUnforgeable],
   das globale Objekt mit [Global] und das Objekt seiner benannten
-  Eigenschaften mit allen internen Methoden, DOMException, Plätze über Sammlungen
+  Eigenschaften mit allen internen Methoden, seit 20c den `WindowProxy`
+  mit Indizes und privaten Feldern, DOMException, Plätze über Sammlungen
   des Garbage Collectors (auch im Belastungsmodus), Indizes und Namen mit
   ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen.
 - Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`

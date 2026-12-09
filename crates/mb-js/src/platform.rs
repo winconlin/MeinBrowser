@@ -58,6 +58,7 @@ use crate::heap::{Local, ObjectClass, OutOfMemory, PLATFORM_FIELDS, Scope};
 use crate::key::{PropertyKey, WellKnownSymbol};
 use crate::object::{
     INLINE, get_own_property, make_prototype_immutable, ordinary_object_create, own_property_keys,
+    window_proxy_target,
 };
 use crate::operations::{define_property_or_throw, get};
 use crate::realm::{Intrinsic, PlatformObjects, RealmId};
@@ -339,9 +340,43 @@ pub(crate) fn interface_of(agent: &Agent, object: Ref<'_>) -> Option<&'static In
     agent.interfaces.get(usize::try_from(number).ok()?).copied()
 }
 
-/// Die Schnittstelle von `value`, wenn es ein Plattformobjekt ist.
+/// Bei einem `WindowProxy` das `Window` dahinter, sonst `value`: WebIDL
+/// behandelt einen `WindowProxy` überall wie sein `Window`, etwa als
+/// `this` einer Operation.
+fn unwrap_window_proxy<'h>(heap: &'h crate::heap::Heap, value: Value<'h>) -> Value<'h> {
+    window_proxy_target(heap, value).unwrap_or(value)
+}
+
+/// Ein neuer `WindowProxy` (HTML, Abschnitt 7.2.3) für das globale Objekt
+/// `window`, für den Hook
+/// [`Host::create_global_this_value`](crate::host::Host::create_global_this_value):
+/// ein exotisches Objekt, das an `window` weiterreicht. Array-Indizes
+/// nennen die Fenster, die der Host dafür gibt
+/// ([`Host::window_proxy_child`](crate::host::Host::window_proxy_child)).
+/// Andere Ursprünge kennt er noch nicht.
+pub fn create_window_proxy<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    window: Local<'_>,
+) -> Completion<Local<'s>> {
+    crate::object::create_window_proxy(agent, scope, window)
+}
+
+/// Das `Window` hinter dem `WindowProxy` `value`, `None` für andere Werte.
+pub fn window_proxy_window<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    value: Local<'_>,
+) -> Option<Local<'s>> {
+    let heap = agent.heap();
+    window_proxy_target(heap, heap.get(value)).map(|window| heap.local(scope, window))
+}
+
+/// Die Schnittstelle von `value`, wenn es ein Plattformobjekt ist; für
+/// einen `WindowProxy` die seines `Window`.
 pub fn platform_interface(agent: &Agent, value: Local<'_>) -> Option<&'static Interface> {
-    match agent.heap().get(value).kind() {
+    let heap = agent.heap();
+    match unwrap_window_proxy(heap, heap.get(value)).kind() {
         Kind::Object(object) => interface_of(agent, object),
         _ => None,
     }
@@ -359,10 +394,11 @@ pub(crate) fn has_error_data(agent: &Agent, object: Ref<'_>) -> bool {
 }
 
 /// Der Platz `index` (kleiner als [`SLOTS`]) des Plattformobjekts
-/// `object`, *undefined* für andere Werte.
+/// `object`, bei einem `WindowProxy` seines `Window`; *undefined* für
+/// andere Werte.
 pub fn slot<'s>(agent: &Agent, scope: &'s Scope, object: Local<'_>, index: usize) -> Local<'s> {
     let heap = agent.heap();
-    let value = match heap.get(object).kind() {
+    let value = match unwrap_window_proxy(heap, heap.get(object)).kind() {
         Kind::Object(cell) if index < SLOTS => heap
             .platform_field(cell, index + 1)
             .unwrap_or(Value::UNDEFINED),
@@ -371,11 +407,12 @@ pub fn slot<'s>(agent: &Agent, scope: &'s Scope, object: Local<'_>, index: usize
     heap.local(scope, value)
 }
 
-/// Schreibt den Platz `index` des Plattformobjekts `object`. `false`, wenn
-/// es keins ist oder den Platz nicht gibt.
+/// Schreibt den Platz `index` des Plattformobjekts `object`, bei einem
+/// `WindowProxy` seines `Window`. `false`, wenn es keins ist oder den Platz
+/// nicht gibt.
 pub fn set_slot(agent: &Agent, object: Local<'_>, index: usize, value: Local<'_>) -> bool {
     let heap = agent.heap();
-    match heap.get(object).kind() {
+    match unwrap_window_proxy(heap, heap.get(object)).kind() {
         Kind::Object(cell) if index < SLOTS => {
             heap.set_platform_field(cell, index + 1, heap.get(value))
         }
@@ -925,9 +962,9 @@ pub fn illegal_constructor<'s>(
 
 /// `this` eines Attributs oder einer regulären Operation als
 /// Plattformobjekt von `interface` (Abschnitte 3.7.6 und 3.7.7): Für
-/// *undefined* und *null* gilt das globale Objekt des aktuellen Realms.
-/// Implementiert der Wert die Schnittstelle nicht, wirft es einen
-/// TypeError.
+/// *undefined* und *null* gilt das globale Objekt des aktuellen Realms,
+/// für einen `WindowProxy` sein `Window`. Implementiert der Wert die
+/// Schnittstelle nicht, wirft es einen TypeError.
 pub fn this_object<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -938,7 +975,8 @@ pub fn this_object<'s>(
     let this = if value.is_undefined() || value.is_null() {
         agent.global_object(scope, call.realm)
     } else {
-        agent.heap().local(scope, value)
+        let heap = agent.heap();
+        heap.local(scope, unwrap_window_proxy(heap, value))
     };
     if implements(agent, this, interface) {
         Ok(this)

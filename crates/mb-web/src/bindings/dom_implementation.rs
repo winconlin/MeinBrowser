@@ -137,7 +137,7 @@ fn create_document<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _, _) = this_associated(agent, scope, call, &DOM_IMPLEMENTATION)?;
+    let (host, _, owner) = this_associated(agent, scope, call, &DOM_IMPLEMENTATION)?;
     require_arguments(agent, call, 2)?;
     let namespace = call.argument(agent, scope, 0);
     let namespace = to_nullable_dom_string(agent, scope, namespace)?;
@@ -185,6 +185,8 @@ fn create_document<'s>(
         });
         (document, element)
     };
+    // Das neue Dokument gehört zum Realm des Dokuments von `implementation`.
+    host.set_document_realm(document, host.node_realm(owner));
     host.charge_growth()?;
     if let Some(doctype) = doctype {
         charge_mutation(agent, &host.document.borrow(), doctype, Some(document))?;
@@ -212,7 +214,7 @@ fn create_html_document<'s>(
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    let (host, _, _) = this_associated(agent, scope, call, &DOM_IMPLEMENTATION)?;
+    let (host, _, owner) = this_associated(agent, scope, call, &DOM_IMPLEMENTATION)?;
     let title = match call.arguments.first() {
         Some(&value) if !agent.heap().get(value).is_undefined() => {
             Some(to_dom_string(agent, scope, value)?)
@@ -220,6 +222,7 @@ fn create_html_document<'s>(
         _ => None,
     };
     let document = host.document.borrow_mut().create_html_document(title);
+    host.set_document_realm(document, host.node_realm(owner));
     host.charge_growth()?;
     finish_mutation(agent, scope, &host)?;
     wrap_option(agent, scope, &host, Some(document))

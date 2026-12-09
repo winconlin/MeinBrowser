@@ -157,7 +157,7 @@ impl Agent {
 
     /// ScriptEvaluation (Abschnitt 16.1.6). Der Ausführungskontext besteht
     /// bisher nur aus dem Realm und dem Rahmen des Interpreters; `this` ist
-    /// das globale Objekt. Ein leerer Abschlusswert ist *undefined*, denn so
+    /// [[GlobalThisValue]] des Realms. Ein leerer Abschlusswert ist *undefined*, denn so
     /// beginnt das Register dafür.
     fn script_evaluation<'s>(
         &mut self,
@@ -169,7 +169,7 @@ impl Agent {
         let flags = self.scope(|agent, inner| {
             global_declaration_instantiation(agent, inner, realm, unit, script)
         })?;
-        let this = self.global_object(scope, realm);
+        let this = self.global_this(scope, realm);
         execute_script(self, scope, realm, &script.code, unit, this, &flags)
     }
 }

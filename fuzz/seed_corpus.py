@@ -740,6 +740,16 @@ def main():
           "var list = b; b[0].remove(); log.push(list.length, b.localName);"
           "o.remove(); log.push(typeof window.named, 'b' in w); b = 1; log.push(window.hasOwnProperty('b'));"
           "</script>")
+    write("page-scripts", "frames", "<!doctype html><body><iframe id=g></iframe><script>var log = [], f = g;"
+          "var w = f.contentWindow, d = f.contentDocument; log.push(w === frames[0], w.parent === window, length);"
+          "var i = d.createElement('iframe'); d.body.appendChild(i); log.push(w.length, i.contentWindow.top === window);"
+          "var s = d.createElement('script'); s.text = 'var x = 1; setTimeout(function () { parent.log.push(x); }, 0);';"
+          "d.body.appendChild(s); var p = d.createElement('p'); document.body.appendChild(p); log.push(p.ownerDocument === document);"
+          "w.addEventListener('message', function (e) { log.push(e.type, frameElement === null); });"
+          "w.dispatchEvent(new w.Event('message')); f.onload = function () { log.push('load'); };"
+          "f.remove(); log.push(f.contentWindow, w.parent, d.defaultView); document.body.append(f);"
+          "log.push(f.contentWindow !== w, Object.keys(window).indexOf('0'));"
+          "</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (
