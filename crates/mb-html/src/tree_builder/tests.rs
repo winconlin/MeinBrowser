@@ -517,6 +517,7 @@ fn pauses(input: &str) -> Vec<String> {
                 ));
             }
             Pause::ChangeEncoding(_) => pauses.push("Kodierung".to_owned()),
+            Pause::Connected => panic!("ohne pause_at_connections"),
             Pause::Finished => break,
         }
     }
@@ -586,6 +587,7 @@ impl Writer {
                     assert!(!writer.parser.has_insertion_point());
                 }
                 Pause::ChangeEncoding(_) => panic!("keine Kodierung im Test"),
+                Pause::Connected => panic!("ohne pause_at_connections"),
                 Pause::Finished => break,
             }
         }
@@ -639,6 +641,7 @@ impl Writer {
             match self.parser.resume_to_insertion_point(&mut self.document, 1) {
                 Written::InsertionPoint | Written::Finished => return,
                 Written::More => self.pieces += 1,
+                Written::Connected => panic!("ohne pause_at_connections"),
                 Written::Script(script) => {
                     self.run_parser_script(script);
                     // *parser pause flag*: zurück zum Aufrufer außen.
@@ -1208,4 +1211,57 @@ fn many_options_need_no_searches() {
         let (small, large) = (work(1_000), work(4_000));
         assert!(large <= 5 * small, "{option}: {small} und {large} Schritte");
     }
+}
+
+#[test]
+fn the_parser_pauses_where_frames_connect() {
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    let input = "<!DOCTYPE html><body><iframe></iframe><p id=later></p><b><iframe></iframe></b>x";
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    parser.pause_at_connections();
+    let mut document = Document::new();
+    let mut seen = Vec::new();
+    loop {
+        match parser.resume(&mut document) {
+            Pause::Connected => {
+                // Das Markup nach dem `iframe` ist noch nicht im Dokument.
+                let frames = document.take_post_connection();
+                let mut later = false;
+                let mut node = Some(document.root());
+                while let Some(current) = node {
+                    later |= document
+                        .element(current)
+                        .is_some_and(|element| element.local_name == "p");
+                    node = document.following(current, document.root());
+                }
+                seen.push(format!("{} {later}", frames.len()));
+            }
+            Pause::Finished => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(seen, ["1 false", "1 true"]);
+
+    // Ohne den Schalter sammelt das Dokument sie bis zum Ende.
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    let mut document = Document::new();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert_eq!(document.take_post_connection().len(), 2);
+
+    // Ebenso beim Schreiben: Erst das `iframe`, dann der Rest.
+    let mut parser = DocumentParser::script_created(options);
+    parser.pause_at_connections();
+    let mut document = Document::new();
+    parser.build_into(document.root());
+    parser.write("<iframe></iframe><p>".chars().map(CodePoint::from));
+    parser.close();
+    assert_eq!(
+        parser.resume_to_end(&mut document, 1024),
+        Written::Connected
+    );
+    assert_eq!(document.take_post_connection().len(), 1);
+    assert_eq!(parser.resume_to_end(&mut document, 1024), Written::Finished);
 }

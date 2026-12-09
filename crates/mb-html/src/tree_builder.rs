@@ -176,6 +176,12 @@ pub enum Pause {
     /// [`DocumentParser::with_encoding`] und [`Confidence::Certain`] neu, so
     /// wie der Standard das Dokument neu lädt.
     ChangeEncoding(Encoding),
+    /// Nur mit [`DocumentParser::pause_at_connections`]: Mit dem letzten
+    /// Token kam ein Element in das Dokument oder ging, dessen Schritte
+    /// danach jetzt laufen ([`Document::has_post_connection`],
+    /// [`Document::has_removed_frames`]), etwa ein `iframe`, das sein
+    /// Fenster bekommt. Der Aufrufer arbeitet sie ab und setzt fort.
+    Connected,
     /// Das Dateiende ist verarbeitet (*stop parsing*); jetzt kommt beim
     /// Aufrufer *the end*.
     Finished,
@@ -196,6 +202,9 @@ pub enum Written {
     /// Nach so vielen Zeichen, wie der Aufrufer am Stück zulässt; davor
     /// steht noch mehr.
     More,
+    /// Wie [`Pause::Connected`]: Der Aufrufer arbeitet die Schritte nach
+    /// dem Einfügen ab und setzt fort.
+    Connected,
     /// Das explizite Dateiende ([`DocumentParser::close`]) ist verarbeitet
     /// (*stop parsing*), oder ein Parser von `document.open()` endete
     /// vorher an seiner Grenze ([`DocumentParser::limit_bytes`]); jetzt
@@ -351,6 +360,17 @@ impl DocumentParser {
         self.encoding
     }
 
+    /// Von jetzt an hält der Parser nach jedem Token an, mit dem das
+    /// Dokument Schritte nach dem Einfügen oder Entfernen meldet
+    /// ([`Pause::Connected`], [`Written::Connected`]): Die *post-connection
+    /// steps* eines Elements laufen gleich, wenn der Parser es einfügt,
+    /// etwa die eines `iframe` mit `load`, bevor das Markup danach im
+    /// Dokument steht. Ohne das sammelt das Dokument sie bis zur nächsten
+    /// Pause.
+    pub fn pause_at_connections(&mut self) {
+        self.builder.pause_at_connections = true;
+    }
+
     /// Parst in `document` weiter, bis zum nächsten `script` oder zum
     /// Dateiende. Beim ersten Aufruf ist `document` leer, danach ist es
     /// immer dasselbe Dokument. Nach [`Pause::Finished`] und
@@ -364,6 +384,9 @@ impl DocumentParser {
         std::mem::swap(&mut self.builder.document, document);
         if let Some(script) = self.builder.paused.take() {
             return Pause::Script(script);
+        }
+        if std::mem::take(&mut self.builder.connected) && !self.builder.ended {
+            return Pause::Connected;
         }
         self.finished = true;
         self.insertion_point = None;
@@ -495,6 +518,9 @@ impl DocumentParser {
         self.builder.tokenizer.set_limit(None);
         if let Some(script) = self.builder.paused.take() {
             return Written::Script(script);
+        }
+        if std::mem::take(&mut self.builder.connected) && !self.builder.ended {
+            return Written::Connected;
         }
         if self.builder.ended {
             // Der Parser einer geladenen Seite kommt hier nur an seiner
@@ -993,6 +1019,12 @@ struct TreeBuilder {
     pause_at_scripts: bool,
     /// Das `script`, an dessen Ende der Durchlauf angehalten hat.
     paused: Option<NodeId>,
+    /// Ob der Durchlauf nach einem Token anhält, mit dem das Dokument
+    /// Schritte nach dem Einfügen oder Entfernen meldet
+    /// ([`DocumentParser::pause_at_connections`]).
+    pause_at_connections: bool,
+    /// Der letzte Durchlauf hielt deshalb an.
+    connected: bool,
     /// Das Dateiende ist verarbeitet (*stop parsing*).
     ended: bool,
     /// Beim Schreiben ([`DocumentParser::resume_to_insertion_point`]): Ab
@@ -1091,6 +1123,8 @@ impl TreeBuilder {
             restart: None,
             pause_at_scripts: false,
             paused: None,
+            pause_at_connections: false,
+            connected: false,
             ended: false,
             counted: None,
             grown: 0,
@@ -1117,6 +1151,11 @@ impl TreeBuilder {
         {
             self.grown = self.grown.saturating_add(units);
         }
+    }
+
+    /// Ob das Dokument Schritte nach dem Einfügen oder Entfernen meldet.
+    fn waiting_connections(&self) -> bool {
+        self.document.has_post_connection() || self.document.has_removed_frames()
     }
 
     /// Der nächste Durchlauf hält an, sobald neue Knoten so viel belegen
@@ -1188,13 +1227,18 @@ impl TreeBuilder {
         // ohne liefert er immer ein Token.
         while let Some(token) = self.tokenizer.poll() {
             let end = token == Token::Eof;
+            // Was schon vor dem Token wartete, hält den Parser nicht an;
+            // sonst käme er nicht voran.
+            let waiting = self.pause_at_connections && self.waiting_connections();
             self.process(token);
             if end {
                 self.ended = true;
             }
             self.account();
             self.full = self.stop_at.is_some_and(|stop| self.created >= stop);
-            if end || self.restart.is_some() || self.paused.is_some() || self.full {
+            self.connected = self.pause_at_connections && !waiting && self.waiting_connections();
+            if end || self.restart.is_some() || self.paused.is_some() || self.full || self.connected
+            {
                 break;
             }
         }

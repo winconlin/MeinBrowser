@@ -53,7 +53,12 @@ Der Parser (`mb_html::DocumentParser`) gibt nach jedem End-Tag eines
 HTML-`script` die Kontrolle ab (`Pause::Script`), mit dem Dokument im
 Zustand bis dahin. Die Seite macht dann einen Microtask-Checkpoint, wie der
 Baumaufbau es an dieser Stelle sagt, und ruft *prepare the script element*
-(`script/element.rs`).
+(`script/element.rs`). Seit 20c hält er auch nach jedem Token an, mit dem
+ein Element in das Dokument kam, dessen Schritte nach dem Einfügen jetzt
+laufen (`Pause::Connected`, beim Schreiben `Written::Connected`), etwa ein
+`iframe`, das sein Fenster und `load` bekommt, bevor das Markup danach im
+Dokument steht. Zieht ein vorbereitetes Skript bis zu seiner Ausführung in
+ein anderes Dokument, läuft es nicht (*preparation-time document*).
 
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit

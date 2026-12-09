@@ -731,7 +731,8 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   als seinen `WindowProxy`: `window`, `self`, `frames`, `top`, `parent`,
   `contentWindow`, `defaultView`, `this` und `globalThis`.
 - **Neue Frames.** Kommt ein `iframe` in ein Dokument mit
-  Browsing-Kontext, auch durch den Parser, bekommt es ein Fenster mit
+  Browsing-Kontext, auch durch den Parser (der dafür gleich nach dem
+  `iframe` anhält), bekommt es ein Fenster mit
   einem leeren Dokument `about:blank` (`html`, `head`, `body`, *quirks
   mode*, `readyState` „complete“) und neuem Realm (*create a new child
   navigable*). Dessen Basis-URL ist die des Dokuments, in dem das
@@ -746,6 +747,10 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   Dokument hat kein `defaultView` mehr, seine Zeitgeber enden, und Tasks
   seiner Elemente laufen nicht mehr. Fügt ein Skript das `iframe` wieder
   ein, bekommt es ein neues Fenster.
+- **Skripte, die umziehen.** Ein Skript merkt sich beim Vorbereiten sein
+  Dokument (*preparation-time document*). Zieht es danach in ein anderes,
+  etwa ein externes vor seiner Task in einen Frame, läuft es nicht, weder
+  im alten noch im neuen Fenster.
 - **Realms.** Ein Knoten gehört dem Realm des Dokuments, in dem er
   entstand, auch wenn er später in ein anderes Dokument zieht; sein
   Wrapper entsteht dort, mit den Prototypen dieses Realms. Ein Skript

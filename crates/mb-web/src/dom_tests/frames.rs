@@ -2,7 +2,7 @@
 //! `about:blank` in `iframe`, die Verweise zwischen den Fenstern und das
 //! Ende eines Frames.
 
-use super::{check, loaded, log, report, reports};
+use super::{VIRTUAL, check, load_files, loaded, log, report, reports};
 use crate::ReportKind;
 use crate::script::windows::{MAX_FRAME_DEPTH, MAX_FRAMES};
 
@@ -396,5 +396,49 @@ fn frames_are_named_on_the_window() {
             ("frames[0].inner === frames[0][0]", "true"),
         ],
     );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn scripts_moved_before_they_run_do_not_run() {
+    let page_source = "<!DOCTYPE html><body><iframe></iframe><script>var log = [];\
+         var d = frames[0].document;\
+         var a = document.createElement('script'); a.src = 's.js'; document.body.appendChild(a);\
+         d.body.appendChild(a);\
+         var b = d.createElement('script'); b.src = 's.js'; d.body.appendChild(b);\
+         document.body.appendChild(b);\
+         var c = document.createElement('script'); c.src = 's.js'; document.body.appendChild(c);\
+         document.body.appendChild(c);</script>\
+         <script defer src=s.js></script><script>\
+         d.body.appendChild(document.querySelector('script[defer]'));</script>";
+    let mut page = load_files(
+        &[
+            ("a.html", page_source.as_bytes()),
+            (
+                "s.js",
+                b"top.log.push(window === top ? 'top' : 'frame'); var executed = 42;",
+            ),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Nur `c` lief: Es blieb in seinem Dokument, auch wenn es darin umzog.
+    assert_eq!(log(&mut page), "top");
+    check(&mut page, &[("typeof frames[0].executed", "undefined")]);
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn frames_from_markup_load_where_they_are_inserted() {
+    let mut page = loaded(
+        r#"<!DOCTYPE html><body><script>var seen = [];</script>
+        <iframe onload="seen.push(!!document.getElementById('later'), frames.length)"></iframe>
+        <p id=later></p><script>
+        document.write("<iframe onload=\"seen.push(!!document.getElementById('w'))\"></iframe><i id=w></i>");
+        </script>"#,
+    );
+    // Beim Einfügen steht das Markup danach noch nicht im Dokument, auch
+    // nicht im Geschriebenen.
+    check(&mut page, &[("seen.join()", "false,1,false")]);
     assert!(reports(&page).is_empty());
 }
