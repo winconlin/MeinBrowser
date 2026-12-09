@@ -292,8 +292,10 @@ nennt.
 
 ### Auswahl
 
-Zehn Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
-`domparsing/` (seit Schritt 20a), `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
+Elf Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+`domparsing/` (seit Schritt 20a),
+`html/browsers/the-window-object/named-access-on-the-window-object/` (seit
+Schritt 20b), `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
 `html/dom/reflection-*.html`, ohne Unterverzeichnisse),
 `html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
@@ -305,8 +307,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.957 Dateien. Die
-Testdaten enthalten die zehn Bereiche und die 33 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 1.975 Dateien. Die
+Testdaten enthalten die elf Bereiche und die 33 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -364,32 +366,39 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 8.12.2026
+### Stand am 9.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 125 | 543 von 761 | 71,3 % |
-| `dom/nodes` | 360 | 309 | 8.122 von 9.946 | 81,6 % |
-| `domparsing` | 84 | 56 | 265 von 1.928 | 13,7 % |
+| `dom/events` | 178 | 129 | 543 von 783 | 69,3 % |
+| `dom/nodes` | 360 | 310 | 8.126 von 9.946 | 81,7 % |
+| `domparsing` | 84 | 57 | 266 von 1.928 | 13,7 % |
+| `html/browsers/the-window-object/named-access-on-the-window-object` | 18 | 14 | 75 von 94 | 79,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/forms` | 504 | 437 | 2.174 von 4.825 | 45,0 % |
+| `html/semantics/forms` | 504 | 437 | 2.196 von 4.828 | 45,4 % |
 | `html/semantics/scripting-1` | 493 | 385 | 1.474 von 2.826 | 52,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 69 von 315 | 21,9 % |
-| `html/webappapis/scripting` | 112 | 76 | 138 von 267 | 51,6 % |
+| `html/webappapis/scripting` | 112 | 76 | 141 von 267 | 52,8 % |
 | `html/webappapis/timers` | 16 | 13 | 21 von 23 | 91,3 % |
-| `webidl/ecmascript-binding` | 44 | 35 | 164 von 269 | 60,9 % |
-| **alle** | 1.957 | 1.544 | 73.891 von 82.462 | 89,6 % |
+| `webidl/ecmascript-binding` | 44 | 35 | 166 von 269 | 61,7 % |
+| **alle** | 1.975 | 1.564 | 73.998 von 82.581 | 89,6 % |
 
-Die elf Reflexionstests bringen 61.302 Untertests mit, gut dreimal so
-viele wie die übrigen neun Bereiche zusammen; ihr Anteil sagt also wenig
-über den Rest. Ohne sie bestehen 12.970 von 21.160 Untertests (61,2 %),
-Harness OK in 1.533 von 1.946 Dateien; ohne den neuen Bereich
-`domparsing/` sind es 12.705 von 19.232 (66,0 %) und 1.477 von 1.862,
-nach dem ersten Teil von 20a waren es 12.580 von 19.223 (65,4 %) und
-1.475, vor Schritt 20a 7.715 von 14.907 (51,8 %) und 1.464. Ohne sie und
-ohne die Formulare bestehen 10.796 von 16.335 (66,0 %), Harness OK in
-1.096; ohne `domparsing/` 10.531 von 14.407 (73,0 %) und 1.040, nach dem
-ersten Teil von 20a 10.406 von 14.398 (72,3 %) und 1.038; vor Schritt 19d
+Die elf Reflexionstests bringen 61.302 Untertests mit, knapp dreimal so
+viele wie die übrigen zehn Bereiche zusammen; ihr Anteil sagt also wenig
+über den Rest. Ohne sie bestehen 13.077 von 21.279 Untertests (61,4 %),
+Harness OK in 1.553 von 1.964 Dateien; ohne den neuen Bereich
+`named-access-on-the-window-object/` sind es 13.002 von 21.185 (61,3 %)
+und 1.539 von 1.946, vor Schritt 20b 12.970 von 21.160 (61,2 %) und
+1.533. Ohne ihn und ohne `domparsing/` bestehen 12.736 von 19.257
+(66,1 %), Harness OK in 1.482 von 1.862; nach Schritt 20a waren es
+12.705 von 19.232 (66,0 %) und 1.477, nach dem ersten Teil von 20a 12.580
+von 19.223 (65,4 %) und 1.475, vor Schritt 20a 7.715 von 14.907 (51,8 %)
+und 1.464. Ohne die Reflexionstests, die Formulare und den neuen Bereich
+bestehen 10.806 von 16.357 (66,0 %), Harness OK in 1.102, nach Schritt
+20a 10.796 von 16.335 und 1.096; ohne `domparsing/` dazu 10.540 von
+14.429 (73,0 %) und 1.045, nach Schritt 20a 10.531 von 14.407 (73,0 %)
+und 1.040, nach dem ersten Teil von 20a 10.406 von 14.398 (72,3 %) und
+1.038; vor Schritt 19d
 waren es 5.486 von 10.081 (54,4 %) und 1.026, danach
 5.541 von 10.082 (55,0 %) und 1.027; vor Schritt 19c 4.798 (47,7 %) und
 1.017, vor Schritt 19b 3.098 (30,8 %) und 1.016, am 4.12.2026 2.690
@@ -399,9 +408,9 @@ früher abbrachen, jetzt weiter kommen. In den Formularen bestanden vor
 eine weniger ist, liegt an Dateien zum Absenden, die auf eine Navigation
 warten, die `submit()` noch nicht macht.
 
-Der Release-Build brauchte am 8.12.2026 für alle 1.957 Dateien gut zweieinhalb Minuten
+Der Release-Build brauchte am 9.12.2026 für alle 1.975 Dateien knapp zwei Minuten
 auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
-251 TIMEOUT und in 162 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
+259 TIMEOUT und in 152 ERROR. Die meisten Dateien mit TIMEOUT brauchen Frames,
 Programme des Servers (`*.py`) oder testdriver.js für Eingaben. Die
 meisten mit ERROR werfen beim Laden einen TypeError oder ReferenceError,
 weil eine Schnittstelle fehlt, etwa die von HTML-Elementen, Custom
@@ -563,6 +572,37 @@ Ganz bestehen etwa `DOMParser-parseFromString-xml.html`,
 gehören zu Vorschlägen (`tentative/`, Trusted Types, `setHTMLUnsafe()`
 und die anderen neuen Methoden für Markup), zu
 `createContextualFragment` (Ranges) oder brauchen Frames.
+
+Mit den benannten Elementen am `window` (20b, [m2-dom-bindings.md](m2-dom-bindings.md#benannte-elemente-am-window-20b))
+bestehen in den übrigen Bereichen 32 Untertests mehr, keine Datei
+weniger. Viele Tests sprechen ihre Elemente über die ID an, als wären sie
+Variablen (`select.value`, `form.submit()`), und brachen vorher mit einem
+ReferenceError ab. `the-progress-element/progress.html` besteht ganz (11
+statt 0), `customizable-select/select-parsing.html` 17 statt 15 von 17,
+`compile-event-handler-lexical-scopes-form-owner.html` 3 statt 0 von 4 und
+`class-string-named-properties-object.window.js` ganz; elf Dateien
+wechseln von ERROR zu OK, acht davon unter `dom/events/scrolling/` und
+`the-input-element/`, ohne dort schon etwas zu bestehen. Der neue Bereich
+`html/browsers/the-window-object/named-access-on-the-window-object/`
+besteht 75 von 94 Untertests, Harness OK in 14 von 18 Dateien; alles
+Übrige dort braucht Frames: Namen von Browsing-Kontexten,
+`contentWindow` und das Objekt der benannten Eigenschaften eines anderen
+Fensters (wie auch `webidl/ecmascript-binding/window-named-properties-object.html`).
+Fünf Dateien gehen im Status zurück und eine wechselt von ERROR zu
+TIMEOUT, alle ohne bestandenen Untertest vorher oder nachher. Sie kommen
+jetzt weiter bis zu dem, was fehlt:
+
+- `form-submission-0/action-encoding.html`,
+  `jsurl-form-submit.tentative.html` und
+  `form-double-submit-multiple-targets.html` setzen `onload` an einem
+  `iframe` und warten darauf (TIMEOUT statt OK, beim letzten statt
+  ERROR); das kommt mit den Frames (20c).
+- `dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html`
+  wartet auf `scrollend` (TIMEOUT statt OK).
+- `dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html` und
+  `customizable-select/select-pseudo-open-top-layer.html` scheitern in
+  einer Funktion `add_cleanup` an Rollen und `popover`, die es nicht gibt
+  (ERROR statt OK).
 
 ## Befunde
 

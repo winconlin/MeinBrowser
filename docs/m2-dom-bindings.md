@@ -57,7 +57,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
-| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]) |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)) |
 
 ## Wrapper
 
@@ -677,6 +677,40 @@ Seit 20a-2 (`bindings/dom_parsing.rs`, *XML serialization* in
   nicht aufheben). `XMLSerializer` folgt in den ersten beiden Fällen dem
   Standard, wie die WPT es festhalten (DOM Parsing Issues 44 und 45).
 
+## Benannte Elemente am `window` (20b)
+
+Seit 20b (`bindings/window.rs`, `named_value`; die Suche in
+`bindings/collections.rs` und `mb-dom` `node_api.rs`; das Objekt der
+benannten Eigenschaften in mb-js, siehe
+[m2-bindings-laufzeit.md](m2-bindings-laufzeit.md#das-globale-objekt)):
+
+- **Namen.** Ein Element mit einer ID in einem beliebigen Namensraum und
+  ein `embed`, `form`, `img` oder `object` aus HTML mit einem Attribut
+  `name` im Dokument des Fensters erscheinen unter diesem Namen am
+  `window` (HTML, *named access on the Window object*). Elemente anderer
+  Dokumente, auch aus `document.implementation`, `DOMParser` oder dem
+  Inhalt eines `template`, zählen nicht; ein adoptiertes Element zählt,
+  sobald es im Dokument des Fensters steht. Der leere Name ist nie einer.
+- **Wert.** Gibt es genau ein Element, ist es der Wert; bei mehreren ist
+  es eine lebende `HTMLCollection` am Dokument mit genau diesen Elementen
+  in Baumreihenfolge, für denselben Namen immer dieselbe.
+- **Vorrang.** Die Namen stehen am Objekt der benannten Eigenschaften
+  (`WindowProperties`) zwischen `Window.prototype` und
+  `EventTarget.prototype`, nicht aufzählbar. Eigene Eigenschaften des
+  Fensters, auch Variablen und Funktionen aus Skripten, und alles an
+  `Window.prototype` gehen vor; ebenso, was an `EventTarget.prototype`
+  oder `Object.prototype` steht, also bleibt `addEventListener` die
+  Methode, auch wenn ein Element diese ID trägt. Eine Zuweisung wie
+  `name = 1` legt eine eigene Eigenschaft am Fenster an.
+- **Kosten.** Jeder Zugriff, der beim Objekt der benannten Eigenschaften
+  ankommt, sucht im ganzen Dokument und bezahlt das wie eine Sammlung.
+  Ein Name im Skript fragt oft mehrmals hintereinander (HasBinding, dann
+  GetBindingValue); darum hält die Seite die letzten acht Antworten vor,
+  solange sich weder Baum noch Attribute ändern.
+- **Frames.** Namen von Browsing-Kontexten (*document-tree child
+  navigable target name property set*) und der `WindowProxy` eines
+  Frames als Wert kommen mit den Frames (20c).
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -925,6 +959,9 @@ Später oder auf anderen Spuren:
   Codex), `setHTMLUnsafe()`, `parseHTMLUnsafe()` und die anderen neuen
   Methoden für Markup, und Seiten aus `.xhtml`-Dateien, die der
   WPT-Läufer noch nicht lädt
+- Aus 20b: Namen von Frames am `window` (20c) und die benannten
+  Eigenschaften von `Document` (`document.formName`,
+  [LegacyOverrideBuiltIns])
 
 ## Prüfung
 

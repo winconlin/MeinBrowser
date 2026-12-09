@@ -278,5 +278,15 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             format!("{root},{root},parsererror,q,urn:d,true,SyntaxError")
         );
+
+        // Benannte Elemente am `window` und ihr Objekt der benannten
+        // Eigenschaften; Zuweisen legt eine eigene Eigenschaft an
+        // (Schritt 20b).
+        let mut page = seed("window-names");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "a,2,undefined,[object WindowProperties],true,false,false,true,1,form,undefined,true,true"
+        );
     }
 }

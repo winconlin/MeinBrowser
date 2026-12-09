@@ -17,6 +17,7 @@ mod interaction;
 mod markup;
 mod token_lists;
 mod ui_events;
+mod window_names;
 
 use std::collections::BTreeMap;
 
@@ -105,8 +106,11 @@ fn interfaces_and_their_prototypes() {
                 "true",
             ),
             ("window instanceof EventTarget", "true"),
+            // Dazwischen steht seit 20b das Objekt der benannten
+            // Eigenschaften.
             (
-                "Object.getPrototypeOf(Window.prototype) === EventTarget.prototype",
+                "Object.getPrototypeOf(Object.getPrototypeOf(Window.prototype)) \
+                 === EventTarget.prototype",
                 "true",
             ),
             (
