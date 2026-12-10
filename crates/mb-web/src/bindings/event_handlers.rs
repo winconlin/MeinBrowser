@@ -720,17 +720,26 @@ pub(crate) fn erase_unwrapped(agent: &Agent, host: &WindowHost, node: NodeId) ->
 
 /// Was der Parser an `html` und `body` (oder `frameset`) an Attributen von
 /// Handlern setzte und noch nicht gilt, beim Anlegen oder bei einem
-/// zweiten Tag `<html>` oder `<body>`: Die Seite ruft das, bevor nach dem
-/// Parser wieder JavaScript läuft. Die Handler des Fensters gelten dann;
-/// die eines Elements ohne Wrapper kommen mit dem Wrapper
+/// zweiten Tag `<html>` oder `<body>`, in den Dokumenten aller Fenster
+/// mit Browsing-Kontext, also auch der Frames: Die Seite ruft das, bevor
+/// nach dem Parser wieder JavaScript läuft. Die Handler des Fensters
+/// gelten dann; die eines Elements ohne Wrapper kommen mit dem Wrapper
 /// ([`activate_on_wrap`]).
 pub(crate) fn apply_parsed(agent: &mut Agent, scope: &Scope, host: &WindowHost) -> Completion<()> {
-    let elements = {
+    let windows = host.active_windows();
+    spend_nodes(agent, windows.len())?;
+    let elements: Vec<NodeId> = {
         let document = host.document.borrow();
-        let root = document.root();
-        [document.document_element(root), document.body(root)]
+        windows
+            .iter()
+            .flat_map(|window| {
+                let root = window.document();
+                [document.document_element(root), document.body(root)]
+            })
+            .flatten()
+            .collect()
     };
-    for node in elements.into_iter().flatten() {
+    for node in elements {
         let (handlers, _) = content_handlers(agent, host, node)?;
         for (handler, value) in handlers {
             if host

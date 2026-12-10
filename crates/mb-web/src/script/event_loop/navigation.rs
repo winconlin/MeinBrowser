@@ -116,7 +116,7 @@ impl Scripts {
             base,
         };
         let window = if window.is_initial_blank() {
-            self.host.replace_window_document(&window, document, info);
+            self.replace_document(&window, document, info);
             window
         } else {
             match self.renew_window(&window, document, info) {
@@ -134,6 +134,18 @@ impl Scripts {
             Input::Text(_) => None,
         };
         self.parse_frame(&window, parser, bytes.as_deref(), srcdoc);
+    }
+
+    /// Gibt dem Fenster `window` das Dokument `document`. Das alte wird
+    /// entladen: Die Frames darin verlieren ihren Browsing-Kontext, mit
+    /// allen Fenstern darin (*unload a document and its descendants*,
+    /// *destroy a child navigable*).
+    fn replace_document(&mut self, window: &WindowState, document: NodeId, info: DocumentInfo) {
+        let children = window.children.borrow().clone();
+        for child in children {
+            retire_window(&mut self.agent, &self.host, child);
+        }
+        self.host.replace_window_document(window, document, info);
     }
 
     /// Stellt den Parser eines Frames ein: Er baut in `document`, hat die
@@ -265,7 +277,7 @@ impl Scripts {
                         encoding: parser.encoding(),
                         base: BaseTracker::new(&window.fallback_base()),
                     };
-                    self.host.replace_window_document(window, document, info);
+                    self.replace_document(window, document, info);
                 }
                 Pause::Connected => self.run_post_connection(),
                 Pause::Finished => break,

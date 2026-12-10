@@ -750,9 +750,11 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   ist nie im *quirks mode* und löst gegen die Basis-URL des Dokuments mit
   dem `iframe` auf; ein geladenes hat die Kodierung des Elternfensters
   als Rückfall. Zeigt der Frame noch sein erstes `about:blank`, bekommt
-  dessen `Window` das neue Dokument; sonst entsteht ein neues `Window` in
-  neuem Realm, der `WindowProxy` bleibt und zeigt darauf, und das alte
-  verliert seinen Browsing-Kontext. Geladen wird nur, was dieselbe
+  dessen `Window` das neue Dokument, und Frames im alten verlieren ihren
+  Browsing-Kontext; sonst entsteht ein neues `Window` in neuem Realm, der
+  `WindowProxy` bleibt und zeigt darauf, und das alte verliert seinen
+  Browsing-Kontext. Handler des Fensters am `body` eines Frames gelten
+  für dessen Fenster. Geladen wird nur, was dieselbe
   Herkunft wie die Seite hat, bei lokalen Dateien jede lokale Datei; eine
   Datei, die fehlt, gibt ein leeres Dokument und einen Bericht. Zeigt das
   Fenster mit dem `iframe` oder einer seiner Vorfahren schon die URL aus

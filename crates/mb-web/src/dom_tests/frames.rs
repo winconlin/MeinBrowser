@@ -765,3 +765,75 @@ fn frames_have_their_own_modules() {
     );
     assert!(reports(&page).is_empty());
 }
+
+#[test]
+fn frame_bodies_set_window_handlers() {
+    let top = "<!DOCTYPE html><body><script>var log = [];</script>\
+         <iframe src=b.html></iframe><iframe srcdoc=\"<body onload=parent.log.push(2)>\"></iframe>";
+    let mut page = load_files(
+        &[
+            ("a.html", top.as_bytes()),
+            (
+                "b.html",
+                b"<!DOCTYPE html><body onload=\"parent.log.push(1)\">",
+            ),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // `onload` am `body` eines Frames gilt für dessen Fenster, auch ohne
+    // Skript im Frame.
+    check(
+        &mut page,
+        &[
+            ("log.slice().sort().join()", "1,2"),
+            ("typeof frames[0].onload", "function"),
+        ],
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn deferred_scripts_stop_with_their_frame() {
+    let top = "<!DOCTYPE html><body><script>var log = [];</script><iframe src=b.html></iframe>";
+    let frame = "<!DOCTYPE html><script defer src=d.js></script>\
+         <script type=module>p.log.push('module');</script>\
+         <script defer src=e.js></script>";
+    let mut page = load_files(
+        &[
+            ("a.html", top.as_bytes()),
+            ("b.html", frame.as_bytes()),
+            (
+                "d.js",
+                b"var p = parent; p.log.push('d'); frameElement.remove();",
+            ),
+            ("e.js", b"p.log.push('e');"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Nach dem Entfernen läuft im Frame nichts mehr, auch kein Modul.
+    check(&mut page, &[("log.join()", "d")]);
+}
+
+#[test]
+fn navigation_retires_frames_of_the_initial_blank_document() {
+    let top = "<!DOCTYPE html><body><script>var log = [];</script>\
+         <iframe src=b.html></iframe><script>\
+         var d = frames[0].document, inner = d.createElement('iframe');\
+         d.body.appendChild(inner); var w = inner.contentWindow;\
+         w.setTimeout(function () { log.push('timer'); }, 0);</script>";
+    let mut page = load_files(&[("a.html", top.as_bytes()), ("b.html", b"<p>b")], VIRTUAL);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Das erste `about:blank` des Frames geht mit seinem Frame darin.
+    check(
+        &mut page,
+        &[
+            ("frames[0].length", "0"),
+            ("inner.contentWindow", "null"),
+            ("w.parent", "null"),
+            ("log.join()", ""),
+            ("frames[0].document.body.textContent", "b"),
+        ],
+    );
+}

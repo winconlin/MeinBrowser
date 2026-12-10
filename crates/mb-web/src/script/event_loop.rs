@@ -155,7 +155,10 @@ impl Scripts {
     }
 
     /// *execute the script element* für ein Modulskript mit der Quote, die
-    /// gerade gilt: Ließ sich sein Graph nicht laden, kommt `error` an das
+    /// gerade gilt, im Fenster `window` seines Dokuments: Zog es seit dem
+    /// Vorbereiten um oder hat das Fenster keinen Browsing-Kontext mehr,
+    /// etwa weil ein `defer`-Skript davor den Frame entfernte, läuft es
+    /// nicht. Ließ sich sein Graph nicht laden, kommt `error` an das
     /// Element. Sonst *run a module script*: den *error to rethrow* melden
     /// oder das Modul ausführen, mit einem Microtask-Checkpoint danach; lehnt
     /// Evaluate ab, jetzt oder nach einem Top-Level-`await`, wird der Grund
@@ -167,7 +170,7 @@ impl Scripts {
         external: bool,
         script: Option<ModuleScript>,
     ) {
-        if self.stopped || self.host.moved_since_preparation(element) {
+        if self.stopped || !window.is_active() || self.host.moved_since_preparation(element) {
             return;
         }
         let Some(script) = script else {
