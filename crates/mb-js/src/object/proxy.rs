@@ -211,6 +211,19 @@ pub(crate) fn window_proxy_target<'h>(heap: &'h Heap, value: Value<'_>) -> Optio
     }
 }
 
+/// Gibt dem `WindowProxy` `proxy` das neue `Window` `window` (HTML,
+/// *initialize the document object*, wenn ein Browsing-Kontext ein neues
+/// `Window` bekommt); `false` für andere Werte.
+pub(crate) fn set_window_proxy_target(heap: &Heap, proxy: Value<'_>, window: Value<'_>) -> bool {
+    if window_proxy_target(heap, proxy).is_none() || !is_object(window) {
+        return false;
+    }
+    if let Kind::Object(object) = proxy.kind() {
+        heap.set_proxy_field(object, TARGET, window);
+    }
+    true
+}
+
 /// Ist `cursor` ein `WindowProxy`, das `Window` dahinter in `scope`.
 fn window_of<'s>(heap: &Heap, scope: &'s Scope, cursor: Local<'_>) -> Option<Local<'s>> {
     window_proxy_target(heap, heap.get(cursor)).map(|window| heap.local(scope, window))

@@ -814,8 +814,23 @@ fn resume_code<'s>(
 /// Generators anhält. Der Rückgabewert oder das Ergebnis von `yield` steht
 /// dann im Akkumulator. Hält ein Rahmen bei `await` an, kehrt er dabei
 /// zurück. Die Register der Rahmen räumt bei einer abrupten Rückkehr der
-/// Aufrufer ab.
+/// Aufrufer ab. Läuft sonst nichts, ist der Realm von `activation` so
+/// lange der des äußersten Rahmens ([`Agent::entry_realm`]).
 fn run(
+    agent: &mut Agent,
+    activation: Activation<'_>,
+    accumulator: Local<'_>,
+) -> Completion<Ending> {
+    let outermost = agent.enter_entry_realm(activation.realm);
+    let result = run_frames(agent, activation, accumulator);
+    if outermost {
+        agent.leave_entry_realm();
+    }
+    result
+}
+
+/// Die Schleife von [`run`] über den Stapel der Rahmen.
+fn run_frames(
     agent: &mut Agent,
     activation: Activation<'_>,
     accumulator: Local<'_>,

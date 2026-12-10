@@ -36,7 +36,7 @@ pub mod token_list;
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use documents::ContentType;
 pub use forms::FormNamed;
-pub use html::ScriptFlags;
+pub use html::{FrameAttribute, ScriptFlags};
 
 pub use node_api::{
     DomError, ElementFilter, ExtractedName, NODE_BYTES, NameContext, NodeOrText, TreeSize,
@@ -290,6 +290,9 @@ pub struct Document {
     /// Die `iframe`, die das Dokument verlassen haben
     /// ([`Document::take_removed_frames`]).
     removed_frames: Vec<NodeId>,
+    /// Die `iframe` im Dokument, deren `src`, `srcdoc` oder `name` sich
+    /// geändert hat ([`Document::take_frame_changes`]).
+    frame_changes: Vec<(NodeId, html::FrameAttribute)>,
     /// Die Attr-Knoten der Attribute an Elementen, nach Element,
     /// Namensraum und lokalem Namen; diese drei bestimmen ein Attribut in
     /// der Liste eines Elements.
@@ -357,6 +360,7 @@ impl Document {
             microtasks: VecDeque::new(),
             post_connection: Vec::new(),
             removed_frames: Vec::new(),
+            frame_changes: Vec::new(),
             attr_nodes: BTreeMap::new(),
             focused: None,
             attribute_versions: BTreeMap::new(),

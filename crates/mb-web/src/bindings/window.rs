@@ -9,6 +9,7 @@
 //!   [LegacyUnforgeable] readonly attribute WindowProxy window;
 //!   [Replaceable] readonly attribute WindowProxy self;
 //!   [LegacyUnforgeable] readonly attribute Document document;
+//!   attribute DOMString name;
 //!
 //!   // other browsing contexts
 //!   [Replaceable] readonly attribute WindowProxy frames;
@@ -44,8 +45,9 @@
 //! `EventTarget.prototype` und `Object.prototype` steht, auch. Vor den
 //! Elementen kommen die Frames im Dokument mit diesem Namen (*document-tree
 //! child navigable target name property set*): Der Name eines Frames ist
-//! bisher das Attribut `name` seines `iframe`, denn `window.name` gibt es
-//! noch nicht.
+//! der seines Browsing-Kontexts (`window.name`), der beim Anlegen aus dem
+//! Attribut `name` des `iframe` kommt und ihm folgt
+//! ([`crate::script::frames`]). Ein Skript im Frame kann ihn ändern.
 //!
 //! Jedes Fenster der Seite ([`crate::script::windows`]) hat sein `Window`
 //! in seinem Realm; Skripte sehen es nur durch seinen `WindowProxy`
@@ -85,7 +87,10 @@ use super::event_handlers;
 use super::event_target::EVENT_TARGET;
 use super::location;
 use super::node::{wrap, wrap_option};
-use super::{entry, interface_object, measure, require_arguments, spend_units};
+use super::{
+    dom_string_value, entry, interface_object, measure, require_arguments, spend_units,
+    to_dom_string,
+};
 use crate::script::host::{WindowHost, report_value, window_host};
 use crate::script::windows::{WindowState, window_id};
 
@@ -98,6 +103,8 @@ static WINDOW_GETTER: Builtin = entry("get window", 0, window);
 static SELF_GETTER: Builtin = entry("get self", 0, window);
 static SELF_SETTER: Builtin = entry("set self", 1, replace_self);
 static DOCUMENT_GETTER: Builtin = entry("get document", 0, document);
+static NAME_GETTER: Builtin = entry("get name", 0, name);
+static NAME_SETTER: Builtin = entry("set name", 1, set_name);
 static FRAMES_GETTER: Builtin = entry("get frames", 0, window);
 static FRAMES_SETTER: Builtin = entry("set frames", 1, replace_frames);
 static LENGTH_GETTER: Builtin = entry("get length", 0, length);
@@ -111,7 +118,7 @@ static FRAME_ELEMENT_GETTER: Builtin = entry("get frameElement", 0, frame_elemen
 static EVENT_GETTER: Builtin = entry("get event", 0, current_event);
 static EVENT_SETTER: Builtin = entry("set event", 1, replace_event);
 
-static ATTRIBUTES: [Attribute; 11] = [
+static ATTRIBUTES: [Attribute; 12] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -125,6 +132,7 @@ static ATTRIBUTES: [Attribute; 11] = [
         setter: None,
         unforgeable: true,
     },
+    Attribute::writable("name", &NAME_GETTER, &NAME_SETTER),
     Attribute::writable("frames", &FRAMES_GETTER, &FRAMES_SETTER),
     Attribute::writable("length", &LENGTH_GETTER, &LENGTH_SETTER),
     Attribute {
@@ -180,7 +188,7 @@ pub(crate) static WINDOW: Interface = Interface {
 fn named_root(agent: &mut Agent, scope: &Scope, host: &WindowHost, window: Local<'_>) -> NodeId {
     window_id(agent, scope, window)
         .and_then(|id| host.window(id))
-        .map_or_else(|| host.top().document, |window| window.document)
+        .map_or_else(|| host.top().document(), |window| window.document())
 }
 
 /// Die Frames im Dokument des Fensters von `window` mit ihrem Namen, in
@@ -200,24 +208,15 @@ fn named_frames(
     agent.spend_host_steps(u64::try_from(children.len()).unwrap_or(u64::MAX))?;
     let mut named = Vec::new();
     let mut units = 0usize;
-    {
-        let document = host.document.borrow();
-        for id in children {
-            let Some(container) = host.window(id).and_then(|child| child.container) else {
-                continue;
-            };
-            let Some(name) = document
-                .element(container)
-                .and_then(|element| element.attribute("name"))
-            else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            units = units.saturating_add(name.len());
-            named.push((id, name.clone()));
+    for id in children {
+        let Some(name) = host.window(id).map(|child| child.name()) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
         }
+        units = units.saturating_add(name.len());
+        named.push((id, name));
     }
     spend_units(agent, units)?;
     Ok(named)
@@ -369,7 +368,39 @@ fn document<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, window) = this_window(agent, scope, call)?;
-    wrap(agent, scope, &host, window.document)
+    wrap(agent, scope, &host, window.document())
+}
+
+/// Der Getter von `name`: der Name des Browsing-Kontexts (*navigable
+/// target name*), ohne Browsing-Kontext leer.
+fn name<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (_, window) = this_window(agent, scope, call)?;
+    let name = if window.is_active() {
+        window.name()
+    } else {
+        DomString::new()
+    };
+    dom_string_value(agent, scope, &name)
+}
+
+/// Der Setter von `name`: ein neuer Name für den Browsing-Kontext; ohne
+/// ihn geschieht nichts.
+fn set_name<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (_, window) = this_window(agent, scope, call)?;
+    let value = call.argument(agent, scope, 0);
+    let name = to_dom_string(agent, scope, value)?;
+    if window.is_active() {
+        window.set_name(name);
+    }
+    Ok(idl::undefined(agent, scope))
 }
 
 /// Der Getter von `length`: die Zahl der Frames im Dokument des Fensters

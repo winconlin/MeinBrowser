@@ -750,6 +750,21 @@ def main():
           "f.remove(); log.push(f.contentWindow, w.parent, d.defaultView); document.body.append(f);"
           "log.push(f.contentWindow !== w, Object.keys(window).indexOf('0'));"
           "</script>")
+    write("page-scripts", "frame-documents", b"<!doctype html><body><script>var log = [];</script>"
+          b"<iframe src=1.html name=a onload=\"log.push('load', frames[0].document.title)\"></iframe>"
+          b"<iframe srcdoc=\"<p>s<script>parent.log.push(document.URL, document.compatMode)</script>\"></iframe>"
+          b"<script>var f = document.querySelector('iframe'), w = f.contentWindow;"
+          b"onload = function () { log.push(w.name, w.done, frames[1].document.querySelector('p').firstChild.data);"
+          b"w.name = 'b'; log.push(window.b === w);"
+          b"var d = frames[1].document; d.open(); d.write('<b>neu</b>'); d.close(); log.push(d.URL === document.URL);"
+          b"frames[1].eval('Promise.reject(1)');"
+          b"frames[1].onunhandledrejection = function (e) { log.push('abgelehnt', e.reason); e.preventDefault(); };"
+          b"f.src = '3.html'; };</script>"
+          + part + b"<!doctype html><title>Eins</title><script type=importmap>{\"imports\": {\"m\": \"./2.mjs\"}}"
+          b"</script><script type=module>import { v } from 'm'; window.done = v;</script>"
+          b"<script>document.write('<p>geschrieben</p>')</script>"
+          + part + b"export var v = 'modul';"
+          + part + b"<title>Drei</title>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

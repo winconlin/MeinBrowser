@@ -252,15 +252,18 @@ impl TreeBuilder {
                     debug_assert!(appended.is_ok(), "Einfügen nach dem Standard gültig");
                 }
                 match doctype_mode(&doctype) {
+                    _ if self.iframe_srcdoc => {}
                     QuirksMode::NoQuirks => {}
                     mode => self.document.set_quirks_mode(self.document_node, mode),
                 }
                 self.mode = Mode::BeforeHtml;
             }
             token => {
-                self.parse_error();
-                self.document
-                    .set_quirks_mode(self.document_node, QuirksMode::Quirks);
+                if !self.iframe_srcdoc {
+                    self.parse_error();
+                    self.document
+                        .set_quirks_mode(self.document_node, QuirksMode::Quirks);
+                }
                 self.mode = Mode::BeforeHtml;
                 return Flow::Reprocess(token);
             }

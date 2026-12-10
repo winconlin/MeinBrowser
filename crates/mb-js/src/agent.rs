@@ -192,6 +192,11 @@ pub struct Agent {
     /// Der aktuelle Realm vor jedem Lauf, der gerade läuft; das Ende des
     /// Laufs stellt ihn wieder her.
     outer_realms: Vec<Option<RealmId>>,
+    /// Der Realm des äußersten Rahmens, der gerade läuft: des Skripts, des
+    /// Moduls oder des Callbacks, mit dem der Host JavaScript betrat. Er
+    /// nähert den *entry realm* von HTML (Abschnitt 8.1.4.2), den der Host
+    /// etwa für `document.open()` braucht. *None*, solange nichts läuft.
+    entry_realm: Option<RealmId>,
     /// Alle aktiven Hostquoten. Verschachtelte Aufrufe belasten sie
     /// gemeinsam; eine zusätzliche Quote ersetzt keine äußere.
     execution_budgets: Vec<Rc<Budget>>,
@@ -253,6 +258,7 @@ impl Agent {
             stack_start: 0,
             current_realm: None,
             outer_realms: Vec::new(),
+            entry_realm: None,
             execution_budgets: Vec::new(),
             jobs: VecDeque::new(),
             collection_hasher: RandomState::new(),
@@ -622,6 +628,29 @@ impl Agent {
     /// Der aktuelle Realm, *None*, solange nichts läuft.
     pub(crate) fn current_realm(&self) -> Option<RealmId> {
         self.current_realm
+    }
+
+    /// Der Realm des äußersten Rahmens, der gerade läuft, *None*, solange
+    /// nichts läuft.
+    pub(crate) fn entry_realm(&self) -> Option<RealmId> {
+        self.entry_realm
+    }
+
+    /// Ein Rahmen aus `realm` beginnt einen Lauf der Befehle. Läuft noch
+    /// keiner, wird `realm` der Realm des äußersten Rahmens, und das
+    /// Ergebnis ist `true`: Dann ruft das Ende des Laufs
+    /// [`Agent::leave_entry_realm`].
+    pub(crate) fn enter_entry_realm(&mut self, realm: RealmId) -> bool {
+        if self.entry_realm.is_some() {
+            return false;
+        }
+        self.entry_realm = Some(realm);
+        true
+    }
+
+    /// Der äußerste Lauf der Befehle ist zu Ende.
+    pub(crate) fn leave_entry_realm(&mut self) {
+        self.entry_realm = None;
     }
 
     /// Macht `realm` zum aktuellen Realm und gibt den bisherigen zurück.

@@ -2,18 +2,19 @@
 //! und 4.8.5).
 //!
 //! Das Dokument meldet ein `script`, wenn seine *post-connection steps*
-//! oder *children changed steps* es vorbereiten wollen, und ein `iframe`,
-//! das in ein Dokument kommt oder es verlässt
-//! ([`mb_dom::Document::take_post_connection`],
-//! [`mb_dom::Document::take_removed_frames`]). Nach jedem Algorithmus, der
+//! oder *children changed steps* es vorbereiten wollen, ein `iframe`, das
+//! in ein Dokument kommt oder es verlässt, und eins, dessen `src`, `srcdoc`
+//! oder `name` sich ändert ([`mb_dom::Document::take_post_connection`],
+//! [`mb_dom::Document::take_removed_frames`],
+//! [`mb_dom::Document::take_frame_changes`]). Nach jedem Algorithmus, der
 //! den Baum ändert, arbeiten die Bindings die Meldungen ab
 //! ([`run_post_connection`]), die Ereignisschleife nach den Mikroaufgaben
 //! des Dokuments und die Seite an jeder Pause des Parsers: erst die Frames,
-//! die gingen ([`super::frames`]), dann die Skripte und Frames, die kamen.
+//! die gingen ([`super::frames`]), dann die geänderten, dann die Skripte
+//! und Frames, die kamen.
 //!
-//! Ein Skript läuft im Realm des Fensters seines Dokuments. Module und
-//! Importmaps gibt es bisher nur im obersten Fenster; in einem Frame
-//! meldet die Seite sie als nicht unterstützt.
+//! Ein Skript läuft im Realm des Fensters seines Dokuments; Module und
+//! Importmaps gehören zu dessen Modulkarte ([`super::modules`]).
 //!
 //! - Ein eingebettetes klassisches Skript läuft sofort, mitten im Aufruf,
 //!   der es einfügte (*immediately execute the script element, even if
@@ -44,7 +45,7 @@ use mb_url::Url;
 
 use super::ReportKind;
 use super::element::{self, ModuleSource, Prepared};
-use super::frames::{connect_frame, disconnect_frame};
+use super::frames::{connect_frame, disconnect_frame, frame_attribute_changed};
 use super::host::{Task, WindowHost, error_name, report_error, report_exception};
 use super::modules::{self, ModuleScript};
 use super::windows::WindowState;
@@ -60,18 +61,25 @@ pub(crate) fn run_post_connection(
     scope: &Scope,
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
-    let (removed, connected) = {
+    let (removed, connected, changed) = {
         let mut document = host.document.borrow_mut();
-        if !document.has_post_connection() && !document.has_removed_frames() {
+        if !document.has_post_connection()
+            && !document.has_removed_frames()
+            && !document.has_frame_changes()
+        {
             return Ok(());
         }
         (
             document.take_removed_frames(),
             document.take_post_connection(),
+            document.take_frame_changes(),
         )
     };
     for iframe in removed {
         disconnect_frame(agent, host, iframe);
+    }
+    for (iframe, attribute) in changed {
+        frame_attribute_changed(agent, scope, host, iframe, attribute)?;
     }
     for node in connected {
         let frame = host
@@ -105,8 +113,7 @@ fn prepare_and_run(
 ) -> Completion<()> {
     let window = host.browsing_window(script);
     let base = match &window {
-        Some(window) if window.is_top() => host.document_base(),
-        Some(window) => host.window_base(window),
+        Some(window) => host.module_base(window),
         None => host.base_of(script),
     };
     let prepared = element::prepare(
@@ -118,14 +125,6 @@ fn prepare_and_run(
     let Some(window) = window else {
         return agent.spend_host_steps(1);
     };
-    if !window.is_top() && matches!(prepared, Prepared::Module { .. } | Prepared::ImportMap(_)) {
-        spend_units(agent, 0)?;
-        host.report(
-            ReportKind::Unsupported,
-            "Module und Importmaps in Frames noch nicht".to_owned(),
-        );
-        return Ok(());
-    }
     match prepared {
         Prepared::Skip => agent.spend_host_steps(1),
         Prepared::Inline(source) => {
@@ -136,11 +135,15 @@ fn prepare_and_run(
             spend_units(agent, 0)?;
             let source = host.load_classic_script(&url, encoding, window.encoding());
             spend_units(agent, source.as_ref().map_or(0, Vec::len))?;
-            host.queue_script_task(Task::Script {
-                element: script,
-                source,
-                url: url.serialize(false),
-            });
+            host.queue_script_task(
+                &window,
+                Task::Script {
+                    window: window.id,
+                    element: script,
+                    source,
+                    url: url.serialize(false),
+                },
+            );
             Ok(())
         }
         Prepared::Module { source, .. } => {
@@ -155,17 +158,21 @@ fn prepare_and_run(
                     Err(url)
                 }
             };
-            let graph = load_module_graph(agent, host, window.realm, source)?;
-            host.queue_script_task(Task::Module {
-                element: script,
-                external,
-                script: graph,
-            });
+            let graph = load_module_graph(agent, host, &window, source)?;
+            host.queue_script_task(
+                &window,
+                Task::Module {
+                    window: window.id,
+                    element: script,
+                    external,
+                    script: graph,
+                },
+            );
             Ok(())
         }
         Prepared::ImportMap(source) => {
             spend_units(agent, source.len())?;
-            register_import_map(host, &source, &base);
+            register_import_map(host, &window, &source, &base);
             Ok(())
         }
         Prepared::Error(message) => {
@@ -252,10 +259,11 @@ pub(super) fn report_syntax_error(
 pub(super) fn load_module_graph(
     agent: &mut Agent,
     host: &WindowHost,
-    realm: RealmId,
+    window: &WindowState,
     source: Result<&[u16], &Url>,
 ) -> Completion<Option<ModuleScript>> {
-    let modules = &host.modules;
+    let modules = &window.modules;
+    let realm = window.realm;
     let result = match source {
         Ok(source) => modules::fetch_inline_graph(modules, agent, realm, source)?,
         Err(url) => modules::fetch_external_graph(modules, agent, realm, url)?,
@@ -273,11 +281,20 @@ pub(super) fn load_module_graph(
     Ok(result)
 }
 
-/// *register an import map* für eine eingebettete Importmap mit der
-/// Basis-URL `base`. Lässt sie sich nicht lesen, kommt das in den Bericht.
-pub(super) fn register_import_map(host: &WindowHost, source: &[u16], base: &Url) {
+/// *register an import map* für eine eingebettete Importmap im Fenster
+/// `window` mit der Basis-URL `base`. Lässt sie sich nicht lesen, kommt das
+/// in den Bericht.
+pub(super) fn register_import_map(
+    host: &WindowHost,
+    window: &WindowState,
+    source: &[u16],
+    base: &Url,
+) {
     let source = String::from_utf16_lossy(source);
-    let result = host.modules.borrow_mut().register_import_map(&source, base);
+    let result = window
+        .modules
+        .borrow_mut()
+        .register_import_map(&source, base);
     if let Err(message) = result {
         host.report(ReportKind::Exception, message);
     }

@@ -368,33 +368,35 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 9.12.2026
+### Stand am 10.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 131 | 547 von 789 | 69,3 % |
-| `dom/nodes` | 360 | 316 | 8.171 von 9.947 | 82,1 % |
-| `domparsing` | 84 | 58 | 267 von 1.928 | 13,8 % |
-| `html/browsers` | 659 | 311 | 383 von 1.715 | 22,3 % |
+| `dom/events` | 178 | 136 | 558 von 789 | 70,7 % |
+| `dom/nodes` | 360 | 337 | 9.534 von 11.283 | 84,4 % |
+| `domparsing` | 84 | 66 | 332 von 1.958 | 16,9 % |
+| `html/browsers` | 659 | 425 | 432 von 1.872 | 23,0 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/embedded-content/the-iframe-element` | 129 | 68 | 24 von 193 | 12,4 % |
-| `html/semantics/forms` | 504 | 436 | 2.196 von 4.828 | 45,4 % |
-| `html/semantics/scripting-1` | 493 | 376 | 1.480 von 2.840 | 52,1 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 97 | 74 von 315 | 23,4 % |
-| `html/webappapis/scripting` | 112 | 79 | 147 von 270 | 54,4 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 102 | 45 von 193 | 23,3 % |
+| `html/semantics/forms` | 504 | 439 | 2.197 von 4.828 | 45,5 % |
+| `html/semantics/scripting-1` | 493 | 402 | 1.531 von 2.840 | 53,9 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 139 | 161 von 304 | 52,9 % |
+| `html/webappapis/scripting` | 112 | 81 | 171 von 268 | 63,8 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `webidl/ecmascript-binding` | 44 | 36 | 186 von 275 | 67,6 % |
-| **alle** | 2.745 | 1.934 | 74.418 von 84.427 | 88,1 % |
+| `webidl/ecmascript-binding` | 44 | 40 | 198 von 289 | 68,5 % |
+| **alle** | 2.745 | 2.193 | 76.102 von 85.951 | 88,5 % |
 
-Die beiden neuen Bereiche aus 20c brauchen vor allem, was erst noch kommt:
-Dateien und `srcdoc` in Frames, Navigation, `window.open`,
-`postMessage` und Frames anderer Herkunft. Ohne sie (aber mit
-`named-access-on-the-window-object/`, das jetzt zu `html/browsers`
-gehört) bestehen in den 1.975 Dateien von vorher 74.089 von 82.613
-Untertests, Harness OK in 1.569; ohne die Reflexionstests 13.168 von
-21.311 (61,8 %) in 1.558 von 1.964 Dateien. Vor Schritt 20c waren es
-73.998 von 82.581 und 1.564, ohne die Reflexionstests 13.077 von 21.279
-(61,5 %) und 1.553.
+Seit dem zweiten Teil von 20c laden Frames Dokumente (siehe unten). Ohne
+die Reflexionstests bestehen 15.181 von 24.649 Untertests (61,6 %); am
+9.12.2026, nach dem ersten Teil von 20c, waren es 74.418 von 84.427
+insgesamt, Harness OK in 1.934 Dateien, und ohne die Reflexionstests
+13.497 von 23.125 (58,4 %). Dass es mehr Untertests gibt, liegt an Tests,
+die jetzt weiter kommen. Die beiden neuen Bereiche aus 20c brauchen danach
+vor allem Navigation (20d), `window.open`, `postMessage` (20c-3) und
+Frames anderer Herkunft (M3). Vor Schritt 20c bestanden in den 1.975
+Dateien von damals 73.998 von 82.581 Untertests, Harness OK in 1.564;
+ohne die Reflexionstests 13.077 von 21.279 (61,5 %) in 1.553 von 1.964
+Dateien.
 
 Die elf Reflexionstests bringen 61.302 Untertests mit, knapp dreimal so
 viele wie die übrigen zehn Bereiche zusammen; ihr Anteil sagt also wenig
@@ -648,6 +650,43 @@ Untertest zu verlieren:
   endet aber mit ERROR: Der dynamische Import im entfernten Frame wird
   abgelehnt, und `unhandledrejection` kommt noch immer an das oberste
   Fenster, wo testharness.js es als Fehler zählt.
+
+Mit Dokumenten in Frames (zweiter Teil von 20c,
+[m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c))
+bestehen 1.684 Untertests mehr und Harness OK in 259 Dateien mehr; 309
+Dateien bestehen mehr oder enden mit besserem Status. Die größten Gewinne kommen von Tests, die ihre
+Fälle aus einer Datei in einem `iframe` lesen: `Element-matches.html` und
+`Element-webkitMatchesSelector.html` (je 665 von 669 statt TIMEOUT),
+`DOMParser-parseFromString-url*.html` und
+`Document-characterSet-normalization-1.html`; dazu die meisten Tests mit
+`document.open` in einem Frame (im Bereich
+`dynamic-markup-insertion` 161 statt 74 Untertests) und `promise-job-detached-iframe.html` (14 von
+14). Die 18 Rückschritte aus dem ersten Teil sind bis auf zwei behoben:
+die 13 Tests in `the-template-element/` bestehen ganz,
+`remove-initial-about-blankness.window.js`, `execution-timing/101.html`
+und `module/inactive-context-import.html` sind OK.
+`execution-timing/094.html` lädt ein Skript aus einer `data:`-URL, und
+`reparent-form-during-planned-navigation-task.html` wartet auf eine
+Navigation durch ein Formular (20d). Drei Untertests gehen verloren, alle
+Scheinerfolge, und drei Dateien gehen nur im Status zurück:
+
+- `iframe-loading-lazy-in-scroller-far.html` und
+  `iframe-loading-lazy-adopt-lazy-iframe-from-script-disabled-document.html`
+  erwarten, dass ein `iframe` mit `loading="lazy"` außerhalb des
+  Viewports nicht lädt. Ohne Layout lädt jeder Frame sofort; vorher
+  bestanden sie, weil kein Frame lud. Sieben andere Tests für
+  `loading="lazy"` im sichtbaren Bereich bestehen dafür jetzt.
+  `iframe-loading-lazy-in-scroller-horizontal-far.html` endet aus
+  demselben Grund mit ERROR statt OK (1 von 1 bleibt).
+- `global-object-implicit-this-value.any.js` ruft den Setter von
+  `window.name` mit `document.all` auf, das es noch nicht gibt; mit
+  *undefined* als `this` nimmt WebIDL das globale Objekt, also wirft er
+  nicht. Vorher fehlte `name`, und der TypeError kam vom Zugriff auf den
+  fehlenden Deskriptor.
+- `form-data-set-usv.html` und `navigation-unload-form-submit.html`
+  warten jetzt auf das `load` eines Frames nach dem Absenden eines
+  Formulars (TIMEOUT statt OK, ohne bestandenen Untertest vorher); das
+  kommt mit der Navigation (20d).
 
 ## Befunde
 

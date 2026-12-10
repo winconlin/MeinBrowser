@@ -820,7 +820,7 @@ pub(crate) fn current_value<'s>(
     let window_state = window_id(agent, scope, target).and_then(|id| host.window(id));
     let mut objects = Vec::new();
     let (realm, document) = match (&window_state, node_of(agent, scope, target)) {
-        (Some(window), _) => (window.realm, window.document),
+        (Some(window), _) => (window.realm, window.document()),
         (None, Some(node)) => {
             let (root, form) = {
                 let document = host.document.borrow();

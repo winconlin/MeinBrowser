@@ -2,7 +2,7 @@
 //! `about:blank` in `iframe`, die Verweise zwischen den Fenstern und das
 //! Ende eines Frames.
 
-use super::{VIRTUAL, check, load_files, loaded, log, report, reports};
+use super::{VIRTUAL, check, eval, load_files, loaded, log, report, reports};
 use crate::ReportKind;
 use crate::script::windows::{MAX_FRAME_DEPTH, MAX_FRAMES};
 
@@ -246,7 +246,7 @@ fn a_removed_frame_loses_its_browsing_context() {
 }
 
 #[test]
-fn load_fires_only_for_about_blank() {
+fn load_fires_at_once_only_for_about_blank() {
     let mut page = loaded(
         "<!DOCTYPE html><body><script>var log = [];\
          function add(src, srcdoc) { var f = document.createElement('iframe');\
@@ -256,13 +256,23 @@ fn load_fires_only_for_about_blank() {
          document.body.appendChild(f); return f; }\
          add(null, null); add('', null); add('about:blank', null); add('about:blank?x#y', null);\
          add('ABOUT:BLANK', null); add('about:srcdoc', null); add('b.html', null);\
-         add(null, '<p>');</script>",
+         add(null, '<p>'); var early = log.join();</script>",
     );
     // `ABOUT:BLANK` hat den Pfad `BLANK` und ist damit nicht
-    // `about:blank`; der Frame würde navigieren, was noch nicht geht.
+    // `about:blank`: Der Frame navigiert, wie zu `about:srcdoc` als `src`
+    // und zu einer Datei, die fehlt, und zeigt ein leeres Dokument. Ihr
+    // `load` kommt erst danach, ebenso das des Frames mit `srcdoc`.
+    check(
+        &mut page,
+        &[(
+            "early",
+            "null|null,|null,about:blank|null,about:blank?x#y|null",
+        )],
+    );
     assert_eq!(
         log(&mut page),
-        "null|null,|null,about:blank|null,about:blank?x#y|null"
+        "null|null,|null,about:blank|null,about:blank?x#y|null,ABOUT:BLANK|null,\
+         about:srcdoc|null,b.html|null,null|<p>"
     );
     // Ein `iframe` außerhalb eines Dokuments oder in einem ohne
     // Browsing-Kontext bekommt kein Fenster.
@@ -278,7 +288,18 @@ fn load_fires_only_for_about_blank() {
             ("frames.length", "8"),
         ],
     );
-    assert!(reports(&page).is_empty());
+    let failed: Vec<String> = reports(&page)
+        .into_iter()
+        .map(|report| format!("{:?} {}", report.kind, report.message))
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            "LoadFailed Dokument nicht geladen: about:BLANK",
+            "LoadFailed Dokument nicht geladen: about:srcdoc",
+            "LoadFailed Dokument nicht geladen: file:///t/b.html",
+        ]
+    );
 }
 
 #[test]
@@ -320,22 +341,25 @@ fn scripts_run_in_the_frame_realm() {
 }
 
 #[test]
-fn frame_documents_do_not_write_yet() {
+fn frame_documents_are_written() {
     let mut page = loaded(
-        "<!DOCTYPE html><body><iframe></iframe><script>var d = frames[0].document;\
-         d.open(); d.write('<p>x</p>'); d.close();</script>",
+        "<!DOCTYPE html><body><iframe></iframe><script>var log = [];\
+         var f = document.querySelector('iframe'), w = frames[0], d = w.document;\
+         f.onload = function () { log.push('iframe ' + d.readyState); };\
+         d.onreadystatechange = function () { log.push(d.readyState); };\
+         d.open(); d.write('<p>x</p><script>parent.log.push(this === parent.w);<\\/script>');\
+         log.push('written'); d.close(); log.push('closed');</script>",
     );
-    check(&mut page, &[("d.body.innerHTML", "")]);
-    assert_eq!(
-        reports(&page),
-        vec![
-            report(
-                ReportKind::Unsupported,
-                "document.open(), write() und close() in Frames"
-            );
-            3
-        ]
+    check(
+        &mut page,
+        &[(
+            "d.body.innerHTML",
+            "<p>x</p><script>parent.log.push(this === parent.w);</script>",
+        )],
     );
+    // `open` lässt alle Listener fallen, auch die am Dokument.
+    assert_eq!(log(&mut page), "true,written,closed,iframe complete");
+    assert!(reports(&page).is_empty());
 }
 
 #[test]
@@ -440,5 +464,304 @@ fn frames_from_markup_load_where_they_are_inserted() {
     // Beim Einfügen steht das Markup danach noch nicht im Dokument, auch
     // nicht im Geschriebenen.
     check(&mut page, &[("seen.join()", "false,1,false")]);
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn srcdoc_documents_load_in_the_frame() {
+    let mut page = loaded(
+        "<!DOCTYPE html><head><base href='http://x.test/dir/'></head><body><script>\
+         var log = []; onload = function () { log.push('window'); };\
+         var f = document.createElement('iframe');\
+         f.srcdoc = '<p id=p>a</p><a href=b></a><script>parent.log.push(document.URL,\
+         document.compatMode, document.querySelector(\"a\").href)<\\/script>';\
+         f.onload = function () { var p = f.contentDocument.getElementById('p');\
+         log.push('iframe ' + (p ? p.textContent : '-')); };\
+         document.body.appendChild(f); var w = f.contentWindow; w.marker = 1;\
+         log.push(f.contentDocument.URL);</script>",
+    );
+    // Ohne DOCTYPE kein Quirks-Modus, und die Basis-URL ist die des
+    // Dokuments mit dem `iframe`. Das erste `about:blank` hat dasselbe
+    // `Window` wie das Dokument aus `srcdoc`.
+    assert_eq!(
+        log(&mut page),
+        "about:blank,about:srcdoc,CSS1Compat,http://x.test/dir/b,iframe a,window"
+    );
+    check(
+        &mut page,
+        &[
+            ("f.contentWindow === w", "true"),
+            ("w.marker", "1"),
+            ("w.document.readyState", "complete"),
+        ],
+    );
+    // Ein neues `srcdoc` navigiert wieder, nun mit neuem `Window`.
+    eval(&mut page, "log = []; f.srcdoc = '<i>2</i>'");
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(
+        &mut page,
+        &[
+            ("w.document.body.innerHTML", "<i>2</i>"),
+            ("log.join()", "iframe -"),
+            (
+                "[f.contentWindow === w, typeof w.marker].join()",
+                "true,undefined",
+            ),
+        ],
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn files_load_in_frames() {
+    let top = "<!DOCTYPE html><body><script>var log = [];\
+         onload = function () { log.push('window ' + frames[0].document.readyState); };</script>\
+         <iframe src=b.html onload=\"log.push('iframe ' + frames[0].document.title)\"></iframe>\
+         <script>var first = frames[0]; log.push(frames[0].document.URL);</script>";
+    let frame = "<!DOCTYPE html><title>B</title><script defer src=d.js></script><script>\
+         var inner = 1; document.addEventListener('DOMContentLoaded', function () {\
+         parent.log.push('frame DOMContentLoaded'); });\
+         onload = function () { parent.log.push('frame load'); };\
+         document.write('<i id=w>w</i>'); parent.log.push(document.URL, parent === top);</script>";
+    let mut page = load_files(
+        &[
+            ("a.html", top.as_bytes()),
+            ("b.html", frame.as_bytes()),
+            ("d.js", b"parent.log.push('defer');"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Bis die Task der Navigation läuft, zeigt der Frame sein erstes
+    // `about:blank`. `load` an der Seite wartet auf das des Frames.
+    assert_eq!(
+        log(&mut page),
+        "about:blank,file:///t/b.html,true,defer,frame DOMContentLoaded,frame load,iframe B,\
+         window complete"
+    );
+    check(
+        &mut page,
+        &[
+            ("frames[0] === first", "true"),
+            ("frames[0].inner", "1"),
+            ("frames[0].document.getElementById('w').textContent", "w"),
+            (
+                "frames[0].document.characterSet === document.characterSet",
+                "true",
+            ),
+        ],
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn frames_navigate_again_with_a_new_window() {
+    let top = "<!DOCTYPE html><body><iframe src=b.html></iframe><script>var log = [];\
+         var f = document.querySelector('iframe'), w = f.contentWindow;\
+         f.onload = function () { log.push(f.contentDocument.URL); };</script>";
+    let mut page = load_files(
+        &[
+            ("a.html", top.as_bytes()),
+            ("b.html", b"<p>b"),
+            ("c.html", b"<p>c"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "file:///t/b.html");
+    // Die letzte Navigation verdrängt die beiden davor.
+    eval(
+        &mut page,
+        "var old = w.document, oldName = w.eval('(function () { return name; })');\
+         w.marker = 1; w.name = 'k';\
+         f.src = 'c.html'; f.src = 'b.html#x'; f.src = 'c.html';",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(
+        &mut page,
+        &[
+            ("log.join()", "file:///t/b.html,file:///t/c.html"),
+            ("f.contentWindow === w", "true"),
+            ("[typeof w.marker, w.name].join()", "undefined,k"),
+            ("w.document.body.textContent", "c"),
+            // Das alte `Window` hat keinen Browsing-Kontext mehr.
+            ("[old.defaultView, oldName()].join()", ","),
+        ],
+    );
+    // `about:blank` lädt dann auch in einer Task.
+    eval(&mut page, "f.src = 'about:blank'; var early = log.length;");
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(&mut page, &[("early", "2"), ("log[2]", "about:blank")]);
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn frames_have_a_name() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><iframe name=a></iframe><script>\
+         var f = document.querySelector('iframe');</script>",
+    );
+    check(
+        &mut page,
+        &[
+            ("name", ""),
+            ("name = 'top'; name", "top"),
+            ("name = 5; typeof name", "string"),
+            ("frames[0].name", "a"),
+            ("f.name = 'b'; frames[0].name", "b"),
+            (
+                "frames[0].name = 'c'; [f.name, frames[0].name, window.c === frames[0]].join()",
+                "b,c,true",
+            ),
+            ("f.removeAttribute('name'); frames[0].name", ""),
+            ("var w = frames[0]; f.remove(); w.name = 'd'; w.name", ""),
+        ],
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn rejections_reach_the_window_of_their_realm() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><iframe></iframe><script>var log = [];\
+         onunhandledrejection = function (e) { log.push('top ' + e.reason); e.preventDefault(); };\
+         frames[0].onunhandledrejection = function (e) { log.push('frame ' + e.reason);\
+         e.preventDefault(); };\
+         frames[0].eval('Promise.reject(1)'); Promise.reject(2);\
+         setTimeout(function () { var w = frames[0]; document.querySelector('iframe').remove();\
+         w.eval('Promise.reject(3)'); });</script>",
+    );
+    // Ein Fenster ohne Browsing-Kontext bekommt nichts.
+    assert_eq!(log(&mut page), "frame 1,top 2");
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn frames_of_other_origins_stay_blank() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><iframe src='http://other.test/'></iframe>\
+         <iframe src='javascript:1'></iframe><iframe src='data:text/html,x'></iframe>",
+    );
+    check(
+        &mut page,
+        &[(
+            "[frames[0].document.URL, frames[1].document.URL, frames[2].document.URL].join()",
+            "about:blank,about:blank,about:blank",
+        )],
+    );
+    assert_eq!(
+        reports(&page),
+        [
+            report(
+                ReportKind::Unsupported,
+                "Frame anderer Herkunft (bis M3 nicht geladen): http://other.test/"
+            ),
+            report(
+                ReportKind::Unsupported,
+                "javascript:-URL in einem Frame noch nicht: javascript:1"
+            ),
+            report(
+                ReportKind::Unsupported,
+                "Frame anderer Herkunft (bis M3 nicht geladen): data:text/html,x"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn frames_do_not_load_their_ancestors() {
+    let mut page = load_files(
+        &[
+            (
+                "a.html",
+                b"<!DOCTYPE html><body><iframe src=b.html></iframe>",
+            ),
+            (
+                "b.html",
+                b"<iframe src=a.html#x></iframe><iframe src=b.html></iframe>\
+                  <iframe src=c.html></iframe>",
+            ),
+            ("c.html", b"<p>c"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(
+        &mut page,
+        &[(
+            "var b = frames[0]; [b.length, b[0].document.URL, b[1].document.URL,\
+             b[2].document.URL].join()",
+            "3,about:blank,about:blank,file:///t/c.html",
+        )],
+    );
+    // `about:`-URLs nimmt die Prüfung aus: Auch ein `iframe` in einem Frame
+    // mit `about:blank` bekommt sein `load`.
+    check(
+        &mut page,
+        &[(
+            "var seen = [], c = document.createElement('iframe'); document.body.appendChild(c);\
+             var n = c.contentDocument.createElement('iframe');\
+             n.onload = function () { seen.push('load'); };\
+             c.contentDocument.body.appendChild(n); seen.join()",
+            "load",
+        )],
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn opened_frame_documents_take_the_entry_url() {
+    let mut page = loaded(
+        "<!DOCTYPE html><body><iframe></iframe><iframe></iframe><script>var log = [];\
+         location.hash = 'h'; var f = document.querySelector('iframe'), d = f.contentDocument;\
+         d.open(); log.push(d.URL);\
+         f.onload = function () { log.push('load'); d.open(); d.write('again'); d.close(); };\
+         d.write('x'); d.close();\
+         frames[1].eval(\"setTimeout(function () { document.open();\
+         parent.log.push(document.URL); document.close(); })\");</script>",
+    );
+    // Das Skript der Seite betrat JavaScript: Der Frame bekommt ihre URL
+    // ohne Fragment. Der Zeitgeber des zweiten Frames läuft in dessen
+    // Realm, also bleibt dort die URL. Nach `open` während `load` am
+    // `iframe` kommt das nächste `load` nicht.
+    assert_eq!(log(&mut page), "file:///t/a.html,about:blank,load");
+    check(&mut page, &[("d.body.textContent", "again")]);
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
+fn frames_have_their_own_modules() {
+    let top = "<!DOCTYPE html><body><script>var log = [], flog = [];</script>\
+         <script type=importmap>{\"imports\": {\"m\": \"./top.js\"}}</script>\
+         <iframe src=b.html></iframe><script type=module>import 'm';\
+         import {w} from './shared.js'; log.push('top ' + (w === window));</script>";
+    let frame = "<!DOCTYPE html><script type=importmap>{\"imports\": {\"m\": \"./frame.js\"}}\
+         </script><script type=module>import 'm'; import {w} from './shared.js';\
+         parent.flog.push('frame ' + (w === window) + ' ' + import.meta.url);</script>\
+         <script>import('./shared.js').then(function (m) {\
+         parent.flog.push('dynamic ' + (m.w === window)); });</script>";
+    let mut page = load_files(
+        &[
+            ("a.html", top.as_bytes()),
+            ("b.html", frame.as_bytes()),
+            ("top.js", b"log.push('top.js');"),
+            ("frame.js", b"parent.flog.push('frame.js');"),
+            ("shared.js", b"export var w = self;"),
+        ],
+        VIRTUAL,
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    // Jedes Fenster hat seine Importmap und seine Modulkarte: `shared.js`
+    // entsteht in beiden Realms einmal.
+    check(
+        &mut page,
+        &[
+            ("log.join()", "top.js,top true"),
+            (
+                "flog.join()",
+                "dynamic true,frame.js,frame true file:///t/b.html",
+            ),
+        ],
+    );
     assert!(reports(&page).is_empty());
 }

@@ -689,7 +689,7 @@ fn dispatch_steps(
     activated: &mut Option<Activation>,
 ) -> Completion<()> {
     let target_override = match window_id(agent, scope, target).and_then(|id| host.window(id)) {
-        Some(window) if legacy_target_override => wrap(agent, scope, host, window.document)?,
+        Some(window) if legacy_target_override => wrap(agent, scope, host, window.document())?,
         _ => target,
     };
     let event_type = cell_get(agent, scope, record, event::TYPE);

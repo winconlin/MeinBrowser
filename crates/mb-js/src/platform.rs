@@ -362,6 +362,31 @@ pub fn create_window_proxy<'s>(
     crate::object::create_window_proxy(agent, scope, window)
 }
 
+/// Gibt dem `WindowProxy` `proxy` das `Window` `window`, wenn sein
+/// Browsing-Kontext ein neues bekommt; `false`, wenn `proxy` kein
+/// `WindowProxy` oder `window` kein Objekt ist. Alles, was den
+/// `WindowProxy` hält, sieht danach das neue `Window`.
+pub fn set_window_proxy_window(agent: &Agent, proxy: Local<'_>, window: Local<'_>) -> bool {
+    let heap = agent.heap();
+    crate::object::set_window_proxy_target(heap, heap.get(proxy), heap.get(window))
+}
+
+/// Der aktuelle Realm (*current realm*), `None`, solange nichts läuft;
+/// für Hooks wie HostPromiseRejectionTracker, deren Host das *current
+/// settings object* braucht.
+pub fn current_realm(agent: &Agent) -> Option<crate::realm::RealmId> {
+    agent.current_realm()
+}
+
+/// Der Realm des äußersten Rahmens, der gerade läuft: des Skripts, des
+/// Moduls oder des Callbacks, mit dem der Host JavaScript betrat. Er nähert
+/// den *entry realm* von HTML, etwa für die URL nach `document.open()`;
+/// anders als dort ändert ihn ein Callback nicht, den eine Plattformmethode
+/// mitten in einem Skript aufruft. `None`, solange kein JavaScript läuft.
+pub fn entry_realm(agent: &Agent) -> Option<crate::realm::RealmId> {
+    agent.entry_realm()
+}
+
 /// Das `Window` hinter dem `WindowProxy` `value`, `None` für andere Werte.
 pub fn window_proxy_window<'s>(
     agent: &Agent,

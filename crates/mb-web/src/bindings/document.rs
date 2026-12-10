@@ -102,14 +102,15 @@
 //! TypeError, wie für jeden Wert, der keine solche Registry ist. `head`
 //! und `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
 //! `open`, `close`, `write` und `writeln` treiben den Parser des Dokuments
-//! an ([`crate::script::parser`]); an einem HTML-Dokument ohne
-//! Browsing-Kontext werfen sie *NotSupportedError*, am Dokument eines
-//! Frames melden sie, dass das noch fehlt, und tun nichts. `open`
-//! mit drei Argumenten wäre `window.open`, das es noch nicht gibt: Es
-//! meldet das und gibt *null*. Ohne Trusted Types ist jedes Argument von
-//! `write` ein DOMString.
+//! an ([`crate::script::parser`]), auch in Frames; an einem HTML-Dokument,
+//! das nie ein Fenster hatte, werfen sie *NotSupportedError*. `open` mit
+//! drei Argumenten wäre `window.open`, das es noch nicht gibt: Es meldet
+//! das und gibt *null*. Ohne Trusted Types ist jedes Argument von `write`
+//! ein DOMString.
 
 #![forbid(unsafe_code)]
+
+use std::rc::Rc;
 
 use mb_base::DomString;
 use mb_dom::{
@@ -141,6 +142,7 @@ use super::{
 use crate::DocumentReadiness;
 use crate::script::host::WindowHost;
 use crate::script::parser;
+use crate::script::windows::WindowState;
 
 static OBJECT: Builtin = interface_object("Document", 0, construct);
 
@@ -1060,16 +1062,16 @@ fn adopt_node<'s>(
 }
 
 /// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument.
-/// Einen Parser gibt es bisher nur für das Dokument des obersten Fensters;
-/// an Dokumenten ohne Fenster werfen sie *NotSupportedError*, an denen von
-/// Frames melden sie, dass das noch fehlt, und tun nichts (`false`).
+/// Einen Parser gibt es nur für Dokumente mit Fenster, auch einem, das
+/// seinen Browsing-Kontext verlor; an den anderen werfen sie
+/// *NotSupportedError*. Sonst das Fenster des Dokuments.
 fn require_html(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
     host: &WindowHost,
     this: NodeId,
-) -> Completion<bool> {
+) -> Completion<Rc<WindowState>> {
     if !host.document.borrow().is_html_document(this) {
         return Err(throw_dom_exception(
             agent,
@@ -1079,7 +1081,7 @@ fn require_html(
             "Ein XML-Dokument kann nicht geschrieben werden.",
         ));
     }
-    let Some(window) = host.browsing_window(this) else {
+    let Some(window) = host.window_of_document(this) else {
         return Err(throw_dom_error(
             agent,
             scope,
@@ -1087,11 +1089,7 @@ fn require_html(
             DomError::NotSupported,
         ));
     };
-    if !window.is_top() {
-        parser::frame_unsupported(host);
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(window)
 }
 
 /// `open()` (HTML, Abschnitt 8.4.2): Mit höchstens zwei Argumenten, die
@@ -1116,9 +1114,8 @@ fn open<'s>(
         let value = call.argument(agent, scope, index);
         to_dom_string(agent, scope, value)?;
     }
-    if require_html(agent, scope, call, &host, this)? {
-        parser::open(agent, scope, &host)?;
-    }
+    let window = require_html(agent, scope, call, &host, this)?;
+    parser::open(agent, scope, &host, &window)?;
     wrap_option(agent, scope, &host, Some(this))
 }
 
@@ -1129,9 +1126,8 @@ fn close<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_document(agent, scope, call)?;
-    if require_html(agent, scope, call, &host, this)? {
-        parser::close(agent, scope, &host)?;
-    }
+    let window = require_html(agent, scope, call, &host, this)?;
+    parser::close(agent, scope, &host, &window)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -1175,8 +1171,7 @@ fn document_write<'s>(
     if line_feed {
         text.push('\n');
     }
-    if require_html(agent, scope, call, &host, this)? {
-        parser::write(agent, scope, &host, &text)?;
-    }
+    let window = require_html(agent, scope, call, &host, this)?;
+    parser::write(agent, scope, &host, &window, &text)?;
     Ok(idl::undefined(agent, scope))
 }
