@@ -553,6 +553,18 @@ impl WindowHost {
         base
     }
 
+    /// *execute the script element*, Schritt 2: ob `script` seit *prepare
+    /// the script element* in ein anderes Dokument zog
+    /// (*preparation-time document*). Dann läuft es nicht, weder in seinem
+    /// alten noch in seinem neuen Fenster.
+    pub(crate) fn moved_since_preparation(&self, script: NodeId) -> bool {
+        let document = self.document.borrow();
+        let prepared = document
+            .script_flags(script)
+            .and_then(|flags| flags.preparation_document);
+        prepared != document.node_document(script)
+    }
+
     /// Die Fenster der Frames im Dokument von `window`, in der Reihenfolge
     /// ihrer `iframe` im Baum (*document-tree child navigables*). Die Liste
     /// bleibt, bis sich der Baum ändert; das Sortieren kostet Quote nach

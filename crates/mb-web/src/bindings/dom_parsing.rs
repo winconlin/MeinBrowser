@@ -163,7 +163,9 @@ fn parse_html(
         let grown = parser.take_growth();
         charge_written_nodes(agent, host, grown)?;
         match written {
-            Written::More => {}
+            // Dieser Parser hält nicht an Frames an; das Dokument hat
+            // keinen Browsing-Kontext.
+            Written::More | Written::Connected => {}
             // Das Skript wird gestartet und läuft nicht: Sein Dokument hat
             // keinen Browsing-Kontext.
             Written::Script(script) => {

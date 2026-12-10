@@ -168,7 +168,7 @@ impl Scripts {
     /// Evaluate ab, jetzt oder nach einem Top-Level-`await`, wird der Grund
     /// gemeldet. Ein externes Modul bekommt danach `load`.
     fn run_module(&mut self, element: NodeId, external: bool, script: Option<ModuleScript>) {
-        if self.stopped {
+        if self.stopped || self.host.moved_since_preparation(element) {
             return;
         }
         let Some(script) = script else {
@@ -287,12 +287,16 @@ impl Scripts {
     }
 
     /// *execute the script element* für ein klassisches Skript mit der
-    /// Quote, die gerade gilt, im Fenster seines Dokuments: Hat das keinen
+    /// Quote, die gerade gilt, im Fenster seines Dokuments: Zog es seit dem
+    /// Vorbereiten in ein anderes Dokument oder hat seins keinen
     /// Browsing-Kontext mehr, läuft es nicht. Ließ es sich nicht laden,
     /// kommt `error` an das Element (mit der URL im Bericht). Sonst läuft
     /// es mit dem Element als `document.currentScript`, und ein externes
     /// bekommt danach `load`.
     fn execute_classic(&mut self, element: NodeId, source: Option<&[u16]>, url: Option<&str>) {
+        if self.host.moved_since_preparation(element) {
+            return;
+        }
         let Some(window) = self.host.browsing_window(element) else {
             return;
         };

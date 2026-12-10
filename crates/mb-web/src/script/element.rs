@@ -157,6 +157,7 @@ pub(crate) fn prepare(
         flags.force_async = false;
     }
     flags.already_started = true;
+    flags.preparation_document = document.node_document(node);
     document.set_script_flags(node, flags);
     // Skripte laufen nur in Dokumenten mit Fenster; in den anderen ohne
     // Browsing-Kontext sind sie abgeschaltet (*scripting is disabled*).

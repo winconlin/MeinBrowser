@@ -272,8 +272,10 @@ pub(crate) fn open(agent: &mut Agent, scope: &Scope, host: &Rc<WindowHost>) -> C
             scripting: ScriptingMode::Normal,
             collect_errors: false,
         });
-        // Wie der Parser der Seite hat er seine eigene Grenze.
+        // Wie der Parser der Seite hat er seine eigene Grenze und hält an,
+        // wo Frames hinzukommen.
         parser.limit_bytes(host.parser_limit);
+        parser.pause_at_connections();
         let top = host.top();
         let mut slot = top.parser.borrow_mut();
         slot.lend(parser);
@@ -388,6 +390,10 @@ fn process(
         match written {
             Written::InsertionPoint => break,
             Written::More => {}
+            // Die *post-connection steps* eines Elements aus dem
+            // Geschriebenen, etwa `load` an einem `iframe`, bevor das
+            // Markup danach im Dokument steht.
+            Written::Connected => inserted::run_post_connection(agent, scope, host)?,
             Written::Finished => {
                 finished = true;
                 break;

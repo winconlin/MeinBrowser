@@ -628,8 +628,9 @@ impl Imports<'_> {
 
 /// Parst ein HTML-Dokument mit Skripten: An jedem `script` hält der Parser
 /// an, und die Seite bereitet es vor und führt es aus (*prepare the script
-/// element*, *execute the script element*); nach dem Dateiende kommt *the
-/// end* ([`Scripts::finish_parsing`]). Den Agent gibt es erst, wenn ein
+/// element*, *execute the script element*); an jedem `iframe` legt sie sein
+/// Fenster an; nach dem Dateiende kommt *the end*
+/// ([`Scripts::finish_parsing`]). Den Agent gibt es erst, wenn ein
 /// Skript laufen soll. Verlangt ein `meta` eine andere Kodierung, beginnt
 /// alles neu, auch die Skripte, so wie der Standard das Dokument neu lädt.
 fn parse_with_scripts(
@@ -647,6 +648,7 @@ fn parse_with_scripts(
     // die für Skripte.
     let mut parser = DocumentParser::from_bytes(bytes, Encoding::Utf8, options);
     parser.limit_bytes(scripting.parser_bytes);
+    parser.pause_at_connections();
     loop {
         let encoding = parser.encoding();
         let document = Rc::new(RefCell::new(Document::new()));
@@ -685,8 +687,14 @@ fn parse_with_scripts(
                     parser =
                         DocumentParser::with_encoding(bytes, new, Confidence::Certain, options);
                     parser.limit_bytes(scripting.parser_bytes);
+                    parser.pause_at_connections();
                     break;
                 }
+                // *insert an element at the adjusted insertion location*:
+                // Die *post-connection steps*, etwa das Fenster eines
+                // `iframe` mit `load`, laufen gleich beim Einfügen, bevor
+                // das Markup danach im Dokument steht.
+                Pause::Connected => prepare_reported_scripts(&mut scripts, &document),
                 Pause::Finished => return finish_document(scripts, document, encoding),
             }
         }

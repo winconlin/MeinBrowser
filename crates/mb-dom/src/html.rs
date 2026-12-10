@@ -96,6 +96,11 @@ pub struct ScriptFlags {
     /// *force async*: wahr, außer ein Parser hat es angelegt oder es
     /// bekam das Attribut `async`.
     pub force_async: bool,
+    /// *preparation-time document*: das Dokument des Elements, als es
+    /// vorbereitet wurde; `None` davor und in einer Kopie. Zieht das
+    /// Element bis zur Ausführung in ein anderes Dokument, läuft es nicht
+    /// (*execute the script element*, Schritt 2).
+    pub preparation_document: Option<NodeId>,
 }
 
 impl ScriptFlags {
@@ -105,6 +110,7 @@ impl ScriptFlags {
         already_started: false,
         parser_inserted: true,
         force_async: false,
+        preparation_document: None,
     };
 }
 
@@ -150,6 +156,7 @@ impl State {
                 force_async: !attributes.iter().any(|attribute| {
                     attribute.namespace.is_none() && attribute.local_name == "async"
                 }),
+                preparation_document: None,
             }),
             _ => State::None,
         }
@@ -1895,6 +1902,7 @@ mod tests {
                 already_started: true,
                 parser_inserted: false,
                 force_async: true,
+                preparation_document: None,
             })
         );
         // Ein `script` in einem anderen Namensraum hat keine Merkmale.
