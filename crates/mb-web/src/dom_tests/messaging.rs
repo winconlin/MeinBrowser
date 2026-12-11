@@ -100,6 +100,35 @@ fn messages_reach_a_frame_of_the_same_origin_later() {
 }
 
 #[test]
+fn the_sender_is_the_script_behind_built_in_functions() {
+    let mut page = loaded_http(
+        "<!DOCTYPE html><body><script>var log = [];\
+         var f = document.createElement('iframe'); document.body.appendChild(f);\
+         var w = f.contentWindow;\
+         function who(s) { return s === window ? 'top' : s === w ? 'frame' : 'other'; }\
+         w.addEventListener('message', function (e) { log.push('frame<' + e.data + ':' + who(e.source)); });\
+         addEventListener('message', function (e) { log.push('top<' + e.data + ':' + who(e.source)); });\
+         </script>",
+        "",
+    );
+    // `call`, `apply` und `Reflect.apply` des Ziels sind eingebaute
+    // Funktionen und zählen nicht; der Absender ist das Skript davor.
+    eval(
+        &mut page,
+        "w.postMessage.call(w, 'a', '*'); w.Reflect.apply(w.postMessage, w, ['b', '*']);\
+         w.Function.prototype.apply.call(w.postMessage, w, ['c', '*']);\
+         [1].forEach(w.eval(\"(function () { parent.postMessage('d', '*'); })\"));\
+         w.eval(\"parent.Function.prototype.call.call(parent.postMessage, parent, 'e', '*')\")",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(
+        log(&mut page),
+        "frame<a:top,frame<b:top,frame<c:top,top<d:frame,top<e:frame"
+    );
+    assert!(reports(&page).is_empty());
+}
+
+#[test]
 fn the_target_origin_decides_which_messages_arrive() {
     let mut page = loaded_http(FRAME, "");
     eval(

@@ -349,10 +349,16 @@ bleibt [[GlobalObject]], seine Variablen also am `Window`.
   Callback nicht, den eine Plattformmethode mitten in einem Skript
   aufruft.
 - Der Realm des Aufrufers (seit 20c-3): `BuiltinCall::caller_realm` ist
-  der aktuelle Realm vor dem Aufruf einer eingebauten Funktion, also der
-  des Skripts oder der Funktion, die aufrief, `None`, wenn der Host selbst
-  aufrief. Er nähert den *incumbent realm* von HTML, etwa für Absender,
-  Herkunft und `source` einer Nachricht aus `postMessage`.
+  der Realm des Skripts oder der Funktion mit ECMAScript-Code, die zuletzt
+  einen Befehl ausführte (`Agent::script_realm`, gesetzt von jedem Schritt
+  eines Rahmens, gesichert und wiederhergestellt wie der aktuelle Realm).
+  Eingebaute Funktionen dazwischen wie `call`, `apply`, `Reflect.apply`
+  oder `map` zählen nicht, wie Ausführungskontexte ohne ScriptOrModule in
+  HTML. Läuft kein Rahmen, ist es der aktuelle Realm vor dem Aufruf,
+  `None`, wenn der Host selbst aufrief. Er nähert den *incumbent realm* von
+  HTML, etwa für Absender, Herkunft und `source` einer Nachricht aus
+  `postMessage`; anders als dort gilt für einen Callback, den der Host
+  ruft, nicht der Realm, in dem er übergeben wurde (*callback context*).
 
 ### Strukturiertes Klonen (seit 20c-3)
 
@@ -446,5 +452,9 @@ Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
   Graphen mit allen Arten von Werten und einem Kreis, Sammlungen zwischen
   Serialisieren und Deserialisieren, übertragene und freigegebene Werte
   und die DataCloneError, auch für SharedArrayBuffer.
+- `cargo test -p mb-js the_caller_realm_skips_built_in_functions` prüft
+  `caller_realm` zwischen zwei Realms: über `call`, `apply`,
+  `Reflect.apply` und `map` des anderen Realms bleibt es der des Skripts,
+  ein Callback zählt mit seinem eigenen.
 - Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`
   in der Shell (`tools/testrunner/testharness-alle-erwartet.txt`).

@@ -189,9 +189,16 @@ pub struct Agent {
     /// Argument; nur die internen Methoden eines Proxys, die dem Handler
     /// neue Objekte geben, lesen ihn hier.
     current_realm: Option<RealmId>,
-    /// Der aktuelle Realm vor jedem Lauf, der gerade läuft; das Ende des
-    /// Laufs stellt ihn wieder her.
-    outer_realms: Vec<Option<RealmId>>,
+    /// Der Realm des Rahmens, dessen Befehl zuletzt lief: des innersten
+    /// Ausführungskontexts mit ECMAScript-Code. Eingebaute Funktionen
+    /// ändern ihn nicht, anders als den aktuellen Realm. Er nähert den
+    /// *incumbent realm* von HTML (Abschnitt 8.1.4.3), in dem
+    /// Ausführungskontexte ohne ScriptOrModule nicht zählen. *None*,
+    /// solange kein Rahmen läuft.
+    script_realm: Option<RealmId>,
+    /// Der aktuelle Realm und der des Skripts vor jedem Lauf, der gerade
+    /// läuft; das Ende des Laufs stellt beide wieder her.
+    outer_realms: Vec<(Option<RealmId>, Option<RealmId>)>,
     /// Der Realm des äußersten Rahmens, der gerade läuft: des Skripts, des
     /// Moduls oder des Callbacks, mit dem der Host JavaScript betrat. Er
     /// nähert den *entry realm* von HTML (Abschnitt 8.1.4.2), den der Host
@@ -257,6 +264,7 @@ impl Agent {
             runs: 0,
             stack_start: 0,
             current_realm: None,
+            script_realm: None,
             outer_realms: Vec::new(),
             entry_realm: None,
             execution_budgets: Vec::new(),
@@ -614,20 +622,36 @@ impl Agent {
             return Err(self.throw_error(ErrorKind::RangeError));
         }
         self.runs = self.runs.saturating_add(1);
-        self.outer_realms.push(self.current_realm);
+        self.outer_realms
+            .push((self.current_realm, self.script_realm));
         Ok(())
     }
 
     pub(crate) fn leave_interpreter(&mut self) {
         self.runs = self.runs.saturating_sub(1);
-        if let Some(realm) = self.outer_realms.pop() {
-            self.current_realm = realm;
+        if let Some((current, script)) = self.outer_realms.pop() {
+            self.current_realm = current;
+            self.script_realm = script;
         }
     }
 
     /// Der aktuelle Realm, *None*, solange nichts läuft.
     pub(crate) fn current_realm(&self) -> Option<RealmId> {
         self.current_realm
+    }
+
+    /// Der Realm des Rahmens, dessen Befehl zuletzt lief, auch während
+    /// eingebauter Funktionen, die er rief; *None*, solange kein Rahmen
+    /// läuft.
+    pub(crate) fn script_realm(&self) -> Option<RealmId> {
+        self.script_realm
+    }
+
+    /// Ein Befehl eines Rahmens aus `realm` läuft: `realm` wird der
+    /// aktuelle Realm und der des Skripts.
+    pub(crate) fn enter_frame_realm(&mut self, realm: RealmId) {
+        self.current_realm = Some(realm);
+        self.script_realm = Some(realm);
     }
 
     /// Der Realm des äußersten Rahmens, der gerade läuft, *None*, solange
