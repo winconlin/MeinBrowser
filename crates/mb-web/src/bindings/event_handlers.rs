@@ -75,6 +75,7 @@ use super::event_target::{
     clear_handler, handler_value, listener_callback, set_handler, set_listener_callback,
 };
 use super::node::{node_of, wrap};
+use super::ui_events::{self, BEFORE_UNLOAD_EVENT};
 use super::window::WINDOW;
 use super::{
     cell_get, cell_set, dom_string_value, entry, is_cell, is_object, measure, new_cell, null,
@@ -473,18 +474,34 @@ pub(crate) fn process(
     if !is_callable(agent.heap(), agent.heap().get(callback)) {
         return Ok(());
     }
+    let event_type = idl::string_units(agent, cell_get(agent, scope, record, event::TYPE));
     let special = implements(agent, event, &ERROR_EVENT)
         && implements(agent, current, &WINDOW)
-        && idl::string_units(agent, cell_get(agent, scope, record, event::TYPE))
-            .iter()
-            .copied()
-            .eq("error".encode_utf16());
+        && event_type.iter().copied().eq("error".encode_utf16());
     let result = if special {
         let arguments = event::error_arguments(agent, scope, record);
         call(agent, scope, callback, current, &arguments)?
     } else {
         call(agent, scope, callback, current, &[event])?
     };
+    // Ein Handler für `beforeunload` ist `onbeforeunload`
+    // (OnBeforeUnloadEventHandler): Seine Rückgabe wird zu `DOMString?`.
+    // Ist sie nicht null, bricht sie ein `BeforeUnloadEvent` ab und wird
+    // dessen `returnValue`, wenn der leer war. Bei einem anderen Ereignis
+    // ist eine Zeichenkette nie *false* und bricht nichts ab.
+    if event_type.iter().copied().eq("beforeunload".encode_utf16()) {
+        if idl::is_nullish(agent, result) {
+            return Ok(());
+        }
+        let value = idl::to_dom_string(agent, scope, result)?;
+        if implements(agent, event, &BEFORE_UNLOAD_EVENT) {
+            event::set_canceled(agent, record);
+            if ui_events::before_unload_return_value(agent, scope, record).is_empty() {
+                ui_events::set_before_unload_return_value(agent, record, value);
+            }
+        }
+        return Ok(());
+    }
     // Bei `onerror` bricht *true* ab, sonst *false*.
     if agent.heap().get(result).kind() == Kind::Boolean(special) {
         event::set_canceled(agent, record);

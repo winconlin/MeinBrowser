@@ -60,7 +60,7 @@ impl WindowOrigin {
     }
 
     /// *same origin*
-    fn same(&self, other: &WindowOrigin) -> bool {
+    pub(crate) fn same(&self, other: &WindowOrigin) -> bool {
         !matches!(self, WindowOrigin::Unique) && self == other
     }
 }

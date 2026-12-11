@@ -193,7 +193,7 @@ fn the_parser_adds_handlers_to_html_and_body() {
             (
                 "document.getElementById('w').dispatchEvent(new Event('click', { bubbles: true })); \
                  log.join()",
-                "1,body,html",
+                "pageshow,1,body,html",
             ),
             ("typeof window.onpageshow", "function"),
         ],

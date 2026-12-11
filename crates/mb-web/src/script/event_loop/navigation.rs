@@ -1,13 +1,18 @@
 //! Die Navigation eines Frames (HTML, Abschnitt 7.4.2, *navigate*, und
 //! 7.5.1, *populate a history entry's document by fetching*) und sein
-//! Laden bis `load` (*the end*, *completely finish loading*).
+//! Laden bis `load` (*the end*, *completely finish loading*). Wann eine
+//! Navigation beginnt, entscheidet [`crate::script::navigate`].
 //!
 //! Die Task einer Navigation ([`Task::Navigate`](super::Task::Navigate))
 //! holt das Dokument, wenn es keine neuere Navigation gibt: den Inhalt von
 //! `srcdoc`, ein leeres `about:blank` oder die Bytes hinter der URL aus dem
 //! Budget der Seite. Lässt es sich nicht holen, bekommt der Frame ein
 //! leeres Dokument, wie die Fehlerseite der Browser, und `load` kommt
-//! trotzdem. Zeigt der Frame noch sein erstes `about:blank`, bleibt sein
+//! trotzdem. Die Task einer `javascript:`-URL
+//! ([`Task::JavascriptUrl`](super::Task::JavascriptUrl)) führt deren
+//! Quelltext aus; ein String als Ergebnis wird das Dokument. Bevor das
+//! neue Dokument das alte ersetzt, bekommt das alte `pagehide` und
+//! `unload`. Zeigt der Frame noch sein erstes `about:blank`, bleibt sein
 //! `Window` mit Realm, und nur das Dokument wechselt (*initialize the
 //! document object*); sonst bekommt der Browsing-Kontext ein neues `Window`
 //! in einem neuen Realm, und sein `WindowProxy` zeigt darauf. Das alte
@@ -20,8 +25,8 @@
 //! sniffing algorithm*, Schritt 8). `srcdoc` ist schon Text, und sein
 //! Dokument bleibt ohne DOCTYPE im No-Quirks-Modus (*iframe srcdoc
 //! document*). Danach kommt *the end* wie im obersten Fenster: `defer`,
-//! `DOMContentLoaded`, und wenn nichts mehr aufhält, `load` am Fenster des
-//! Frames und an seinem `iframe`.
+//! `DOMContentLoaded`, und wenn nichts mehr aufhält, `load` und `pageshow`
+//! am Fenster des Frames und `load` an seinem `iframe`.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +37,8 @@ use mb_dom::{ContentType, NodeId};
 use mb_encoding::Encoding;
 use mb_html::encoding::Confidence;
 use mb_html::{DocumentParser, Options, Pause, ScriptingMode};
+use mb_js::platform::idl;
+use mb_js::value::Kind;
 use mb_url::Url;
 
 use super::Scripts;
@@ -40,7 +47,8 @@ use crate::script::element::{self, Prepared};
 use crate::script::frames::{
     NavigationTarget, REALM_STEPS, iframe_load_event_steps, matches_about_blank, retire_window,
 };
-use crate::script::host::{fire_load, update_readiness};
+use crate::script::host::{fire_load, fire_page_show, update_readiness};
+use crate::script::navigate::{self, HistoryHandling};
 use crate::script::windows::{DocumentInfo, MAX_FRAMES, NewWindow, WindowState};
 use crate::script::{DocumentReadiness, ReportKind};
 
@@ -63,11 +71,17 @@ fn about_srcdoc() -> Url {
 }
 
 impl Scripts {
-    /// Die Task einer Navigation des Frames von `iframe` mit der Nummer
-    /// `id` zu `target`: holt das Dokument, gibt es dem Fenster des Frames
-    /// oder einem neuen und parst es mit seinen Skripten bis *the end*.
-    pub(super) fn navigate_frame(&mut self, iframe: NodeId, id: u64, target: NavigationTarget) {
-        let Some(window) = self.host.frame_window(iframe) else {
+    /// Die Task einer Navigation des Frames `window` mit der Nummer `id` zu
+    /// `target`: holt das Dokument, wenn keine neuere Navigation wartet,
+    /// und lädt es ([`Scripts::load_document`]).
+    pub(super) fn navigate_window(
+        &mut self,
+        window: usize,
+        id: u64,
+        target: NavigationTarget,
+        history: HistoryHandling,
+    ) {
+        let Some(window) = self.host.window(window).filter(|w| w.is_active()) else {
             return;
         };
         if window.navigation.get() != id {
@@ -89,10 +103,119 @@ impl Scripts {
                 (url, Input::Bytes(bytes.unwrap_or_default()), false)
             }
         };
+        self.load_document(&window, url, input, srcdoc, history);
+    }
+
+    /// Die Task einer `javascript:`-URL im Fenster `window` mit der Nummer
+    /// `id` (*navigate to a javascript: URL*, *evaluate a javascript:
+    /// URL*): Ihr Quelltext läuft als klassisches Skript im Realm des
+    /// Fensters. Ergibt er einen String, wird der als UTF-8 das neue
+    /// Dokument mit der URL des alten; sonst bleibt alles, wie es ist, und
+    /// beim ersten Einfügen eines `iframe`, dessen Frame noch das erste
+    /// `about:blank` zeigt, kommt sein `load`. Im obersten Fenster lädt das
+    /// neue Dokument der Einbetter, und der Bericht sagt es.
+    pub(super) fn run_javascript_url(
+        &mut self,
+        window: usize,
+        id: u64,
+        url: Url,
+        initial_insertion: bool,
+    ) {
+        let Some(window) = self.host.window(window).filter(|w| w.is_active()) else {
+            return;
+        };
+        if window.navigation.get() != id {
+            return;
+        }
+        window.navigation.set(0);
+        let initial_blank = window.is_initial_blank();
+        let source = navigate::javascript_source(&url);
+        let realm = window.realm;
+        let previous = std::mem::replace(&mut self.task_realm, realm);
+        let budget = Rc::clone(&self.budget);
+        let result = self.agent.scope(|agent, scope| {
+            agent
+                .evaluate_script_within(scope, realm, &source, budget)
+                .map(|value| {
+                    matches!(agent.heap().get(value).kind(), Kind::String(_))
+                        .then(|| idl::scalar_values(&idl::string_units(agent, value)))
+                })
+        });
+        let text = match result {
+            Ok(text) => text,
+            Err(error) => {
+                self.script_result(Err(error));
+                None
+            }
+        };
+        self.checkpoint();
+        self.task_realm = previous;
+        // Hat das Skript den Frame entfernt oder neu navigiert, bleibt es
+        // dabei.
+        if self.stopped || !window.is_active() || window.navigation.get() != 0 {
+            return;
+        }
+        let Some(text) = text else {
+            window.loading.set(false);
+            if let Some(container) = window.container
+                && initial_insertion
+                && initial_blank
+                && window.is_initial_blank()
+            {
+                self.run_host_steps(|agent, scope, host| {
+                    iframe_load_event_steps(agent, scope, host, container)
+                });
+            }
+            return;
+        };
+        if window.container.is_none() {
+            self.host.report(
+                ReportKind::Unsupported,
+                "Neues Dokument aus javascript: im obersten Fenster (lädt der Einbetter)"
+                    .to_owned(),
+            );
+            return;
+        }
+        let text = DomString::from_code_units(&text);
+        self.load_document(
+            &window,
+            window.url(),
+            Input::Text(text),
+            false,
+            HistoryHandling::Replace,
+        );
+    }
+
+    /// Lädt das Dokument eines Frames (*finalize a cross-document
+    /// navigation*): Erst bekommen das alte Dokument und die Dokumente
+    /// seiner Frames `pagehide` und `unload` ([`navigate::unload_document`]).
+    /// Zeigt der Frame danach noch sein erstes `about:blank`, bleibt sein
+    /// `Window` mit Realm, und nur das Dokument wechselt (*initialize the
+    /// document object*); sonst bekommt er ein neues `Window`. Fügt die
+    /// Navigation dem Verlauf einen Eintrag hinzu, zählt `history.length`
+    /// einen mehr. Dann parst der Frame das Dokument mit seinen Skripten bis
+    /// *the end*.
+    fn load_document(
+        &mut self,
+        window: &Rc<WindowState>,
+        url: Url,
+        input: Input,
+        srcdoc: bool,
+        history: HistoryHandling,
+    ) {
+        let Some(container) = window.container else {
+            return;
+        };
+        self.run_host_steps(|agent, scope, host| {
+            navigate::unload_document(agent, scope, host, window)
+        });
+        if self.stopped || !window.is_active() {
+            return;
+        }
         // `srcdoc` und `about:blank` lösen gegen die Basis-URL des
         // Dokuments auf, in dem der Frame steckt (*about base URL*).
         let base = if srcdoc || matches_about_blank(&url) {
-            BaseTracker::new(&self.host.base_of(iframe))
+            BaseTracker::new(&self.host.base_of(container))
         } else {
             BaseTracker::new(&url)
         };
@@ -116,10 +239,10 @@ impl Scripts {
             base,
         };
         let window = if window.is_initial_blank() {
-            self.replace_document(&window, document, info);
-            window
+            self.replace_document(window, document, info);
+            Rc::clone(window)
         } else {
-            match self.renew_window(&window, document, info) {
+            match self.renew_window(window, document, info) {
                 Some(window) => window,
                 None => {
                     // Ohne neues Fenster bleibt der Frame beim alten
@@ -129,6 +252,10 @@ impl Scripts {
                 }
             }
         };
+        if history == HistoryHandling::Push {
+            let length = &self.host.history_length;
+            length.set(length.get().saturating_add(1));
+        }
         let bytes = match input {
             Input::Bytes(bytes) => Some(bytes),
             Input::Text(_) => None,
@@ -305,8 +432,12 @@ impl Scripts {
         window.loading.set(false);
         self.run_host_steps(|agent, scope, host| {
             update_readiness(agent, scope, host, window, DocumentReadiness::Complete)?;
-            fire_load(agent, scope, host, window)
+            fire_load(agent, scope, host, window)?;
+            fire_page_show(agent, scope, host, window)
         });
+        // *completely finish loading*: Ab jetzt ersetzt eine Navigation von
+        // `location` oder vom `iframe` den Eintrag nicht mehr.
+        window.completely_loaded.set(true);
         let Some(container) = window.container else {
             return;
         };

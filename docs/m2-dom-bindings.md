@@ -34,7 +34,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Event` | Konstruktor mit `EventInit`, alle Attribute und Konstanten, `composedPath`, `stopPropagation`, `stopImmediatePropagation`, `preventDefault`, `initEvent`, `isTrusted` mit [LegacyUnforgeable] |
 | `ErrorEvent`, `PromiseRejectionEvent` | Konstruktoren und Attribute aus HTML |
 | `CustomEvent`, `UIEvent`, `FocusEvent`, `MouseEvent`, `WheelEvent`, `KeyboardEvent`, `CompositionEvent`, `TextEvent`, `HashChangeEvent`, `BeforeUnloadEvent` | seit 19c alle Mitglieder mit den alten `init…Event`, Konstruktoren außer bei `TextEvent` und `BeforeUnloadEvent` ([Markup, Ereignisse und Interaktion](#markup-ereignisse-und-interaktion-19c)) |
-| `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`; navigiert wird nur zu einem Fragment |
+| `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`, seit 20d-1 mit Navigation ([Navigation](#navigation-20d-1)) |
+| `History`, `PageTransitionEvent` | seit 20d-1 alle Mitglieder; `go`, `back` und `forward` kehren nicht zurück ([Navigation](#navigation-20d-1)) |
 | `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild`, seit 20a `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace` |
 | `Document` | seit 20a der Konstruktor und `implementation` ([Mehrere Dokumente](#mehrere-dokumente-20a)); seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 20a `rootElement` aus SVG 2, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DOMImplementation`, `XMLDocument` | seit 20a alle Mitglieder |
@@ -57,7 +58,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
 | `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
-| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)) |
+| `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)), seit 20d-1 `history` |
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
 
 ## Wrapper
@@ -493,9 +494,10 @@ die WPT prüft, HTML aber nicht kennt.
   einem Fragment desselben Dokuments: Die URL des Dokuments ändert sich,
   `document.URL` und `baseURI` folgen, und hat sich das Fragment
   geändert, kommt in einer eigenen Task `hashchange` mit alter und neuer
-  URL. Jede andere Navigation, auch `reload()`, wirft
-  `NotSupportedError` bis Schritt 20; eine URL, die sich nicht lesen
-  lässt, und ein ungültiges Schema werfen `SyntaxError`.
+  URL. Eine URL, die sich nicht lesen lässt, und ein ungültiges Schema
+  werfen `SyntaxError`. Seit 20d-1 navigieren sie auch zu anderen
+  Dokumenten ([Navigation](#navigation-20d-1)); bis dahin warf das
+  `NotSupportedError`.
 
 ### Formulare (19d)
 
@@ -842,16 +844,103 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   Realm kostet 20.000 Arbeitsschritte (`REALM_STEPS`), gemessen etwa so
   lange wie ebenso viele Schritte eines Skripts, und sein Dokument seine
   Knoten.
-- Abweichungen: Frames anderer Herkunft (auch `data:`) und
-  `javascript:`-URLs laden bis M3 und 20d nicht; der Frame bleibt beim
-  ersten `about:blank`, und der Bericht sagt es. Damit gibt es auch keine
-  Prüfung der Herkunft beim Zugriff auf andere Fenster. Es fehlen noch
-  `location` und `history` für Navigationen (20d); bis dahin lädt auch
-  ein `src`, das sich nur im Fragment unterscheidet, das Dokument neu.
+- Abweichungen: Frames anderer Herkunft (auch `data:`) laden bis M3
+  nicht; der Frame bleibt beim ersten `about:blank`, und der Bericht sagt
+  es. Damit gibt es auch keine Prüfung der Herkunft beim Zugriff auf
+  andere Fenster. `javascript:`-URLs laufen seit 20d-1, ebenso springt
+  ein `src`, das sich nur im Fragment unterscheidet, seitdem zum Fragment,
+  statt das Dokument neu zu laden ([Navigation](#navigation-20d-1)).
   Den *entry realm* nähert der Realm des äußersten Rahmens auf dem
   Stapel: Ein Listener, den ein Skript mit `dispatchEvent` aufruft,
   ändert ihn nicht. `loading="lazy"` gibt es ohne Layout nicht; jeder
   Frame lädt sofort.
+
+## Navigation (20d-1)
+
+Seit 20d-1 navigieren `location`, Links, `iframe` und `javascript:`-URLs
+ein Fenster nach *navigate* (`script/navigate.rs`,
+`script/event_loop/navigation.rs`, `bindings/location.rs`,
+`bindings/activation.rs`, `bindings/history.rs`).
+
+- **Wer navigiert.** Die Setter von `location` und seinen Teilen,
+  `assign()`, `replace()` und `reload()` navigieren das Fenster ihres
+  Dokuments; die Navigation geht vom Fenster des Skripts aus, das sie
+  verlangt (*incumbent*). Ein Link (`a`, `area`, auch `xlink:href` an
+  SVG) navigiert das Fenster aus seinem `target` oder dem des ersten
+  `base` mit `target` (*get an element's target*): `""` und `_self` das
+  eigene, `_parent` und `_top` das Eltern- und das oberste Fenster, sonst
+  wie Chromium das erste aktive Fenster mit diesem Namen unter dem
+  eigenen und seinen Frames, dann in der ganzen Seite. `_blank` und
+  unbekannte Namen verlangen ein neues Fenster; das gibt es noch nicht,
+  und der Bericht sagt es. `src` und `srcdoc` eines `iframe` navigieren
+  wie seit 20c-2.
+- **Ablauf.** Unterscheidet sich die URL von der des Dokuments nur im
+  Fragment, springt das Fenster sofort dorthin (*navigate to a
+  fragment*), wie bisher. Eine `javascript:`-URL läuft, wenn das Fenster,
+  von dem die Navigation ausgeht, dieselbe Herkunft hat, in einer eigenen
+  Task als klassisches Skript im Realm des Ziels; ergibt sie einen
+  String, wird er als UTF-8 das neue Dokument mit der URL des alten,
+  sonst bleibt alles, wie es ist, und ein gerade eingefügtes `iframe`
+  mit seinem ersten `about:blank` bekommt `load`. Jede andere Navigation
+  fragt erst, ob das Entladen abgebrochen wird: `beforeunload` kommt
+  sofort an das Fenster und alle Fenster darin, in Baumreihenfolge, wie
+  in den Browsern; ohne Aktivierung durch den Benutzer fragt der Browser
+  nicht nach, also bricht nichts ab. Dann holt eine Task das Dokument wie
+  seit 20c-2. Bevor es das alte ersetzt, bekommen die Dokumente der
+  Frames darin und dann das alte selbst `pagehide` (nur, wenn es sich
+  zeigt) und `unload`, beide mit dem Dokument als Ziel. Nach `load`
+  bekommt das Fenster `pageshow`. Eine neuere Navigation verdrängt eine,
+  deren Task noch wartet. `about:blank` holt nichts und ist leer. Ein
+  Ziel mit Tabulator oder Zeilenumbruch und `<` gilt als `_blank`, ein
+  `area` außerhalb des Dokuments navigiert nicht.
+- **Oberstes Fenster.** Ein anderes Dokument im obersten Fenster würde
+  Stylesheets und Darstellung der Seite ersetzen; das lädt der
+  Einbetter als neue Seite. `Page::requested_navigation` gibt die URL der
+  letzten solchen Navigation, die Seite bleibt, wie sie ist, und der
+  Bericht sagt es. `javascript:`-URLs laufen auch dort; nur ein String
+  als Ergebnis wird so gemeldet.
+- **Entladen.** Solange `beforeunload`, `pagehide` oder `unload` läuft,
+  navigiert das Fenster nicht, und `document.open()` und ein `write()`,
+  das öffnen müsste, tun nichts (*unload counter*). Gibt
+  `onbeforeunload` etwas anderes als *null* oder *undefined* zurück, wird
+  es zum String (OnBeforeUnloadEventHandler), bricht ein
+  `BeforeUnloadEvent` ab und wird dessen `returnValue`, wenn der leer
+  war; an anderen Ereignissen namens `beforeunload` bricht es nichts ab.
+  `PageTransitionEvent` hat einen Konstruktor und `persisted`, das immer
+  *false* ist, denn es gibt keinen Cache für Seiten.
+- **Verlauf.** Der Verlauf ist ein Zähler der Seite (`history.length`).
+  Eine Navigation fügt einen Eintrag hinzu (*push*) oder ersetzt den
+  aktuellen (*replace*): Ersetzt wird beim ersten `about:blank` eines
+  Frames, bei `javascript:`-URLs, bei derselben URL von derselben
+  Herkunft, mit `location.replace()` und bei `location` und `iframe`,
+  solange das Dokument noch nicht fertig geladen ist; `reload()` lässt
+  ihn, wie er ist. Ein hinzugefügter Eintrag zählt, sobald sein Dokument
+  kommt, ein Fragment sofort.
+- **`History`.** Jedes Dokument hat sein `History`-Objekt im Realm seines
+  Fensters. `pushState` und `replaceState` klonen `data` (*structured
+  clone*, Fehler als `DataCloneError`), lösen die URL gegen die
+  Basis-URL des Dokuments auf und ändern die URL des Dokuments ohne
+  `hashchange`; `state` ist der Klon im Realm des Fensters. Die neue URL
+  darf sich bei HTTP(S) in Pfad, Anfrage und Fragment unterscheiden, bei
+  `file:` in Anfrage und Fragment, sonst nur im Fragment, sonst wirft
+  das wie eine URL, die sich nicht lesen lässt, `SecurityError`; das
+  erste `about:blank` löst gegen die Basis-URL des Elternfensters auf und
+  kann so nur `pushState` ohne URL. `pushState` zählt einen Eintrag mehr,
+  außer im ersten `about:blank`. `scrollRestoration` gehört zum
+  aktuellen Eintrag, ein neues Dokument beginnt mit `auto`, andere Werte
+  als `auto` und `manual` ändern nichts. Zeigt das Fenster das Dokument
+  nicht mehr, wirft jedes Mitglied `SecurityError`.
+- Abweichungen: Es gibt keine Einträge, zu denen `go()`, `back()` und
+  `forward()` zurückkehren, also auch kein `popstate`. Weil es nie
+  zurückgeht, gibt es nie Einträge voraus: `forward()` tut zu Recht
+  nichts, `back()` nur, solange es keinen früheren gibt, sonst meldet es
+  das; `go(0)` lädt neu. Das erste `about:blank` eines Frames bekommt
+  weder `beforeunload` noch `pagehide` und `unload`. `beforeunload` hat
+  nach der Spezifikation das Fenster als Ziel; die Browser nehmen das
+  Dokument. Eine neuere Navigation verdrängt auch eine `javascript:`-URL,
+  deren Task noch wartet; nach der Spezifikation liefe sie trotzdem. Ein entferntes `iframe` bekommt kein
+  `unload`. `visibilitychange` beim Entladen und die Navigation API
+  fehlen. Formulare senden noch nicht ab (20d-2).
 
 ## Selektoren
 
@@ -1063,8 +1152,7 @@ Später oder auf anderen Spuren:
 - Von `ElementCreationOptions` lesen `createElement` und
   `createElementNS` nur `is`, und `customElementRegistry` in
   `ImportNodeOptions` wirft einen TypeError
-- `beforeunload` (die Schnittstelle `BeforeUnloadEvent` gibt es seit
-  19c), Handler aus Attributen an SVG- und MathML-Elementen, die Zeile
+- Handler aus Attributen an SVG- und MathML-Elementen, die Zeile
   eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
 - was die HTML-Elemente über ihre Attribute hinaus tun (siehe
@@ -1075,9 +1163,7 @@ Später oder auf anderen Spuren:
   Checkpoint nach der Task, nicht nach jedem Listener
 - Die Seite zeichnet nach einer Änderung am Baum noch nicht neu
 - Aus 19c: `PointerEvent` (`click()` schickt ein `MouseEvent`),
-  `popstate` und Session History, jede Navigation außer zu einem
-  Fragment (Schritt 20), `javascript:`-URLs an Links, `target` für
-  andere Fenster und `download`; `valueOf`, `@@toPrimitive` und die
+  `target` für neue Fenster und `download`; `valueOf`, `@@toPrimitive` und die
   Operationen von `Location` als [LegacyUnforgeable] am Objekt (die
   Laufzeit kennt das nur für Attribute) und `ancestorOrigins` (es gibt
   noch kein `DOMStringList`); `label` und `summary` als Aktivierung; Fokus nach CSS über
@@ -1085,7 +1171,7 @@ Später oder auf anderen Spuren:
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
-- Aus 19d: das Absenden selbst (Navigation, Schritt 20), `FormData` und
+- Aus 19d: das Absenden selbst (20d-2), `FormData` und
   das Ereignis `formdata`, die Gültigkeit (`validity`, `willValidate`,
   `checkValidity()`, `reportValidity()`, `setCustomValidity()`,
   `:invalid`) und die Prüfung vor dem Absenden, `valueAsNumber`,
@@ -1103,9 +1189,13 @@ Später oder auf anderen Spuren:
   WPT-Läufer noch nicht lädt
 - Aus 20b: die benannten Eigenschaften von `Document`
   (`document.formName`, [LegacyOverrideBuiltIns])
-- Aus 20c: Navigation in Frames (20d); Frames anderer Herkunft (M3);
-  ein Speicher, der Realms entfernter Frames freigibt; `MessagePort`,
-  `MessageChannel` und `BroadcastChannel`
+- Aus 20c: Frames anderer Herkunft (M3); ein Speicher, der Realms
+  entfernter Frames freigibt; `MessagePort`, `MessageChannel` und
+  `BroadcastChannel`
+- Aus 20d-1: neue Fenster (`_blank`, `window.open`), die Traversierung
+  des Verlaufs mit `popstate`, ein anderes Dokument im obersten Fenster
+  innerhalb der Seite, `unload` beim Entfernen eines `iframe`,
+  `visibilitychange` und die Navigation API
 
 ## Prüfung
 
@@ -1228,7 +1318,17 @@ Später oder auf anderen Spuren:
   Standards, Fehlern, `DOMException`, was sich nicht klonen lässt, und
   der Reihenfolge der Getter, `MessageEvent` mit Konstruktor,
   `initMessageEvent` und `createEvent`, Handler mit `message` und die
-  Grenze für wartende Nachrichten.
+  Grenze für wartende Nachrichten. Seit 20d-1 (`dom_tests/navigation.rs`)
+  die Navigation: `location` in einem Frame mit `beforeunload` vor und
+  `pagehide` und `unload` nach dem Laden, `pageshow`, neues `Window` und
+  Verlauf, `replace()`, `reload()` und dieselbe URL ohne neuen Eintrag,
+  Links mit Namen, `_self`, `<base target=_parent>`, `_top`, `_blank` und
+  unbekannten Namen, `javascript:`-URLs aus `src`, `location` und Links
+  mit und ohne Dokument, der *unload counter* für Navigation, `open` und
+  `write`, die Rückgabe von `onbeforeunload`, `PageTransitionEvent`,
+  `pushState` und `replaceState` mit Klon, URL und allen Fehlern,
+  `scrollRestoration`, das `History` jedes Dokuments und `SecurityError`
+  für ein Dokument, das nicht mehr gezeigt wird.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

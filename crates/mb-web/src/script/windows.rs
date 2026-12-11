@@ -137,6 +137,17 @@ pub(crate) struct WindowState {
     /// *mute iframe load flag* des Dokuments: `document.open()` kam während
     /// `load` am `iframe`, und dessen nächstes `load` entfällt.
     pub(crate) mute_iframe_load: Cell<bool>,
+    /// Ob `load` des Dokuments vorbei ist (*completely loaded*); bis dahin
+    /// ersetzt eine Navigation mit `location` den Eintrag im Verlauf.
+    pub(crate) completely_loaded: Cell<bool>,
+    /// *unload counter* des Dokuments: Solange `beforeunload`, `pagehide`
+    /// oder `unload` läuft, navigiert das Fenster nicht, und
+    /// `document.open()` tut nichts (*ignore-opens-during-unload counter*).
+    pub(crate) unload_counter: Cell<u32>,
+    /// *page showing*: ob `pageshow` schon kam und `pagehide` noch nicht.
+    pub(crate) page_showing: Cell<bool>,
+    /// Ob `history.scrollRestoration` des aktuellen Eintrags `manual` ist.
+    pub(crate) manual_scroll_restoration: Cell<bool>,
     /// Modulkarte, Importmap und was sonst zu den Modulen des Dokuments
     /// gehört.
     pub(crate) modules: RefCell<Modules>,
@@ -193,6 +204,10 @@ impl WindowState {
             navigation: Cell::new(0),
             iframe_load_in_progress: Cell::new(false),
             mute_iframe_load: Cell::new(false),
+            completely_loaded: Cell::new(false),
+            unload_counter: Cell::new(0),
+            page_showing: Cell::new(false),
+            manual_scroll_restoration: Cell::new(false),
             modules: RefCell::new(modules),
         }
     }
@@ -239,6 +254,10 @@ impl WindowState {
         self.pending_async.set(0);
         self.iframe_load_in_progress.set(false);
         self.mute_iframe_load.set(false);
+        self.completely_loaded.set(false);
+        self.unload_counter.set(0);
+        self.page_showing.set(false);
+        self.manual_scroll_restoration.set(false);
         let modules = self.modules.borrow().fresh(self.fallback_base());
         *self.modules.borrow_mut() = modules;
     }
@@ -253,6 +272,18 @@ impl WindowState {
     pub(crate) fn set_url(&self, url: Url) {
         self.base.borrow_mut().set_document_url(&url);
         *self.url.borrow_mut() = url;
+    }
+
+    /// Setzt die URL des Dokuments nach einem Sprung zu einem Fragment oder
+    /// nach `pushState` und `replaceState`. Bei `about:`-URLs bleibt die
+    /// *fallback base URL*; sie ist dort die *about base URL* oder die URL
+    /// selbst.
+    pub(crate) fn update_url(&self, url: Url) {
+        if url.scheme() == "about" {
+            self.set_blank_url(url);
+        } else {
+            self.set_url(url);
+        }
     }
 
     /// Setzt die URL eines `about:blank` (*URL and history update steps*);
