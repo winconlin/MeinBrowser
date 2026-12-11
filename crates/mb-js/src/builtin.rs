@@ -67,10 +67,12 @@ pub struct BuiltinCall<'a, 'l> {
     pub function: Local<'l>,
     /// Ihr [[Realm]], der aktuelle Realm des Aufrufs.
     pub realm: RealmId,
-    /// Der aktuelle Realm vor dem Aufruf: der des Skripts oder der
-    /// Funktion, die aufrief, `None`, wenn der Host selbst aufrief. Er
-    /// nähert den *incumbent realm* von HTML, etwa für die Herkunft einer
-    /// Nachricht aus `postMessage`.
+    /// Der Realm des Skripts oder der Funktion mit ECMAScript-Code, die
+    /// zuletzt einen Befehl ausführte, auch wenn eingebaute Funktionen wie
+    /// `call` oder `Reflect.apply` dazwischen liegen. Ohne einen solchen
+    /// Rahmen ist es der aktuelle Realm vor dem Aufruf, `None`, wenn der
+    /// Host selbst aufrief. Er nähert den *incumbent realm* von HTML, etwa
+    /// für den Absender einer Nachricht aus `postMessage`.
     pub caller_realm: Option<RealmId>,
     /// Der Wert von `this`; bei [[Construct]] nicht initialisiert und
     /// *undefined*.
@@ -247,7 +249,9 @@ pub(crate) fn call_builtin<'s>(
     let Some((builtin, realm)) = found else {
         return Err(agent.throw_error(ErrorKind::TypeError));
     };
-    let caller_realm = agent.current_realm();
+    // Eingebaute Funktionen haben kein ScriptOrModule und zählen für den
+    // *incumbent realm* nicht (HTML 8.1.4.3).
+    let caller_realm = agent.script_realm().or(agent.current_realm());
     let call = BuiltinCall {
         function,
         realm,

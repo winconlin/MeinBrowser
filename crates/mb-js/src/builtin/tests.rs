@@ -6056,3 +6056,69 @@ fn shared_array_buffers_survive_collections() {
     finish_and_collect(&mut agent);
     assert_eq!(agent.heap().external_bytes(), 0);
 }
+
+/// Gibt zurück, ob der Realm des Aufrufers ihr eigener ist.
+fn called_from_own_realm<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let own = call.caller_realm == Some(call.realm);
+    Ok(agent.heap().local(scope, Value::boolean(own)))
+}
+
+static CALLED_FROM_OWN_REALM: Builtin = Builtin {
+    name: "own",
+    length: 0,
+    constructor: false,
+    behaviour: called_from_own_realm,
+};
+
+#[test]
+fn the_caller_realm_skips_built_in_functions() {
+    let (mut agent, first) = agent_with(true);
+    let second = agent.create_realm().expect("Speicher");
+    agent.scope(|agent, scope| {
+        for (realm, other, name) in [(first, second, "b"), (second, first, "a")] {
+            let global = agent.global_object(scope, realm);
+            let other = agent.global_object(scope, other);
+            let key = agent.key_from_units(scope, &units(name)).expect("Speicher");
+            create_data_property_or_throw(agent, scope, global, key, other).expect("Eigenschaft");
+        }
+        let global = agent.global_object(scope, first);
+        define_builtin_function(agent, scope, first, global, &CALLED_FROM_OWN_REALM)
+            .expect("Funktion");
+    });
+    // Aus dem eigenen Realm, auch über `call`, `apply` und `Reflect.apply`
+    // des anderen; ein Callback zählt mit seinem eigenen Realm.
+    let cases = [
+        (first, "own()", "true"),
+        (first, "b.Function.prototype.call.call(own)", "true"),
+        (first, "b.Reflect.apply(own, null, [])", "true"),
+        (
+            first,
+            "b.Function.prototype.apply.call(b.Function.prototype.call, own)",
+            "true",
+        ),
+        (first, "b.Array.prototype.map.call([1], own)[0]", "true"),
+        (
+            first,
+            "b.Array.prototype.map.call([1], function () { return own(); })[0]",
+            "true",
+        ),
+        // Aus dem anderen Realm, auch über `call` und `Reflect.apply` des
+        // eigenen.
+        (second, "a.own()", "false"),
+        (second, "a.own.call()", "false"),
+        (second, "a.Reflect.apply(a.own, null, [])", "false"),
+        (second, "a.Array.prototype.map.call([1], a.own)[0]", "false"),
+        (
+            second,
+            "a.Array.prototype.map.call([1], a.eval('(function () { return own(); })'))[0]",
+            "true",
+        ),
+    ];
+    for (realm, source, expected) in cases {
+        assert_eq!(run(&mut agent, realm, source), expected, "{source}");
+    }
+}

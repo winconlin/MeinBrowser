@@ -853,7 +853,7 @@ fn run_frames(
             base: top.base,
             accumulator,
         };
-        agent.replace_current_realm(Some(top.realm));
+        agent.enter_frame_realm(top.realm);
         let flow = match agent.scope(|agent, inner| frame.step(agent, inner, &instruction)) {
             Ok(flow) => flow,
             Err(Abrupt::Throw) => {

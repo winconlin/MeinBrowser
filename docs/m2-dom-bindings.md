@@ -817,7 +817,8 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   `message` am Fenster, mit dem Klon im Realm des Empfängers, der
   serialisierten Herkunft des Absenders als `origin` und seinem
   `WindowProxy` als `source`. Absender (*incumbent*) ist das Fenster des
-  Realms, aus dem `postMessage` gerufen wurde. `targetOrigin` ist `*`,
+  Skripts, das `postMessage` rief, auch über eingebaute Funktionen wie
+  `call` aus einem anderen Realm. `targetOrigin` ist `*`,
   `/` für die Herkunft des Absenders oder eine URL, sonst kommt
   `SyntaxError`; passt die Herkunft des Empfängers bei der Zustellung
   nicht, oder hat er keinen Browsing-Kontext mehr, kommt nichts an. Die
@@ -1218,9 +1219,10 @@ Später oder auf anderen Spuren:
   Fenster als Ziel von Ereignissen und `document.write()`. Seit 20c-3
   (`dom_tests/messaging.rs`) Nachrichten zwischen Fenstern: die
   Zustellung in eigener Task mit `origin`, `source` und Klon im Realm des
-  Empfängers in beide Richtungen, jede Form von `targetOrigin` und die
-  Auflösung der Overloads mit allen Fehlern und der Reihenfolge der
-  Getter, gemeinsame Herkunft lokaler Dateien, Frames, die vor der
+  Empfängers in beide Richtungen, der Absender hinter `call`, `apply`
+  und `Reflect.apply` eines anderen Realms, jede Form von
+  `targetOrigin` und die Auflösung der Overloads mit allen Fehlern und
+  der Reihenfolge der Getter, gemeinsame Herkunft lokaler Dateien, Frames, die vor der
   Zustellung gehen oder navigieren, übertragene ArrayBuffer mit Sichten
   und alle Fehler beim Übertragen, `structuredClone` mit den Werten des
   Standards, Fehlern, `DOMException`, was sich nicht klonen lässt, und

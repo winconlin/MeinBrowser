@@ -40,9 +40,9 @@
 //! verwirft. Den Wert klonen [`mb_js::platform::structured_serialize`] und
 //! [`mb_js::platform::structured_deserialize`]; die Herkunft, das Ziel und
 //! die Task einer Nachricht stehen in [`crate::script::messaging`]. Der
-//! Absender (*incumbent settings object*) ist das Fenster des Realms, aus
-//! dem `postMessage` gerufen wurde
-//! ([`mb_js::builtin::BuiltinCall::caller_realm`]).
+//! Absender (*incumbent settings object*) ist das Fenster des Skripts, das
+//! `postMessage` rief, auch über eingebaute Funktionen wie `call` aus einem
+//! anderen Realm ([`mb_js::builtin::BuiltinCall::caller_realm`]).
 
 #![forbid(unsafe_code)]
 
