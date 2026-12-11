@@ -45,6 +45,7 @@ pub(crate) mod html_element;
 pub(crate) mod iframe;
 pub(crate) mod location;
 pub(crate) mod markup;
+pub(crate) mod messaging;
 pub(crate) mod node;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;

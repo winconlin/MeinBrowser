@@ -27,12 +27,13 @@ use mb_js::host::{Host, RejectionOperation, system_time};
 use mb_js::key::PropertyKey;
 use mb_js::module::{LoadPayload, ModuleId, ModuleRequest, Referrer};
 use mb_js::operations::{call, delete_property_or_throw, is_callable};
-use mb_js::platform::{self, DOM_EXCEPTION};
+use mb_js::platform::{self, DOM_EXCEPTION, Serialized};
 use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
 use mb_url::Url;
 
 use super::frames::NavigationTarget;
+use super::messaging::WindowOrigin;
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules, SharedLoad};
 use super::windows::{DocumentInfo, NewWindow, WindowState, window_id};
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
@@ -59,6 +60,7 @@ use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::location::LOCATION;
 use crate::bindings::measure;
+use crate::bindings::messaging::MESSAGE_EVENT;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
@@ -160,6 +162,18 @@ pub(super) enum Task {
     /// Das Ereignis `select` an einem `input` oder `textarea`, dessen
     /// Auswahl sich geändert hat (*user interaction task source*).
     Select(NodeId),
+    /// Eine Nachricht von `postMessage` an das Fenster mit der Nummer
+    /// `window` (*posted message task source*, [`super::messaging`]):
+    /// serialisiert, mit der Herkunft und dem Realm des Absenders, dem Ziel
+    /// (`None` für `*`) und den Bytes, die sie außerhalb des Heaps belegt.
+    Message {
+        window: usize,
+        message: Serialized,
+        origin: String,
+        source: RealmId,
+        target: Option<WindowOrigin>,
+        bytes: usize,
+    },
 }
 
 /// Was der Host zwischen den Läufen hält.
@@ -295,6 +309,9 @@ pub(crate) struct WindowHost {
     pending_select: RefCell<BTreeSet<NodeId>>,
     /// Die Elemente, deren `focus()` gerade läuft (*locked for focus*).
     pub(crate) focus_locked: RefCell<BTreeSet<NodeId>>,
+    /// Wie viele Bytes die Nachrichten in der Warteschlange außerhalb des
+    /// Heaps belegen ([`super::MAX_MESSAGE_BYTES`]).
+    pub(super) message_bytes: Cell<usize>,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -353,6 +370,7 @@ impl WindowHost {
             resetting: RefCell::new(BTreeSet::new()),
             pending_select: RefCell::new(BTreeSet::new()),
             focus_locked: RefCell::new(BTreeSet::new()),
+            message_bytes: Cell::new(0),
         }
     }
 
@@ -1447,6 +1465,7 @@ impl Host for WindowHost {
             &HASH_CHANGE_EVENT,
             &BEFORE_UNLOAD_EVENT,
             &SUBMIT_EVENT,
+            &MESSAGE_EVENT,
             &LOCATION,
             &NODE,
             &NODE_LIST,

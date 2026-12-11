@@ -765,6 +765,19 @@ def main():
           b"<script>document.write('<p>geschrieben</p>')</script>"
           + part + b"export var v = 'modul';"
           + part + b"<title>Drei</title>")
+    write("page-scripts", "post-message", "<!doctype html><body><script>var log = [];"
+          "onmessage = function (e) { log.push(e.data.n, e.origin, e.source === frames[0], e.data.b.byteLength); };"
+          "</script><iframe srcdoc=\"<script>onmessage = function (e) { var b = e.data;"
+          " parent.postMessage({ n: new Uint8Array(b)[0], b: b }, '/', [b]); };</script>\"></iframe>"
+          "<script>var w = frames[0], b = new ArrayBuffer(2); new Uint8Array(b)[0] = 7;"
+          "onload = function () { w.postMessage(b, '*', [b]); log.push(b.byteLength); };"
+          "var c = structuredClone(new Map([[1, { d: new Date(0), r: /x/g, e: new RangeError('m') }]]));"
+          "log.push(c.get(1).e.name);"
+          "try { postMessage(1, 'x'); } catch (e) { log.push(e.name); }"
+          "try { structuredClone(window); } catch (e) { log.push(e.name); }"
+          "var m = new MessageEvent('message', { data: 'd', source: w }); log.push(m.source === w, m.ports.length);"
+          "w.postMessage('weg', 'https://anders.test');"
+          "</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

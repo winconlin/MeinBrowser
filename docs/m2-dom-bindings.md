@@ -10,7 +10,7 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
 `location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`
-und `dom_parsing.rs`, seit 20c `iframe.rs`),
+und `dom_parsing.rs`, seit 20c `iframe.rs`, seit 20c-3 `messaging.rs`),
 die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
@@ -437,15 +437,16 @@ die WPT prüft, HTML aber nicht kennt.
   XML-Dokumenten werfen die Getter und Setter `NotSupportedError`, denn es
   fehlen *XML serialization* und der Fragment-Parser für XML.
 - **Ereignisse aus Skripten.** `CustomEvent`, die Ereignisse aus UI Events
-  und CSSOM View und `HashChangeEvent` haben Konstruktoren mit ihren
-  Wörterbüchern und die alten `init…Event`, die während des Versands
-  nichts ändern. Ihre Felder liegen in derselben Zelle wie die von `Event`.
+  und CSSOM View, `HashChangeEvent` und seit 20c-3 `MessageEvent` haben
+  Konstruktoren mit ihren Wörterbüchern und die alten `init…Event`, die
+  während des Versands nichts ändern. Ihre Felder liegen in derselben
+  Zelle wie die von `Event`.
   Ohne Layout ist `pageX` gleich `clientX`, `offsetX` ebenso.
   `document.createEvent()` kennt die Namen aus dem DOM Standard ohne
   Rücksicht auf Groß- und Kleinschreibung bis auf die Schnittstellen, die
   es noch nicht gibt (`DeviceMotionEvent`, `DeviceOrientationEvent`,
-  `DragEvent`, `MessageEvent`, `StorageEvent`, `TouchEvent`); für sie
-  wirft es `NotSupportedError` wie für unbekannte Namen. `window.event`
+  `DragEvent`, `StorageEvent`, `TouchEvent`); für sie wirft es
+  `NotSupportedError` wie für unbekannte Namen. `window.event`
   ist das Ereignis, das gerade ein Listener bekommt (*current event*),
   sonst *undefined*.
 - **`click()` und Aktivierung.** `click()` schickt ein `MouseEvent`
@@ -809,6 +810,28 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   Namen ihres Browsing-Kontexts stehen Frames auch am `window`
   ([Benannte Elemente](#benannte-elemente-am-window-20b)).
   `getSVGDocument()` gibt *null*, denn SVG-Dokumente lädt kein Frame.
+- **Nachrichten (20c-3).** `postMessage` am `Window` serialisiert die
+  Nachricht mit den übertragenen ArrayBuffern sofort und stellt sie in
+  einer eigenen Task zu (*posted message task source*,
+  `bindings/messaging.rs`, `script/messaging.rs`): als `MessageEvent`
+  `message` am Fenster, mit dem Klon im Realm des Empfängers, der
+  serialisierten Herkunft des Absenders als `origin` und seinem
+  `WindowProxy` als `source`. Absender (*incumbent*) ist das Fenster des
+  Realms, aus dem `postMessage` gerufen wurde. `targetOrigin` ist `*`,
+  `/` für die Herkunft des Absenders oder eine URL, sonst kommt
+  `SyntaxError`; passt die Herkunft des Empfängers bei der Zustellung
+  nicht, oder hat er keinen Browsing-Kontext mehr, kommt nichts an. Die
+  Herkunft eines Fensters folgt aus der URL seines Dokuments;
+  `about:blank` und `about:srcdoc` erben die des Elternfensters, und alle
+  lokalen Dateien haben eine gemeinsame, die wie jede opake als `null`
+  serialisiert. Lässt sich eine Nachricht beim Empfänger nicht
+  deserialisieren, kommt `messageerror`. `structuredClone` klont im Realm
+  des Fensters. Was sich klonen lässt, steht in
+  [m2-bindings-laufzeit.md](m2-bindings-laufzeit.md#strukturiertes-klonen-seit-20c-3).
+  Wartende Nachrichten belegen höchstens 64 MiB außerhalb des Heaps
+  (`MAX_MESSAGE_BYTES`); darüber wirft `postMessage` `DataCloneError`, wie
+  Chromium bei zu wenig Speicher. `MessagePort`, `MessageChannel` und
+  `BroadcastChannel` fehlen; `ports` ist immer leer.
 - **Grenzen.** Eine Seite legt höchstens 256 Fenster an, das oberste
   mitgezählt (`MAX_FRAMES`), und Frames stecken höchstens 10 tief
   (`MAX_FRAME_DEPTH`, wie Gecko). Darüber bleibt ein `iframe` ohne
@@ -821,7 +844,7 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
 - Abweichungen: Frames anderer Herkunft (auch `data:`) und
   `javascript:`-URLs laden bis M3 und 20d nicht; der Frame bleibt beim
   ersten `about:blank`, und der Bericht sagt es. Damit gibt es auch keine
-  Prüfung der Herkunft. `postMessage` fehlt noch (20c-3), ebenso
+  Prüfung der Herkunft beim Zugriff auf andere Fenster. Es fehlen noch
   `location` und `history` für Navigationen (20d); bis dahin lädt auch
   ein `src`, das sich nur im Fragment unterscheidet, das Dokument neu.
   Den *entry realm* nähert der Realm des äußersten Rahmens auf dem
@@ -1079,11 +1102,9 @@ Später oder auf anderen Spuren:
   WPT-Läufer noch nicht lädt
 - Aus 20b: die benannten Eigenschaften von `Document`
   (`document.formName`, [LegacyOverrideBuiltIns])
-- Aus 20c: `srcdoc`, Dateien und Navigation in Frames, `postMessage`,
-  `window.name`, Module, Importmaps, `open`, `write` und `close` in Frames
-  (20c-2 und 20d); `unhandledrejection` am Fenster des Realms; Frames
-  anderer Herkunft (M3); ein Speicher, der Realms entfernter Frames
-  freigibt
+- Aus 20c: Navigation in Frames (20d); Frames anderer Herkunft (M3);
+  ein Speicher, der Realms entfernter Frames freigibt; `MessagePort`,
+  `MessageChannel` und `BroadcastChannel`
 
 ## Prüfung
 
@@ -1194,7 +1215,18 @@ Später oder auf anderen Spuren:
   Dokuments, Template-Inhalte in ihrem trägen Dokument, URLs in UTF-8
   gegen `about:blank` und was einem Dokument ohne Browsing-Kontext fehlt:
   Skripte, Handler aus Attributen, Handler des Fensters, Fokus, das
-  Fenster als Ziel von Ereignissen und `document.write()`.
+  Fenster als Ziel von Ereignissen und `document.write()`. Seit 20c-3
+  (`dom_tests/messaging.rs`) Nachrichten zwischen Fenstern: die
+  Zustellung in eigener Task mit `origin`, `source` und Klon im Realm des
+  Empfängers in beide Richtungen, jede Form von `targetOrigin` und die
+  Auflösung der Overloads mit allen Fehlern und der Reihenfolge der
+  Getter, gemeinsame Herkunft lokaler Dateien, Frames, die vor der
+  Zustellung gehen oder navigieren, übertragene ArrayBuffer mit Sichten
+  und alle Fehler beim Übertragen, `structuredClone` mit den Werten des
+  Standards, Fehlern, `DOMException`, was sich nicht klonen lässt, und
+  der Reihenfolge der Getter, `MessageEvent` mit Konstruktor,
+  `initMessageEvent` und `createEvent`, Handler mit `message` und die
+  Grenze für wartende Nachrichten.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

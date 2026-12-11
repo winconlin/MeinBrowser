@@ -153,6 +153,22 @@ fn this_time_value(agent: &mut Agent, value: Local<'_>) -> Completion<f64> {
 }
 
 /// Setzt [[DateValue]] eines Date-Objekts.
+/// Ein neues Date-Objekt mit `prototype` und [[DateValue]] `value`.
+pub(super) fn date_create<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    prototype: Local<'_>,
+    value: f64,
+) -> Completion<Local<'s>> {
+    let shape = agent.empty_shape(scope);
+    let object =
+        agent
+            .heap_mut()
+            .alloc_object(scope, ObjectClass::Date, INLINE, shape, Some(prototype))?;
+    set_time_value(agent, object, value);
+    Ok(object)
+}
+
 fn set_time_value(agent: &Agent, object: Local<'_>, value: f64) {
     let heap = agent.heap();
     if let Kind::Object(reference) = heap.get(object).kind() {

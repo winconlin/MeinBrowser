@@ -773,6 +773,27 @@ fn buffer_object<'s>(
     Ok(object)
 }
 
+/// Ein neuer ArrayBuffer mit `prototype` um den Block `block`, eine Zelle
+/// aus Bytes, wie [`data_block_local`] sie liefert; `max_byte_length` ist
+/// `Some` für einen veränderlichen. Für StructuredDeserialize, das den
+/// Block eines geklonten oder übertragenen ArrayBuffer übernimmt.
+pub(crate) fn array_buffer_with_block<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    prototype: Local<'_>,
+    block: Local<'_>,
+    max_byte_length: Option<u64>,
+) -> Completion<Local<'s>> {
+    buffer_object(
+        agent,
+        scope,
+        ObjectClass::ArrayBuffer,
+        prototype,
+        block,
+        max_byte_length,
+    )
+}
+
 /// Ersetzt [[ArrayBufferData]] eines ArrayBuffer durch `block`, etwa nach
 /// `resize`.
 pub(crate) fn set_data_block(agent: &Agent, buffer: Local<'_>, block: Local<'_>) {

@@ -17,9 +17,9 @@ use crate::realm::RealmId;
 use crate::value::{Kind, Value};
 
 /// Der Platz mit dem Namen (*name*).
-const NAME: usize = 0;
+pub(crate) const NAME: usize = 0;
 /// Der Platz mit der Nachricht (*message*).
-const MESSAGE: usize = 1;
+pub(crate) const MESSAGE: usize = 1;
 
 static OBJECT: Builtin = Builtin {
     name: "DOMException",

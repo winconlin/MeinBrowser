@@ -110,7 +110,7 @@ pub(crate) fn constructor_intrinsic(kind: ElementType) -> Intrinsic {
 }
 
 /// Der Prototyp zu einer Art von Elementen als Intrinsic.
-fn prototype_intrinsic(kind: ElementType) -> Intrinsic {
+pub(super) fn prototype_intrinsic(kind: ElementType) -> Intrinsic {
     match kind {
         ElementType::Int8 => Intrinsic::Int8ArrayPrototype,
         ElementType::Uint8 => Intrinsic::Uint8ArrayPrototype,

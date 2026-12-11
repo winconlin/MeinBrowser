@@ -67,6 +67,11 @@ pub struct BuiltinCall<'a, 'l> {
     pub function: Local<'l>,
     /// Ihr [[Realm]], der aktuelle Realm des Aufrufs.
     pub realm: RealmId,
+    /// Der aktuelle Realm vor dem Aufruf: der des Skripts oder der
+    /// Funktion, die aufrief, `None`, wenn der Host selbst aufrief. Er
+    /// nähert den *incumbent realm* von HTML, etwa für die Herkunft einer
+    /// Nachricht aus `postMessage`.
+    pub caller_realm: Option<RealmId>,
     /// Der Wert von `this`; bei [[Construct]] nicht initialisiert und
     /// *undefined*.
     pub this: Local<'l>,
@@ -242,9 +247,11 @@ pub(crate) fn call_builtin<'s>(
     let Some((builtin, realm)) = found else {
         return Err(agent.throw_error(ErrorKind::TypeError));
     };
+    let caller_realm = agent.current_realm();
     let call = BuiltinCall {
         function,
         realm,
+        caller_realm,
         this,
         arguments,
         new_target,

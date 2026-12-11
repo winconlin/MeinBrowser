@@ -220,6 +220,20 @@ fn data_view_constructor<'s>(
     {
         return Err(agent.throw_error(ErrorKind::RangeError));
     }
+    data_view_create(agent, scope, prototype, buffer, view_byte_length, offset)
+}
+
+/// Ein neuer DataView mit `prototype` auf `buffer`, mit [[ByteLength]]
+/// `byte_length` (`None` für ~auto~) und [[ByteOffset]] `byte_offset`;
+/// der Aufrufer hat die Grenzen geprüft.
+pub(super) fn data_view_create<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    prototype: Local<'_>,
+    buffer: Local<'_>,
+    byte_length: Option<u64>,
+    byte_offset: u64,
+) -> Completion<Local<'s>> {
     let shape = agent.empty_shape(scope);
     let object = agent.heap_mut().alloc_object(
         scope,
@@ -233,12 +247,36 @@ fn data_view_constructor<'s>(
         heap.set_data_view_field(reference, VIEWED_BUFFER, heap.get(buffer));
         // Beide liegen unter der Länge des Blocks und sind als Number
         // exakt.
-        let length =
-            view_byte_length.map_or(Value::UNDEFINED, |length| Value::number(length as f64));
+        let length = byte_length.map_or(Value::UNDEFINED, |length| Value::number(length as f64));
         heap.set_data_view_field(reference, BYTE_LENGTH, length);
-        heap.set_data_view_field(reference, BYTE_OFFSET, Value::number(offset as f64));
+        heap.set_data_view_field(reference, BYTE_OFFSET, Value::number(byte_offset as f64));
     }
     Ok(object)
+}
+
+/// Die internen Felder des DataView `value` für StructuredSerialize:
+/// [[ViewedArrayBuffer]], [[ByteLength]] (`None` für ~auto~) und
+/// [[ByteOffset]], dazu ob die Sicht außerhalb ihres ArrayBuffer liegt
+/// (IsViewOutOfBounds). `None` für andere Werte.
+pub(super) fn data_view_parts<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    value: Local<'_>,
+) -> Option<(Local<'s>, Option<u64>, u64, bool)> {
+    let heap = agent.heap();
+    if !matches!(heap.get(value).kind(), Kind::Object(object)
+        if heap.object_class(object) == Some(ObjectClass::DataView))
+    {
+        return None;
+    }
+    let view = require_data_view(agent, scope, value).ok()?;
+    let out_of_bounds = view_byte_length(agent, &view).is_none();
+    Some((
+        view.buffer,
+        view.byte_length.map(|length| length as u64),
+        view.byte_offset as u64,
+        out_of_bounds,
+    ))
 }
 
 // Die Getter

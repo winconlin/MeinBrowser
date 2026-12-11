@@ -288,6 +288,10 @@ Laden eines Graphen), `script/import_map.rs` (HTML, Abschnitt 8.1.5) und
   Nummer wieder an (*clean up after running a callback*), und
   `clearTimeout` und `clearInterval` nehmen aus derselben Liste. Ein Zeitgeber mit Text statt Funktion läuft als
   klassisches Skript.
+- Eine Nachricht aus `postMessage` (seit 20c-3) wartet serialisiert als
+  eigene Task (*posted message task source*). Hält die Seite an oder
+  kommt die Nachricht nicht an, gibt die Task ihre Handles frei
+  ([m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c)).
 
 ## Uhr
 
@@ -311,6 +315,7 @@ endet `run_until_idle` erst dort.
 | `Scripting::page_steps` | `PAGE_STEPS` = ohne Grenze | Alle Tasks und Skripte einer Seite zusammen, ohne `Page::evaluate`. Jede Task und jedes Skript kostet dazu `TASK_COST` = 1.000 für die Arbeit des Hosts, die keine Schritte zählt, und ihre Quote ist höchstens so groß wie der Rest; ist er verbraucht, hält die Seite an wie bei vollem Heap. Das Fuzz-Ziel `page-scripts` setzt eine Grenze, damit jede Seite ein Ende findet (seit 17e). |
 | `Scripting::heap_bytes` | `HEAP_BYTES` = 256 MiB | Die Seite verwirft ihre Tasks und Zeitgeber und führt keine Skripte mehr aus. |
 | `MAX_TIMERS` | 65.536 | `setTimeout` und `setInterval` werfen einen RangeError. |
+| `MAX_MESSAGE_BYTES` | 64 MiB außerhalb des Heaps für Nachrichten aus `postMessage`, die noch warten (seit 20c-3) | `postMessage` wirft einen DataCloneError, wie Chromium bei zu wenig Speicher. |
 | `MAX_REPORTS` | 1.024 | Weitere Berichte werden nur gezählt. |
 | `Scripting::dom_bytes` | `DOM_BYTES` = 256 MiB für neue Knoten und Geschriebenes | Wie beim Heap; die Arbeit am Baum kostet zudem Quote ([m2-dom-bindings.md](m2-dom-bindings.md)), `document.write` einen Schritt je Codeeinheit. |
 | `Scripting::parser_bytes` | `PARSER_BYTES` = 256 MiB für alles, was der Parser der Seite oder von `document.open()` anlegt | Der Parser verwirft den Rest der Eingabe und endet wie am Dateiende, ohne Bericht. |
@@ -362,7 +367,8 @@ testharness.js geht so die Kette der Fenster hinauf (`while (w !=
 w.parent)`). Dazu sieht der
 Realm DOMException. Seit 17d ist `EventTarget` die Elternschnittstelle,
 und `document` gibt das Dokument; dazu sieht der Realm die Schnittstellen
-aus [m2-dom-bindings.md](m2-dom-bindings.md).
+aus [m2-dom-bindings.md](m2-dom-bindings.md). Seit 20c-3 hat es
+`postMessage` und aus `WindowOrWorkerGlobalScope` `structuredClone`.
 
 ## Was noch fehlt
 

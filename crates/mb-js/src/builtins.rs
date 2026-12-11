@@ -64,6 +64,7 @@ mod regexp;
 mod set;
 mod shared_array_buffer;
 mod string;
+pub(crate) mod structured_clone;
 mod symbol;
 mod temporal;
 mod typed_array;

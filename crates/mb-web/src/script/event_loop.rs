@@ -27,6 +27,7 @@ use super::host::{
     release_timer, report_error, report_exception, report_value, update_readiness,
 };
 use super::inserted;
+use super::messaging;
 use super::modules::{LoadFile, ModuleScript};
 use super::parser::{self, with_parser};
 use super::windows::{NewWindow, WindowState};
@@ -784,10 +785,17 @@ impl Scripts {
         self.start_budget();
         if self.stopped {
             // Die Seite hält gerade an; die Task kommt nicht mehr dran.
-            if let Task::Rejections(promises) = task {
-                for (promise, _) in promises {
-                    self.agent.heap_mut().release(promise);
+            match task {
+                Task::Rejections(promises) => {
+                    for (promise, _) in promises {
+                        self.agent.heap_mut().release(promise);
+                    }
                 }
+                Task::Message { message, bytes, .. } => {
+                    messaging::dequeued(&self.host, bytes);
+                    message.release(&mut self.agent);
+                }
+                _ => {}
             }
             return;
         }
@@ -875,6 +883,26 @@ impl Scripts {
                             agent, scope, host, &window, &old_url, &new_url,
                         )
                     });
+                }
+            }
+            Task::Message {
+                window,
+                message,
+                origin,
+                source,
+                target,
+                bytes,
+            } => {
+                messaging::dequeued(&self.host, bytes);
+                let window = self
+                    .host
+                    .window(window)
+                    .filter(|window| messaging::accepts(&self.host, window, target.as_ref()));
+                match window {
+                    Some(window) => self.run_host_steps(|agent, scope, host| {
+                        messaging::deliver(agent, scope, host, &window, message, &origin, source)
+                    }),
+                    None => message.release(&mut self.agent),
                 }
             }
             Task::Reopened(window) => {
