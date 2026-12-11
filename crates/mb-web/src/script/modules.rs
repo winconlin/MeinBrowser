@@ -1,6 +1,9 @@
 //! Modulskripte und Importmaps eines Fensters (HTML, Abschnitte 8.1.4.2,
 //! 8.1.5 und 8.1.6.7): die Modulkarte, HostLoadImportedModule und das Laden
-//! eines Modulgraphen.
+//! eines Modulgraphen. Jedes Fenster hat seine eigenen ([`Modules`] in
+//! [`super::windows::WindowState`]): Ein Modul gehört zum Realm, in dem es
+//! entstand. Bekommt ein Fenster ein neues Dokument, beginnt es mit einer
+//! leeren Modulkarte, wie mit einem neuen *environment settings object*.
 //!
 //! Lokale Dateien liegen sofort vor, also lädt ein Graph in einem Zug, und
 //! [`Agent::load_requested_modules`] ist bei der Rückkehr schon fertig. Ein
@@ -16,6 +19,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use mb_js::PromiseState;
 use mb_js::agent::{Abrupt, Agent, Completion, ErrorKind, Exception};
@@ -23,6 +27,7 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::conversion::to_string;
 use mb_js::heap::{Local, Scope};
 use mb_js::module::{ModuleId, ModuleRequest, Referrer};
+use mb_js::platform;
 use mb_js::platform::idl::string_units;
 use mb_js::realm::RealmId;
 use mb_js::script::ScriptError;
@@ -35,6 +40,9 @@ use super::import_map::{ImportMap, ImportMapError, ResolvedModule, parse_import_
 /// Lädt eine Datei für die Seite, aus ihrem Budget; `None`, wenn es nicht
 /// geht.
 pub(crate) type LoadFile = Box<dyn Fn(&Url) -> Option<Vec<u8>>>;
+
+/// [`LoadFile`], geteilt von allen Fenstern der Seite.
+pub(crate) type SharedLoad = Rc<dyn Fn(&Url) -> Option<Vec<u8>>>;
 
 /// Die Art eines Moduls (*module type*). CSS- und Textmodule kommen später.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,7 +84,7 @@ enum Entry {
 
 /// Was ein Fenster über seine Module weiß.
 pub(crate) struct Modules {
-    load: LoadFile,
+    load: SharedLoad,
     /// Die Basis-URL des Dokuments, für `import()` aus klassischen
     /// Skripten und für eingebettete Module.
     document_base: Url,
@@ -94,7 +102,7 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    pub(crate) fn new(load: LoadFile, document_base: Url) -> Modules {
+    pub(crate) fn new(load: SharedLoad, document_base: Url) -> Modules {
         Modules {
             load,
             document_base,
@@ -106,9 +114,10 @@ impl Modules {
         }
     }
 
-    /// Lädt die Datei hinter `url` aus dem Budget der Seite.
-    pub(crate) fn load(&self, url: &Url) -> Option<Vec<u8>> {
-        (self.load)(url)
+    /// Leere Module für ein neues Dokument mit der Basis-URL
+    /// `document_base`, die Dateien wie diese laden.
+    pub(crate) fn fresh(&self, document_base: Url) -> Modules {
+        Modules::new(Rc::clone(&self.load), document_base)
     }
 
     pub(crate) fn set_document_base(&mut self, base: Url) {
@@ -369,8 +378,13 @@ fn import_meta_resolve<'s>(
     let specifier = to_string(agent, scope, call.argument(agent, scope, 0))?;
     let specifier = String::from_utf16_lossy(&string_units(agent, specifier));
     let host = window_host(agent)?;
+    // Die Funktion gehört zum Realm ihres Moduls und läuft in ihm.
+    let window = match platform::current_realm(agent) {
+        Some(realm) => host.window_or_top(realm),
+        None => host.top(),
+    };
     let resolved = match Url::parse(&base, None) {
-        Ok(base) => host.modules.borrow_mut().resolve(&base, &specifier),
+        Ok(base) => window.modules.borrow_mut().resolve(&base, &specifier),
         Err(_) => Err(String::new()),
     };
     let Ok(url) = resolved else {

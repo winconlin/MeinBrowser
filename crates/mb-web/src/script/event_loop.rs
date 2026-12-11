@@ -3,9 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+mod navigation;
+
 use std::rc::Rc;
 
-use mb_base::Budget;
+use mb_base::{Budget, DomString};
 use mb_dom::NodeId;
 use mb_html::DocumentParser;
 use mb_js::PromiseState;
@@ -21,13 +23,13 @@ use mb_url::Url;
 
 use super::element::Prepared;
 use super::host::{
-    HostDocument, Task, WindowHost, fire_at_document, fire_at_element, fire_load, notify_rejection,
+    HostDocument, Task, WindowHost, fire_at_document, fire_at_element, notify_rejection,
     release_timer, report_error, report_exception, report_value, update_readiness,
 };
 use super::inserted;
-use super::modules::{LoadFile, ModuleScript, Modules};
-use super::parser;
-use super::windows::NewWindow;
+use super::modules::{LoadFile, ModuleScript};
+use super::parser::{self, with_parser};
+use super::windows::{NewWindow, WindowState};
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
 use crate::bindings::event_handlers;
 
@@ -77,13 +79,10 @@ pub(crate) struct Scripts {
     /// Ob der Heap voll war oder die Quote der Seite verbraucht ist; dann
     /// laufen keine Skripte mehr.
     stopped: bool,
-    /// Ob die Task für `DOMContentLoaded` gelaufen ist.
-    content_loaded: bool,
-    /// Ob die Task für `load` schon in der Warteschlange steht.
-    load_queued: bool,
     /// Die Promises aus Evaluate von Modulskripten, die noch offen sind
-    /// (Top-Level-`await`); eine Ablehnung kommt in den Bericht.
-    evaluations: Vec<Persistent>,
+    /// (Top-Level-`await`), mit dem Realm des Moduls; eine Ablehnung kommt
+    /// in den Bericht.
+    evaluations: Vec<(Persistent, RealmId)>,
 }
 
 impl std::fmt::Debug for Scripts {
@@ -111,12 +110,7 @@ impl Scripts {
             ..Options::default()
         })
         .ok()?;
-        let base = info.base.current().clone();
-        let host = Rc::new(WindowHost::new(
-            scripting.clock,
-            Modules::new(load, base),
-            &info,
-        ));
+        let host = Rc::new(WindowHost::new(scripting.clock, Rc::from(load), &info));
         agent.set_host(Rc::<WindowHost>::clone(&host));
         let realm = agent.create_realm().ok()?;
         let document = info.document.borrow().root();
@@ -130,6 +124,7 @@ impl Scripts {
             encoding: info.encoding,
             base: info.base,
             readiness: DocumentReadiness::Loading,
+            name: DomString::default(),
         });
         let steps = scripting.task_steps.min(scripting.page_steps);
         Some(Scripts {
@@ -142,8 +137,6 @@ impl Scripts {
             budget_steps: steps,
             page_left: scripting.page_steps,
             stopped: false,
-            content_loaded: false,
-            load_queued: false,
             evaluations: Vec::new(),
         })
     }
@@ -151,7 +144,7 @@ impl Scripts {
     /// Gibt alle Handles frei, die der Host und die Skripte halten.
     fn release_all(&mut self) {
         self.host.release_all(&mut self.agent);
-        for promise in std::mem::take(&mut self.evaluations) {
+        for (promise, _) in std::mem::take(&mut self.evaluations) {
             self.agent.heap_mut().release(promise);
         }
     }
@@ -162,13 +155,22 @@ impl Scripts {
     }
 
     /// *execute the script element* für ein Modulskript mit der Quote, die
-    /// gerade gilt: Ließ sich sein Graph nicht laden, kommt `error` an das
+    /// gerade gilt, im Fenster `window` seines Dokuments: Zog es seit dem
+    /// Vorbereiten um oder hat das Fenster keinen Browsing-Kontext mehr,
+    /// etwa weil ein `defer`-Skript davor den Frame entfernte, läuft es
+    /// nicht. Ließ sich sein Graph nicht laden, kommt `error` an das
     /// Element. Sonst *run a module script*: den *error to rethrow* melden
     /// oder das Modul ausführen, mit einem Microtask-Checkpoint danach; lehnt
     /// Evaluate ab, jetzt oder nach einem Top-Level-`await`, wird der Grund
     /// gemeldet. Ein externes Modul bekommt danach `load`.
-    fn run_module(&mut self, element: NodeId, external: bool, script: Option<ModuleScript>) {
-        if self.stopped || self.host.moved_since_preparation(element) {
+    fn run_module(
+        &mut self,
+        window: &WindowState,
+        element: NodeId,
+        external: bool,
+        script: Option<ModuleScript>,
+    ) {
+        if self.stopped || !window.is_active() || self.host.moved_since_preparation(element) {
             return;
         }
         let Some(script) = script else {
@@ -180,7 +182,7 @@ impl Scripts {
         match script.0 {
             // *error to rethrow*: ohne den Wert selbst, nur mit der Meldung.
             Err(failure) if failure.kind == ReportKind::Exception => {
-                let realm = self.realm;
+                let realm = window.realm;
                 self.run_host_steps(|agent, scope, host| {
                     let null = agent.heap().local(scope, Value::NULL);
                     report_error(agent, scope, host, realm, failure.message, null)
@@ -190,8 +192,7 @@ impl Scripts {
             Ok(module) => {
                 let budget = Rc::clone(&self.budget);
                 let agent = &mut self.agent;
-                let top = self.host.top();
-                let result = self.host.ignoring_destructive_writes(&top, || {
+                let result = self.host.ignoring_destructive_writes(window, || {
                     agent.with_execution_budget(budget, |agent| {
                         agent.scope(|agent, scope| {
                             let promise = agent.evaluate_module(scope, module)?;
@@ -201,7 +202,7 @@ impl Scripts {
                     })
                 });
                 match result {
-                    Ok(promise) => self.evaluations.push(promise),
+                    Ok(promise) => self.evaluations.push((promise, window.realm)),
                     Err(abrupt) => self.abrupt(abrupt),
                 }
             }
@@ -219,14 +220,14 @@ impl Scripts {
         let mut index = 0;
         while index < self.evaluations.len() && !self.stopped {
             let host = Rc::clone(&self.host);
-            let realm = self.realm;
             let evaluations = &self.evaluations;
             let budget = Rc::clone(&self.budget);
             let result = self.agent.with_execution_budget(budget, |agent| {
                 agent.scope(|agent, scope| {
-                    let Some(handle) = evaluations.get(index) else {
+                    let Some((handle, realm)) = evaluations.get(index) else {
                         return Ok(None);
                     };
+                    let realm = *realm;
                     let promise = agent.heap().get_persistent(handle);
                     let promise = agent.heap().local(scope, promise);
                     match agent.promise_state(promise) {
@@ -245,7 +246,7 @@ impl Scripts {
             match result {
                 Ok(None) => index += 1,
                 Ok(Some(())) => {
-                    let handle = self.evaluations.swap_remove(index);
+                    let (handle, _) = self.evaluations.swap_remove(index);
                     self.agent.heap_mut().release(handle);
                 }
                 Err(abrupt) => self.abrupt(abrupt),
@@ -340,13 +341,14 @@ impl Scripts {
     /// verloren (die Bindings legen ihn immer zurück).
     pub(crate) fn run_parser_script(
         &mut self,
+        window: &Rc<WindowState>,
         mut parser: DocumentParser,
         element: NodeId,
         prepared: Prepared,
         base: &Url,
     ) -> Option<DocumentParser> {
         parser.enter_script();
-        self.host.top().parser.borrow_mut().lend(parser);
+        window.parser.borrow_mut().lend(parser);
         match prepared {
             Prepared::Inline(source) => self.execute_script(element, Some(&source), None),
             prepared => {
@@ -356,32 +358,25 @@ impl Scripts {
                     self.start_budget();
                 }
                 self.run_host_steps(|agent, _, host| {
-                    parser::schedule(agent, host, element, prepared, base).map(drop)
+                    parser::schedule(agent, host, window, element, prepared, base).map(drop)
                 });
             }
         }
-        self.with_parser(DocumentParser::leave_script);
+        with_parser(window, DocumentParser::leave_script);
         loop {
-            let blocking = self.host.top().parser.borrow_mut().blocking.take();
+            let blocking = window.parser.borrow_mut().blocking.take();
             let Some(blocking) = blocking else {
                 break;
             };
-            self.with_parser(DocumentParser::enter_script);
+            with_parser(window, DocumentParser::enter_script);
             self.execute_script(
                 blocking.element,
                 blocking.source.as_deref(),
                 Some(&blocking.url),
             );
-            self.with_parser(DocumentParser::leave_script);
+            with_parser(window, DocumentParser::leave_script);
         }
-        self.host.top().parser.borrow_mut().take()
-    }
-
-    /// Wendet `change` auf den Parser an, den der Host geliehen hat.
-    fn with_parser(&self, change: fn(&mut DocumentParser)) {
-        if let Some(parser) = self.host.top().parser.borrow_mut().parser_mut() {
-            change(parser);
-        }
+        window.parser.borrow_mut().take()
     }
 
     /// *the end*, soweit es nach dem Dateiende sofort geschieht: Das
@@ -390,27 +385,26 @@ impl Scripts {
     /// eigener Quote, und eine Task für `DOMContentLoaded` kommt in die
     /// Warteschlange. Die Mikroaufgaben des Dokuments hat die Seite schon
     /// ausgeführt.
-    pub(crate) fn finish_parsing(&mut self) {
+    pub(crate) fn finish_parsing(&mut self, window: &Rc<WindowState>) {
         self.host.skip_parser_nodes();
         self.start_budget();
         self.apply_parsed_handlers();
         self.run_host_steps(|agent, scope, host| {
-            update_readiness(
-                agent,
-                scope,
-                host,
-                &host.top(),
-                DocumentReadiness::Interactive,
-            )
+            update_readiness(agent, scope, host, window, DocumentReadiness::Interactive)
         });
-        self.run_deferred();
+        self.run_deferred(window);
+    }
+
+    /// Das oberste Fenster, für die Seite.
+    pub(crate) fn top(&self) -> Rc<WindowState> {
+        self.host.top()
     }
 
     /// *the end* ab Schritt 5: die `defer`-Skripte und Module ohne
     /// `async` in ihrer Reihenfolge, jedes mit eigener Quote, dann eine
     /// Task für `DOMContentLoaded`.
-    fn run_deferred(&mut self) {
-        let deferred = std::mem::take(&mut self.host.top().parser.borrow_mut().deferred);
+    fn run_deferred(&mut self, window: &WindowState) {
+        let deferred = std::mem::take(&mut window.parser.borrow_mut().deferred);
         for script in deferred {
             if self.stopped {
                 break;
@@ -429,29 +423,44 @@ impl Scripts {
                     element,
                     external,
                     script,
-                } => self.run_module(element, external, script),
+                } => self.run_module(window, element, external, script),
             }
         }
         if !self.stopped {
-            self.host.state.borrow_mut().queue(Task::ContentLoaded);
+            self.host
+                .state
+                .borrow_mut()
+                .queue(Task::ContentLoaded(window.id));
         }
     }
 
-    /// *the end*: Ist `DOMContentLoaded` vorbei und kein `async`-Skript
-    /// mehr offen, kommt die Task für `load`.
+    /// *the end*: Ist in einem Fenster `DOMContentLoaded` vorbei, kein
+    /// `async`-Skript mehr offen und lädt kein Frame darin mehr (*delay
+    /// the load event*), kommt die Task für sein `load`.
     fn queue_load_when_ready(&mut self) {
-        let pending = self.host.state.borrow().pending_async;
-        if self.content_loaded && pending == 0 && !self.load_queued && !self.stopped {
-            self.load_queued = true;
-            self.host.state.borrow_mut().queue(Task::Load);
+        if self.stopped {
+            return;
+        }
+        for window in self.host.active_windows() {
+            if window.content_loaded.get()
+                && !window.load_queued.get()
+                && window.pending_async.get() == 0
+                && !self.host.has_loading_frames(&window)
+            {
+                window.load_queued.set(true);
+                self.host.state.borrow_mut().queue(Task::Load(window.id));
+            }
         }
     }
 
-    /// Ein Skript mit eigener Task ist gelaufen; war es das letzte, kann
-    /// `load` nach dem Checkpoint seiner Task kommen.
-    fn script_task_done(&mut self) {
-        let mut state = self.host.state.borrow_mut();
-        state.pending_async = state.pending_async.saturating_sub(1);
+    /// Ein Skript mit eigener Task im Fenster `window` ist gelaufen; war es
+    /// das letzte, kann `load` nach dem Checkpoint seiner Task kommen.
+    fn script_task_done(&mut self, window: usize) {
+        if let Some(window) = self.host.window(window) {
+            window
+                .pending_async
+                .set(window.pending_async.get().saturating_sub(1));
+        }
     }
 
     /// Bereitet die `script` vor und legt die Frames an oder räumt sie ab,
@@ -466,6 +475,9 @@ impl Scripts {
         if self.stopped || !waiting {
             return;
         }
+        // Was der Parser bis hier anlegte, zählt nicht gegen die Grenze der
+        // Skripte.
+        self.host.skip_parser_nodes();
         self.start_budget();
         self.apply_parsed_handlers();
         self.run_host_steps(inserted::run_post_connection);
@@ -773,7 +785,7 @@ impl Scripts {
         if self.stopped {
             // Die Seite hält gerade an; die Task kommt nicht mehr dran.
             if let Task::Rejections(promises) = task {
-                for promise in promises {
+                for (promise, _) in promises {
                     self.agent.heap_mut().release(promise);
                 }
             }
@@ -792,8 +804,8 @@ impl Scripts {
         if let Some(element) = element
             && !self.host.has_browsing_context(element)
         {
-            if matches!(task, Task::Script { .. } | Task::Module { .. }) {
-                self.script_task_done();
+            if let Task::Script { window, .. } | Task::Module { window, .. } = task {
+                self.script_task_done(window);
             }
             if let Task::Select(element) = task {
                 self.host.take_select(element);
@@ -808,36 +820,43 @@ impl Scripts {
             }
             Task::Rejections(promises) => self.notify_rejections(promises),
             Task::Script {
+                window,
                 element,
                 source,
                 url,
             } => {
                 self.execute_classic(element, source.as_deref(), Some(&url));
-                self.script_task_done();
+                self.script_task_done(window);
             }
             Task::Module {
+                window,
                 element,
                 external,
                 script,
             } => {
-                self.run_module(element, external, script);
-                self.script_task_done();
+                if let Some(state) = self.host.window(window) {
+                    self.run_module(&state, element, external, script);
+                }
+                self.script_task_done(window);
             }
             Task::ElementError(element) => self.run_host_steps(|agent, scope, host| {
                 fire_at_element(agent, scope, host, element, "error")
             }),
-            Task::ContentLoaded => {
-                self.run_host_steps(|agent, scope, host| {
-                    let document = host.top().document;
-                    fire_at_document(agent, scope, host, document, "DOMContentLoaded", true)
-                });
-                self.content_loaded = true;
+            Task::ContentLoaded(window) => {
+                if let Some(window) = self.host.window(window).filter(|w| w.is_active()) {
+                    let document = window.document();
+                    self.run_host_steps(|agent, scope, host| {
+                        fire_at_document(agent, scope, host, document, "DOMContentLoaded", true)
+                    });
+                    window.content_loaded.set(true);
+                }
             }
-            Task::Load => self.run_host_steps(|agent, scope, host| {
-                let top = host.top();
-                update_readiness(agent, scope, host, &top, DocumentReadiness::Complete)?;
-                fire_load(agent, scope, host, &top)
-            }),
+            Task::Load(window) => {
+                if let Some(window) = self.host.window(window).filter(|w| w.is_active()) {
+                    self.load_window(&window);
+                }
+            }
+            Task::Navigate { iframe, id, target } => self.navigate_frame(iframe, id, target),
             Task::Select(element) => {
                 self.host.take_select(element);
                 self.run_host_steps(|agent, scope, host| {
@@ -858,12 +877,14 @@ impl Scripts {
                     });
                 }
             }
-            Task::Reopened => {
+            Task::Reopened(window) => {
                 // Das Dokument lädt von Neuem: `DOMContentLoaded` und
                 // `load` kommen noch einmal.
-                self.content_loaded = false;
-                self.load_queued = false;
-                self.run_deferred();
+                if let Some(window) = self.host.window(window).filter(|w| w.is_active()) {
+                    window.content_loaded.set(false);
+                    window.load_queued.set(false);
+                    self.run_deferred(&window);
+                }
             }
         }
         self.checkpoint();
@@ -964,10 +985,10 @@ impl Scripts {
     /// Die Task aus *notify about rejected promises*: Für jedes Promise,
     /// das bis jetzt keinen Handler bekam, kommt `unhandledrejection` an das
     /// Fenster ([`notify_rejection`]).
-    fn notify_rejections(&mut self, promises: Vec<Persistent>) {
+    fn notify_rejections(&mut self, promises: Vec<(Persistent, RealmId)>) {
         let host = Rc::clone(&self.host);
         let mut promises = promises.into_iter();
-        while let Some(promise) = promises.next() {
+        while let Some((promise, realm)) = promises.next() {
             let budget = Rc::clone(&self.budget);
             let result = self.agent.with_execution_budget(budget, |agent| {
                 agent.scope(|agent, scope| {
@@ -980,7 +1001,7 @@ impl Scripts {
                     let reason = agent
                         .promise_result(scope, local)
                         .unwrap_or_else(|| agent.heap().local(scope, Value::UNDEFINED));
-                    notify_rejection(agent, scope, &host, local, reason)
+                    notify_rejection(agent, scope, &host, realm, local, reason)
                 })
             });
             if let Err(abrupt) = result {
@@ -989,7 +1010,7 @@ impl Scripts {
                 let stop = !matches!(abrupt, Abrupt::Throw | Abrupt::Unsupported(_));
                 self.abrupt(abrupt);
                 if stop || self.stopped {
-                    for promise in promises {
+                    for (promise, _) in promises {
                         self.agent.heap_mut().release(promise);
                     }
                     return;

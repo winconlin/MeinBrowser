@@ -65,7 +65,7 @@ fn content_document<'s>(
 ) -> Completion<Local<'s>> {
     let (host, window) = content_navigable(agent, scope, call)?;
     match window {
-        Some(window) => wrap(agent, scope, &host, window.document),
+        Some(window) => wrap(agent, scope, &host, window.document()),
         None => Ok(agent.heap().local(scope, Value::NULL)),
     }
 }

@@ -18,6 +18,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use mb_base::DomString;
 use mb_dom::{Document, NodeId};
 use mb_encoding::Encoding;
 use mb_js::agent::Agent;
@@ -27,6 +28,7 @@ use mb_js::realm::RealmId;
 use mb_url::Url;
 
 use super::DocumentReadiness;
+use super::modules::Modules;
 use super::parser::ParserSlot;
 use crate::bindings::window::WINDOW;
 use crate::page::BaseTracker;
@@ -70,8 +72,11 @@ pub(crate) struct WindowState {
     /// Die Nummer, unter der der Host es führt; 0 ist das oberste.
     pub(crate) id: usize,
     pub(crate) realm: RealmId,
-    /// Das Dokument des Fensters (*associated Document*).
-    pub(crate) document: NodeId,
+    /// Das Dokument des Fensters (*associated Document*). Es wechselt,
+    /// wenn ein Frame von seinem ersten `about:blank` zu einem Dokument
+    /// gleicher Herkunft navigiert; das `Window` bleibt dann
+    /// ([`super::frames`]).
+    document: Cell<NodeId>,
     /// Das Fenster, in dessen Dokument der Frame steckt.
     pub(crate) parent: Option<usize>,
     /// Das `iframe`, das dieses Fenster zeigt (*container*).
@@ -89,7 +94,7 @@ pub(crate) struct WindowState {
     /// einem Fragment ([`crate::bindings::location`]).
     url: RefCell<Url>,
     /// Die Kodierung des Dokuments (DOM, *encoding*).
-    encoding: Encoding,
+    encoding: Cell<Encoding>,
     /// Hält die Basis-URL des Dokuments auf dem Stand.
     base: RefCell<BaseTracker>,
     /// *current document readiness*
@@ -107,6 +112,34 @@ pub(crate) struct WindowState {
     pub(crate) ignore_destructive_writes: Cell<u32>,
     /// Ob das Fenster noch einen Browsing-Kontext hat.
     active: Cell<bool>,
+    /// Ob das Dokument das erste `about:blank` des Frames ist (*is initial
+    /// about:blank*).
+    initial_blank: Cell<bool>,
+    /// Der Name des Browsing-Kontexts (`window.name`).
+    name: RefCell<DomString>,
+    /// *the end*: ob `DOMContentLoaded` gefeuert hat.
+    pub(crate) content_loaded: Cell<bool>,
+    /// *the end*: ob die Task für `load` schon in der Warteschlange steht.
+    pub(crate) load_queued: Cell<bool>,
+    /// Wie viele Skripte mit eigener Task noch offen sind; sie halten
+    /// `load` auf.
+    pub(crate) pending_async: Cell<u32>,
+    /// Ob das Fenster gerade navigiert oder sein Dokument noch lädt; das
+    /// hält `load` im Elternfenster auf (*delay the load event*).
+    pub(crate) loading: Cell<bool>,
+    /// Die Nummer der Navigation, deren Task noch wartet (*ongoing
+    /// navigation*), sonst 0; eine neue verdrängt die ältere, deren Task
+    /// dann nichts mehr tut.
+    pub(crate) navigation: Cell<u64>,
+    /// *iframe load in progress flag* des Dokuments: `load` am `iframe`
+    /// läuft gerade.
+    pub(crate) iframe_load_in_progress: Cell<bool>,
+    /// *mute iframe load flag* des Dokuments: `document.open()` kam während
+    /// `load` am `iframe`, und dessen nächstes `load` entfällt.
+    pub(crate) mute_iframe_load: Cell<bool>,
+    /// Modulkarte, Importmap und was sonst zu den Modulen des Dokuments
+    /// gehört.
+    pub(crate) modules: RefCell<Modules>,
 }
 
 /// Was ein neues Fenster braucht.
@@ -120,21 +153,30 @@ pub(crate) struct NewWindow {
     pub(crate) encoding: Encoding,
     pub(crate) base: BaseTracker,
     pub(crate) readiness: DocumentReadiness,
+    /// Der Name des Browsing-Kontexts.
+    pub(crate) name: DomString,
+}
+
+/// Was ein Dokument braucht, das in ein bestehendes Fenster kommt.
+pub(crate) struct DocumentInfo {
+    pub(crate) url: Url,
+    pub(crate) encoding: Encoding,
+    pub(crate) base: BaseTracker,
 }
 
 impl WindowState {
-    pub(crate) fn new(id: usize, info: NewWindow) -> WindowState {
+    pub(crate) fn new(id: usize, info: NewWindow, modules: Modules) -> WindowState {
         WindowState {
             id,
             realm: info.realm,
-            document: info.document,
+            document: Cell::new(info.document),
             parent: info.parent,
             container: info.container,
             depth: info.depth,
             children: RefCell::new(Vec::new()),
             ordered: RefCell::new(None),
             url: RefCell::new(info.url),
-            encoding: info.encoding,
+            encoding: Cell::new(info.encoding),
             base: RefCell::new(info.base),
             readiness: Cell::new(info.readiness),
             current_script: Cell::new(None),
@@ -142,12 +184,63 @@ impl WindowState {
             parser: RefCell::new(ParserSlot::default()),
             ignore_destructive_writes: Cell::new(0),
             active: Cell::new(true),
+            initial_blank: Cell::new(info.parent.is_some()),
+            name: RefCell::new(info.name),
+            content_loaded: Cell::new(false),
+            load_queued: Cell::new(false),
+            pending_async: Cell::new(0),
+            loading: Cell::new(false),
+            navigation: Cell::new(0),
+            iframe_load_in_progress: Cell::new(false),
+            mute_iframe_load: Cell::new(false),
+            modules: RefCell::new(modules),
         }
     }
 
-    /// Ob es das oberste Fenster ist, das der Seite.
-    pub(crate) fn is_top(&self) -> bool {
-        self.parent.is_none()
+    /// Das Dokument des Fensters.
+    pub(crate) fn document(&self) -> NodeId {
+        self.document.get()
+    }
+
+    /// Ob das Dokument das erste `about:blank` des Frames ist.
+    pub(crate) fn is_initial_blank(&self) -> bool {
+        self.initial_blank.get()
+    }
+
+    /// Das Fenster zeigt nicht mehr sein erstes `about:blank`.
+    pub(crate) fn clear_initial_blank(&self) {
+        self.initial_blank.set(false);
+    }
+
+    /// Der Name des Browsing-Kontexts.
+    pub(crate) fn name(&self) -> DomString {
+        self.name.borrow().clone()
+    }
+
+    /// Setzt den Name des Browsing-Kontexts.
+    pub(crate) fn set_name(&self, name: DomString) {
+        *self.name.borrow_mut() = name;
+    }
+
+    /// Ein neues Dokument im selben `Window` (*initialize the document
+    /// object*, wenn das `Window` bleibt): Es lädt von vorn.
+    pub(crate) fn replace_document(&self, document: NodeId, info: DocumentInfo) {
+        self.document.set(document);
+        *self.url.borrow_mut() = info.url;
+        self.encoding.set(info.encoding);
+        *self.base.borrow_mut() = info.base;
+        self.readiness.set(DocumentReadiness::Loading);
+        self.initial_blank.set(false);
+        self.current_script.set(None);
+        *self.parser.borrow_mut() = ParserSlot::default();
+        self.ignore_destructive_writes.set(0);
+        self.content_loaded.set(false);
+        self.load_queued.set(false);
+        self.pending_async.set(0);
+        self.iframe_load_in_progress.set(false);
+        self.mute_iframe_load.set(false);
+        let modules = self.modules.borrow().fresh(self.fallback_base());
+        *self.modules.borrow_mut() = modules;
     }
 
     /// Die URL des Dokuments.
@@ -162,9 +255,15 @@ impl WindowState {
         *self.url.borrow_mut() = url;
     }
 
+    /// Setzt die URL eines `about:blank` (*URL and history update steps*);
+    /// seine *fallback base URL* bleibt die *about base URL*.
+    pub(crate) fn set_blank_url(&self, url: Url) {
+        *self.url.borrow_mut() = url;
+    }
+
     /// Die Kodierung des Dokuments.
     pub(crate) fn encoding(&self) -> Encoding {
-        self.encoding
+        self.encoding.get()
     }
 
     /// Wie weit das Dokument geladen ist.
@@ -204,7 +303,7 @@ impl WindowState {
     pub(crate) fn base(&self, document: &Document) -> Url {
         self.base
             .borrow_mut()
-            .resolve(document, self.document)
+            .resolve(document, self.document.get())
             .clone()
     }
 }

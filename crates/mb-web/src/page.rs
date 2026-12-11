@@ -676,7 +676,8 @@ fn parse_with_scripts(
                     let Some(running) = scripts.get() else {
                         continue;
                     };
-                    match running.run_parser_script(parser, node, prepared, &base) {
+                    let top = running.top();
+                    match running.run_parser_script(&top, parser, node, prepared, &base) {
                         Some(back) => parser = back,
                         // Die Bindings geben den Parser immer zurück; sonst
                         // endet das Dokument hier.
@@ -717,7 +718,8 @@ fn finish_document(
     scripts.base();
     let mut scripts = scripts.into_inner();
     if let Some(scripts) = scripts.as_mut() {
-        scripts.finish_parsing();
+        let top = scripts.top();
+        scripts.finish_parsing(&top);
     }
     (document, encoding, scripts)
 }

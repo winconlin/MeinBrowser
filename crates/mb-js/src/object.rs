@@ -65,7 +65,7 @@ pub(crate) use array::{Room, array_create_with};
 pub(crate) use primitive::{primitive_object_create, string_create};
 pub(crate) use proxy::{
     Step, create_window_proxy, has_call, has_construct, is_proxy, proxy_call, proxy_construct,
-    proxy_create, proxy_target, revoke, window_proxy_target,
+    proxy_create, proxy_target, revoke, set_window_proxy_target, window_proxy_target,
 };
 pub(crate) use typed_array::{
     Record as TypedArrayRecord, get_element as typed_array_get_element,

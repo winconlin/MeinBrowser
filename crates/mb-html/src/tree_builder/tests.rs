@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
-use mb_dom::{ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind};
+use mb_dom::{ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind, QuirksMode};
 
 use super::{
     DocumentParser, FragmentParser, Options, Pause, ScriptingMode, Written, parse_document,
@@ -1264,4 +1264,36 @@ fn the_parser_pauses_where_frames_connect() {
     );
     assert_eq!(document.take_post_connection().len(), 1);
     assert_eq!(parser.resume_to_end(&mut document, 1024), Written::Finished);
+}
+
+#[test]
+fn iframe_srcdoc_documents_are_never_in_quirks_mode() {
+    let options = Options {
+        scripting: ScriptingMode::Disabled,
+        collect_errors: true,
+    };
+    let legacy = "<!DOCTYPE html PUBLIC \"-//W3O//DTD W3 HTML 3.0//EN//\"><p>";
+    let transitional = "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"\"><p>";
+    // Die Parse-Fehler eines DOCTYPE bleiben; nur der fehlende entfällt.
+    for (input, srcdoc, mode, errors) in [
+        ("<p>", false, QuirksMode::Quirks, 1),
+        ("<p>", true, QuirksMode::NoQuirks, 0),
+        (legacy, false, QuirksMode::Quirks, 1),
+        (legacy, true, QuirksMode::NoQuirks, 1),
+        (transitional, false, QuirksMode::LimitedQuirks, 1),
+        (transitional, true, QuirksMode::NoQuirks, 1),
+    ] {
+        let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+        if srcdoc {
+            parser.iframe_srcdoc();
+        }
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished);
+        assert_eq!(
+            document.quirks_mode(document.root()),
+            mode,
+            "{input} {srcdoc}"
+        );
+        assert_eq!(parser.take_errors().len(), errors, "{input} {srcdoc}");
+    }
 }

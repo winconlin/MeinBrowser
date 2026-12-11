@@ -60,6 +60,15 @@ laufen (`Pause::Connected`, beim Schreiben `Written::Connected`), etwa ein
 Dokument steht. Zieht ein vorbereitetes Skript bis zu seiner Ausführung in
 ein anderes Dokument, läuft es nicht (*preparation-time document*).
 
+Seit 20c-2 gilt alles in diesem und den nächsten beiden Abschnitten für
+jedes Fenster: Ein Frame, der ein Dokument lädt, parst es in der Task
+seiner Navigation wie die Seite ihres, und Parser, `defer`- und
+`async`-Skripte, `DOMContentLoaded` und `load` gehören dem Fenster
+(`Task::ContentLoaded`, `Task::Load` und `Task::Reopened` tragen seine
+Nummer). `load` eines Fensters wartet zudem auf jeden Frame darin, der
+noch navigiert oder lädt; danach kommt `load` an dessen `iframe`
+([m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c)).
+
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit
   einem alten `for` und `event` nur für `window` und `onload`, dazu jedes
@@ -206,8 +215,10 @@ close steps*), ebenfalls in `script/parser.rs`.
   `write` über geschriebene Skripte immer tiefer auf, endet das an der
   Tiefe der Aufrufe in `mb-js` mit `RangeError`.
 - Für ein Dokument, das kein HTML ist, werfen `open`, `close` und `write`
-  `InvalidStateError`. Die Herkunft ist immer die des Fensters, und
-  Navigationen, die `open` anhalten müsste, gibt es noch nicht.
+  `InvalidStateError`. Die Herkunft ist immer die des Fensters. Seit
+  20c-2 hält `open` eine Navigation des Frames an, die noch auf ihre Task
+  wartet (*stop loading*), und gibt dem Dokument die URL des Dokuments,
+  mit dessen Skript JavaScript betreten wurde, ohne Fragment.
 - Nicht unterstützt (Bericht `Unsupported`): `open` mit drei Argumenten,
   also `window.open`, und `open`, während das Dokument aus dem Netz
   geparst wird, aber keines seiner Skripte läuft, etwa aus einem Skript,
@@ -223,7 +234,9 @@ Laden eines Graphen), `script/import_map.rs` (HTML, Abschnitt 8.1.5) und
 - Ein Modulskript lädt seinen Graphen schon beim Vorbereiten, also mit
   der Importmap, die bis dahin gilt, und läuft später. Jedes Modul steht
   einmal in der Modulkarte, nach seiner URL mit Fragment und seiner Art,
-  und läuft höchstens einmal.
+  und läuft höchstens einmal. Seit 20c-2 hat jedes Fenster seine eigene
+  Modulkarte und Importmap, und ein neues Dokument im selben `Window`
+  beginnt mit leeren.
 - Ein Bezeichner wird über die Importmap aufgelöst (*resolve a module
   specifier*), relativ zur URL des importierenden Moduls; ein
   eingebettetes Modul und `import()` aus einem klassischen Skript nehmen
@@ -321,9 +334,11 @@ der Seite (`ScriptReport`):
   Mikroaufgabe oder einem Zeitgeber, ein früher Fehler
   („SyntaxError bei Codeeinheit N“) und ein Wert aus `reportError`.
 - `UnhandledRejection`: Abgelehnte Promises ohne Handler sammelt der Host
-  (`Host::promise_rejection_tracker`). Nach dem Checkpoint kommt eine Task,
-  die sie meldet, wenn sie bis dahin keinen Handler bekamen (*notify about
-  rejected promises*).
+  (`Host::promise_rejection_tracker`), mit dem Realm, der bei der
+  Ablehnung lief. Nach dem Checkpoint kommt eine Task, die sie an dessen
+  Fenster meldet, wenn sie bis dahin keinen Handler bekamen (*notify
+  about rejected promises*); ein Fenster ohne Browsing-Kontext bekommt
+  nichts.
 - `LoadFailed`: ein `src`, das leer oder keine URL ist, eine Importmap mit
   `src`, ein Skript, das sich nicht laden lässt, und ein Modulgraph, der
   nicht lädt. Das Element bekommt dazu `error`.

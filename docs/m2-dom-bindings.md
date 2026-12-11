@@ -738,8 +738,47 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   navigable*). Dessen Basis-URL ist die des Dokuments, in dem das
   `iframe` steckt (*about base URL*). Hat das `iframe` kein `srcdoc` und
   fehlt `src`, ist leer oder *matches about:blank*, kommt `load` sofort
-  beim Einfügen an das `iframe`; sonst bleibt das erste `about:blank`, bis
-  20c-2 und 20d `srcdoc`, Dateien und Navigation bringen.
+  beim Einfügen an das `iframe`; sonst navigiert der Frame.
+- **Navigation (20c-2).** Mit `srcdoc` navigiert der Frame zu
+  `about:srcdoc` mit dessen Inhalt, sonst zu der URL aus `src`, relativ
+  zum Dokument des `iframe`; ebenso, wenn sich eins der beiden Attribute
+  später ändert (`src` nur ohne `srcdoc`). Die Navigation läuft in einer
+  eigenen Task (`script/event_loop/navigation.rs`); eine neuere verdrängt
+  eine, die noch wartet. Bis das neue Dokument geladen ist, wartet `load`
+  im Elternfenster (*delay the load event*); danach kommt `load` an das
+  Fenster des Frames und dann an das `iframe`. Ein Dokument aus `srcdoc`
+  ist nie im *quirks mode* und löst gegen die Basis-URL des Dokuments mit
+  dem `iframe` auf; ein geladenes hat die Kodierung des Elternfensters
+  als Rückfall. Zeigt der Frame noch sein erstes `about:blank`, bekommt
+  dessen `Window` das neue Dokument, und Frames im alten verlieren ihren
+  Browsing-Kontext; sonst entsteht ein neues `Window` in neuem Realm, der
+  `WindowProxy` bleibt und zeigt darauf, und das alte verliert seinen
+  Browsing-Kontext. Handler des Fensters am `body` eines Frames gelten
+  für dessen Fenster. Geladen wird nur, was dieselbe
+  Herkunft wie die Seite hat, bei lokalen Dateien jede lokale Datei; eine
+  Datei, die fehlt, gibt ein leeres Dokument und einen Bericht. Zeigt das
+  Fenster mit dem `iframe` oder einer seiner Vorfahren schon die URL aus
+  `src` (ohne Fragment), navigiert der Frame nicht; `about:`-URLs nimmt
+  das wie Chromium aus, also bekommt auch ein `iframe` in einem Frame mit
+  `about:blank` sein `load`, wie die WPT es erwarten.
+- **Dokumente in Frames (20c-2).** Jedes Fenster hat seinen eigenen
+  Lebenszyklus: Parser, `defer`- und `async`-Skripte, `DOMContentLoaded`
+  und `load` (`script/windows.rs`). `document.open()`, `write()` und
+  `close()` gehen auch an Dokumente von Frames; `open` gibt dem Dokument
+  dann die URL des Dokuments, mit dessen Skript JavaScript betreten wurde
+  (*entry document*, ohne Fragment), beendet eine Navigation, die noch
+  wartet, und kam es während `load` am `iframe`, entfällt dessen nächstes
+  `load` (*mute iframe load flag*). Module und Importmaps gehören zur
+  Modulkarte des Fensters: Ein Modul entsteht in jedem Fenster, das es
+  lädt, einmal.
+- **Namen (20c-2).** `window.name` ist der Name des Browsing-Kontexts:
+  beim Anlegen das Attribut `name` des `iframe`, danach folgt er dessen
+  Änderungen und bleibt bei einer Navigation. Ein Fenster ohne
+  Browsing-Kontext hat den Namen „“, und Setzen wirkt dort nicht.
+- **Unbehandelte Ablehnungen (20c-2).** `unhandledrejection` kommt an das
+  Fenster des Realms, der bei der Ablehnung lief (die Browser nehmen den
+  Realm des Promise, was meist derselbe ist), und an ein Fenster ohne
+  Browsing-Kontext gar nicht.
 - **Entfernte Frames.** Verlässt ein `iframe` das Dokument, verliert sein
   Fenster den Browsing-Kontext, mit allen Fenstern darin (*destroy a
   child navigable*): `contentWindow` und `contentDocument` werden *null*,
@@ -767,7 +806,7 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   Baumreihenfolge. `top` ist das oberste Fenster, `parent` das, in dessen
   Dokument das `iframe` steckt, im obersten Fenster es selbst;
   `frameElement` ist das `iframe`, im obersten Fenster *null*. Unter dem
-  Attribut `name` ihres `iframe` stehen Frames auch am `window`
+  Namen ihres Browsing-Kontexts stehen Frames auch am `window`
   ([Benannte Elemente](#benannte-elemente-am-window-20b)).
   `getSVGDocument()` gibt *null*, denn SVG-Dokumente lädt kein Frame.
 - **Grenzen.** Eine Seite legt höchstens 256 Fenster an, das oberste
@@ -779,12 +818,16 @@ eigenes Fenster mit eigenem Realm (`script/windows.rs`,
   Realm kostet 20.000 Arbeitsschritte (`REALM_STEPS`), gemessen etwa so
   lange wie ebenso viele Schritte eines Skripts, und sein Dokument seine
   Knoten.
-- Abweichungen bis 20c-2: `srcdoc`, Dateien in `src` und Navigation in
-  Frames laden nichts; Module und Importmaps in Frames, `open`, `write`
-  und `close` an ihren Dokumenten meldet die Seite als nicht unterstützt;
-  `postMessage` und `window.name` fehlen noch.
-  `unhandledrejection` kommt immer an das oberste Fenster. Frames anderer
-  Herkunft gibt es bis M3 nicht, also auch keine Prüfung der Herkunft.
+- Abweichungen: Frames anderer Herkunft (auch `data:`) und
+  `javascript:`-URLs laden bis M3 und 20d nicht; der Frame bleibt beim
+  ersten `about:blank`, und der Bericht sagt es. Damit gibt es auch keine
+  Prüfung der Herkunft. `postMessage` fehlt noch (20c-3), ebenso
+  `location` und `history` für Navigationen (20d); bis dahin lädt auch
+  ein `src`, das sich nur im Fragment unterscheidet, das Dokument neu.
+  Den *entry realm* nähert der Realm des äußersten Rahmens auf dem
+  Stapel: Ein Listener, den ein Skript mit `dispatchEvent` aufruft,
+  ändert ihn nicht. `loading="lazy"` gibt es ohne Layout nicht; jeder
+  Frame lädt sofort.
 
 ## Selektoren
 

@@ -221,7 +221,7 @@ fn location_document(
     let window = this_object(agent, scope, call, &WINDOW)?;
     Ok(window_id(agent, scope, window)
         .and_then(|id| host.window(id))
-        .map(|window| window.document))
+        .map(|window| window.document()))
 }
 
 /// [PutForwards=href]: setzt `href` am `Location`-Objekt.

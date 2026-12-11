@@ -32,8 +32,9 @@ use mb_js::realm::RealmId;
 use mb_js::value::{Kind, Value};
 use mb_url::Url;
 
-use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules};
-use super::windows::{NewWindow, WindowState, window_id};
+use super::frames::NavigationTarget;
+use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules, SharedLoad};
+use super::windows::{DocumentInfo, NewWindow, WindowState, window_id};
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::associated::Associated;
 use crate::bindings::attr::{ATTR, NAMED_NODE_MAP};
@@ -103,19 +104,23 @@ pub(super) enum Task {
     /// Die Task eines abgelaufenen Zeitgebers (*timer task source*).
     Timer { id: i32, nesting: u32 },
     /// *notify about rejected promises*: die Promises, die beim letzten
-    /// Checkpoint ohne Handler abgelehnt waren (*DOM manipulation task
-    /// source*).
-    Rejections(Vec<Persistent>),
+    /// Checkpoint ohne Handler abgelehnt waren, je mit dem Realm, der bei
+    /// der Ablehnung lief (*DOM manipulation task source*).
+    Rejections(Vec<(Persistent, RealmId)>),
     /// Ein `async`-Skript, das geladen ist oder nicht (*networking task
-    /// source*), mit seinem Element und seiner URL für den Bericht.
+    /// source*), mit seinem Element und seiner URL für den Bericht; es hält
+    /// `load` im Fenster `window` auf.
     Script {
+        window: usize,
         element: NodeId,
         source: Option<Vec<u16>>,
         url: String,
     },
     /// Ein Modulskript mit `async`, dessen Graph geladen ist oder nicht
-    /// (*networking task source*), mit seinem Element und ob es extern ist.
+    /// (*networking task source*), mit seinem Element und ob es extern ist;
+    /// es hält `load` im Fenster `window` auf.
     Module {
+        window: usize,
         element: NodeId,
         external: bool,
         script: Option<ModuleScript>,
@@ -124,16 +129,26 @@ pub(super) enum Task {
     /// ließ (*prepare the script element*, etwa ein `src`, das keine URL
     /// ist; *DOM manipulation task source*).
     ElementError(NodeId),
-    /// *the end*: das Ereignis `DOMContentLoaded` (*DOM manipulation task
-    /// source*).
-    ContentLoaded,
-    /// *the end*: `readyState` wird `complete`, und das Ereignis `load`
-    /// kommt (*DOM manipulation task source*).
-    Load,
-    /// *the end* für den Parser von `document.open()`, nachdem er das
-    /// Dateiende verarbeitet hat und das Dokument `interactive` ist: die
-    /// `defer`-Skripte, dann `DOMContentLoaded` und `load` von Neuem.
-    Reopened,
+    /// *the end*: das Ereignis `DOMContentLoaded` am Dokument des Fensters
+    /// mit dieser Nummer (*DOM manipulation task source*).
+    ContentLoaded(usize),
+    /// *the end*: `readyState` des Dokuments wird `complete`, und das
+    /// Ereignis `load` kommt an das Fenster mit dieser Nummer, bei einem
+    /// Frame danach an sein `iframe` (*DOM manipulation task source*).
+    Load(usize),
+    /// *the end* für den Parser von `document.open()` im Fenster mit
+    /// dieser Nummer, nachdem er das Dateiende verarbeitet hat und das
+    /// Dokument `interactive` ist: die `defer`-Skripte, dann
+    /// `DOMContentLoaded` und `load` von Neuem.
+    Reopened(usize),
+    /// Die Navigation eines Frames zu einem neuen Dokument, mit der Nummer
+    /// der Navigation; eine neuere verdrängt sie (*navigation and
+    /// traversal task source*, [`super::frames`]).
+    Navigate {
+        iframe: NodeId,
+        id: u64,
+        target: NavigationTarget,
+    },
     /// Das Ereignis `hashchange` am Fenster mit der Nummer `window` nach
     /// dem Sprung zu einem anderen Fragment (*DOM manipulation task
     /// source*).
@@ -158,15 +173,10 @@ pub(super) struct State {
     pub(super) tasks: VecDeque<(u64, Task)>,
     next_sequence: u64,
     /// *about-to-be-notified rejected promises list*
-    pub(super) rejected: Vec<Persistent>,
+    pub(super) rejected: Vec<(Persistent, RealmId)>,
     pub(super) reports: Vec<ScriptReport>,
     /// Wie viele Berichte über [`MAX_REPORTS`] hinaus fehlen.
     pub(super) dropped: usize,
-    /// Wie viele Skripte mit eigener Task noch nicht gelaufen sind (*set
-    /// of scripts that will execute as soon as possible* und *list of
-    /// scripts that will execute in order as soon as possible*); sie
-    /// halten das Ereignis `load` auf.
-    pub(super) pending_async: usize,
 }
 
 impl State {
@@ -212,8 +222,8 @@ pub(crate) struct WindowHost {
     /// einem Zeitgeber kommt.
     pub(super) nesting: Cell<Option<u32>>,
     pub(super) state: RefCell<State>,
-    /// Modulkarte, Importmap und was sonst zu Modulen gehört.
-    pub(super) modules: RefCell<Modules>,
+    /// Lädt Dateien für die Seite; die Modulkarten liegen in den Fenstern.
+    load: SharedLoad,
     /// Der Speicher mit allen Dokumenten der Seite.
     pub(crate) document: Rc<RefCell<Document>>,
     /// Die Fenster der Seite nach ihrer Nummer, das oberste zuerst
@@ -228,6 +238,12 @@ pub(crate) struct WindowHost {
     /// Wie viele Fenster je angelegt wurden, auch solche, die es nicht mehr
     /// gibt ([`super::windows::MAX_FRAMES`]).
     pub(crate) created_windows: Cell<usize>,
+    /// Die Nummer der letzten Navigation eines Frames.
+    navigations: Cell<u64>,
+    /// Der `WindowProxy`, den der nächste Realm als [[GlobalThisValue]]
+    /// bekommt, wenn ein Browsing-Kontext ein neues `Window` bekommt
+    /// ([`Host::create_global_this_value`]).
+    pub(super) reused_proxy: RefCell<Option<Persistent>>,
     /// Der Realm der Dokumente ohne Fenster, die Skripte anlegten, etwa mit
     /// `createHTMLDocument()`: der, in dem ihr Objekt entstand.
     document_realms: RefCell<BTreeMap<NodeId, RealmId>>,
@@ -294,7 +310,7 @@ pub(crate) struct HostDocument {
 }
 
 impl WindowHost {
-    pub(super) fn new(clock: Clock, modules: Modules, info: &HostDocument) -> WindowHost {
+    pub(super) fn new(clock: Clock, load: SharedLoad, info: &HostDocument) -> WindowHost {
         let counted = info.document.borrow().len();
         WindowHost {
             clock,
@@ -310,15 +326,16 @@ impl WindowHost {
                 rejected: Vec::new(),
                 reports: Vec::new(),
                 dropped: 0,
-                pending_async: 0,
             }),
-            modules: RefCell::new(modules),
+            load,
             document: Rc::clone(&info.document),
             windows: RefCell::new(Vec::new()),
             document_windows: RefCell::new(BTreeMap::new()),
             realm_windows: RefCell::new(BTreeMap::new()),
             frames: RefCell::new(BTreeMap::new()),
             created_windows: Cell::new(0),
+            navigations: Cell::new(0),
+            reused_proxy: RefCell::new(None),
             document_realms: RefCell::new(BTreeMap::new()),
             other_urls: RefCell::new(BTreeMap::new()),
             wrappers: RefCell::new(BTreeMap::new()),
@@ -350,10 +367,11 @@ impl WindowHost {
     pub(super) fn add_window(&self, info: NewWindow) -> Rc<WindowState> {
         let mut windows = self.windows.borrow_mut();
         let id = windows.len();
-        let window = Rc::new(WindowState::new(id, info));
+        let modules = Modules::new(Rc::clone(&self.load), info.base.current().clone());
+        let window = Rc::new(WindowState::new(id, info, modules));
         self.document_windows
             .borrow_mut()
-            .insert(window.document, id);
+            .insert(window.document(), id);
         self.realm_windows.borrow_mut().insert(window.realm, id);
         if let Some(container) = window.container {
             self.frames.borrow_mut().insert(container, id);
@@ -387,11 +405,63 @@ impl WindowHost {
         Rc::clone(top)
     }
 
+    /// Die Fenster, die noch einen Browsing-Kontext haben.
+    pub(crate) fn active_windows(&self) -> Vec<Rc<WindowState>> {
+        self.windows
+            .borrow()
+            .iter()
+            .filter(|window| window.is_active())
+            .cloned()
+            .collect()
+    }
+
+    /// Das Fenster des Frames, den `iframe` gerade zeigt.
+    pub(crate) fn frame_window(&self, iframe: NodeId) -> Option<Rc<WindowState>> {
+        let id = *self.frames.borrow().get(&iframe)?;
+        self.window(id).filter(|window| window.is_active())
+    }
+
+    /// Ob ein Frame im Dokument von `window` gerade navigiert oder lädt;
+    /// das hält sein `load` auf.
+    pub(crate) fn has_loading_frames(&self, window: &WindowState) -> bool {
+        let children = window.children.borrow().clone();
+        children
+            .into_iter()
+            .filter_map(|child| self.window(child))
+            .any(|child| child.loading.get())
+    }
+
+    /// Eine neue Nummer für die Navigation eines Frames.
+    pub(super) fn next_navigation(&self) -> u64 {
+        let id = self.navigations.get().saturating_add(1);
+        self.navigations.set(id);
+        id
+    }
+
     /// Das Fenster, dessen Dokument `document` ist, auch wenn es nicht mehr
     /// aktiv ist.
     pub(crate) fn window_of_document(&self, document: NodeId) -> Option<Rc<WindowState>> {
         let id = *self.document_windows.borrow().get(&document)?;
         self.window(id)
+    }
+
+    /// Gibt dem Fenster `window` das neue Dokument `document`; das `Window`
+    /// bleibt ([`super::frames`]). Das alte Dokument hat danach kein
+    /// Fenster mehr, behält aber seinen Realm und seine URL.
+    pub(super) fn replace_window_document(
+        &self,
+        window: &WindowState,
+        document: NodeId,
+        info: DocumentInfo,
+    ) {
+        let old = window.document();
+        self.document_windows.borrow_mut().remove(&old);
+        self.document_realms.borrow_mut().insert(old, window.realm);
+        self.other_urls.borrow_mut().insert(old, window.url());
+        window.replace_document(document, info);
+        self.document_windows
+            .borrow_mut()
+            .insert(document, window.id);
     }
 
     /// Das aktive Fenster des Dokuments von `node`, also sein
@@ -546,11 +616,22 @@ impl WindowHost {
     }
 
     /// Die Basis-URL des Dokuments der Seite nach allen Änderungen bis
-    /// jetzt; auch die Module lösen danach auf.
+    /// jetzt; auch ihre Module lösen danach auf.
     pub(crate) fn document_base(&self) -> Url {
-        let base = self.window_base(&self.top());
-        self.modules.borrow_mut().set_document_base(base.clone());
+        self.module_base(&self.top())
+    }
+
+    /// Wie [`WindowHost::window_base`], und die Module des Fensters lösen
+    /// danach auf.
+    pub(crate) fn module_base(&self, window: &WindowState) -> Url {
+        let base = self.window_base(window);
+        window.modules.borrow_mut().set_document_base(base.clone());
         base
+    }
+
+    /// Lädt die Datei hinter `url` aus dem Budget der Seite.
+    pub(crate) fn load_file(&self, url: &Url) -> Option<Vec<u8>> {
+        (self.load)(url)
     }
 
     /// *execute the script element*, Schritt 2: ob `script` seit *prepare
@@ -906,11 +987,13 @@ impl WindowHost {
     }
 
     /// Ein Skript, das in einer eigenen Task läuft ([`Task::Script`] oder
-    /// [`Task::Module`]) und bis dahin das Ereignis `load` aufhält.
-    pub(super) fn queue_script_task(&self, task: Task) {
-        let mut state = self.state.borrow_mut();
-        state.pending_async = state.pending_async.saturating_add(1);
-        state.queue(task);
+    /// [`Task::Module`]) und bis dahin das Ereignis `load` im Fenster
+    /// `window` aufhält.
+    pub(super) fn queue_script_task(&self, window: &WindowState, task: Task) {
+        window
+            .pending_async
+            .set(window.pending_async.get().saturating_add(1));
+        self.state.borrow_mut().queue(task);
     }
 
     /// Ein `script`, das sich nicht vorbereiten ließ: `error` kommt in
@@ -929,13 +1012,13 @@ impl WindowHost {
         encoding: Option<Encoding>,
         fallback: Encoding,
     ) -> Option<Vec<u16>> {
-        let bytes = self.modules.borrow().load(url)?;
+        let bytes = self.load_file(url)?;
         let (text, _) = mb_encoding::decode(&bytes, encoding.unwrap_or(fallback));
         Some(text.encode_utf16().collect())
     }
 
     /// Nimmt die Liste der abgelehnten Promises ohne Handler.
-    pub(super) fn take_rejected(&self) -> Vec<Persistent> {
+    pub(super) fn take_rejected(&self) -> Vec<(Persistent, RealmId)> {
         std::mem::take(&mut self.state.borrow_mut().rejected)
     }
 
@@ -954,17 +1037,20 @@ impl WindowHost {
         }
         for (_, task) in tasks {
             if let Task::Rejections(promises) = task {
-                for promise in promises {
+                for (promise, _) in promises {
                     agent.heap_mut().release(promise);
                 }
             }
         }
-        for promise in rejected {
+        for (promise, _) in rejected {
             agent.heap_mut().release(promise);
         }
         let wrappers = std::mem::take(&mut *self.wrappers.borrow_mut());
         for wrapper in wrappers.into_values() {
             agent.heap_mut().release(wrapper);
+        }
+        if let Some(proxy) = self.reused_proxy.borrow_mut().take() {
+            agent.heap_mut().release(proxy);
         }
     }
 }
@@ -1087,18 +1173,24 @@ fn fire_error_event(
 
 /// Für ein abgelehntes Promise, das bis zu seiner Task keinen Handler
 /// bekam (HTML, *notify about rejected promises*, Schritt 5.4): ein
-/// `PromiseRejectionEvent` namens `unhandledrejection` an das Fenster;
-/// bricht kein Listener es ab, kommt der Grund in den Bericht. Die Liste
-/// gilt für die ganze Seite, und welchem Realm ein Promise angehört, weiß
-/// der Host nicht; das Ereignis kommt darum an das oberste Fenster.
+/// `PromiseRejectionEvent` namens `unhandledrejection` an das Fenster von
+/// `realm`, dem Realm, der bei der Ablehnung lief (*current settings
+/// object* in HostPromiseRejectionTracker); bricht kein Listener es ab,
+/// kommt der Grund in den Bericht. Hat das Fenster keinen
+/// Browsing-Kontext mehr, kommt nichts.
 pub(super) fn notify_rejection(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
+    realm: RealmId,
     promise: Local<'_>,
     reason: Local<'_>,
 ) -> Completion<()> {
-    let realm = host.top().realm;
+    let window = host.window_or_top(realm);
+    if !window.is_active() {
+        return Ok(());
+    }
+    let realm = window.realm;
     let (event, record) = event::create_event(
         agent,
         scope,
@@ -1140,7 +1232,7 @@ pub(super) fn update_readiness(
         agent,
         scope,
         host,
-        window.document,
+        window.document(),
         "readystatechange",
         false,
     )
@@ -1283,6 +1375,17 @@ impl Host for WindowHost {
         _: RealmId,
         global: Local<'_>,
     ) -> Completion<Option<Local<'s>>> {
+        // Bekommt ein Browsing-Kontext ein neues `Window`, bleibt sein
+        // `WindowProxy` und zeigt auf das neue.
+        let reused = self.reused_proxy.borrow_mut().take();
+        if let Some(handle) = reused {
+            let heap = agent.heap();
+            let proxy = heap.local(scope, heap.get_persistent(&handle));
+            agent.heap_mut().release(handle);
+            if platform::set_window_proxy_window(agent, proxy, global) {
+                return Ok(Some(proxy));
+            }
+        }
         platform::create_window_proxy(agent, scope, global).map(Some)
     }
 
@@ -1430,8 +1533,9 @@ impl Host for WindowHost {
         operation: RejectionOperation,
     ) {
         if operation == RejectionOperation::Reject {
+            let realm = platform::current_realm(agent).unwrap_or_else(|| self.top().realm);
             let handle = agent.heap_mut().persist(promise);
-            self.state.borrow_mut().rejected.push(handle);
+            self.state.borrow_mut().rejected.push((handle, realm));
         }
     }
 
@@ -1444,20 +1548,24 @@ impl Host for WindowHost {
         request: &ModuleRequest,
         payload: LoadPayload,
     ) -> Completion<()> {
-        // Module gibt es bisher nur im obersten Fenster: Die Modulkarte
-        // gehört zu ihm, und ein Modul aus einem anderen Realm hätte dort
-        // fremde Intrinsics.
+        // Die Modulkarte gehört zum Fenster des Realms. Ein Fenster ohne
+        // Browsing-Kontext lädt nichts mehr, wie ein Fetch aus einem
+        // Dokument, das nicht *fully active* ist.
         let realm = match referrer {
             Referrer::Module(module) => agent.module_realm(module),
             Referrer::Realm(realm) => Some(realm),
         };
-        if realm != Some(self.top().realm) {
+        let window = realm
+            .and_then(|realm| self.window_of_realm(realm))
+            .filter(|window| window.is_active());
+        let Some(window) = window else {
             let error = Err(agent.throw_error(ErrorKind::TypeError));
             return agent.finish_loading_imported_module(scope, referrer, request, payload, error);
-        }
+        };
         // Die Basis-URL kann sich seit dem letzten Blick geändert haben.
-        self.document_base();
-        let result = modules::load_imported_module(&self.modules, agent, scope, referrer, request);
+        self.module_base(&window);
+        let result =
+            modules::load_imported_module(&window.modules, agent, scope, referrer, request);
         agent.finish_loading_imported_module(scope, referrer, request, payload, result)
     }
 
@@ -1473,12 +1581,16 @@ impl Host for WindowHost {
         scope: &'s Scope,
         module: ModuleId,
     ) -> Completion<Vec<(PropertyKey<'s>, Local<'s>)>> {
+        let Some(realm) = agent.module_realm(module) else {
+            return Ok(Vec::new());
+        };
         let base = self
+            .window_or_top(realm)
             .modules
             .borrow()
             .base(module)
             .map(|url| url.serialize(false));
-        let (Some(base), Some(realm)) = (base, agent.module_realm(module)) else {
+        let Some(base) = base else {
             return Ok(Vec::new());
         };
         let units: Vec<u16> = base.encode_utf16().collect();

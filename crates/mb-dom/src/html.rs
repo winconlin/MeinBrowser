@@ -83,6 +83,18 @@ pub(crate) enum State {
     Output { default_override: Option<DomString> },
 }
 
+/// Ein Attribut eines `iframe`, dessen Änderung der Host abarbeitet
+/// ([`Document::take_frame_changes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameAttribute {
+    /// `src` wurde gesetzt.
+    Src,
+    /// `srcdoc` wurde gesetzt oder entfernt.
+    Srcdoc,
+    /// `name` wurde gesetzt oder entfernt.
+    Name,
+}
+
 /// Die Merkmale eines HTML-`script` (HTML, Abschnitt 4.12.1.1), die über
 /// seine Attribute hinausgehen. *parser document* ist hier nur, ob es eins
 /// gibt (*parser-inserted*), denn ein Speicher hält ein Dokument.
@@ -281,6 +293,20 @@ impl Document {
     /// Ob `iframe` auf [`Document::take_removed_frames`] warten.
     pub fn has_removed_frames(&self) -> bool {
         !self.removed_frames.is_empty()
+    }
+
+    /// Die `iframe` im Dokument, deren `src`, `srcdoc` oder `name` sich
+    /// seit dem letzten Aufruf geändert hat, in der Reihenfolge der
+    /// Änderungen (Abschnitt 4.8.5: Ein Frame navigiert, sein
+    /// Browsing-Kontext bekommt einen neuen Namen). Abarbeiten kann das nur
+    /// der Host der Frames.
+    pub fn take_frame_changes(&mut self) -> Vec<(NodeId, FrameAttribute)> {
+        std::mem::take(&mut self.frame_changes)
+    }
+
+    /// Ob Änderungen auf [`Document::take_frame_changes`] warten.
+    pub fn has_frame_changes(&self) -> bool {
+        !self.frame_changes.is_empty()
     }
 
     /// *The script HTML element post-connection steps*: Ein Skript, das
@@ -648,6 +674,22 @@ impl Document {
             self.recheck_past_names(element);
         }
         match (self.html_name(element), local_name.as_ascii()) {
+            // `src` zählt nur, wenn es gesetzt wird, `srcdoc` und `name`
+            // auch, wenn sie wegfallen; ob das `iframe` einen Frame hat,
+            // weiß der Host.
+            (Some("iframe"), Some(name @ ("src" | "srcdoc" | "name")))
+                if self.is_connected(element) =>
+            {
+                let attribute = match name {
+                    "src" if is_present => Some(FrameAttribute::Src),
+                    "srcdoc" => Some(FrameAttribute::Srcdoc),
+                    "name" => Some(FrameAttribute::Name),
+                    _ => None,
+                };
+                if let Some(attribute) = attribute {
+                    self.frame_changes.push((element, attribute));
+                }
+            }
             // Ohne *dirty checkedness flag* folgt die *checkedness* dem
             // Attribut; ein Radio, das so gewählt wird, nimmt den übrigen
             // seiner Gruppe die Wahl.

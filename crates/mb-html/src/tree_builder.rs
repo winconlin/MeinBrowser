@@ -44,8 +44,9 @@
 //!   beim Scheitern von *prepare content patching* normal eingefügt.
 //! - Benutzerdefinierte Elemente, Formularzuordnung und das Zurücksetzen
 //!   (*reset algorithm*).
-//! - *iframe srcdoc document* und *parser cannot change the mode flag*:
-//!   Beides gilt als nicht gesetzt.
+//! - *parser cannot change the mode flag*: Es gilt als nicht gesetzt. Ein
+//!   *iframe srcdoc document* kennt der Parser nur, wenn der Aufrufer es
+//!   sagt ([`DocumentParser::iframe_srcdoc`]).
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -358,6 +359,13 @@ impl DocumentParser {
     /// Die Kodierung des Dokuments.
     pub fn encoding(&self) -> Encoding {
         self.encoding
+    }
+
+    /// Das Dokument ist ein *iframe srcdoc document*: Ohne DOCTYPE oder mit
+    /// einem alten bleibt es im No-Quirks-Modus, und das Fehlen ist kein
+    /// Parse-Fehler (Modus „initial“). Vor dem ersten Durchlauf aufzurufen.
+    pub fn iframe_srcdoc(&mut self) {
+        self.builder.iframe_srcdoc = true;
     }
 
     /// Von jetzt an hält der Parser nach jedem Token an, mit dem das
@@ -1023,6 +1031,9 @@ struct TreeBuilder {
     /// Schritte nach dem Einfügen oder Entfernen meldet
     /// ([`DocumentParser::pause_at_connections`]).
     pause_at_connections: bool,
+    /// Ob das Dokument ein *iframe srcdoc document* ist
+    /// ([`DocumentParser::iframe_srcdoc`]).
+    pub(super) iframe_srcdoc: bool,
     /// Der letzte Durchlauf hielt deshalb an.
     connected: bool,
     /// Das Dateiende ist verarbeitet (*stop parsing*).
@@ -1124,6 +1135,7 @@ impl TreeBuilder {
             pause_at_scripts: false,
             paused: None,
             pause_at_connections: false,
+            iframe_srcdoc: false,
             connected: false,
             ended: false,
             counted: None,

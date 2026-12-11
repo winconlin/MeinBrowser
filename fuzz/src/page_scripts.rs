@@ -298,5 +298,16 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             "true,true,1,1,true,true,message,true,,,,load,true,0"
         );
+
+        // Frames, die Dokumente laden: eine Datei mit Importmap, Modul und
+        // `document.write`, ein `srcdoc`, `window.name`, eine Ablehnung am
+        // Fenster des Frames, `document.open` mit der URL der Seite und
+        // ein neues `Window` nach `src` (Schritt 20c-2).
+        let mut page = seed("frame-documents");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "about:srcdoc,CSS1Compat,load,Eins,a,modul,s,true,true,abgelehnt,1,load,Drei"
+        );
     }
 }

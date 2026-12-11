@@ -336,6 +336,18 @@ bleibt [[GlobalObject]], seine Variablen also am `Window`.
 - *function realm*: `operations::function_realm` gibt den Realm einer
   Funktion, auch durch gebundene Funktionen und Proxys hindurch; damit
   findet ein Binding etwa den Realm, in dem ein Ereignis entsteht.
+- Neues `Window` (seit 20c-2): Navigiert ein Frame weg von seinem ersten
+  `about:blank`, entsteht ein neuer Realm, aber der `WindowProxy` bleibt.
+  Der Host gibt ihn dann aus `create_global_this_value` zurück und hängt
+  ihn mit `platform::set_window_proxy_window` an das neue `Window`; wer
+  ihn hält, sieht danach das neue.
+- Realms für den Host (seit 20c-2): `platform::current_realm` ist der
+  aktuelle Realm, `platform::entry_realm` der des äußersten Rahmens, der
+  gerade läuft, also des Skripts, Moduls oder Callbacks, mit dem der Host
+  JavaScript betrat. Der zweite nähert den *entry realm* von HTML, etwa
+  für die URL nach `document.open()`; anders als dort ändert ihn ein
+  Callback nicht, den eine Plattformmethode mitten in einem Skript
+  aufruft.
 
 Das erste Binding von Hand ist `Window` in
 `crates/mb-web/src/bindings/window.rs` (Schritt 17b,
