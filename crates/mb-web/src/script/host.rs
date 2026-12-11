@@ -35,6 +35,7 @@ use mb_url::Url;
 use super::frames::NavigationTarget;
 use super::messaging::WindowOrigin;
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules, SharedLoad};
+use super::navigate::HistoryHandling;
 use super::windows::{DocumentInfo, NewWindow, WindowState, window_id};
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::associated::Associated;
@@ -57,6 +58,7 @@ use crate::bindings::element::{
 };
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
+use crate::bindings::history::HISTORY;
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::location::LOCATION;
 use crate::bindings::measure;
@@ -64,8 +66,9 @@ use crate::bindings::messaging::MESSAGE_EVENT;
 use crate::bindings::node::{NODE, wrap_option};
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
-    BEFORE_UNLOAD_EVENT, COMPOSITION_EVENT, CUSTOM_EVENT, FOCUS_EVENT, HASH_CHANGE_EVENT,
-    KEYBOARD_EVENT, MOUSE_EVENT, SUBMIT_EVENT, TEXT_EVENT, UI_EVENT, WHEEL_EVENT,
+    self, BEFORE_UNLOAD_EVENT, COMPOSITION_EVENT, CUSTOM_EVENT, FOCUS_EVENT, HASH_CHANGE_EVENT,
+    KEYBOARD_EVENT, MOUSE_EVENT, PAGE_TRANSITION_EVENT, SUBMIT_EVENT, TEXT_EVENT, UI_EVENT,
+    WHEEL_EVENT,
 };
 use crate::bindings::window::WINDOW;
 use crate::page::{BaseTracker, classify_change};
@@ -143,13 +146,24 @@ pub(super) enum Task {
     /// Dokument `interactive` ist: die `defer`-Skripte, dann
     /// `DOMContentLoaded` und `load` von Neuem.
     Reopened(usize),
-    /// Die Navigation eines Frames zu einem neuen Dokument, mit der Nummer
-    /// der Navigation; eine neuere verdrängt sie (*navigation and
-    /// traversal task source*, [`super::frames`]).
+    /// Die Navigation des Frames mit dem Fenster `window` zu einem neuen
+    /// Dokument, mit der Nummer der Navigation; eine neuere verdrängt sie
+    /// (*navigation and traversal task source*, [`super::navigate`]).
     Navigate {
-        iframe: NodeId,
+        window: usize,
         id: u64,
         target: NavigationTarget,
+        history: HistoryHandling,
+    },
+    /// Eine `javascript:`-URL im Fenster `window` (*navigate to a
+    /// javascript: URL*), mit der Nummer der Navigation; eine neuere
+    /// verdrängt sie ([`super::navigate`]). `initial_insertion`: Sie kommt
+    /// aus `src` eines gerade eingefügten `iframe`.
+    JavascriptUrl {
+        window: usize,
+        id: u64,
+        url: Url,
+        initial_insertion: bool,
     },
     /// Das Ereignis `hashchange` am Fenster mit der Nummer `window` nach
     /// dem Sprung zu einem anderen Fragment (*DOM manipulation task
@@ -254,6 +268,14 @@ pub(crate) struct WindowHost {
     pub(crate) created_windows: Cell<usize>,
     /// Die Nummer der letzten Navigation eines Frames.
     navigations: Cell<u64>,
+    /// Wie viele Einträge der Verlauf der Seite hat (*joint session
+    /// history*, `history.length`): Jede Navigation, die einen Eintrag
+    /// hinzufügt, zählt einen mehr ([`super::navigate`]).
+    pub(crate) history_length: Cell<u32>,
+    /// Die URL, zu der das oberste Fenster zuletzt navigieren wollte; ein
+    /// anderes Dokument im obersten Fenster lädt der Einbetter
+    /// ([`crate::Page::requested_navigation`]).
+    pub(crate) requested_navigation: RefCell<Option<Url>>,
     /// Der `WindowProxy`, den der nächste Realm als [[GlobalThisValue]]
     /// bekommt, wenn ein Browsing-Kontext ein neues `Window` bekommt
     /// ([`Host::create_global_this_value`]).
@@ -352,6 +374,8 @@ impl WindowHost {
             frames: RefCell::new(BTreeMap::new()),
             created_windows: Cell::new(0),
             navigations: Cell::new(0),
+            history_length: Cell::new(1),
+            requested_navigation: RefCell::new(None),
             reused_proxy: RefCell::new(None),
             document_realms: RefCell::new(BTreeMap::new()),
             other_urls: RefCell::new(BTreeMap::new()),
@@ -995,7 +1019,7 @@ impl WindowHost {
 
     /// Meldet einen Fehler. Mehr als [`MAX_REPORTS`] Berichte behält der
     /// Host nicht, er zählt sie nur.
-    pub(super) fn report(&self, kind: ReportKind, message: String) {
+    pub(crate) fn report(&self, kind: ReportKind, message: String) {
         let mut state = self.state.borrow_mut();
         if state.reports.len() < MAX_REPORTS {
             state.reports.push(ScriptReport { kind, message });
@@ -1299,6 +1323,26 @@ pub(super) fn fire_load(
     Ok(())
 }
 
+/// `pageshow` am Fenster `window` mit seinem Dokument als Ziel, wenn es
+/// sich noch nicht zeigt (HTML, *the end*, Schritt 7.7, *fire a page
+/// transition event*).
+pub(super) fn fire_page_show(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    window: &WindowState,
+) -> Completion<()> {
+    if !window.is_active() || window.page_showing.replace(true) {
+        return Ok(());
+    }
+    let (event, record) =
+        ui_events::create_page_transition(agent, scope, window.realm, "pageshow", false)?;
+    event::set_trusted(agent, record);
+    let target = agent.global_this(scope, window.realm);
+    dispatch(agent, scope, host, event, target, true)?;
+    Ok(())
+}
+
 /// Gibt die Handles eines Zeitgebers frei.
 pub(super) fn release_timer(agent: &mut Agent, timer: Timer) {
     let heap = agent.heap_mut();
@@ -1464,9 +1508,11 @@ impl Host for WindowHost {
             &TEXT_EVENT,
             &HASH_CHANGE_EVENT,
             &BEFORE_UNLOAD_EVENT,
+            &PAGE_TRANSITION_EVENT,
             &SUBMIT_EVENT,
             &MESSAGE_EVENT,
             &LOCATION,
+            &HISTORY,
             &NODE,
             &NODE_LIST,
             &RADIO_NODE_LIST,

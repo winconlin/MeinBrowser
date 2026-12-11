@@ -199,7 +199,7 @@ use super::event_target::EVENT_TARGET;
 use super::messaging::{self, MESSAGE_EVENT};
 use super::window::WINDOW;
 use super::{
-    boolean, cell_int, cell_set, cell_set_int, entry, interface_object, null, number,
+    boolean, cell_get, cell_int, cell_set, cell_set_int, entry, interface_object, null, number,
     optional_boolean, require_arguments, str_value, string_value,
 };
 
@@ -236,6 +236,7 @@ const DATA: usize = 9;
 const OLD_URL: usize = 6;
 const NEW_URL: usize = 7;
 const RETURN_VALUE: usize = 6;
+const PERSISTED: usize = 6;
 /// `SubmitEvent.submitter`.
 const SUBMITTER: usize = 6;
 
@@ -619,6 +620,106 @@ fn set_return_value<'s>(
     let value = idl::to_dom_string(agent, scope, value)?;
     cell_set(agent, record, RETURN_VALUE, value);
     Ok(idl::undefined(agent, scope))
+}
+
+/// Ein `BeforeUnloadEvent` des Browsers (`beforeunload`, steigt nicht
+/// auf, abbrechbar) mit leerem `returnValue`, schon initialisiert
+/// (*checking if unloading is canceled*, Schritt 3.4.2).
+pub(crate) fn create_before_unload<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+) -> Completion<(Local<'s>, Local<'s>)> {
+    let (event, record) = event::create_event(
+        agent,
+        scope,
+        realm,
+        &BEFORE_UNLOAD_EVENT,
+        "beforeunload",
+        false,
+        true,
+    )?;
+    let empty = string_value(agent, scope, &[])?;
+    cell_set(agent, record, RETURN_VALUE, empty);
+    Ok((event, record))
+}
+
+/// Liest `returnValue` eines `BeforeUnloadEvent` als Codeeinheiten.
+pub(crate) fn before_unload_return_value(
+    agent: &Agent,
+    scope: &Scope,
+    record: Local<'_>,
+) -> Vec<u16> {
+    idl::string_units(agent, cell_get(agent, scope, record, RETURN_VALUE))
+}
+
+/// Setzt `returnValue` eines `BeforeUnloadEvent`.
+pub(crate) fn set_before_unload_return_value(agent: &Agent, record: Local<'_>, value: Local<'_>) {
+    cell_set(agent, record, RETURN_VALUE, value);
+}
+
+// PageTransitionEvent
+
+static PAGE_TRANSITION_EVENT_OBJECT: Builtin =
+    interface_object("PageTransitionEvent", 1, construct_page_transition_event);
+static PERSISTED_GETTER: Builtin = entry("get persisted", 0, get_persisted);
+static PAGE_TRANSITION_EVENT_ATTRIBUTES: [Attribute; 1] =
+    [Attribute::readonly("persisted", &PERSISTED_GETTER)];
+
+/// Die Schnittstelle `PageTransitionEvent` (HTML, Abschnitt 7.4.6.2).
+pub(crate) static PAGE_TRANSITION_EVENT: Interface = Interface {
+    parent: Some(&EVENT),
+    attributes: &PAGE_TRANSITION_EVENT_ATTRIBUTES,
+    ..Interface::new("PageTransitionEvent", &PAGE_TRANSITION_EVENT_OBJECT)
+};
+
+field_getter!(get_persisted, PAGE_TRANSITION_EVENT, PERSISTED);
+
+fn construct_page_transition_event<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (event_type, init, flags) = constructor_start(agent, scope, call)?;
+    let persisted = match member(agent, scope, init, "persisted")? {
+        Some(value) => idl::to_boolean(agent, value),
+        None => false,
+    };
+    let (event, record) = event::construct(
+        agent,
+        scope,
+        call,
+        &PAGE_TRANSITION_EVENT,
+        event_type,
+        flags,
+    )?;
+    let persisted = boolean(agent, scope, persisted);
+    cell_set(agent, record, PERSISTED, persisted);
+    Ok(event)
+}
+
+/// Ein `PageTransitionEvent` des Browsers (steigt auf, abbrechbar, wie
+/// *fire a page transition event* in HTML, Abschnitt 7.4.6.2), schon
+/// initialisiert.
+pub(crate) fn create_page_transition<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    event_type: &str,
+    persisted: bool,
+) -> Completion<(Local<'s>, Local<'s>)> {
+    let (event, record) = event::create_event(
+        agent,
+        scope,
+        realm,
+        &PAGE_TRANSITION_EVENT,
+        event_type,
+        true,
+        true,
+    )?;
+    let persisted = boolean(agent, scope, persisted);
+    cell_set(agent, record, PERSISTED, persisted);
+    Ok((event, record))
 }
 
 // SubmitEvent

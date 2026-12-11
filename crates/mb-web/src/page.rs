@@ -403,6 +403,14 @@ impl Page {
             .map_or(DocumentReadiness::Complete, Scripts::readiness)
     }
 
+    /// Die URL, zu der ein Skript das oberste Fenster zuletzt navigieren
+    /// wollte (`location`, Links, `history` nicht), wenn es eine gab. Das
+    /// neue Dokument lädt der Einbetter als neue Seite; diese bleibt, wie
+    /// sie ist.
+    pub fn requested_navigation(&self) -> Option<Url> {
+        self.scripts.as_ref()?.requested_navigation()
+    }
+
     /// Die Uhr der Seite in Millisekunden seit ihrem Zeitursprung; 0 ohne
     /// Skripte.
     pub fn clock_time(&self) -> f64 {

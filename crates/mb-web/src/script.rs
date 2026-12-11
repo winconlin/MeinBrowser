@@ -59,6 +59,7 @@ pub(crate) mod inserted;
 pub(crate) mod json;
 pub(crate) mod messaging;
 mod modules;
+pub(crate) mod navigate;
 pub(crate) mod parser;
 pub(crate) mod windows;
 

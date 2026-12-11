@@ -28,13 +28,16 @@
 //! };
 //! ```
 //!
-//! Die Teile der URL liest jeder Getter aus der URL des Dokuments. Navigiert
-//! wird bisher nur zu einem Fragment desselben Dokuments (*navigate to a
-//! fragment*): Die URL des Dokuments ändert sich, und hat sich das Fragment
-//! geändert, kommt in einer Task `hashchange`. Jede andere Navigation, auch
-//! `reload()`, wirft *NotSupportedError*, bis es mehrere Dokumente gibt
-//! (Schritt 20). Ohne Session History gibt es kein `popstate`, ohne Layout
-//! kein Scrollen zum Fragment.
+//! Die Teile der URL liest jeder Getter aus der URL des Dokuments. Die
+//! Setter, `assign()`, `replace()` und `reload()` navigieren das Fenster
+//! (*Location-object navigate*, [`crate::script::navigate`]); die
+//! Navigation geht vom Dokument des Skripts aus, das sie verlangt
+//! (*incumbent*). Solange das Dokument nicht fertig geladen ist, ersetzt
+//! sie den Eintrag im Verlauf. Beim Sprung zu einem Fragment desselben
+//! Dokuments (*navigate to a fragment*) ändert sich die URL des Dokuments
+//! sofort, und hat sich das Fragment geändert, kommt in einer Task
+//! `hashchange`. Ohne Traversierung des Verlaufs gibt es kein `popstate`,
+//! ohne Layout kein Scrollen zum Fragment.
 //!
 //! Jedes Fenster hat sein eigenes `Location`-Objekt in seinem Realm, für
 //! die URL seines Dokuments.
@@ -67,7 +70,9 @@ use super::node::node_of;
 use super::ui_events;
 use super::window::WINDOW;
 use super::{entry, interface_object, require_arguments, str_value};
+use crate::script::frames::NavigationTarget;
 use crate::script::host::WindowHost;
+use crate::script::navigate::{self, HistoryHandling};
 use crate::script::windows::{WindowState, window_id};
 
 static OBJECT: Builtin = interface_object("Location", 0, illegal_constructor);
@@ -159,7 +164,7 @@ static ATTRIBUTES: [Attribute; 9] = [
 
 static OPERATIONS: [Builtin; 4] = [
     entry("assign", 1, assign),
-    entry("replace", 1, assign),
+    entry("replace", 1, replace),
     entry("reload", 0, reload),
     entry("toString", 0, get_href),
 ];
@@ -240,7 +245,15 @@ fn set_location<'s>(
     };
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
-    set_href(agent, scope, call, &host, &window, &value)?;
+    set_href(
+        agent,
+        scope,
+        call,
+        &host,
+        &window,
+        &value,
+        HistoryHandling::Auto,
+    )?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -302,7 +315,15 @@ fn set_part<'s>(
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
     if part == Part::Href {
-        set_href(agent, scope, call, &host, &window, &value)?;
+        set_href(
+            agent,
+            scope,
+            call,
+            &host,
+            &window,
+            &value,
+            HistoryHandling::Auto,
+        )?;
         return Ok(idl::undefined(agent, scope));
     }
     let current = window.url();
@@ -348,12 +369,21 @@ fn set_part<'s>(
         }
         Part::Href | Part::Origin => {}
     }
-    navigate(agent, scope, call, &host, &window, copy)?;
+    navigate(
+        agent,
+        scope,
+        call,
+        &host,
+        &window,
+        copy,
+        HistoryHandling::Auto,
+    )?;
     Ok(idl::undefined(agent, scope))
 }
 
-/// `href = value`: löst `value` gegen die Basis-URL des Dokuments von
-/// `window` auf und navigiert; eine ungültige URL wirft *SyntaxError*.
+/// `href = value`, `assign(value)` und `replace(value)`: löst `value`
+/// gegen die Basis-URL des Dokuments von `window` auf und navigiert; eine
+/// ungültige URL wirft *SyntaxError*.
 fn set_href(
     agent: &mut Agent,
     scope: &Scope,
@@ -361,70 +391,104 @@ fn set_href(
     host: &Rc<WindowHost>,
     window: &WindowState,
     value: &str,
+    history: HistoryHandling,
 ) -> Completion<()> {
     let base = host.window_base(window);
     let url = Url::parse_with_encoding(value, Some(&base), window.encoding())
         .map_err(|_| syntax_error(agent, scope, call))?;
-    navigate(agent, scope, call, host, window, url)
+    navigate(agent, scope, call, host, window, url, history)
 }
 
-/// `assign(url)` und `replace(url)`; ohne Session History sind beide
-/// gleich.
+/// `assign(url)`
 fn assign<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
+    navigate_to_argument(agent, scope, call, HistoryHandling::Auto)
+}
+
+/// `replace(url)`: ersetzt den Eintrag im Verlauf.
+fn replace<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    navigate_to_argument(agent, scope, call, HistoryHandling::Replace)
+}
+
+fn navigate_to_argument<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    history: HistoryHandling,
+) -> Completion<Local<'s>> {
     let (host, window) = this_location(agent, scope, call)?;
     require_arguments(agent, call, 1)?;
     let value = call.argument(agent, scope, 0);
     let value = usv_argument(agent, scope, value)?;
-    set_href(agent, scope, call, &host, &window, &value)?;
+    set_href(agent, scope, call, &host, &window, &value, history)?;
     Ok(idl::undefined(agent, scope))
 }
 
-/// `reload()`: Ein Dokument neu zu laden geht noch nicht.
+/// `reload()`: lädt das Dokument neu ([`navigate::reload`]).
 fn reload<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    this_location(agent, scope, call)?;
-    Err(not_supported(agent, scope, call))
+    let (host, window) = this_location(agent, scope, call)?;
+    navigate::reload(agent, scope, &host, &window)?;
+    Ok(idl::undefined(agent, scope))
 }
 
-/// *Location-object navigate* im Fenster `window`: Unterscheidet sich
-/// `url` von der URL seines Dokuments nur im Fragment und hat eins,
-/// springt es dorthin; sonst wirft es *NotSupportedError*.
+/// *Location-object navigate* im Fenster `window` zu `url`: Die
+/// Navigation geht vom Dokument des Skripts aus, das sie verlangt
+/// (*incumbent*); solange das Dokument von `window` nicht fertig geladen
+/// ist, ersetzt sie den Eintrag im Verlauf.
 fn navigate(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    window: &WindowState,
+    url: Url,
+    history: HistoryHandling,
+) -> Completion<()> {
+    let source = host.window_or_top(call.caller_realm.unwrap_or(call.realm));
+    let history = if window.completely_loaded.get() {
+        history
+    } else {
+        HistoryHandling::Replace
+    };
+    navigate::navigate(
+        agent,
+        scope,
+        host,
+        window,
+        NavigationTarget::Url(url),
+        &source,
+        history,
+    )
+}
+
+/// *navigate to a fragment* in `window`: Die URL des Dokuments wird `url`,
+/// mit *push* kommt ein Eintrag in den Verlauf; hat sich das Fragment
+/// geändert, kommt `hashchange` in einer Task.
+pub(crate) fn navigate_to_fragment(
     host: &WindowHost,
     window: &WindowState,
     url: Url,
-) -> Completion<()> {
-    if is_fragment_navigation(window, &url) {
-        navigate_to_fragment(host, window, url);
-        return Ok(());
-    }
-    Err(not_supported(agent, scope, call))
-}
-
-/// Ob die Navigation von `window` zu `url` ein Sprung zu einem Fragment
-/// seines Dokuments ist: `url` hat ein Fragment und ist ohne Fragmente
-/// gleich der URL des Dokuments.
-pub(crate) fn is_fragment_navigation(window: &WindowState, url: &Url) -> bool {
-    url.fragment().is_some() && url.equals(&window.url(), true)
-}
-
-/// *navigate to a fragment* in `window`: Die URL des Dokuments wird `url`;
-/// hat sich das Fragment geändert, kommt `hashchange` in einer Task.
-pub(crate) fn navigate_to_fragment(host: &WindowHost, window: &WindowState, url: Url) {
+    history: HistoryHandling,
+) {
     let old = window.url();
     let changed = old.fragment() != url.fragment();
     let new_url = url.serialize(false);
-    window.set_url(url);
+    window.update_url(url);
+    if history == HistoryHandling::Push {
+        host.history_length
+            .set(host.history_length.get().saturating_add(1));
+    }
     if changed {
         host.queue_hash_change(window.id, old.serialize(false), new_url);
     }
@@ -447,16 +511,6 @@ pub(crate) fn fire_hash_change(
     let target = agent.global_this(scope, realm);
     dispatch(agent, scope, host, hash_change, target, false)?;
     Ok(())
-}
-
-fn not_supported(agent: &mut Agent, scope: &Scope, call: &BuiltinCall<'_, '_>) -> Abrupt {
-    throw_dom_exception(
-        agent,
-        scope,
-        call.realm,
-        "NotSupportedError",
-        "Navigation zu einem anderen Dokument gibt es noch nicht.",
-    )
 }
 
 fn syntax_error(agent: &mut Agent, scope: &Scope, call: &BuiltinCall<'_, '_>) -> Abrupt {

@@ -190,9 +190,18 @@ mod tests {
         // Element, Formular (seit Schritt 19d mit `elements`) und Dokument,
         // ein Rumpf, der sich nicht übersetzen lässt, meldet einen
         // SyntaxError und ist *null*; das gilt auch für `onerror="{"` am
-        // `body`, das den ersten deshalb nicht fängt: zwei Berichte.
+        // `body`, das den ersten deshalb nicht fängt. Seit Schritt 20d-1
+        // kommt `pageshow`, und dessen Handler `x` aus `document.write`
+        // wirft einen ReferenceError: drei Berichte.
         let mut page = seed("attributes");
-        assert_eq!(kinds(&page), [ReportKind::Exception, ReportKind::Exception]);
+        assert_eq!(
+            kinds(&page),
+            [
+                ReportKind::Exception,
+                ReportKind::Exception,
+                ReportKind::Exception
+            ]
+        );
         assert_eq!(
             evaluate(&mut page, "log.join()"),
             ",load,undefined,p,object,f,click"
@@ -319,6 +328,17 @@ mod tests {
         assert_eq!(
             evaluate(&mut page, "log.join()"),
             "RangeError,SyntaxError,DataCloneError,true,0,0,7,https://example.test,true,2"
+        );
+
+        // Navigation: `pushState` in einem Frame, ein Link mit `target`,
+        // `onbeforeunload` mit Rückgabe, `pagehide` mit `document.open`,
+        // das nichts tut, `replaceState` im neuen Dokument und eine
+        // `javascript:`-URL, die ein Dokument ergibt (Schritt 20d-1).
+        let mut page = seed("navigation");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "load,Eins,2,1,#a,true,x,j,pagehide,false,?q,3,load,Zwei"
         );
     }
 }

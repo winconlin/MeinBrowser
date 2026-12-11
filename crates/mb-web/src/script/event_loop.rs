@@ -260,6 +260,11 @@ impl Scripts {
         self.host.top().readiness()
     }
 
+    /// Die URL, zu der das oberste Fenster zuletzt navigieren sollte.
+    pub(crate) fn requested_navigation(&self) -> Option<Url> {
+        self.host.requested_navigation.borrow().clone()
+    }
+
     /// *execute the script element* für ein klassisches Skript des Parsers,
     /// mit einer eigenen Quote: eingebettet ohne `url`, extern mit seiner
     /// URL und `None` als Quelltext, wenn es sich nicht laden ließ.
@@ -864,7 +869,18 @@ impl Scripts {
                     self.load_window(&window);
                 }
             }
-            Task::Navigate { iframe, id, target } => self.navigate_frame(iframe, id, target),
+            Task::Navigate {
+                window,
+                id,
+                target,
+                history,
+            } => self.navigate_window(window, id, target, history),
+            Task::JavascriptUrl {
+                window,
+                id,
+                url,
+                initial_insertion,
+            } => self.run_javascript_url(window, id, url, initial_insertion),
             Task::Select(element) => {
                 self.host.take_select(element);
                 self.run_host_steps(|agent, scope, host| {
