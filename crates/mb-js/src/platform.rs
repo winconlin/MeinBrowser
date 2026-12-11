@@ -46,7 +46,11 @@ pub mod idl;
 #[cfg(test)]
 mod tests;
 
+pub use crate::builtins::structured_clone::{
+    Serialized, structured_deserialize, structured_serialize,
+};
 pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
+pub(crate) use dom_exception::{MESSAGE as DOM_EXCEPTION_MESSAGE, NAME as DOM_EXCEPTION_NAME};
 
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
 use crate::builtin::{
@@ -972,6 +976,25 @@ pub fn require_new_target<'l>(
 ) -> Completion<Local<'l>> {
     call.new_target
         .ok_or_else(|| agent.throw_error(ErrorKind::TypeError))
+}
+
+/// *create a frozen array* (WebIDL, Abschnitt 3.2.37): ein Array aus
+/// `elements` im Realm `realm`, eingefroren, für ein Attribut vom Typ
+/// `FrozenArray<T>`.
+pub fn create_frozen_array<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    elements: &[Local<'_>],
+) -> Completion<Local<'s>> {
+    let array = crate::operations::create_array_from_list(agent, scope, realm, elements)?;
+    crate::operations::set_integrity_level(
+        agent,
+        scope,
+        array,
+        crate::operations::IntegrityLevel::Frozen,
+    )?;
+    Ok(array)
 }
 
 /// Das Verhalten des Schnittstellenobjekts einer Schnittstelle ohne

@@ -1642,6 +1642,7 @@ fn array_prototype_to_string<'s>(
     let fallback = BuiltinCall {
         function,
         realm: arguments.realm,
+        caller_realm: arguments.caller_realm,
         this: array,
         arguments: &[],
         new_target: None,

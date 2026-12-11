@@ -16,6 +16,7 @@ mod handlers;
 mod html_elements;
 mod interaction;
 mod markup;
+mod messaging;
 mod token_lists;
 mod ui_events;
 mod window_names;

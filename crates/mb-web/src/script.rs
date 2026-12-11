@@ -57,6 +57,7 @@ pub(crate) mod host;
 pub(crate) mod import_map;
 pub(crate) mod inserted;
 pub(crate) mod json;
+pub(crate) mod messaging;
 mod modules;
 pub(crate) mod parser;
 pub(crate) mod windows;
@@ -123,6 +124,15 @@ pub const PARSER_BYTES: u64 = mb_html::MAX_PARSED_BYTES;
 /// nennt keine Grenze, aber jeder Zeitgeber belegt außerhalb des Heaps
 /// Speicher.
 pub const MAX_TIMERS: usize = 1 << 16;
+
+/// So viele Bytes dürfen die Nachrichten von `postMessage`, die noch nicht
+/// angekommen sind, außerhalb des Heaps belegen, geschätzt mit
+/// [`mb_js::platform::Serialized::size`] und ihrer Task; darüber wirft
+/// `postMessage` einen DataCloneError, wie Chromium bei zu wenig Speicher.
+/// Festgelegt von diesem Browser: HTML nennt keine Grenze, aber ohne sie
+/// könnte ein Skript mit vielen Nachrichten in einer Task beliebig viel
+/// Speicher belegen.
+pub const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 /// So viele Berichte behält eine Seite; weitere zählt sie nur.
 pub const MAX_REPORTS: usize = 1024;

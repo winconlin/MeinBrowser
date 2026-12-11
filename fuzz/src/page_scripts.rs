@@ -309,5 +309,16 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             "about:srcdoc,CSS1Compat,load,Eins,a,modul,s,true,true,abgelehnt,1,load,Drei"
         );
+
+        // Nachrichten zwischen Fenstern: ein übertragener ArrayBuffer hin
+        // und zurück, `origin` und `source`, `structuredClone`, Fehler und
+        // eine Nachricht an eine andere Herkunft, die nicht ankommt
+        // (Schritt 20c-3).
+        let mut page = seed("post-message");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "RangeError,SyntaxError,DataCloneError,true,0,0,7,https://example.test,true,2"
+        );
     }
 }

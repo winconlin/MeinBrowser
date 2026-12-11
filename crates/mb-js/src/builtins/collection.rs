@@ -797,6 +797,22 @@ pub(super) fn collection_create<'s>(
     Ok(object)
 }
 
+/// Die Art ([`MAP`], [`SET`], [`WEAK_MAP`] oder [`WEAK_SET`]) und die
+/// Tabelle einer Sammlung, `None` für andere Werte.
+pub(super) fn kind_and_table<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    value: Local<'_>,
+) -> Option<(i32, Local<'s>)> {
+    let heap = agent.heap();
+    let Kind::Object(object) = heap.get(value).kind() else {
+        return None;
+    };
+    let kind = heap.collection_field(object, COLLECTION_KIND)?.as_int32()?;
+    let table = heap.collection_field(object, DATA)?;
+    Some((kind, heap.local(scope, table)))
+}
+
 /// RequireInternalSlot (Abschnitt 7.3.32) mit [[MapData]] für `kind`
 /// [`MAP`], sonst [[SetData]]: die Tabelle.
 pub(super) fn this_table<'s>(

@@ -21,6 +21,9 @@
 //!
 //!   [Replaceable] readonly attribute (Event or undefined) event; // legacy
 //!   [PutForwards=href, LegacyUnforgeable] readonly attribute Location location; // siehe `location.rs`
+//!
+//!   undefined postMessage(any message, USVString targetOrigin, optional sequence<object> transfer = []); // siehe `messaging.rs`
+//!   undefined postMessage(any message, optional WindowPostMessageOptions options = {});
 //! };
 //! Window includes WindowOrWorkerGlobalScope;
 //!
@@ -31,6 +34,7 @@
 //!   long setInterval(TimerHandler handler, optional long timeout = 0, any... arguments);
 //!   undefined clearInterval(optional long id = 0);
 //!   undefined queueMicrotask(VoidFunction callback);
+//!   any structuredClone(any value, optional StructuredSerializeOptions options = {}); // siehe `messaging.rs`
 //! };
 //! ```
 //!
@@ -86,6 +90,7 @@ use super::collections::{Members, WindowNamed, collection, window_named};
 use super::event_handlers;
 use super::event_target::EVENT_TARGET;
 use super::location;
+use super::messaging;
 use super::node::{wrap, wrap_option};
 use super::{
     dom_string_value, entry, interface_object, measure, require_arguments, spend_units,
@@ -153,13 +158,15 @@ static ATTRIBUTES: [Attribute; 12] = [
     },
 ];
 
-static OPERATIONS: [Builtin; 6] = [
+static OPERATIONS: [Builtin; 8] = [
+    entry("postMessage", 1, messaging::post_message),
     entry("reportError", 1, report_error),
     entry("setTimeout", 1, set_timeout),
     entry("clearTimeout", 0, clear_timer),
     entry("setInterval", 1, set_interval),
     entry("clearInterval", 0, clear_timer),
     entry("queueMicrotask", 1, queue_microtask),
+    entry("structuredClone", 1, messaging::structured_clone),
 ];
 
 /// [LegacyUnenumerableNamedProperties] und `getter object (DOMString
@@ -289,7 +296,7 @@ fn named_value<'s>(
 }
 
 /// `this` als `Window`, mit dem Host und seinem Fenster.
-fn this_window(
+pub(super) fn this_window(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,

@@ -196,6 +196,7 @@ use mb_js::realm::RealmId;
 use super::element::HTML_ELEMENT;
 use super::event::{self, EVENT};
 use super::event_target::EVENT_TARGET;
+use super::messaging::{self, MESSAGE_EVENT};
 use super::window::WINDOW;
 use super::{
     boolean, cell_int, cell_set, cell_set_int, entry, interface_object, null, number,
@@ -675,9 +676,9 @@ pub(crate) fn create_submit_event<'s>(
 /// Die Tabelle von `createEvent` (DOM, Abschnitt 4.5): Name in ASCII-
 /// Kleinbuchstaben und Schnittstelle. Es fehlen die, die es hier noch
 /// nicht gibt (`DeviceMotionEvent`, `DeviceOrientationEvent`,
-/// `DragEvent`, `MessageEvent`, `StorageEvent`, `TouchEvent`); für sie
-/// wirft `createEvent` wie für unbekannte Namen.
-const CREATE_EVENT: [(&str, &Interface); 15] = [
+/// `DragEvent`, `StorageEvent`, `TouchEvent`); für sie wirft
+/// `createEvent` wie für unbekannte Namen.
+const CREATE_EVENT: [(&str, &Interface); 16] = [
     ("beforeunloadevent", &BEFORE_UNLOAD_EVENT),
     ("compositionevent", &COMPOSITION_EVENT),
     ("customevent", &CUSTOM_EVENT),
@@ -687,6 +688,7 @@ const CREATE_EVENT: [(&str, &Interface); 15] = [
     ("hashchangeevent", &HASH_CHANGE_EVENT),
     ("htmlevents", &EVENT),
     ("keyboardevent", &KEYBOARD_EVENT),
+    ("messageevent", &MESSAGE_EVENT),
     ("mouseevent", &MOUSE_EVENT),
     ("mouseevents", &MOUSE_EVENT),
     ("svgevents", &EVENT),
@@ -781,6 +783,9 @@ fn defaults(
     }
     if interface.inherits(&COMPOSITION_EVENT) || interface.inherits(&TEXT_EVENT) {
         cell_set(agent, record, DATA, empty);
+    }
+    if interface.inherits(&MESSAGE_EVENT) {
+        messaging::defaults(agent, scope, record)?;
     }
     Ok(())
 }

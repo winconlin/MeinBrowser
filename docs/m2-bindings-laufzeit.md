@@ -348,6 +348,52 @@ bleibt [[GlobalObject]], seine Variablen also am `Window`.
   für die URL nach `document.open()`; anders als dort ändert ihn ein
   Callback nicht, den eine Plattformmethode mitten in einem Skript
   aufruft.
+- Der Realm des Aufrufers (seit 20c-3): `BuiltinCall::caller_realm` ist
+  der aktuelle Realm vor dem Aufruf einer eingebauten Funktion, also der
+  des Skripts oder der Funktion, die aufrief, `None`, wenn der Host selbst
+  aufrief. Er nähert den *incumbent realm* von HTML, etwa für Absender,
+  Herkunft und `source` einer Nachricht aus `postMessage`.
+
+### Strukturiertes Klonen (seit 20c-3)
+
+`platform::structured_serialize` und `platform::structured_deserialize`
+sind StructuredSerializeWithTransfer und StructuredDeserializeWithTransfer
+aus HTML (`builtins/structured_clone.rs`), für `postMessage` und
+`structuredClone`. Ein serialisierter Wert (`platform::Serialized`)
+gehört keinem Realm: eine Liste von Datensätzen, einer je Objekt, auf die
+die Einträge mit ihrer Nummer verweisen wie auf die *memory* des
+Standards. Primitive Werte, Schlüssel und die Blöcke der ArrayBuffer hält
+er als dauerhafte Handles; ein Block wird beim Klonen einmal kopiert und
+beim Übertragen gar nicht. So zählt der Inhalt gegen die Grenze des
+Heaps, und Sammlungen dazwischen schaden nicht. Deserialisieren gibt die
+Handles frei, ein Wert, der nie ankommt, gibt sie mit
+`Serialized::release` frei; `Serialized::size` schätzt, was er außerhalb
+des Heaps belegt.
+
+- Klonen lassen sich die primitiven Werte außer Symbolen, Boolean-,
+  Number-, BigInt- und String-Objekte, Date, RegExp (mit `lastIndex` 0),
+  ArrayBuffer auch mit `maxByteLength`, DataView und typisierte Arrays mit
+  ihrem ArrayBuffer, Map und Set, Fehler, Arrays mit ihrer Länge,
+  gewöhnliche Objekte mit ihren aufzählbaren eigenen Eigenschaften und
+  DOMException. Ein Fehler behält seinen Prototyp, wenn sein Name einer
+  der sieben aus dem Standard ist, sonst wird er `Error`, und seine
+  Nachricht nur als eigene Dateneigenschaft; den Stapel nimmt der Klon
+  nicht mit. Prototypen anderer Objekte gehen verloren.
+- Einen DataCloneError aus dem aktuellen Realm geben Symbole, Funktionen,
+  Proxys (auch ein `WindowProxy`), andere Plattformobjekte, WeakMap und
+  WeakSet, Objekte mit anderen internen Feldern (etwa Promise, Generatoren
+  und `arguments`), Sichten außerhalb ihres ArrayBuffer, abgelöste
+  ArrayBuffer und SharedArrayBuffer, denn kein Agent ist *cross-origin
+  isolated*.
+- Übertragen lassen sich nur ArrayBuffer; einer, der zweimal in der Liste
+  steht, geteilt oder abgelöst ist, gibt einen DataCloneError. Erst nach
+  dem Serialisieren lösen sich die übertragenen ab.
+- Beim Serialisieren laufen Getter; ein Stapel statt Rekursion arbeitet
+  die Objekte in der Reihenfolge des Standards ab, auch bei einer Map den
+  Schlüssel mit allem daran vor dem Wert. Beim Deserialisieren läuft kein
+  JavaScript: erst alle Objekte, dann die Sichten, dann Eigenschaften und
+  Einträge. Jeder Eintrag kostet in beide Richtungen einen
+  Arbeitsschritt.
 
 Das erste Binding von Hand ist `Window` in
 `crates/mb-web/src/bindings/window.rs` (Schritt 17b,
@@ -363,9 +409,9 @@ DOMException ist eine Schnittstelle der Laufzeit selbst (`DOM_EXCEPTION`),
 denn jeder Host mit WebIDL braucht sie, auch die Shell. Ihr Prototyp erbt
 von `%Error.prototype%`, ihre Objekte haben [[ErrorData]], also gibt
 `Error.isError` für sie *true*. `code` kommt aus der Tabelle der Namen
-(Abschnitt 2.8.1). [Serializable] fehlt noch, ebenso die Eigenschaft
-`stack` aus dem Vorschlag „Error.prototype.stack“, den mb-js noch nicht
-hat.
+(Abschnitt 2.8.1). Seit 20c-3 ist sie [Serializable]: Ein Klon behält
+Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
+„Error.prototype.stack“, den mb-js noch nicht hat.
 
 ## Was noch fehlt
 
@@ -395,5 +441,10 @@ hat.
   mit Indizes und privaten Feldern, DOMException, Plätze über Sammlungen
   des Garbage Collectors (auch im Belastungsmodus), Indizes und Namen mit
   ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen.
+- `cargo test -p mb-js structured_clone` prüft seit 20c-3 das Klonen
+  zwischen zwei Realms mit einer Sammlung bei jeder Anlage im Heap: einen
+  Graphen mit allen Arten von Werten und einem Kreis, Sammlungen zwischen
+  Serialisieren und Deserialisieren, übertragene und freigegebene Werte
+  und die DataCloneError, auch für SharedArrayBuffer.
 - Der nächtliche WPT-Lauf zählt `webidl/ecmascript-binding/es-exceptions`
   in der Shell (`tools/testrunner/testharness-alle-erwartet.txt`).

@@ -368,32 +368,35 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 10.12.2026
+### Stand am 11.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 136 | 558 von 789 | 70,7 % |
-| `dom/nodes` | 360 | 337 | 9.534 von 11.283 | 84,4 % |
+| `dom/events` | 178 | 136 | 559 von 789 | 70,8 % |
+| `dom/nodes` | 360 | 338 | 9.540 von 11.283 | 84,5 % |
 | `domparsing` | 84 | 66 | 332 von 1.958 | 16,9 % |
-| `html/browsers` | 659 | 425 | 432 von 1.872 | 23,0 % |
+| `html/browsers` | 659 | 432 | 437 von 1.872 | 23,3 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/embedded-content/the-iframe-element` | 129 | 102 | 45 von 193 | 23,3 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 103 | 56 von 193 | 29,0 % |
 | `html/semantics/forms` | 504 | 439 | 2.197 von 4.828 | 45,5 % |
-| `html/semantics/scripting-1` | 493 | 402 | 1.531 von 2.840 | 53,9 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 139 | 161 von 304 | 52,9 % |
-| `html/webappapis/scripting` | 112 | 81 | 171 von 268 | 63,8 % |
+| `html/semantics/scripting-1` | 493 | 404 | 1.533 von 2.840 | 53,9 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 139 | 163 von 304 | 53,6 % |
+| `html/webappapis/scripting` | 112 | 81 | 177 von 268 | 66,0 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
 | `webidl/ecmascript-binding` | 44 | 40 | 198 von 289 | 68,5 % |
-| **alle** | 2.745 | 2.193 | 76.102 von 85.951 | 88,5 % |
+| **alle** | 2.745 | 2.204 | 76.135 von 85.951 | 88,5 % |
 
-Seit dem zweiten Teil von 20c laden Frames Dokumente (siehe unten). Ohne
-die Reflexionstests bestehen 15.181 von 24.649 Untertests (61,6 %); am
+Seit dem zweiten Teil von 20c laden Frames Dokumente, seit dem dritten
+gibt es `postMessage` (siehe unten). Ohne die Reflexionstests bestehen
+15.214 von 24.649 Untertests (61,7 %); nach dem zweiten Teil von 20c
+waren es 76.102 insgesamt, Harness OK in 2.193 Dateien, und ohne die
+Reflexionstests 15.181 (61,6 %). Am
 9.12.2026, nach dem ersten Teil von 20c, waren es 74.418 von 84.427
 insgesamt, Harness OK in 1.934 Dateien, und ohne die Reflexionstests
 13.497 von 23.125 (58,4 %). Dass es mehr Untertests gibt, liegt an Tests,
 die jetzt weiter kommen. Die beiden neuen Bereiche aus 20c brauchen danach
-vor allem Navigation (20d), `window.open`, `postMessage` (20c-3) und
-Frames anderer Herkunft (M3). Vor Schritt 20c bestanden in den 1.975
+vor allem Navigation (20d), `window.open`, `sandbox` und Frames anderer
+Herkunft (M3). Vor Schritt 20c bestanden in den 1.975
 Dateien von damals 73.998 von 82.581 Untertests, Harness OK in 1.564;
 ohne die Reflexionstests 13.077 von 21.279 (61,5 %) in 1.553 von 1.964
 Dateien.
@@ -688,6 +691,32 @@ Scheinerfolge, und drei Dateien gehen nur im Status zurück:
   Formulars (TIMEOUT statt OK, ohne bestandenen Untertest vorher); das
   kommt mit der Navigation (20d).
 
+Mit `postMessage`, `MessageEvent` und `structuredClone` (dritter Teil von
+20c, [m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c))
+bestehen 33 Untertests mehr und Harness OK in 11 Dateien mehr; 35 Dateien
+bestehen mehr oder enden mit besserem Status. Am meisten gewinnen
+`messageevent-constructor.https.html` (5 von 9 statt 0; es fehlen
+`MessageChannel` und Service Worker), die Tests für `sandbox` im Bereich
+`the-iframe-element`, deren Frames ihr Ergebnis per Nachricht melden,
+vor allem, dass Skripte mit `allow-scripts` laufen (einige bestehen nur,
+weil es das Geblockte, etwa `XMLHttpRequest`, noch nicht gibt), und
+`Document-createEvent.https.html` mit `MessageEvent` (249 statt 243 von
+279). Zwei Untertests gehen verloren, beide Scheinerfolge, und fünf
+Dateien gehen nur im Status zurück, alle wegen Dingen, die noch fehlen:
+
+- `sandbox_005.htm` und der zweite Untertest von
+  `sandbox-ascii-case-insensitive.html` erwarten, dass in einem Frame mit
+  `sandbox` ohne `allow-scripts` keine Skripte laufen und also keine
+  Nachricht kommt. `sandbox` gibt es noch nicht; vorher bestanden sie,
+  weil `postMessage` fehlte.
+- Die vier `iframe_sandbox_block_modals-*.html` rufen im Frame `alert`,
+  `confirm`, `prompt` und `print` auf und warten auf die Antwort per
+  Nachricht; ohne die Dialoge kommt keine (TIMEOUT statt OK, 0 von 1
+  wie vorher, als schon `postMessage` scheiterte).
+  `two-sandboxed-iframes.https.html` schickt ein `WebAssembly.Module`,
+  das es noch nicht gibt, und endet ebenso mit TIMEOUT statt OK (0 von
+  1).
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -725,9 +754,10 @@ Im Dokument:
 
 - Kein `variant=` und keine `<meta name="variant">`; jede Datei läuft
   einmal, ohne Anfrage in der URL.
-- Kein `location` außer zu Fragmenten, Frames nur mit dem ersten
-  `about:blank`, kein `postMessage`; Tests, die mehr brauchen, laufen in
-  die Zeitgrenze oder scheitern.
+- Kein `location` außer zu Fragmenten, keine Navigation in Frames außer
+  über `src` und `srcdoc`, kein `sandbox`, kein `MessageChannel`, keine
+  Dialoge wie `alert`; Tests, die mehr brauchen, laufen in die
+  Zeitgrenze oder scheitern.
 - Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
 - Keine XML-Dokumente.
