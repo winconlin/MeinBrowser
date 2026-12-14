@@ -21,6 +21,7 @@
 //!
 //!   [Replaceable] readonly attribute (Event or undefined) event; // legacy
 //!   [PutForwards=href, LegacyUnforgeable] readonly attribute Location location; // siehe `location.rs`
+//!   readonly attribute History history; // siehe `history.rs`
 //!
 //!   undefined postMessage(any message, USVString targetOrigin, optional sequence<object> transfer = []); // siehe `messaging.rs`
 //!   undefined postMessage(any message, optional WindowPostMessageOptions options = {});
@@ -89,6 +90,7 @@ use mb_js::value::Value;
 use super::collections::{Members, WindowNamed, collection, window_named};
 use super::event_handlers;
 use super::event_target::EVENT_TARGET;
+use super::history;
 use super::location;
 use super::messaging;
 use super::node::{wrap, wrap_option};
@@ -123,7 +125,7 @@ static FRAME_ELEMENT_GETTER: Builtin = entry("get frameElement", 0, frame_elemen
 static EVENT_GETTER: Builtin = entry("get event", 0, current_event);
 static EVENT_SETTER: Builtin = entry("set event", 1, replace_event);
 
-static ATTRIBUTES: [Attribute; 12] = [
+static ATTRIBUTES: [Attribute; 13] = [
     Attribute {
         name: "window",
         getter: &WINDOW_GETTER,
@@ -156,6 +158,7 @@ static ATTRIBUTES: [Attribute; 12] = [
         setter: Some(&location::LOCATION_SETTER),
         unforgeable: true,
     },
+    Attribute::readonly("history", &history::HISTORY_GETTER),
 ];
 
 static OPERATIONS: [Builtin; 8] = [

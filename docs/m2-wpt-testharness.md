@@ -372,31 +372,35 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `dom/events` | 178 | 136 | 559 von 789 | 70,8 % |
-| `dom/nodes` | 360 | 338 | 9.540 von 11.283 | 84,5 % |
-| `domparsing` | 84 | 66 | 332 von 1.958 | 16,9 % |
-| `html/browsers` | 659 | 432 | 437 von 1.872 | 23,3 % |
+| `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
+| `dom/nodes` | 360 | 339 | 9.541 von 11.283 | 84,5 % |
+| `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
+| `html/browsers` | 659 | 432 | 630 von 1.913 | 32,9 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/embedded-content/the-iframe-element` | 129 | 103 | 56 von 193 | 29,0 % |
-| `html/semantics/forms` | 504 | 439 | 2.197 von 4.828 | 45,5 % |
-| `html/semantics/scripting-1` | 493 | 404 | 1.533 von 2.840 | 53,9 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 139 | 163 von 304 | 53,6 % |
-| `html/webappapis/scripting` | 112 | 81 | 177 von 268 | 66,0 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 81 von 193 | 41,9 % |
+| `html/semantics/forms` | 504 | 442 | 2.200 von 4.830 | 45,5 % |
+| `html/semantics/scripting-1` | 493 | 406 | 1.540 von 2.842 | 54,1 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 143 | 175 von 328 | 53,3 % |
+| `html/webappapis/scripting` | 112 | 81 | 177 von 270 | 65,5 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `webidl/ecmascript-binding` | 44 | 40 | 198 von 289 | 68,5 % |
-| **alle** | 2.745 | 2.204 | 76.135 von 85.951 | 88,5 % |
+| `webidl/ecmascript-binding` | 44 | 40 | 199 von 289 | 68,8 % |
+| **alle** | 2.745 | 2.221 | 76.433 von 86.112 | 88,7 % |
 
-Seit dem zweiten Teil von 20c laden Frames Dokumente, seit dem dritten
-gibt es `postMessage` (siehe unten). Ohne die Reflexionstests bestehen
-15.214 von 24.649 Untertests (61,7 %); nach dem zweiten Teil von 20c
+Seit dem ersten Teil von 20d navigieren `location`, Links und
+`javascript:`-URLs, und es gibt `History`, `beforeunload`, `pagehide`,
+`unload` und `pageshow` (siehe unten). Ohne die Reflexionstests bestehen
+15.512 von 24.810 Untertests (62,5 %). Nach dem dritten Teil von 20c, mit
+`postMessage`, waren es 76.135 von 85.951 insgesamt, Harness OK in 2.204
+Dateien, und ohne die Reflexionstests 15.214 von 24.649 (61,7 %); nach
+dem zweiten Teil von 20c
 waren es 76.102 insgesamt, Harness OK in 2.193 Dateien, und ohne die
 Reflexionstests 15.181 (61,6 %). Am
 9.12.2026, nach dem ersten Teil von 20c, waren es 74.418 von 84.427
 insgesamt, Harness OK in 1.934 Dateien, und ohne die Reflexionstests
 13.497 von 23.125 (58,4 %). Dass es mehr Untertests gibt, liegt an Tests,
 die jetzt weiter kommen. Die beiden neuen Bereiche aus 20c brauchen danach
-vor allem Navigation (20d), `window.open`, `sandbox` und Frames anderer
-Herkunft (M3). Vor Schritt 20c bestanden in den 1.975
+vor allem die Rückkehr im Verlauf, `window.open`, `sandbox` und Frames
+anderer Herkunft (M3). Vor Schritt 20c bestanden in den 1.975
 Dateien von damals 73.998 von 82.581 Untertests, Harness OK in 1.564;
 ohne die Reflexionstests 13.077 von 21.279 (61,5 %) in 1.553 von 1.964
 Dateien.
@@ -717,6 +721,41 @@ Dateien gehen nur im Status zurück, alle wegen Dingen, die noch fehlen:
   das es noch nicht gibt, und endet ebenso mit TIMEOUT statt OK (0 von
   1).
 
+Mit Navigation, `History` und den Ereignissen beim Entladen (erster Teil
+von 20d, [m2-dom-bindings.md](m2-dom-bindings.md#navigation-20d-1))
+bestehen 298 Untertests mehr und Harness OK in 17 Dateien mehr; 132
+Dateien bestehen mehr oder enden mit besserem Status. Am meisten gewinnen
+`beforeunload-canceling.html` (22 von 22 statt 3 von 5),
+`no-browsing-context.window.js` für `Location` (42 statt 16 von 46), die
+beiden `DOMParser-parseFromString-url-*pushstate.html` (je 27 von 45
+statt ERROR), `iframe_javascript_url_in_src.htm` (15 von 15 statt
+TIMEOUT) und die Tests für `pushState`, `replaceState`,
+`javascript:`-URLs, `unload` und das Ziel von Links. Zwei Untertests
+gehen verloren, 37 Dateien gehen nur im Status zurück, und vier enden
+mit anderem Status:
+
+- `iframe_sandbox_navigate_ancestor-1.html` bestand nur, weil die
+  Navigation des Elternfensters vorher scheiterte; ohne `sandbox` gelingt
+  sie jetzt, und die erwartete Nachricht kommt nie (TIMEOUT statt OK).
+  Umgekehrt besteht `iframe_sandbox_navigate_history_go_back.html` jetzt
+  nur, weil `back()` nicht zurückgeht.
+- `location-protocol-setter-non-broken.html` setzt in fünf Frames nach
+  jedem `load` `location.protocol` auf ein Schema, das sich an einer
+  HTTP-URL nicht setzen lässt. Dann navigiert der Frame nach der
+  Spezifikation zur selben URL, lädt neu und bekommt wieder `load`. Auf
+  der virtuellen Uhr geschieht das ohne Pause, und jedes Neuladen legt
+  einen Realm an, bis der Heap des Läufers (64 MiB) voll ist (ERROR statt
+  OK; der Untertest für `file`, der nicht navigiert, geht verloren). Mit
+  dem Heap des Browsers hielte vorher die Grenze von 256 Fenstern an.
+  Helfen würde ein Speicher, der Realms alter Fenster freigibt.
+- Die übrigen Dateien, vor allem in `history-traversal/`,
+  `overlapping-navigations-and-traversals/` und `the-history-interface/`,
+  warten jetzt auf die Rückkehr im Verlauf mit `popstate`, auf die
+  Navigation API, auf `URL`, auf das Absenden von Formularen (20d-2) oder
+  auf `sandbox` (meist TIMEOUT statt OK, ohne bestandenen Untertest
+  vorher); vorher endeten sie früher, weil `history` oder die Navigation
+  fehlte.
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -754,10 +793,10 @@ Im Dokument:
 
 - Kein `variant=` und keine `<meta name="variant">`; jede Datei läuft
   einmal, ohne Anfrage in der URL.
-- Kein `location` außer zu Fragmenten, keine Navigation in Frames außer
-  über `src` und `srcdoc`, kein `sandbox`, kein `MessageChannel`, keine
-  Dialoge wie `alert`; Tests, die mehr brauchen, laufen in die
-  Zeitgrenze oder scheitern.
+- Keine Rückkehr im Verlauf, kein anderes Dokument im obersten Fenster,
+  keine neuen Fenster, kein Absenden von Formularen, kein `sandbox`, kein
+  `MessageChannel`, keine Dialoge wie `alert`; Tests, die mehr brauchen,
+  laufen in die Zeitgrenze oder scheitern.
 - Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
 - Keine XML-Dokumente.

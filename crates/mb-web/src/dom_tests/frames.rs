@@ -658,10 +658,6 @@ fn frames_of_other_origins_stay_blank() {
             ),
             report(
                 ReportKind::Unsupported,
-                "javascript:-URL in einem Frame noch nicht: javascript:1"
-            ),
-            report(
-                ReportKind::Unsupported,
                 "Frame anderer Herkunft (bis M3 nicht geladen): data:text/html,x"
             ),
         ]

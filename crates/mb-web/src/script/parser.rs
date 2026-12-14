@@ -205,7 +205,9 @@ pub(crate) fn write(
     text: &DomString,
 ) -> Completion<()> {
     if !has_insertion_point(window) {
-        if window.ignore_destructive_writes.get() > 0 {
+        // *document write steps*, Schritt 5.1: Während `beforeunload`,
+        // `pagehide` oder `unload` öffnet `write` das Dokument nicht.
+        if window.unload_counter.get() > 0 || window.ignore_destructive_writes.get() > 0 {
             return Ok(());
         }
         open(agent, scope, host, window)?;
@@ -256,6 +258,12 @@ pub(crate) fn open(
         .borrow_mut()
         .parser_mut()
         .map(|parser| parser.nesting_level());
+    // Schritte 5 und 6: Während ein Skript des Parsers läuft oder
+    // `beforeunload`, `pagehide` oder `unload` (*unload counter*), tut
+    // `open()` nichts.
+    if window.unload_counter.get() > 0 {
+        return Ok(());
+    }
     match nesting {
         Some(level) if level > 0 => return Ok(()),
         // Der Parser des Netzes ist noch nicht fertig, aber kein Skript von

@@ -1,6 +1,7 @@
 //! Objekte, die zu einem Element gehören und mit [SameObject] immer
 //! dieselben sind: `attributes` (`NamedNodeMap`), die `DOMTokenList` von
-//! `classList` und Verwandten und `dataset` (`DOMStringMap`).
+//! `classList` und Verwandten und `dataset` (`DOMStringMap`), dazu
+//! `location`, `history` und `implementation` eines Dokuments.
 //!
 //! Der Host hält zu jedem Paar aus Element und Art genau einen Wrapper,
 //! so lange wie die Wrapper der Knoten. Platz 0 des Objekts ist der
@@ -38,6 +39,8 @@ pub(crate) enum Associated {
     Location,
     /// `implementation` eines Dokuments.
     Implementation,
+    /// Das `History`-Objekt eines Dokuments.
+    History,
 }
 
 /// Das Objekt `kind` von `element` mit der Schnittstelle `interface`:

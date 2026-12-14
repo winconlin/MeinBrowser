@@ -155,9 +155,14 @@ fn location_reads_and_moves_to_fragments() {
                 "[name(() => location.assign('b.html')), name(() => location.reload()), \
                  name(() => { location.search = 'x' }), name(() => location.replace('http://[')), \
                  name(() => { location.protocol = '1x' }), location.href].join()",
-                "NotSupportedError,NotSupportedError,NotSupportedError,SyntaxError,SyntaxError,file:///t/a.html#",
+                "nein,nein,nein,SyntaxError,SyntaxError,file:///t/a.html#",
             ),
         ],
+    );
+    // Ein anderes Dokument im obersten Fenster lädt der Einbetter.
+    assert_eq!(
+        page.requested_navigation().map(|url| url.href()),
+        Some("file:///t/a.html?x#".to_owned())
     );
     assert_eq!(page.run_until_idle(f64::INFINITY), None);
     // Je geändertes Fragment eine Task, in der Reihenfolge der Sprünge.

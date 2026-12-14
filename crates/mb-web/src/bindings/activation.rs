@@ -18,9 +18,9 @@
 //! wählen), danach das Aktivierungsverhalten (`input` und `change` an
 //! Checkbox und Radio, Links folgen) oder, wurde das Ereignis abgebrochen,
 //! das *legacy-canceled-activation behavior*, das den alten Zustand
-//! zurückholt. Ein Link springt bisher nur zu einem Fragment desselben
-//! Dokuments ([`super::location`]); ein anderes Ziel, ein anderes
-//! Browserfenster (`target`) oder `download` tun noch nichts. Schaltflächen
+//! zurückholt. Ein Link navigiert das Fenster, das `target` nennt
+//! ([`crate::script::navigate`]); ein neues Browserfenster (`_blank`) und
+//! `download` gibt es noch nicht. Schaltflächen
 //! zum Absenden feuern `submit` an ihrem Formular, ohne etwas abzuschicken,
 //! die zum Zurücksetzen setzen es zurück ([`super::forms`]); `label` und
 //! `summary` kommen noch. Die übrigen Schaltflächen haben ein
@@ -47,11 +47,12 @@ use super::event;
 use super::event_target::{dispatch, fire_event};
 use super::forms;
 use super::html_element::HTML_INPUT_ELEMENT;
-use super::location;
 use super::node::{this_node, wrap_option};
 use super::ui_events;
 use super::{boolean, measure, require_arguments, spend_units};
+use crate::script::frames::NavigationTarget;
 use crate::script::host::WindowHost;
+use crate::script::navigate::{self, Chosen, HistoryHandling};
 
 /// Was ein Element bei der Aktivierung tut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +192,7 @@ pub(crate) fn finish(
             fire_event(agent, scope, host, target, "change", true, false, false)?;
             Ok(())
         }
-        Behavior::Link => follow_hyperlink(agent, host, node),
+        Behavior::Link => follow_hyperlink(agent, scope, host, node),
         // Ein Listener kann `type` geändert haben; es gilt der Zustand
         // jetzt.
         Behavior::Submit | Behavior::Reset | Behavior::Nothing => {
@@ -260,20 +261,30 @@ pub(crate) fn check_radio(
     Ok(previous)
 }
 
-/// *follow the hyperlink* von `a`, `area` oder SVG-`a`, bisher nur zu einem
-/// Fragment desselben Dokuments, im eigenen Fenster, dem Elternfenster
-/// (`_parent`) oder dem obersten (`_top`). Ein Link in einem Dokument ohne
-/// Browsing-Kontext *cannot navigate*.
-fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completion<()> {
+/// *follow the hyperlink* von `a`, `area` oder SVG-`a`: wählt das Fenster
+/// nach `target` (oder dem `target` eines `base`) und navigiert es
+/// ([`navigate`]). Ein Link in einem Dokument ohne Browsing-Kontext und
+/// ein `area` oder SVG-`a` außerhalb des Dokuments *cannot navigate*; ein
+/// neues Fenster gibt es noch nicht.
+fn follow_hyperlink(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    node: NodeId,
+) -> Completion<()> {
     let Some(window) = host.browsing_window(node) else {
         return Ok(());
     };
-    let (href, target) = {
+    let href = {
         let document = host.document.borrow();
         let Some(element) = document.element(node) else {
             return Ok(());
         };
-        let href = element.attribute("href").cloned().or_else(|| {
+        // *cannot navigate*: außer `a` nur im Dokument.
+        if !element.is_html("a") && !document.is_connected(node) {
+            return Ok(());
+        }
+        element.attribute("href").cloned().or_else(|| {
             (element.namespace == Some(Namespace::Svg))
                 .then(|| {
                     element
@@ -286,26 +297,12 @@ fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completio
                         .map(|attribute| attribute.value.clone())
                 })
                 .flatten()
-        });
-        (href, element.attribute("target").cloned())
+        })
     };
     let Some(href) = href else {
         return Ok(());
     };
-    // Ein anderes Browserfenster und Frames mit Namen gibt es noch nicht.
-    let target = target.map(|target| target.to_string_lossy().to_ascii_lowercase());
-    let chosen = match target.as_deref() {
-        None | Some("" | "_self") => Some(Rc::clone(&window)),
-        Some("_parent") => window
-            .parent
-            .and_then(|parent| host.window(parent))
-            .or_else(|| Some(Rc::clone(&window))),
-        Some("_top") => Some(host.top()),
-        Some(_) => None,
-    };
-    let Some(chosen) = chosen.filter(|chosen| chosen.is_active()) else {
-        return Ok(());
-    };
+    let target = navigate::element_target(agent, host, node)?;
     spend_units(agent, href.len())?;
     // Der Link löst gegen sein eigenes Dokument auf.
     let base = host.window_base(&window);
@@ -313,10 +310,21 @@ fn follow_hyperlink(agent: &Agent, host: &WindowHost, node: NodeId) -> Completio
     else {
         return Ok(());
     };
-    if location::is_fragment_navigation(&chosen, &url) {
-        location::navigate_to_fragment(host, &chosen, url);
+    match navigate::choose_navigable(host, &window, &target) {
+        Chosen::Existing(chosen) => navigate::navigate(
+            agent,
+            scope,
+            host,
+            &chosen,
+            NavigationTarget::Url(url),
+            &window,
+            HistoryHandling::Auto,
+        ),
+        Chosen::New => {
+            navigate::report_new_window(host, &url);
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// `click()`: An einem deaktivierten Formularsteuerelement oder während

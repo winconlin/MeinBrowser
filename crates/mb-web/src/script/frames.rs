@@ -7,21 +7,21 @@
 //! Danach entscheiden die Attribute (*process the iframe attributes*):
 //! Ohne `srcdoc` und mit fehlendem, leerem oder `about:blank` als `src`
 //! bleibt das erste `about:blank`, und `load` kommt gleich beim Einfügen
-//! an das Element. Sonst navigiert der Frame: zu `about:srcdoc` mit dem
-//! Inhalt von `srcdoc` oder zu der URL aus `src`, auch wenn sich eins der
-//! beiden später ändert. Die Navigation läuft in einer eigenen Task
-//! ([`Task::Navigate`], `event_loop/navigation.rs`); eine neuere
-//! verdrängt eine ältere, die noch wartet. Bis das neue Dokument geladen
-//! ist, hält der Frame `load` im Dokument darum auf (*delay the load
-//! event*); danach kommt `load` an das `iframe`.
+//! an das Element. Sonst navigiert der Frame ([`super::navigate`]): zu
+//! `about:srcdoc` mit dem Inhalt von `srcdoc` oder zu der URL aus `src`,
+//! auch wenn sich eins der beiden später ändert. Die Navigation läuft in
+//! einer eigenen Task ([`Task::Navigate`](super::host::Task::Navigate),
+//! `event_loop/navigation.rs`); eine neuere verdrängt eine ältere, die
+//! noch wartet. Bis das neue Dokument geladen ist, hält der Frame `load`
+//! im Dokument darum auf (*delay the load event*); danach kommt `load` an
+//! das `iframe`.
 //!
 //! Geladen werden nur Dokumente gleicher Herkunft wie die Seite, bei
-//! lokalen Dateien jede lokale Datei; Frames anderer Herkunft und
-//! `javascript:`-URLs bleiben bis M3 und 20d beim ersten `about:blank`,
-//! und der Bericht sagt es. Die Rekursion, ein Frame mit der URL eines
-//! seiner Vorfahren, navigiert nicht. Der Name des Browsing-Kontexts
-//! (`window.name`) kommt beim Anlegen aus dem Attribut `name` und folgt
-//! ihm, wenn es sich ändert.
+//! lokalen Dateien jede lokale Datei; Frames anderer Herkunft bleiben bis
+//! M3 beim ersten `about:blank`, und der Bericht sagt es. Die Rekursion,
+//! ein Frame mit der URL eines seiner Vorfahren, navigiert nicht. Der Name
+//! des Browsing-Kontexts (`window.name`) kommt beim Anlegen aus dem
+//! Attribut `name` und folgt ihm, wenn es sich ändert.
 //!
 //! Wie viele Fenster eine Seite anlegen kann und wie tief sie stecken,
 //! begrenzen [`MAX_FRAMES`] und [`MAX_FRAME_DEPTH`]. Darüber bleibt das
@@ -40,9 +40,10 @@ use mb_js::agent::{Agent, Completion};
 use mb_js::heap::Scope;
 use mb_url::{Origin, Url};
 
-use super::host::{Task, WindowHost, about_blank, fire_at_element};
+use super::DocumentReadiness;
+use super::host::{WindowHost, about_blank, fire_at_element};
+use super::navigate::{self, HistoryHandling};
 use super::windows::{MAX_FRAME_DEPTH, MAX_FRAMES, NewWindow, WindowState};
-use super::{DocumentReadiness, ReportKind};
 use crate::page::BaseTracker;
 
 /// So viele Arbeitsschritte kostet ein neuer Realm mit allen
@@ -153,22 +154,34 @@ fn process_iframe_attributes(
     let Some(window) = host.frame_window(iframe) else {
         return Ok(());
     };
-    if let Some(srcdoc) = attribute(host, iframe, "srcdoc") {
-        navigate(host, &window, iframe, NavigationTarget::Srcdoc(srcdoc));
-        return Ok(());
-    }
-    let Some(url) = shared_attribute_processing(host, &window, iframe, initial) else {
+    let request = if let Some(srcdoc) = attribute(host, iframe, "srcdoc") {
+        NavigationTarget::Srcdoc(srcdoc)
+    } else {
+        let Some(url) = shared_attribute_processing(host, &window, iframe, initial) else {
+            return Ok(());
+        };
+        if matches_about_blank(&url) {
+            if initial {
+                return iframe_load_event_steps(agent, scope, host, iframe);
+            }
+            NavigationTarget::Blank(url)
+        } else {
+            NavigationTarget::Url(url)
+        }
+    };
+    // *navigate an iframe or frame*: Solange das Dokument im Frame nicht
+    // fertig geladen ist, ersetzt die Navigation seinen Eintrag.
+    let history = if window.completely_loaded.get() {
+        HistoryHandling::Auto
+    } else {
+        HistoryHandling::Replace
+    };
+    let Some(source) = host.browsing_window(iframe) else {
         return Ok(());
     };
-    if matches_about_blank(&url) {
-        if initial {
-            return iframe_load_event_steps(agent, scope, host, iframe);
-        }
-        navigate(host, &window, iframe, NavigationTarget::Blank(url));
-    } else {
-        navigate(host, &window, iframe, NavigationTarget::Url(url));
-    }
-    Ok(())
+    navigate::navigate_frame(
+        agent, scope, host, &window, request, &source, history, initial,
+    )
 }
 
 /// *iframe load event steps*: `load` an `iframe`, außer `document.open()`
@@ -241,41 +254,15 @@ pub(crate) fn matches_about_blank(url: &Url) -> bool {
         && url.host().is_none()
 }
 
-/// *navigate* für den Frame von `iframe` zu `target`: Die Navigation
-/// bekommt eine neue Nummer, die jede ältere verdrängt, hält ab jetzt
-/// `load` im Elternfenster auf und läuft in einer Task
-/// ([`Task::Navigate`]). Was die Seite nicht laden kann, meldet sie und
-/// lässt den Frame, wie er ist.
-fn navigate(host: &WindowHost, window: &WindowState, iframe: NodeId, target: NavigationTarget) {
-    if let NavigationTarget::Url(url) = &target
-        && let Some(reason) = unloadable(host, url)
-    {
-        host.report(
-            ReportKind::Unsupported,
-            format!("{reason}: {}", url.serialize(false)),
-        );
-        return;
-    }
-    let id = host.next_navigation();
-    window.navigation.set(id);
-    window.loading.set(true);
-    host.state
-        .borrow_mut()
-        .queue(Task::Navigate { iframe, id, target });
-}
-
 /// Warum die Seite das Dokument hinter `url` nicht in einen Frame lädt:
-/// `javascript:`-URLs kommen mit Schritt 20d, andere Herkünfte mit M3
-/// (auch `data:`, deren Herkunft opak ist).
+/// andere Herkünfte kommen mit M3 (auch `data:`, deren Herkunft opak ist).
 /// Lokale Dateien laden jede lokale Datei, wie bei Stylesheets und Bildern
 /// ([`crate::read_file`]).
-fn unloadable(host: &WindowHost, url: &Url) -> Option<&'static str> {
-    match url.scheme() {
-        "javascript" => return Some("javascript:-URL in einem Frame noch nicht"),
-        // Andere `about:`-URLs als `about:blank` lassen sich nicht holen;
-        // der Frame zeigt dann ein leeres Dokument wie eine Fehlerseite.
-        "about" => return None,
-        _ => {}
+pub(crate) fn unloadable(host: &WindowHost, url: &Url) -> Option<&'static str> {
+    // Andere `about:`-URLs als `about:blank` lassen sich nicht holen; der
+    // Frame zeigt dann ein leeres Dokument wie eine Fehlerseite.
+    if url.scheme() == "about" {
+        return None;
     }
     let page = host.top().url();
     let same = match (url.origin(), page.origin()) {

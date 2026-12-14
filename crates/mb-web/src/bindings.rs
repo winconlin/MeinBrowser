@@ -41,6 +41,7 @@ pub(crate) mod event_handlers;
 pub(crate) mod event_target;
 pub(crate) mod focus;
 pub(crate) mod forms;
+pub(crate) mod history;
 pub(crate) mod html_element;
 pub(crate) mod iframe;
 pub(crate) mod location;

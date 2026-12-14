@@ -69,6 +69,15 @@ Nummer). `load` eines Fensters wartet zudem auf jeden Frame darin, der
 noch navigiert oder lädt; danach kommt `load` an dessen `iframe`
 ([m2-dom-bindings.md](m2-dom-bindings.md#fenster-und-frames-20c)).
 
+Seit 20d-1 trägt `Task::Navigate` die Nummer des Fensters und wie die
+Navigation den Verlauf ändert; vor dem neuen Dokument bekommt das alte
+`pagehide` und `unload`, und nach `load` kommt `pageshow`. Eine
+`javascript:`-URL hat ihre eigene Task (`Task::JavascriptUrl`): Ihr
+Quelltext läuft als klassisches Skript im Realm des Fensters mit dem
+Checkpoint danach; ein String als Ergebnis wird in derselben Task das
+neue Dokument. Wann eine Navigation beginnt, steht in
+[m2-dom-bindings.md](m2-dom-bindings.md#navigation-20d-1).
+
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit
   einem alten `for` und `event` nur für `window` und `onload`, dazu jedes
@@ -368,7 +377,8 @@ w.parent)`). Dazu sieht der
 Realm DOMException. Seit 17d ist `EventTarget` die Elternschnittstelle,
 und `document` gibt das Dokument; dazu sieht der Realm die Schnittstellen
 aus [m2-dom-bindings.md](m2-dom-bindings.md). Seit 20c-3 hat es
-`postMessage` und aus `WindowOrWorkerGlobalScope` `structuredClone`.
+`postMessage` und aus `WindowOrWorkerGlobalScope` `structuredClone`,
+seit 20d-1 `history`.
 
 ## Was noch fehlt
 

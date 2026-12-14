@@ -778,6 +778,19 @@ def main():
           "var m = new MessageEvent('message', { data: 'd', source: w }); log.push(m.source === w, m.ports.length);"
           "w.postMessage('weg', 'https://anders.test');"
           "</script>")
+    write("page-scripts", "navigation", b"<!doctype html><body><script>var log = [];</script>"
+          b"<iframe name=f src=1.html onload=\"log.push('load', this.contentDocument.title)\"></iframe>"
+          b"<a id=l href=2.html target=f></a><iframe src=\"javascript:'<p>j'\"></iframe>"
+          b"<script>var f = document.querySelector('iframe');"
+          b"onload = function () { var w = f.contentWindow; w.history.pushState({ n: 1 }, '', '#a');"
+          b"log.push(history.length, w.history.state.n, w.location.hash);"
+          b"w.onbeforeunload = function () { return 'x'; };"
+          b"w.addEventListener('beforeunload', function (e) { log.push(e.defaultPrevented, e.returnValue); });"
+          b"document.getElementById('l').click(); log.push(frames[1].document.body.textContent); };</script>"
+          + part + b"<!doctype html><title>Eins</title><script>addEventListener('pagehide', function (e) {"
+          b" parent.log.push(e.type, e.persisted); document.open(); });</script>"
+          + part + b"<!doctype html><title>Zwei</title><script>history.replaceState(null, '', '?q');"
+          b"parent.log.push(location.search, history.length);</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (
