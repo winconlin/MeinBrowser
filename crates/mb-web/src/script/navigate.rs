@@ -150,9 +150,7 @@ pub(crate) fn navigate_frame(
         // Eine andere Navigation verdrängt die geplanten Absendungen an
         // dieses Fenster.
         if !host.form_navigation.replace(false) {
-            host.planned_navigations
-                .borrow_mut()
-                .retain(|_, &mut (_, window)| window != target.id);
+            host.cancel_planned_navigations(target.id);
         }
         if target.container.is_none() {
             request_top_navigation(host, url, body.cloned());

@@ -80,12 +80,13 @@ neue Dokument. Wann eine Navigation beginnt, steht in
 
 Seit 20d-2a beginnt das Absenden eines Formulars seine Navigation in
 eigener Task (`Task::PlannedNavigation`, *planned navigation*). Sie
-trägt das Formular, eine Nummer, die Fenster von Formular und Ziel, das
-Dokument des Formulars, die Anfrage und wie sie den Verlauf ändert. Ein
-neues Absenden desselben Formulars gibt ihm eine neue Nummer, und die
-alte Task tut dann nichts; ebenso, wenn das Zielfenster vorher auf
-anderem Weg navigiert oder das Fenster des Formulars ein anderes
-Dokument zeigt
+trägt nur das Formular und eine Nummer; die Fenster von Formular und
+Ziel, das Dokument des Formulars, die Anfrage und wie sie den Verlauf
+ändert, hält der Host je Formular. Ein neues Absenden desselben
+Formulars ersetzt das mit einer neuen Nummer und gibt die alte Anfrage
+frei, und die alte Task tut dann nichts; ebenso, wenn das Zielfenster
+vorher auf anderem Weg navigiert oder das Fenster des Formulars ein
+anderes Dokument zeigt
 ([m2-dom-bindings.md](m2-dom-bindings.md#absenden-von-formularen-20d-2a)).
 
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen

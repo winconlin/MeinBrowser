@@ -996,6 +996,14 @@ Seit 20d-2a senden Formulare ab (*form submission*, `bindings/forms.rs`,
   auf POST lädt wie GET aus der Datei, denn Fetch kommt mit M3; im
   obersten Fenster meldet die Seite URL und Körper dem Einbetter
   (`Page::requested_navigation`, `Page::requested_body`).
+- **Grenzen.** Namen und Werte einer Eintragsliste dürfen zusammen
+  höchstens 4 Mi Code-Einheiten haben, jeder Eintrag zählt dazu 16 für
+  die Zeilen um ihn; jede Kopie eines Namens, die ein `select` für eine
+  gewählte Option anlegt, zählt mit und kostet Arbeit. URLs und Körper
+  aller geplanten Absendungen dürfen zusammen höchstens 64 MiB belegen;
+  eine neue Absendung desselben Formulars gibt die alte Anfrage frei.
+  Reicht eine Grenze nicht, ist der Speicher der Seite erschöpft wie bei
+  vollem Heap.
 - Abweichungen: Eine andere Navigation desselben Fensters, etwa aus
   `location` oder einem Link, verdrängt eine geplante, die noch wartet,
   wie in den Browsern; nach der Spezifikation liefe sie danach. Die
@@ -1399,8 +1407,9 @@ Später oder auf anderen Spuren:
   Feldern, die geplante Navigation, die ein zweites Absenden ersetzt und
   `location` verdrängt, ein Formular, das vorher umzieht, Ziel, Methode
   und Adresse von der Schaltfläche, POST in allen drei Formen,
-  `mailto:`, `accept-charset` und `_charset_`, `dirname` und das
-  Ersetzen des Eintrags, solange das Dokument lädt.
+  `mailto:`, `accept-charset` und `_charset_`, `dirname`, das
+  Ersetzen des Eintrags, solange das Dokument lädt, und die Grenzen für
+  Eintragsliste und geplante Anfragen.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

@@ -23,6 +23,13 @@
 //! schließt seinen Dialog noch nicht; der Bericht sagt es. Die Grenze
 //! eines `multipart/form-data` heißt immer `----MeinBrowserFormBoundary`
 //! und eine Nummer, die in keinem Teil vorkommt, statt zufällig zu sein.
+//!
+//! Grenzen: Eine Eintragsliste darf höchstens [`MAX_ENTRY_UNITS`]
+//! Code-Einheiten haben, die Anfragen aller geplanten Absendungen zusammen
+//! höchstens [`MAX_PLANNED_BYTES`]; sonst ist der Speicher der Seite
+//! erschöpft wie bei vollem Heap. Ohne die erste Grenze ergäben die Kopien
+//! eines langen Namens für viele gewählte Optionen eines `select` aus einem
+//! kleinen Dokument eine beliebig große Liste.
 
 #![forbid(unsafe_code)]
 
@@ -37,7 +44,7 @@ use mb_url::{form_urlencoded, percent};
 
 use super::ReportKind;
 use super::frames::NavigationTarget;
-use super::host::{Task, WindowHost};
+use super::host::{PlannedNavigation, Task, WindowHost};
 use super::navigate::{self, Chosen, HistoryHandling};
 use crate::bindings::{forms, measure};
 
@@ -48,6 +55,20 @@ pub struct RequestBody {
     pub content_type: String,
     pub bytes: Vec<u8>,
 }
+
+/// Wie viele Code-Einheiten Namen und Werte einer Eintragsliste mit
+/// [`mb_dom::entry_list::ENTRY_UNITS`] je Eintrag zusammen haben dürfen:
+/// 4 Mi, also 8 MiB Text. Eine Code-Einheit wird in einer Anfrage zu
+/// höchstens 14 Bytes (`%26%2365535%3B` für ein Zeichen, das die Kodierung
+/// nicht hat), die Zeilen um einen Eintrag zu weniger als 14 × `ENTRY_UNITS`;
+/// so passt die Anfrage jeder erlaubten Liste mit einer URL aus `action`
+/// unter 8 MiB in [`MAX_PLANNED_BYTES`].
+const MAX_ENTRY_UNITS: usize = 4 << 20;
+
+/// Wie viele Bytes URLs und Körper aller geplanten Absendungen zusammen
+/// außerhalb des Heaps belegen dürfen, wie [`super::MAX_MESSAGE_BYTES`]
+/// für Nachrichten.
+pub(crate) const MAX_PLANNED_BYTES: usize = 64 << 20;
 
 /// Die Methode einer Absendung (`method`, `formmethod`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,10 +103,12 @@ pub(crate) fn submit_entries(
         return Ok(());
     };
     let encoding = pick_encoding(&host.document.borrow(), form, window.encoding());
+    // Ist die Liste größer als erlaubt, ist der Speicher der Seite
+    // erschöpft ([`measure`] ohne Absage der Arbeit).
     let entries = {
         let document = host.document.borrow();
         measure(agent, |work| {
-            document.form_entry_list(form, submitter, encoding.name(), work)
+            document.form_entry_list(form, submitter, encoding.name(), MAX_ENTRY_UNITS, work)
         })?
     };
     let (method, action, enctype, form_target) = {
@@ -183,19 +206,23 @@ pub(crate) fn submit_entries(
     };
     // *plan to navigate*: Eine wartende Absendung desselben Formulars
     // fällt weg.
+    let bytes = request_bytes(&request);
     let id = host.next_navigation();
-    host.planned_navigations
-        .borrow_mut()
-        .insert(form, (id, target_window.id));
-    host.state.borrow_mut().queue(Task::PlannedNavigation {
+    host.plan_navigation(
         form,
-        id,
-        window: window.id,
-        document: form_document,
-        target: target_window.id,
-        request,
-        history,
-    });
+        PlannedNavigation {
+            id,
+            window: window.id,
+            document: form_document,
+            target: target_window.id,
+            request,
+            history,
+            bytes,
+        },
+    )?;
+    host.state
+        .borrow_mut()
+        .queue(Task::PlannedNavigation { form, id });
     Ok(())
 }
 
@@ -277,6 +304,19 @@ fn has_dialog_ancestor(agent: &Agent, document: &Document, form: NodeId) -> Comp
         ancestor = document.parent(node);
     }
     Ok(false)
+}
+
+/// Wie viele Bytes URL und Körper einer Anfrage belegen.
+fn request_bytes(request: &NavigationTarget) -> usize {
+    match request {
+        NavigationTarget::Url(url) => url.href().len(),
+        NavigationTarget::Post(url, body) => url
+            .href()
+            .len()
+            .saturating_add(body.content_type.len())
+            .saturating_add(body.bytes.len()),
+        _ => 0,
+    }
 }
 
 fn as_strs(pair: &(String, String)) -> (&str, &str) {

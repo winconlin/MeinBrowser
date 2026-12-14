@@ -56,15 +56,24 @@ impl Document {
     /// `submitter` (das Formular selbst oder eine Schaltfläche zum
     /// Absenden). `charset` ist der Name der Kodierung für ein verstecktes
     /// `_charset_`. `work` zählt den Baum des Formulars, die Vorfahren
-    /// jedes Elements und die Länge der Werte.
+    /// jedes Elements und die Länge jedes Namens und Werts, auch jeder
+    /// Kopie eines Namens, denn ein `select` gibt jeder gewählten Option
+    /// seinen Namen. Namen und Werte aller Einträge dürfen zusammen mit
+    /// [`ENTRY_UNITS`] je Eintrag höchstens `max_units` Code-Einheiten
+    /// haben; `None`, wenn `work` absagt oder die Liste größer würde.
     pub fn form_entry_list(
         &self,
         form: NodeId,
         submitter: NodeId,
         charset: &str,
+        max_units: usize,
         work: &mut dyn FnMut(usize) -> bool,
     ) -> Option<Vec<Entry>> {
         let mut tally = Tally::new(work);
+        let mut size = EntrySize {
+            units: 0,
+            max_units,
+        };
         let controls: Vec<NodeId> = self
             .owners_in_tree(form, &mut tally)?
             .into_iter()
@@ -89,6 +98,8 @@ impl Document {
                     prefix
                 });
                 for axis in ["x", "y"] {
+                    let units = name.map_or(0, |name| name.len()).saturating_add(3);
+                    size.take(units, &mut tally)?;
                     entries.push(Entry {
                         name: format!("{prefix}{axis}"),
                         value: EntryValue::Text("0".to_owned()),
@@ -99,37 +110,40 @@ impl Document {
             let Some(name) = name else {
                 continue;
             };
-            tally.add(name.len() / UNITS_PER_NODE)?;
-            let entry_name = name.to_string_lossy();
             match (self.html_name(field), kind) {
                 (Some("select"), _) => {
                     for option in self.select_options(field) {
                         tally.visit()?;
                         if self.selectedness(option) && !self.is_actually_disabled(option) {
+                            // Jede Option kopiert den Namen; jede Kopie zählt.
                             let value = self.option_value(option);
-                            tally.add(value.len() / UNITS_PER_NODE)?;
-                            entries.push(Entry::text(entry_name.clone(), &value));
+                            size.take(name.len().saturating_add(value.len()), &mut tally)?;
+                            entries.push(Entry::text(name.to_string_lossy(), &value));
                         }
                     }
                 }
-                (_, Some(InputKind::File)) => entries.push(Entry {
-                    name: entry_name,
-                    value: EntryValue::File(FileEntry {
-                        name: String::new(),
-                        content_type: "application/octet-stream".to_owned(),
-                        bytes: Vec::new(),
-                    }),
-                }),
-                (_, Some(InputKind::Hidden)) if name.eq_ignore_ascii_case("_charset_") => {
+                (_, Some(InputKind::File)) => {
+                    size.take(name.len(), &mut tally)?;
                     entries.push(Entry {
-                        name: entry_name,
+                        name: name.to_string_lossy(),
+                        value: EntryValue::File(FileEntry {
+                            name: String::new(),
+                            content_type: "application/octet-stream".to_owned(),
+                            bytes: Vec::new(),
+                        }),
+                    });
+                }
+                (_, Some(InputKind::Hidden)) if name.eq_ignore_ascii_case("_charset_") => {
+                    size.take(name.len().saturating_add(charset.len()), &mut tally)?;
+                    entries.push(Entry {
+                        name: name.to_string_lossy(),
                         value: EntryValue::Text(charset.to_owned()),
                     });
                 }
                 _ => {
                     let value = self.submission_value(field);
-                    tally.add(value.len() / UNITS_PER_NODE)?;
-                    entries.push(Entry::text(entry_name, &value));
+                    size.take(name.len().saturating_add(value.len()), &mut tally)?;
+                    entries.push(Entry::text(name.to_string_lossy(), &value));
                 }
             }
             // `dirname` sagt dazu, in welche Richtung der Wert läuft.
@@ -140,6 +154,7 @@ impl Document {
                 && self.is_auto_directionality_form_element(field)
             {
                 let direction = self.directionality_counted(field, &mut tally)?;
+                size.take(dirname.len().saturating_add(3), &mut tally)?;
                 entries.push(Entry {
                     name: dirname.to_string_lossy(),
                     value: EntryValue::Text(direction.keyword().to_owned()),
@@ -206,6 +221,29 @@ impl Document {
                 .unwrap_or_default(),
             _ => self.control_value(field),
         }
+    }
+}
+
+/// So viele Code-Einheiten zählt jeder Eintrag zu Name und Wert dazu, für
+/// die Zeilen, die eine Kodierung um ihn legt, etwa die Kopfzeilen eines
+/// Teils von `multipart/form-data`.
+pub const ENTRY_UNITS: usize = 16;
+
+/// Die Größe einer Eintragsliste in Code-Einheiten und ihre Grenze.
+struct EntrySize {
+    units: usize,
+    max_units: usize,
+}
+
+impl EntrySize {
+    /// Bezahlt einen Eintrag mit `units` Code-Einheiten in Name und Wert,
+    /// bevor er angelegt wird: als Arbeit und mit [`ENTRY_UNITS`] dazu aus
+    /// der Grenze der Liste. `None`, wenn die Arbeit absagt oder die Grenze
+    /// nicht reicht.
+    fn take(&mut self, units: usize, tally: &mut Tally<'_>) -> Option<()> {
+        tally.add(units / UNITS_PER_NODE)?;
+        self.units = self.units.saturating_add(units).saturating_add(ENTRY_UNITS);
+        (self.units <= self.max_units).then_some(())
     }
 }
 

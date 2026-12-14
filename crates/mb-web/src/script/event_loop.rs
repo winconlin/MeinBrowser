@@ -888,15 +888,7 @@ impl Scripts {
                 url,
                 initial_insertion,
             } => self.run_javascript_url(window, id, url, initial_insertion),
-            Task::PlannedNavigation {
-                form,
-                id,
-                window,
-                document,
-                target,
-                request,
-                history,
-            } => self.run_planned_navigation(form, id, window, document, target, request, history),
+            Task::PlannedNavigation { form, id } => self.run_planned_navigation(form, id),
             Task::Select(element) => {
                 self.host.take_select(element);
                 self.run_host_steps(|agent, scope, host| {

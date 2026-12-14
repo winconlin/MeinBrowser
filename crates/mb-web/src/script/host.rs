@@ -157,19 +157,11 @@ pub(super) enum Task {
         history: HistoryHandling,
     },
     /// Die geplante Navigation eines abgeschickten `form` mit der Nummer
-    /// `id` (*plan to navigate*, *DOM manipulation task source*): Das
-    /// Fenster `target` navigiert zu `request`, ausgehend vom Fenster
-    /// `window`, dessen Dokument `document` das Formular beim Absenden
-    /// hatte ([`super::submission`]).
-    PlannedNavigation {
-        form: NodeId,
-        id: u64,
-        window: usize,
-        document: NodeId,
-        target: usize,
-        request: NavigationTarget,
-        history: HistoryHandling,
-    },
+    /// `id` (*plan to navigate*, *DOM manipulation task source*); was sie
+    /// tut, steht in [`WindowHost::planned_navigations`], damit eine
+    /// neuere Absendung die Anfrage der alten gleich freigibt
+    /// ([`super::submission`]).
+    PlannedNavigation { form: NodeId, id: u64 },
     /// Eine `javascript:`-URL im Fenster `window` (*navigate to a
     /// javascript: URL*), mit der Nummer der Navigation; eine neuere
     /// verdrängt sie ([`super::navigate`]). `initial_insertion`: Sie kommt
@@ -344,10 +336,12 @@ pub(crate) struct WindowHost {
     pub(crate) submitting: RefCell<BTreeSet<NodeId>>,
     /// Die `form`, die gerade zurückgesetzt werden (*locked for reset*).
     pub(crate) resetting: RefCell<BTreeSet<NodeId>>,
-    /// Die geplante Navigation je `form` (*planned navigation*): die
-    /// Nummer ihrer Task und das Fenster, das sie navigiert. Eine neuere
-    /// Absendung ersetzt sie ([`super::submission`]).
-    pub(crate) planned_navigations: RefCell<BTreeMap<NodeId, (u64, usize)>>,
+    /// Die geplante Navigation je `form` (*planned navigation*). Eine
+    /// neuere Absendung ersetzt sie ([`super::submission`]).
+    planned_navigations: RefCell<BTreeMap<NodeId, PlannedNavigation>>,
+    /// Wie viele Bytes die Anfragen in `planned_navigations` belegen
+    /// ([`super::submission::MAX_PLANNED_BYTES`]).
+    planned_bytes: Cell<usize>,
     /// Ob die Navigation, die gerade beginnt, die einer geplanten Absendung
     /// ist ([`super::navigate`]).
     pub(crate) form_navigation: Cell<bool>,
@@ -359,6 +353,21 @@ pub(crate) struct WindowHost {
     /// Wie viele Bytes die Nachrichten in der Warteschlange außerhalb des
     /// Heaps belegen ([`super::MAX_MESSAGE_BYTES`]).
     pub(super) message_bytes: Cell<usize>,
+}
+
+/// Eine geplante Navigation eines Formulars (*planned navigation*): Das
+/// Fenster `target` navigiert zu `request`, ausgehend vom Fenster `window`,
+/// dessen Dokument `document` das Formular beim Absenden hatte.
+pub(crate) struct PlannedNavigation {
+    /// Die Nummer ihrer Task.
+    pub(crate) id: u64,
+    pub(crate) window: usize,
+    pub(crate) document: NodeId,
+    pub(crate) target: usize,
+    pub(crate) request: NavigationTarget,
+    pub(crate) history: HistoryHandling,
+    /// Wie viele Bytes URL und Körper von `request` belegen.
+    pub(crate) bytes: usize,
 }
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
@@ -419,6 +428,7 @@ impl WindowHost {
             submitting: RefCell::new(BTreeSet::new()),
             resetting: RefCell::new(BTreeSet::new()),
             planned_navigations: RefCell::new(BTreeMap::new()),
+            planned_bytes: Cell::new(0),
             form_navigation: Cell::new(false),
             pending_select: RefCell::new(BTreeSet::new()),
             focus_locked: RefCell::new(BTreeSet::new()),
@@ -801,6 +811,62 @@ impl WindowHost {
             return Err(Abrupt::OutOfMemory);
         }
         Ok(())
+    }
+
+    /// *plan to navigate*: ersetzt die geplante Navigation von `form` durch
+    /// `planned`. Die Anfragen aller geplanten Navigationen dürfen außerhalb
+    /// des Heaps zusammen höchstens
+    /// [`super::submission::MAX_PLANNED_BYTES`] belegen; reicht das nicht,
+    /// ist der Speicher der Seite erschöpft, und die alte bleibt nicht.
+    pub(crate) fn plan_navigation(
+        &self,
+        form: NodeId,
+        planned: PlannedNavigation,
+    ) -> Completion<()> {
+        let mut navigations = self.planned_navigations.borrow_mut();
+        if let Some(old) = navigations.remove(&form) {
+            self.planned_bytes
+                .set(self.planned_bytes.get().saturating_sub(old.bytes));
+        }
+        let total = self.planned_bytes.get().saturating_add(planned.bytes);
+        if total > super::submission::MAX_PLANNED_BYTES {
+            return Err(Abrupt::OutOfMemory);
+        }
+        self.planned_bytes.set(total);
+        navigations.insert(form, planned);
+        Ok(())
+    }
+
+    /// Nimmt die geplante Navigation von `form` heraus, wenn sie noch die
+    /// mit der Nummer `id` ist.
+    pub(crate) fn take_planned_navigation(
+        &self,
+        form: NodeId,
+        id: u64,
+    ) -> Option<PlannedNavigation> {
+        let mut navigations = self.planned_navigations.borrow_mut();
+        if navigations.get(&form)?.id != id {
+            return None;
+        }
+        let planned = navigations.remove(&form)?;
+        self.planned_bytes
+            .set(self.planned_bytes.get().saturating_sub(planned.bytes));
+        Some(planned)
+    }
+
+    /// Verwirft die geplanten Navigationen, die das Fenster `window`
+    /// navigieren würden.
+    pub(crate) fn cancel_planned_navigations(&self, window: usize) {
+        let mut freed = 0usize;
+        self.planned_navigations.borrow_mut().retain(|_, planned| {
+            let keep = planned.target != window;
+            if !keep {
+                freed = freed.saturating_add(planned.bytes);
+            }
+            keep
+        });
+        self.planned_bytes
+            .set(self.planned_bytes.get().saturating_sub(freed));
     }
 
     /// Bezahlt `bytes` für Text, der in den Eingabestrom des Parsers kommt

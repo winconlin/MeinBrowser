@@ -407,3 +407,57 @@ fn submitting_before_the_load_replaces_the_entry() {
     assert_eq!(frame_search(&mut page), "?n=1");
     check(&mut page, &[("history.length", "2")]);
 }
+
+#[test]
+fn submissions_have_a_memory_limit() {
+    // Ein `select` gibt jeder gewählten Option seinen Namen. 63 Kopien
+    // eines Namens mit 64 Ki Zeichen passen in die Eintragsliste.
+    let files = [
+        (
+            "a.html",
+            "<!DOCTYPE html><meta charset=utf-8><iframe name=f></iframe>\
+             <form id=form action=b.html target=f><select multiple id=s></select></form>\
+             <script>var s = document.getElementById('s'), form = document.getElementById('form');\
+             s.name = 'n'.repeat(65536);\
+             function options(count) { for (var i = 0; i < count; i++) s.add(new Option('', '', true, true)); }\
+             </script>",
+        ),
+        ("b.html", "<!DOCTYPE html><title>B</title>"),
+    ];
+    let mut page = loaded_http(&files);
+    eval(&mut page, "options(63); form.submit();");
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(
+        &mut page,
+        &[(
+            "frames.f.location.search.length",
+            &(1 + 63 * 65538 - 1).to_string(),
+        )],
+    );
+    assert!(reports(&page).is_empty());
+    // 65 Kopien sind zu viele, auch wenn das Dokument sie hält: Der
+    // Speicher der Seite ist erschöpft, bevor sie entstehen.
+    assert_eq!(
+        eval(&mut page, "options(2); form.submit();"),
+        "Abrupt(OutOfMemory)"
+    );
+
+    // Die Anfragen aller geplanten Absendungen zusammen haben eine Grenze
+    // von 64 MiB: Jedes U+2603 wird zu `%E2%98%83`, so ergeben zwei
+    // Formulare mit je 64 Kopien eines Namens mit 60.000 davon zwei Körper
+    // mit je über 34 MB. Eine neue Absendung desselben Formulars gibt die
+    // Anfrage der alten frei.
+    let mut page = loaded_http(&[(
+        "a.html",
+        "<!DOCTYPE html><meta charset=utf-8><iframe name=f></iframe>\
+         <form action=b.html method=post target=f><select multiple></select></form>\
+         <form action=b.html method=post target=f><select multiple></select></form>\
+         <script>var forms = document.forms;\
+         for (var s of document.querySelectorAll('select')) { s.name = '\\u2603'.repeat(60000);\
+         for (var i = 0; i < 64; i++) s.add(new Option('', '', true, true)); }</script>",
+    )]);
+    for _ in 0..2 {
+        assert_eq!(eval(&mut page, "forms[0].submit();"), "undefined");
+    }
+    assert_eq!(eval(&mut page, "forms[1].submit();"), "Abrupt(OutOfMemory)");
+}

@@ -120,39 +120,30 @@ impl Scripts {
 
     /// Die Task der geplanten Navigation von `form` mit der Nummer `id`
     /// (*plan to navigate*): Wartet keine neuere Absendung desselben
-    /// Formulars und zeigt das Fenster `window`, von dem sie ausging, noch
-    /// das Dokument `document`, navigiert das Fenster `target` zu
-    /// `request` ([`navigate::navigate`]).
-    #[expect(clippy::too_many_arguments, reason = "die Felder der Task")]
-    pub(super) fn run_planned_navigation(
-        &mut self,
-        form: NodeId,
-        id: u64,
-        window: usize,
-        document: NodeId,
-        target: usize,
-        request: NavigationTarget,
-        history: HistoryHandling,
-    ) {
-        {
-            let mut planned = self.host.planned_navigations.borrow_mut();
-            if planned.get(&form).map(|&(planned, _)| planned) != Some(id) {
-                return;
-            }
-            planned.remove(&form);
-        }
+    /// Formulars und zeigt das Fenster, von dem sie ausging, noch das
+    /// Dokument des Formulars von damals, navigiert sie ihr Ziel
+    /// ([`navigate::navigate`], [`super::host::PlannedNavigation`]).
+    pub(super) fn run_planned_navigation(&mut self, form: NodeId, id: u64) {
+        let Some(planned) = self.host.take_planned_navigation(form, id) else {
+            return;
+        };
         // Eine Task gehört zu ihrem Dokument (*element task*); ist es nicht
         // mehr aktiv, läuft sie nicht.
         let Some(source) = self
             .host
-            .window(window)
-            .filter(|source| source.is_active() && source.document() == document)
+            .window(planned.window)
+            .filter(|source| source.is_active() && source.document() == planned.document)
         else {
             return;
         };
-        let Some(target) = self.host.window(target).filter(|target| target.is_active()) else {
+        let Some(target) = self
+            .host
+            .window(planned.target)
+            .filter(|target| target.is_active())
+        else {
             return;
         };
+        let (request, history) = (planned.request, planned.history);
         self.host.form_navigation.set(true);
         self.run_host_steps(|agent, scope, host| {
             navigate::navigate(agent, scope, host, &target, request, &source, history)
