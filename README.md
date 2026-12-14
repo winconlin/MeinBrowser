@@ -86,6 +86,8 @@ cargo run -p meinbrowser -- seite.html                 # zeigt eine lokale HTML-
 
 Unter Linux braucht das Fenster einen X-Server (unter Wayland über XWayland). Ohne Bildschirm geht es mit `xvfb-run cargo run -p meinbrowser -- --selbsttest`.
 
+Die CI führt die Läufe über Test262 getrennt von `cargo test --workspace` im Profil `pruefung` aus (optimiert, aber mit Überlaufprüfung); den Aufruf zeigt [docs/m2-test262-ausfuehrung.md](docs/m2-test262-ausfuehrung.md#bei-jedem-pull-request).
+
 Fremde Crates sind nicht erlaubt, auch nicht als dev- oder build-dependency.
 
 Einzige Ausnahme ist das Fuzzing unter `fuzz/`: ein eigener Cargo-Workspace mit `cargo-fuzz` und `libfuzzer-sys` (entschieden am 30.10.2026). Es wird nicht ausgeliefert, und kein Crate des Browsers hängt davon ab. Anleitung: [docs/fuzzing.md](docs/fuzzing.md).
