@@ -13,6 +13,14 @@ publish = false
 # Nur eigene Crates: Fremde Abhängigkeiten sind nicht erlaubt, auch nicht als
 # dev- oder build-dependency. `cargo run -p deps-guard` prüft das.
 
+# Für die Läufe über Test262 in der CI (.github/workflows/ci.yml): optimiert
+# wie der Release-Build, aber mit Überlaufprüfung und `debug_assert!` wie im
+# Debug-Build, damit ein Überlauf auch dort eine Panik bleibt.
+[profile.pruefung]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
