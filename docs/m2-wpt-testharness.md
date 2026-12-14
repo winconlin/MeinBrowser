@@ -292,7 +292,8 @@ nennt.
 
 ### Auswahl
 
-Zwölf Bereiche (`DOCUMENT_AREAS`): `dom/events/`, `dom/nodes/`,
+Fünfzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
+`FileAPI/file/` (seit Schritt 20d-2b), `dom/events/`, `dom/nodes/`,
 `domparsing/` (seit Schritt 20a), `html/browsers/` (seit Schritt 20c;
 davor seit 20b nur
 `html/browsers/the-window-object/named-access-on-the-window-object/`),
@@ -302,15 +303,16 @@ davor seit 20b nur
 `html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
-`html/webappapis/timers/` und `webidl/ecmascript-binding/`. Darin zählt
+`html/webappapis/timers/`, `webidl/ecmascript-binding/` und
+`xhr/formdata/` (seit Schritt 20d-2b). Darin zählt
 wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 `/resources/testharness.js` lädt, jede Datei `*.any.js` mit `window` in
 `global=` und jede Datei `*.window.js`; nicht dabei sind Dateien in
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.745 Dateien. Die
-Testdaten enthalten die zwölf Bereiche und die 39 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.792 Dateien. Die
+Testdaten enthalten die fünfzehn Bereiche und die 42 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -372,22 +374,28 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
+| `FileAPI/blob` | 14 | 13 | 260 von 295 | 88,1 % |
+| `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
 | `dom/nodes` | 360 | 339 | 9.541 von 11.283 | 84,5 % |
 | `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
 | `html/browsers` | 659 | 442 | 638 von 1.913 | 33,3 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 82 von 193 | 42,4 % |
-| `html/semantics/forms` | 504 | 469 | 2.222 von 4.830 | 46,0 % |
+| `html/semantics/forms` | 504 | 474 | 2.249 von 5.014 | 44,8 % |
 | `html/semantics/scripting-1` | 493 | 406 | 1.540 von 2.842 | 54,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 143 | 175 von 328 | 53,3 % |
-| `html/webappapis/scripting` | 112 | 81 | 177 von 270 | 65,5 % |
+| `html/webappapis/scripting` | 112 | 81 | 192 von 284 | 67,6 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `webidl/ecmascript-binding` | 44 | 40 | 199 von 289 | 68,8 % |
-| **alle** | 2.745 | 2.258 | 76.464 von 86.112 | 88,7 % |
+| `webidl/ecmascript-binding` | 44 | 40 | 211 von 289 | 73,0 % |
+| `xhr/formdata` | 18 | 18 | 77 von 81 | 95,0 % |
+| **alle** | 2.792 | 2.308 | 76.918 von 86.859 | 88,5 % |
 
-Seit 20d-2a senden Formulare ab (siehe unten). Ohne die Reflexionstests
-bestehen 15.543 von 24.810 Untertests (62,6 %). Nach dem ersten Teil von
+Seit 20d-2b gibt es `FormData`, `Blob` und `File` (siehe unten). Ohne
+die Reflexionstests bestehen 15.997 von 25.557 Untertests (62,6 %). Nach
+dem zweiten Teil von 20d, mit dem Absenden von Formularen, waren es
+76.464 von 86.112 insgesamt in zwölf Bereichen, Harness OK in 2.258
+Dateien, und ohne die Reflexionstests 15.543 von 24.810 (62,6 %). Nach dem ersten Teil von
 20d, mit Navigation, `History`, `beforeunload`, `pagehide`, `unload` und
 `pageshow`, waren es 76.433 insgesamt, Harness OK in 2.221 Dateien, und
 ohne die Reflexionstests 15.512 (62,5 %). Nach dem dritten Teil von 20c, mit
@@ -778,6 +786,28 @@ Server, das den Körper von POST zurückgibt (`form-data-set-usv.html`,
 deshalb mit ERROR statt TIMEOUT, weiter ohne bestandenen Untertest. In
 `form-submission-algorithm.html` fehlen `formdata` und die Prüfung der
 Gültigkeit mit `invalid`.
+
+Mit `FormData`, `formdata`, `Blob` und `File` (20d-2b,
+[m2-dom-bindings.md](m2-dom-bindings.md#formdata-blob-und-file-20d-2b))
+kommen drei Bereiche dazu: `FileAPI/blob` (260 von 295), `FileAPI/file`
+(63 von 173) und `xhr/formdata` (77 von 81). In den alten Bereichen
+bestehen 54 Untertests mehr und Harness OK in 5 Dateien mehr; 16
+Dateien bestehen mehr oder enden mit besserem Status, keine geht zurück.
+Dazu gehören `FormDataEvent.window.js` (2 von 2),
+`constructing-form-data-set.html` (OK 10 statt ERROR 2 von 13),
+`newline-normalization.html` (8 statt 0 von 12), `form-requestsubmit.html`
+(OK statt ERROR) und drei Dateien in `webidl/ecmascript-binding/` und
+`eventhandler-cancellation.html`, die `Blob` als Beispiel einer
+Schnittstelle nehmen. `form-submission-algorithm.html` kommt auf 10 von
+11; es fehlt `invalid`. Dass `newline-normalization.html` jetzt besteht,
+liegt auch daran, dass `textarea` seinen Wert mit LF in die
+Eintragsliste gibt. `multipart-formdata.window.js`, `text-plain.window.js`
+und `urlencoded2.window.js` enden jetzt mit OK bei 0 von 62 statt
+ERROR: Sie lesen den Körper von POST über ein Skript auf dem Server.
+Was sonst fehlt: `TextEncoder` (`Blob-array-buffer`, `Blob-bytes`),
+`MessageChannel` zum Ablösen eines Puffers, `FileReader`, Streams
+(`Blob-stream`, `Blob-textStream`), `DataTransfer` und die Skripte auf
+dem Server, die die Dateien in `send-file-form*` zurückschicken.
 
 ## Befunde
 

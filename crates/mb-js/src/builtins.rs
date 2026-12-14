@@ -43,7 +43,7 @@ mod atomics;
 mod bigint;
 mod boolean;
 mod collection;
-mod data_view;
+pub(crate) mod data_view;
 mod date;
 mod disposable;
 mod disposable_stack;

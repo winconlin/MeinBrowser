@@ -358,5 +358,15 @@ mod tests {
             Some("mailto:x@example.test?body=n=a%20b%0D%0A".to_owned())
         );
         assert!(page.requested_body().is_none());
+
+        // Blob, File und FormData: Teile aus Text, Puffer und Blob, ein
+        // Ausschnitt mit `text()`, Einträge mit Dateinamen, ein Iterator und
+        // das Ereignis `formdata`, dessen Eintrag mitgeht (Schritt 20d-2b).
+        let mut page = seed("form-data");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "f,,4,text/x,2,x+y,w.txt,[object FormData Iterator],0,3,bCd,0,f,?n=1&up=&h=i"
+        );
     }
 }

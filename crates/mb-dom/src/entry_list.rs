@@ -9,8 +9,10 @@
 //! sich noch nichts. Eine Schaltfläche mit Bild gibt die gewählte
 //! Koordinate; ohne Zeigegerät ist das (0, 0).
 //!
-//! Was noch fehlt: das Ereignis `formdata` mit einem `FormData` (das gibt es
-//! noch nicht), formularzugeordnete Custom Elements und der harte
+//! Das Ereignis `formdata` mit einem `FormData` aus dieser Liste feuert
+//! mb-web (`bindings/form_data.rs`), denn es braucht Skripte.
+//!
+//! Was noch fehlt: formularzugeordnete Custom Elements und der harte
 //! Zeilenumbruch eines `textarea` mit `wrap=hard`.
 
 use mb_base::DomString;
@@ -205,15 +207,13 @@ impl Document {
     }
 
     /// Der Wert, den ein Element absendet: beim `textarea` der *raw value*
-    /// mit jedem Zeilenende als CR LF (*textarea wrapping transformation*
-    /// ohne harten Umbruch), beim `button` das Attribut `value`, sonst wie
+    /// mit jedem Zeilenende als LF (*textarea wrapping transformation*
+    /// ohne harten Umbruch, also der *API value*; CR LF machen erst die
+    /// Kodierungen daraus), beim `button` das Attribut `value`, sonst wie
     /// bei der Schreibrichtung.
     fn submission_value(&self, field: NodeId) -> DomString {
         match self.html_name(field) {
-            Some("textarea") => self
-                .textarea_raw_value(field)
-                .map(|raw| crlf_newlines(&raw))
-                .unwrap_or_default(),
+            Some("textarea") => self.textarea_api_value(field).unwrap_or_default(),
             Some("button") => self
                 .element(field)
                 .and_then(|data| data.attribute("value"))
@@ -245,25 +245,4 @@ impl EntrySize {
         self.units = self.units.saturating_add(units).saturating_add(ENTRY_UNITS);
         (self.units <= self.max_units).then_some(())
     }
-}
-
-/// Ersetzt jedes CR ohne folgendes LF und jedes LF ohne CR davor durch CR
-/// LF.
-pub fn crlf_newlines(value: &DomString) -> DomString {
-    let mut output = Vec::with_capacity(value.len());
-    let mut previous_cr = false;
-    for unit in value.code_units() {
-        match unit {
-            0x0D => {
-                output.extend([0x0D, 0x0A]);
-                previous_cr = true;
-                continue;
-            }
-            0x0A if previous_cr => {}
-            0x0A => output.extend([0x0D, 0x0A]),
-            _ => output.push(unit),
-        }
-        previous_cr = false;
-    }
-    DomString::from_code_units(&output)
 }

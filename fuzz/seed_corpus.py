@@ -808,6 +808,17 @@ def main():
           "document.getElementById('j').requestSubmit(); document.getElementById('m').submit(); };</script>"
           + part.decode() + "<!doctype html><title>Eins</title>"
           + part.decode() + "<!doctype html><title>Zwei</title>")
+    write("page-scripts", "form-data", "<!doctype html><meta charset=utf-8><body><script>var log = [];</script>"
+          "<iframe name=f onload=\"log.push('f', this.contentWindow.location.search)\"></iframe>"
+          "<form id=a action=1.html target=f><input name=n value=1><input type=file name=up></form>"
+          "<script>var b = new Blob(['ab', new Uint8Array([67]), new Blob(['d'])], { type: 'Text/X' });"
+          "log.push(b.size, b.type, b.slice(1, -1).size); b.slice(1).text().then(function (t) { log.push(t); });"
+          "var fd = new FormData(); fd.append('x', b); fd.append('y', new File(['z'], 'z.txt'), 'w.txt');"
+          "fd.set('x', '1'); log.push([...fd.keys()].join('+'), fd.get('y').name, String(fd.entries()));"
+          "var a = document.getElementById('a'); a.addEventListener('formdata', function (e) {"
+          " e.formData.append('h', 'i'); log.push(e.formData.get('up').size); });"
+          "log.push([...new FormData(a)].length); onload = function () { a.submit(); };</script>"
+          + part.decode() + "<!doctype html><title>Eins</title>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

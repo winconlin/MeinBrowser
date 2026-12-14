@@ -55,7 +55,7 @@ pub(crate) struct Record {
 
 impl Record {
     /// Die Größe eines Elements als `u64`.
-    fn size(&self) -> u64 {
+    pub(crate) fn size(&self) -> u64 {
         // Höchstens 8.
         self.kind.size() as u64
     }

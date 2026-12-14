@@ -70,6 +70,8 @@ pub const SOURCES: [Source; 11] = [
             // Tests mit testharness.js im Dokument, siehe
             // `tools/testrunner/src/testharness/document.rs`, und die
             // Dateien außerhalb dieser Bereiche, die sie laden.
+            "/FileAPI/blob/",
+            "/FileAPI/file/",
             "/dom/events/",
             "/dom/nodes/",
             "/domparsing/",
@@ -82,6 +84,10 @@ pub const SOURCES: [Source; 11] = [
             "/html/webappapis/scripting/",
             "/html/webappapis/timers/",
             "/webidl/ecmascript-binding/",
+            "/xhr/formdata/",
+            "/FileAPI/support/Blob.js",
+            "/FileAPI/support/send-file-form-helper.js",
+            "/FileAPI/support/send-file-formdata-helper.js",
             "/common/blank.html",
             "/common/dispatcher/dispatcher.js",
             "/common/dummy.xhtml",

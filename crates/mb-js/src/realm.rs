@@ -402,6 +402,9 @@ pub(crate) struct PlatformObjects {
     /// [[Unforgeables]] des Schnittstellenobjekts, wenn die Schnittstelle
     /// selbst Attribute mit [LegacyUnforgeable] hat.
     pub(crate) unforgeables: Option<Persistent>,
+    /// Das Prototypobjekt der Iteratoren (*iterator prototype object*),
+    /// wenn die Schnittstelle einen *pair iterator* hat.
+    pub(crate) iterator_prototype: Option<Persistent>,
 }
 
 /// Was GetIdentifierReference (Abschnitt 9.1.2.1) in der globalen Umgebung
@@ -518,6 +521,9 @@ impl Agent {
             heap.release(objects.prototype);
             if let Some(unforgeables) = objects.unforgeables {
                 heap.release(unforgeables);
+            }
+            if let Some(iterator_prototype) = objects.iterator_prototype {
+                heap.release(iterator_prototype);
             }
         }
     }

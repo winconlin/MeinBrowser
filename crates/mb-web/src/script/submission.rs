@@ -4,11 +4,14 @@
 //!
 //! Das Formular wählt eine Kodierung (`accept-charset`, sonst die des
 //! Dokuments), baut seine Eintragsliste (mb-dom, *constructing the entry
-//! list*) und bestimmt Methode, Ziel-URL, Kodierung des Körpers und das
-//! Fenster aus `formmethod`, `formaction`, `formenctype` und `formtarget`
-//! der Schaltfläche oder den Attributen des Formulars. Je nach Schema und
-//! Methode wird daraus eine URL mit Anfrage (GET), ein Körper (POST) oder,
-//! bei `mailto:`, eine URL mit Kopfzeilen oder Körper. Die Navigation
+//! list*), feuert damit `formdata` und bestimmt Methode, Ziel-URL,
+//! Kodierung des Körpers und das Fenster aus `formmethod`, `formaction`,
+//! `formenctype` und `formtarget` der Schaltfläche oder den Attributen des
+//! Formulars. Die Einträge liest es danach aus dem `FormData` des
+//! Ereignisses zurück (`bindings/form_data.rs`), die Bytes der Dateien nur
+//! für `multipart/form-data`. Je nach Schema und Methode wird daraus eine
+//! URL mit Anfrage (GET), ein Körper (POST) oder, bei `mailto:`, eine URL
+//! mit Kopfzeilen oder Körper. Die Navigation
 //! selbst plant eine Task (*plan to navigate*); eine neuere Absendung
 //! desselben Formulars verdrängt sie, solange sie wartet, ebenso jede andere
 //! Navigation, die ihr Fenster vorher beginnt. Das Letzte steht nicht in
@@ -29,7 +32,10 @@
 //! höchstens [`MAX_PLANNED_BYTES`]; sonst ist der Speicher der Seite
 //! erschöpft wie bei vollem Heap. Ohne die erste Grenze ergäben die Kopien
 //! eines langen Namens für viele gewählte Optionen eines `select` aus einem
-//! kleinen Dokument eine beliebig große Liste.
+//! kleinen Dokument eine beliebig große Liste. Dieselben Grenzen gelten für
+//! die Einträge, die ein Listener von `formdata` anfügt, und die Bytes
+//! aller Dateien darin zusammen; sonst ergäbe eine große Datei, oft
+//! angefügt, beliebig viele Kopien.
 
 #![forbid(unsafe_code)]
 
@@ -39,6 +45,7 @@ use mb_dom::entry_list::{Entry, EntryValue};
 use mb_dom::{Document, NodeId};
 use mb_encoding::Encoding;
 use mb_js::agent::{Agent, Completion};
+use mb_js::heap::Scope;
 use mb_url::Url;
 use mb_url::{form_urlencoded, percent};
 
@@ -46,7 +53,7 @@ use super::ReportKind;
 use super::frames::NavigationTarget;
 use super::host::{PlannedNavigation, Task, WindowHost};
 use super::navigate::{self, Chosen, HistoryHandling};
-use crate::bindings::{forms, measure};
+use crate::bindings::{form_data, forms, measure};
 
 /// Der Körper einer Anfrage mit POST: der Typ für `Content-Type` und die
 /// Bytes.
@@ -63,7 +70,7 @@ pub struct RequestBody {
 /// nicht hat), die Zeilen um einen Eintrag zu weniger als 14 × `ENTRY_UNITS`;
 /// so passt die Anfrage jeder erlaubten Liste mit einer URL aus `action`
 /// unter 8 MiB in [`MAX_PLANNED_BYTES`].
-const MAX_ENTRY_UNITS: usize = 4 << 20;
+pub(crate) const MAX_ENTRY_UNITS: usize = 4 << 20;
 
 /// Wie viele Bytes URLs und Körper aller geplanten Absendungen zusammen
 /// außerhalb des Heaps belegen dürfen, wie [`super::MAX_MESSAGE_BYTES`]
@@ -91,7 +98,8 @@ enum Enctype {
 /// selbst. Am Ende steht eine geplante Navigation, eine Meldung oder
 /// nichts.
 pub(crate) fn submit_entries(
-    agent: &Agent,
+    agent: &mut Agent,
+    scope: &Scope,
     host: &Rc<WindowHost>,
     form: NodeId,
     submitter: NodeId,
@@ -103,14 +111,17 @@ pub(crate) fn submit_entries(
         return Ok(());
     };
     let encoding = pick_encoding(&host.document.borrow(), form, window.encoding());
-    // Ist die Liste größer als erlaubt, ist der Speicher der Seite
-    // erschöpft ([`measure`] ohne Absage der Arbeit).
-    let entries = {
-        let document = host.document.borrow();
-        measure(agent, |work| {
-            document.form_entry_list(form, submitter, encoding.name(), MAX_ENTRY_UNITS, work)
-        })?
+    // Die Eintragsliste mit dem Ereignis `formdata`; danach kann das
+    // Formular nicht mehr navigieren, etwa weil ein Listener es entfernt
+    // hat.
+    let Some(form_data) =
+        form_data::construct_entry_list(agent, scope, host, form, submitter, encoding.name())?
+    else {
+        return Ok(());
     };
+    if forms::cannot_navigate(host, form) {
+        return Ok(());
+    }
     let (method, action, enctype, form_target) = {
         let document = host.document.borrow();
         let method = submitter_method(&document, form, submitter);
@@ -155,6 +166,13 @@ pub(crate) fn submit_entries(
     let Some(mut parsed) = parsed else {
         return Ok(());
     };
+    // Die Bytes der Dateien braucht nur ein Körper mit
+    // `multipart/form-data`; zwischen dem Ereignis und hier lief kein
+    // Skript.
+    let with_bytes = method == Method::Post
+        && enctype == Enctype::Multipart
+        && !matches!(parsed.scheme(), "javascript" | "ftp" | "data" | "mailto");
+    let entries = form_data::form_data_entries(agent, scope, form_data, with_bytes)?;
     let target = navigate::element_target_with(agent, host, form, form_target)?;
     let target_window = match navigate::choose_navigable(host, &window, &target) {
         Chosen::Existing(target_window) => target_window,
