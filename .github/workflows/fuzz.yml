@@ -24,8 +24,84 @@ defaults:
     shell: bash
 
 jobs:
+  # Pull Requests: Ein Job baut alle Ziele einmal und lässt jedes 30 Sekunden
+  # mit Seed 1 laufen, so viele gleichzeitig, wie der Runner Kerne hat. Mit
+  # einem Job je Ziel baute jeder dieselben Crates neu, und der Workflow
+  # brauchte rund 75 Minuten. Die Ziele kommen aus `run.py --list`.
+  alle-ziele:
+    name: alle-ziele
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      # Wie in ci.yml: keine fremden Actions, nur der genaue Commit.
+      - name: Quelltext holen
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Commit %H'
+
+      - name: Festgelegte Fuzzing-Werkzeuge installieren
+        run: |
+          rustup toolchain install nightly-2026-10-27 --profile minimal --no-self-update
+          cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Alle Fuzz-Ziele mit AddressSanitizer bauen
+        run: |
+          cargo fetch --locked --manifest-path fuzz/Cargo.toml
+          lock_checksum=$(mktemp)
+          sha256sum fuzz/Cargo.lock > "$lock_checksum"
+          CARGO_NET_OFFLINE=true cargo +nightly-2026-10-27 fuzz build
+          sha256sum --check "$lock_checksum"
+          rm "$lock_checksum"
+
+      # SECURITY.md wie unten: run.py veröffentlicht nur Laufstatistiken.
+      # Jedes Ziel gibt seine Zeilen am Ende auf einmal aus; scheitert eins,
+      # laufen die übrigen weiter, und der Schritt scheitert danach.
+      - name: Alle Ziele je 30 Sekunden
+        run: |
+          python3 fuzz/run.py --list | xargs -P "$(nproc)" -I{} bash -c '
+            ausgabe=$(python3 fuzz/run.py "$1" --seconds 30 --seed 1)
+            status=$?
+            printf "%s\n" "$ausgabe"
+            exit $(( status == 0 ? 0 : 1 ))' _ {}
+
+  # Pull Requests: die Prüfungen des Läufers und der Startkorpora, die nachts
+  # im Job `html` laufen, parallel zu `alle-ziele`.
+  laeufer-und-startkorpora:
+    name: laeufer-und-startkorpora
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      # Wie in ci.yml: keine fremden Actions, nur der genaue Commit.
+      - name: Quelltext holen
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Commit %H'
+
+      - name: Vertrauliche Fehlerausgabe und Fehlerstatus des Läufers prüfen
+        run: python3 -m unittest discover -s fuzz -p test_run.py
+
+      - name: Startkorpora und Harness-Einstiege prüfen
+        run: |
+          cargo fetch --locked --manifest-path fuzz/Cargo.toml
+          cargo test --locked --offline --manifest-path fuzz/Cargo.toml --lib
+
+  # Nachts und von Hand: ein Job je Ziel mit 600 Sekunden und wechselndem
+  # Seed.
   fuzz:
     name: ${{ matrix.target }}
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -37,7 +113,7 @@ jobs:
       CARGO_TERM_COLOR: never
       CARGO_BUILD_JOBS: 2
       FUZZ_TARGET: ${{ matrix.target }}
-      FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '30' || '600' }}
+      FUZZ_SECONDS: 600
     steps:
       # Wie in ci.yml: keine fremden Actions, nur der genaue Commit.
       - name: Quelltext holen
@@ -76,9 +152,5 @@ jobs:
       # neu erzeugte Korpora gehen beim Entfernen des Runners verloren.
       - name: Begrenzten Fuzzing-Lauf ausführen
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            fuzz_seed=1
-          else
-            fuzz_seed=$((GITHUB_RUN_ID % 4294967295 + 1))
-          fi
+          fuzz_seed=$((GITHUB_RUN_ID % 4294967295 + 1))
           python3 fuzz/run.py "$FUZZ_TARGET" --seconds "$FUZZ_SECONDS" --seed "$fuzz_seed"
