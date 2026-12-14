@@ -147,6 +147,7 @@ use super::{
     spend_units, str_value, throw_dom_error, to_dom_string, to_dom_string_null_empty,
 };
 use crate::script::host::{WindowHost, window_host};
+use crate::script::submission;
 
 /// Die Höchstzahl neuer Optionen, die der Setter von `length` anlegt
 /// (HTML: „If the given value is greater than 100,000, then return“).
@@ -426,22 +427,21 @@ fn form_named_getter<'s>(
     collections::collection(agent, scope, &host, form, members).map(Some)
 }
 
-/// `submit()`: Ohne Navigation geschieht nichts; der Standard feuert hier
-/// kein `submit`.
+/// `submit()`: sendet das Formular ab, ohne `submit` zu feuern.
 fn form_submit<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
-    this_node(agent, scope, call, &HTML_FORM_ELEMENT)?;
+    let (host, form) = this_node(agent, scope, call, &HTML_FORM_ELEMENT)?;
+    submit_form(agent, scope, &host, form, None, true)?;
     Ok(idl::undefined(agent, scope))
 }
 
 /// Ob `element` eine Schaltfläche zum Absenden ist (*submit button*).
-fn is_submit_button(host: &WindowHost, element: NodeId) -> bool {
-    let document = host.document.borrow();
+pub(crate) fn is_submit_button(document: &Document, element: NodeId) -> bool {
     match document.element(element) {
-        Some(data) if data.is_html("button") => button_type(&document, element) == "submit",
+        Some(data) if data.is_html("button") => button_type(document, element) == "submit",
         Some(data) if data.is_html("input") => {
             matches!(
                 document.input_kind(element),
@@ -519,7 +519,7 @@ fn form_request_submit<'s>(
         return Err(throw_type_error(agent));
     };
     if let Some(submitter) = submitter {
-        if !is_submit_button(&host, submitter) {
+        if !is_submit_button(&host.document.borrow(), submitter) {
             return Err(throw_type_error(agent));
         }
         if form_owner(agent, &host, submitter)? != Some(form) {
@@ -531,30 +531,42 @@ fn form_request_submit<'s>(
             ));
         }
     }
-    submit_form(agent, scope, &host, form, submitter)?;
+    submit_form(agent, scope, &host, form, submitter, false)?;
     Ok(idl::undefined(agent, scope))
 }
 
-/// *submit* ohne `submit()`: feuert `submit` mit `submitter` (*null*,
-/// wenn das Formular selbst absendet). Abgeschickt wird noch nichts.
+/// *submit* `form` von `submitter` (`None`: vom Formular selbst). Ohne
+/// `submit()` (`from_method`) feuert es erst `submit` und bricht ab, wenn
+/// ein Listener es absagt; Gültigkeitsprüfungen gibt es noch nicht. Dann
+/// plant es die Navigation ([`submission::submit_entries`]).
 pub(crate) fn submit_form(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
     form: NodeId,
     submitter: Option<NodeId>,
+    from_method: bool,
 ) -> Completion<()> {
-    // *cannot navigate*: nicht verbunden oder in einem Dokument ohne
-    // Browsing-Kontext.
-    if !host.document.borrow().is_connected(form) || !host.has_browsing_context(form) {
+    if cannot_navigate(host, form) {
         return Ok(());
     }
-    if !host.submitting.borrow_mut().insert(form) {
-        return Ok(());
+    if !from_method {
+        if !host.submitting.borrow_mut().insert(form) {
+            return Ok(());
+        }
+        let result = fire_submit(agent, scope, host, form, submitter);
+        host.submitting.borrow_mut().remove(&form);
+        if !result? || cannot_navigate(host, form) {
+            return Ok(());
+        }
     }
-    let result = fire_submit(agent, scope, host, form, submitter);
-    host.submitting.borrow_mut().remove(&form);
-    result.map(|_| ())
+    submission::submit_entries(agent, host, form, submitter.unwrap_or(form))
+}
+
+/// *cannot navigate*: nicht verbunden oder in einem Dokument ohne
+/// Browsing-Kontext.
+fn cannot_navigate(host: &WindowHost, form: NodeId) -> bool {
+    !host.document.borrow().is_connected(form) || !host.has_browsing_context(form)
 }
 
 fn fire_submit(

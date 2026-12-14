@@ -425,6 +425,15 @@ impl Url {
         }
     }
 
+    /// Setzt die Query ohne den Parser, wie die Algorithmen, die eine schon
+    /// kodierte Query einsetzen (HTML, *mutate action URL*: „set parsed
+    /// action's query component to query“). `query` darf nur Zeichen
+    /// enthalten, die in einer Query stehen bleiben, etwa die Ausgabe von
+    /// [`form_urlencoded::serialize`].
+    pub fn set_query(&mut self, query: String) {
+        self.query = Some(query);
+    }
+
     /// Der Setter `hash`.
     pub fn set_hash(&mut self, value: &str) {
         if value.is_empty() {

@@ -43,6 +43,7 @@ use mb_url::{Origin, Url};
 use super::DocumentReadiness;
 use super::host::{WindowHost, about_blank, fire_at_element};
 use super::navigate::{self, HistoryHandling};
+use super::submission::RequestBody;
 use super::windows::{MAX_FRAME_DEPTH, MAX_FRAMES, NewWindow, WindowState};
 use crate::page::BaseTracker;
 
@@ -60,6 +61,9 @@ pub(crate) enum NavigationTarget {
     Blank(Url),
     /// Ein Dokument gleicher Herkunft.
     Url(Url),
+    /// Ein Dokument, angefragt mit POST und einem Körper (ein abgeschicktes
+    /// Formular, *POST resource*).
+    Post(Url, RequestBody),
 }
 
 /// *the iframe HTML element post-connection steps*: Steckt `iframe` noch

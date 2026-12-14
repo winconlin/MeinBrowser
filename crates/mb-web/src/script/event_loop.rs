@@ -30,6 +30,7 @@ use super::inserted;
 use super::messaging;
 use super::modules::{LoadFile, ModuleScript};
 use super::parser::{self, with_parser};
+use super::submission::RequestBody;
 use super::windows::{NewWindow, WindowState};
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
 use crate::bindings::event_handlers;
@@ -263,6 +264,12 @@ impl Scripts {
     /// Die URL, zu der das oberste Fenster zuletzt navigieren sollte.
     pub(crate) fn requested_navigation(&self) -> Option<Url> {
         self.host.requested_navigation.borrow().clone()
+    }
+
+    /// Der Körper zu [`Scripts::requested_navigation`], wenn ein Formular
+    /// mit POST navigieren wollte.
+    pub(crate) fn requested_body(&self) -> Option<RequestBody> {
+        self.host.requested_body.borrow().clone()
     }
 
     /// *execute the script element* für ein klassisches Skript des Parsers,
@@ -881,6 +888,15 @@ impl Scripts {
                 url,
                 initial_insertion,
             } => self.run_javascript_url(window, id, url, initial_insertion),
+            Task::PlannedNavigation {
+                form,
+                id,
+                window,
+                document,
+                target,
+                request,
+                history,
+            } => self.run_planned_navigation(form, id, window, document, target, request, history),
             Task::Select(element) => {
                 self.host.take_select(element);
                 self.run_host_steps(|agent, scope, host| {

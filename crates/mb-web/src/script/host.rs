@@ -36,6 +36,7 @@ use super::frames::NavigationTarget;
 use super::messaging::WindowOrigin;
 use super::modules::{self, IMPORT_META_RESOLVE, ModuleScript, Modules, SharedLoad};
 use super::navigate::HistoryHandling;
+use super::submission::RequestBody;
 use super::windows::{DocumentInfo, NewWindow, WindowState, window_id};
 use super::{Clock, DocumentReadiness, MAX_REPORTS, MAX_TIMERS, ReportKind, ScriptReport};
 use crate::bindings::associated::Associated;
@@ -153,6 +154,20 @@ pub(super) enum Task {
         window: usize,
         id: u64,
         target: NavigationTarget,
+        history: HistoryHandling,
+    },
+    /// Die geplante Navigation eines abgeschickten `form` mit der Nummer
+    /// `id` (*plan to navigate*, *DOM manipulation task source*): Das
+    /// Fenster `target` navigiert zu `request`, ausgehend vom Fenster
+    /// `window`, dessen Dokument `document` das Formular beim Absenden
+    /// hatte ([`super::submission`]).
+    PlannedNavigation {
+        form: NodeId,
+        id: u64,
+        window: usize,
+        document: NodeId,
+        target: usize,
+        request: NavigationTarget,
         history: HistoryHandling,
     },
     /// Eine `javascript:`-URL im Fenster `window` (*navigate to a
@@ -276,6 +291,9 @@ pub(crate) struct WindowHost {
     /// anderes Dokument im obersten Fenster lädt der Einbetter
     /// ([`crate::Page::requested_navigation`]).
     pub(crate) requested_navigation: RefCell<Option<Url>>,
+    /// Der Körper dazu, wenn ein Formular mit POST das oberste Fenster
+    /// navigieren wollte ([`crate::Page::requested_body`]).
+    pub(crate) requested_body: RefCell<Option<RequestBody>>,
     /// Der `WindowProxy`, den der nächste Realm als [[GlobalThisValue]]
     /// bekommt, wenn ein Browsing-Kontext ein neues `Window` bekommt
     /// ([`Host::create_global_this_value`]).
@@ -326,6 +344,13 @@ pub(crate) struct WindowHost {
     pub(crate) submitting: RefCell<BTreeSet<NodeId>>,
     /// Die `form`, die gerade zurückgesetzt werden (*locked for reset*).
     pub(crate) resetting: RefCell<BTreeSet<NodeId>>,
+    /// Die geplante Navigation je `form` (*planned navigation*): die
+    /// Nummer ihrer Task und das Fenster, das sie navigiert. Eine neuere
+    /// Absendung ersetzt sie ([`super::submission`]).
+    pub(crate) planned_navigations: RefCell<BTreeMap<NodeId, (u64, usize)>>,
+    /// Ob die Navigation, die gerade beginnt, die einer geplanten Absendung
+    /// ist ([`super::navigate`]).
+    pub(crate) form_navigation: Cell<bool>,
     /// Die Elemente, für die das Ereignis `select` schon in der
     /// Warteschlange steht; jedes höchstens einmal.
     pending_select: RefCell<BTreeSet<NodeId>>,
@@ -376,6 +401,7 @@ impl WindowHost {
             navigations: Cell::new(0),
             history_length: Cell::new(1),
             requested_navigation: RefCell::new(None),
+            requested_body: RefCell::new(None),
             reused_proxy: RefCell::new(None),
             document_realms: RefCell::new(BTreeMap::new()),
             other_urls: RefCell::new(BTreeMap::new()),
@@ -392,6 +418,8 @@ impl WindowHost {
             clicking: RefCell::new(BTreeSet::new()),
             submitting: RefCell::new(BTreeSet::new()),
             resetting: RefCell::new(BTreeSet::new()),
+            planned_navigations: RefCell::new(BTreeMap::new()),
+            form_navigation: Cell::new(false),
             pending_select: RefCell::new(BTreeSet::new()),
             focus_locked: RefCell::new(BTreeSet::new()),
             message_bytes: Cell::new(0),

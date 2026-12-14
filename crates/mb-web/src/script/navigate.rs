@@ -52,6 +52,7 @@ use super::ReportKind;
 use super::frames::{NavigationTarget, matches_about_blank, unloadable};
 use super::host::{Task, WindowHost};
 use super::messaging::window_origin;
+use super::submission::RequestBody;
 use super::windows::WindowState;
 use crate::bindings::event::{self};
 use crate::bindings::event_target::dispatch;
@@ -106,17 +107,24 @@ pub(crate) fn navigate_frame(
     // Ein `about:blank` holt nichts; es ist leer (*navigate*, Schritt
     // „documentResource“, *populate a history entry's document*).
     let request = match request {
-        NavigationTarget::Url(url) if matches_about_blank(&url) => NavigationTarget::Blank(url),
+        NavigationTarget::Url(url) | NavigationTarget::Post(url, _)
+            if matches_about_blank(&url) =>
+        {
+            NavigationTarget::Blank(url)
+        }
         other => other,
     };
     let same_origin = window_origin(host, target).same(&window_origin(host, source));
-    let url = match &request {
-        NavigationTarget::Url(url) | NavigationTarget::Blank(url) => Some(url.clone()),
-        NavigationTarget::Srcdoc(_) => None,
+    let (url, body) = match &request {
+        NavigationTarget::Url(url) | NavigationTarget::Blank(url) => (Some(url.clone()), None),
+        NavigationTarget::Post(url, body) => (Some(url.clone()), Some(body)),
+        NavigationTarget::Srcdoc(_) => (None, None),
     };
     let history = resolve_history(target, url.as_ref(), same_origin, history);
     if let Some(url) = &url {
+        // Mit einem Körper ist es nie ein Sprung zu einem Fragment.
         if history != HistoryHandling::Reload
+            && body.is_none()
             && url.fragment().is_some()
             && url.equals(&target.url(), true)
         {
@@ -139,8 +147,15 @@ pub(crate) fn navigate_frame(
             }
             return Ok(());
         }
+        // Eine andere Navigation verdrängt die geplanten Absendungen an
+        // dieses Fenster.
+        if !host.form_navigation.replace(false) {
+            host.planned_navigations
+                .borrow_mut()
+                .retain(|_, &mut (_, window)| window != target.id);
+        }
         if target.container.is_none() {
-            request_top_navigation(host, url);
+            request_top_navigation(host, url, body.cloned());
             return Ok(());
         }
         if let Some(reason) = unloadable(host, url) {
@@ -208,17 +223,20 @@ pub(crate) fn queue_navigation(
     });
 }
 
-/// Das oberste Fenster soll ein anderes Dokument zeigen. Das lädt der
-/// Einbetter; die Seite merkt sich die URL und meldet es.
-fn request_top_navigation(host: &WindowHost, url: &Url) {
+/// Das oberste Fenster soll ein anderes Dokument zeigen, bei einem
+/// Formular mit POST mit dem Körper `body`. Das lädt der Einbetter; die
+/// Seite merkt sich URL und Körper und meldet es.
+fn request_top_navigation(host: &WindowHost, url: &Url, body: Option<RequestBody>) {
+    let method = if body.is_some() { " mit POST" } else { "" };
     host.report(
         ReportKind::Unsupported,
         format!(
-            "Navigation des obersten Fensters (lädt der Einbetter): {}",
+            "Navigation des obersten Fensters{method} (lädt der Einbetter): {}",
             url.serialize(false)
         ),
     );
     *host.requested_navigation.borrow_mut() = Some(url.clone());
+    *host.requested_body.borrow_mut() = body;
 }
 
 /// `location.reload()` im Fenster `window`: lädt das Dokument von seiner
@@ -234,7 +252,7 @@ pub(crate) fn reload(
     }
     let url = window.url();
     let Some(container) = window.container else {
-        request_top_navigation(host, &url);
+        request_top_navigation(host, &url, None);
         return Ok(());
     };
     let request = if url.scheme() == "about" && url.pathname() == "srcdoc" {
@@ -433,7 +451,21 @@ pub(crate) fn element_target(
     host: &WindowHost,
     element: NodeId,
 ) -> Completion<String> {
-    let target = target_attribute(agent, host, element)?;
+    element_target_with(agent, host, element, None)
+}
+
+/// [`element_target`] mit einem Ziel, das vorgeht, wenn es eins gibt (beim
+/// Absenden `formtarget` der Schaltfläche).
+pub(crate) fn element_target_with(
+    agent: &Agent,
+    host: &WindowHost,
+    element: NodeId,
+    target: Option<String>,
+) -> Completion<String> {
+    let target = match target {
+        Some(target) => target,
+        None => target_attribute(agent, host, element)?,
+    };
     if target.contains(['\t', '\n', '\r']) && target.contains('<') {
         return Ok("_blank".to_owned());
     }

@@ -102,7 +102,9 @@ impl Scripts {
         let (url, input, srcdoc) = match target {
             NavigationTarget::Srcdoc(text) => (about_srcdoc(), Input::Text(text), true),
             NavigationTarget::Blank(url) => (url, Input::Text(DomString::new()), false),
-            NavigationTarget::Url(url) => {
+            // Den Körper eines POST kann der Lader noch nicht schicken; er
+            // liefert die Datei wie für GET.
+            NavigationTarget::Url(url) | NavigationTarget::Post(url, _) => {
                 let bytes = self.host.load_file(&url);
                 if bytes.is_none() {
                     self.host.report(
@@ -114,6 +116,48 @@ impl Scripts {
             }
         };
         self.load_document(&window, url, input, DocumentBase::Fetched(srcdoc), history);
+    }
+
+    /// Die Task der geplanten Navigation von `form` mit der Nummer `id`
+    /// (*plan to navigate*): Wartet keine neuere Absendung desselben
+    /// Formulars und zeigt das Fenster `window`, von dem sie ausging, noch
+    /// das Dokument `document`, navigiert das Fenster `target` zu
+    /// `request` ([`navigate::navigate`]).
+    #[expect(clippy::too_many_arguments, reason = "die Felder der Task")]
+    pub(super) fn run_planned_navigation(
+        &mut self,
+        form: NodeId,
+        id: u64,
+        window: usize,
+        document: NodeId,
+        target: usize,
+        request: NavigationTarget,
+        history: HistoryHandling,
+    ) {
+        {
+            let mut planned = self.host.planned_navigations.borrow_mut();
+            if planned.get(&form).map(|&(planned, _)| planned) != Some(id) {
+                return;
+            }
+            planned.remove(&form);
+        }
+        // Eine Task gehört zu ihrem Dokument (*element task*); ist es nicht
+        // mehr aktiv, läuft sie nicht.
+        let Some(source) = self
+            .host
+            .window(window)
+            .filter(|source| source.is_active() && source.document() == document)
+        else {
+            return;
+        };
+        let Some(target) = self.host.window(target).filter(|target| target.is_active()) else {
+            return;
+        };
+        self.host.form_navigation.set(true);
+        self.run_host_steps(|agent, scope, host| {
+            navigate::navigate(agent, scope, host, &target, request, &source, history)
+        });
+        self.host.form_navigation.set(false);
     }
 
     /// Die Task einer `javascript:`-URL im Fenster `window` mit der Nummer
