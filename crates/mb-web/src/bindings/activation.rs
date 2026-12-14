@@ -231,7 +231,7 @@ fn form_button(
     if behavior == Behavior::Reset {
         forms::reset_form(agent, scope, host, form)
     } else {
-        forms::submit_form(agent, scope, host, form, Some(node))
+        forms::submit_form(agent, scope, host, form, Some(node), false)
     }
 }
 

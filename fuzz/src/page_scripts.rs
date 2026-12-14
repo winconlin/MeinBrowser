@@ -340,5 +340,23 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             "load,Eins,2,1,#a,true,x,j,pagehide,false,?q,3,load,Zwei"
         );
+
+        // Formulare, die absenden: GET mit `accept-charset`, `_charset_`,
+        // `dirname` und einem Zeichen, das windows-1252 nicht hat, POST
+        // nach `formenctype` der Schaltfläche in einen Frame, eine
+        // `javascript:`-URL aus `requestSubmit()` und `mailto:`, das das
+        // oberste Fenster dem Einbetter meldet (Schritt 20d-2a).
+        let mut page = seed("form-submission");
+        assert_eq!(kinds(&page), [ReportKind::Unsupported]);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "f,,g,,s,js,f,?t=%E4+%80%26%239731%3B&ta=x%0D%0Ay&d=rtl&c=on&s=p\
+             &_charset_=windows-1252&file=,g,Zwei"
+        );
+        assert_eq!(
+            page.requested_navigation().map(|url| url.href()),
+            Some("mailto:x@example.test?body=n=a%20b%0D%0A".to_owned())
+        );
+        assert!(page.requested_body().is_none());
     }
 }

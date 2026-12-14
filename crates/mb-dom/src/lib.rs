@@ -24,7 +24,9 @@ use mb_base::DomString;
 
 mod attributes;
 pub mod dataset;
+mod directionality;
 mod documents;
+pub mod entry_list;
 mod forms;
 mod html;
 pub mod input;
@@ -34,6 +36,7 @@ mod serialize;
 pub mod token_list;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
+pub use directionality::Direction;
 pub use documents::ContentType;
 pub use forms::FormNamed;
 pub use html::{FrameAttribute, ScriptFlags};
