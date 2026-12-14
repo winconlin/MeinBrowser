@@ -66,6 +66,7 @@ use mb_url::Url;
 use super::associated::{Associated, associated, this_associated};
 use super::event;
 use super::event_target::dispatch;
+use super::history;
 use super::node::node_of;
 use super::ui_events;
 use super::window::WINDOW;
@@ -473,9 +474,12 @@ fn navigate(
 }
 
 /// *navigate to a fragment* in `window`: Die URL des Dokuments wird `url`,
-/// mit *push* kommt ein Eintrag in den Verlauf; hat sich das Fragment
-/// geändert, kommt `hashchange` in einer Task.
+/// mit *push* kommt ein Eintrag in den Verlauf; der neue Eintrag hat keinen
+/// Zustand, `history.state` wird *null*. Hat sich das Fragment geändert,
+/// kommt `hashchange` in einer Task.
 pub(crate) fn navigate_to_fragment(
+    agent: &mut Agent,
+    scope: &Scope,
     host: &WindowHost,
     window: &WindowState,
     url: Url,
@@ -485,6 +489,7 @@ pub(crate) fn navigate_to_fragment(
     let changed = old.fragment() != url.fragment();
     let new_url = url.serialize(false);
     window.update_url(url);
+    history::clear_state(agent, scope, host, window.document());
     if history == HistoryHandling::Push {
         host.history_length
             .set(host.history_length.get().saturating_add(1));

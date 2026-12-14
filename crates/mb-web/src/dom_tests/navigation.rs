@@ -414,6 +414,39 @@ fn history_pushes_and_replaces_state_and_url() {
             "Rückkehr im Verlauf um -1 Einträge"
         )]
     );
+    // Ein Sprung zu einem Fragment legt einen Eintrag ohne Zustand an, auch
+    // wenn er den aktuellen ersetzt.
+    check(
+        &mut page,
+        &[(
+            "history.pushState({ a: 1 }, '', '#a'); location.hash = 'b'; var s = history.state;\
+             history.replaceState(2, ''); location.replace('#c');\
+             [String(s), String(history.state), history.length, location.hash].join()",
+            "null,null,4,#c",
+        )],
+    );
+}
+
+#[test]
+fn javascript_documents_keep_the_about_base_url() {
+    let mut page = loaded_http(&[(
+        "a.html",
+        "<!DOCTYPE html><iframe id=s srcdoc=\"<p>s\"></iframe>",
+    )]);
+    eval(
+        &mut page,
+        "var w = document.getElementById('s').contentWindow;\
+         w.location.href = \"javascript:'<title>J</title><a href=b.html>b</a>'\";",
+    );
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    check(
+        &mut page,
+        &[(
+            "var d = w.document; [d.title, d.URL, d.baseURI, d.links[0].href].join()",
+            "J,about:srcdoc,http://x.test/a.html,http://x.test/b.html",
+        )],
+    );
+    assert!(reports(&page).is_empty());
 }
 
 #[test]

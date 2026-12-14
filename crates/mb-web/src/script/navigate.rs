@@ -120,7 +120,7 @@ pub(crate) fn navigate_frame(
             && url.fragment().is_some()
             && url.equals(&target.url(), true)
         {
-            location::navigate_to_fragment(host, target, url.clone(), history);
+            location::navigate_to_fragment(agent, scope, host, target, url.clone(), history);
             return Ok(());
         }
         if url.scheme() == "javascript" {

@@ -59,6 +59,16 @@ enum Input {
     Bytes(Vec<u8>),
 }
 
+/// Woher die Basis-URL eines neuen Dokuments kommt: bei einem geholten
+/// Dokument, ob es ein `srcdoc` ist (dann und bei `about:blank` gilt die
+/// Basis-URL des Dokuments, in dem der Frame steckt); bei dem Dokument
+/// einer `javascript:`-URL die *about base URL* des alten Dokuments, falls
+/// es eine hatte.
+enum DocumentBase {
+    Fetched(bool),
+    About(Option<Url>),
+}
+
 /// Die Einstellungen des Parsers eines Frames.
 const OPTIONS: Options = Options {
     scripting: ScriptingMode::Normal,
@@ -103,7 +113,7 @@ impl Scripts {
                 (url, Input::Bytes(bytes.unwrap_or_default()), false)
             }
         };
-        self.load_document(&window, url, input, srcdoc, history);
+        self.load_document(&window, url, input, DocumentBase::Fetched(srcdoc), history);
     }
 
     /// Die Task einer `javascript:`-URL im Fenster `window` mit der Nummer
@@ -176,12 +186,16 @@ impl Scripts {
             );
             return;
         }
+        // Das neue Dokument erbt die *about base URL* des alten, so löst es
+        // in einem `srcdoc` oder `about:blank` weiter gegen die Basis-URL
+        // auf, in der das alte entstand.
         let text = DomString::from_code_units(&text);
+        let about_base = (window.url().scheme() == "about").then(|| window.fallback_base());
         self.load_document(
             &window,
             window.url(),
             Input::Text(text),
-            false,
+            DocumentBase::About(about_base),
             HistoryHandling::Replace,
         );
     }
@@ -200,7 +214,7 @@ impl Scripts {
         window: &Rc<WindowState>,
         url: Url,
         input: Input,
-        srcdoc: bool,
+        base: DocumentBase,
         history: HistoryHandling,
     ) {
         let Some(container) = window.container else {
@@ -214,11 +228,14 @@ impl Scripts {
         }
         // `srcdoc` und `about:blank` lösen gegen die Basis-URL des
         // Dokuments auf, in dem der Frame steckt (*about base URL*).
-        let base = if srcdoc || matches_about_blank(&url) {
-            BaseTracker::new(&self.host.base_of(container))
-        } else {
-            BaseTracker::new(&url)
+        let (srcdoc, about_base) = match base {
+            DocumentBase::Fetched(srcdoc) => {
+                let about = srcdoc || matches_about_blank(&url);
+                (srcdoc, about.then(|| self.host.base_of(container)))
+            }
+            DocumentBase::About(about_base) => (false, about_base),
         };
+        let base = BaseTracker::new(about_base.as_ref().unwrap_or(&url));
         let fallback = window
             .parent
             .and_then(|parent| self.host.window(parent))

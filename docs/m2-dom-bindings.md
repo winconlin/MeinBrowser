@@ -876,11 +876,14 @@ ein Fenster nach *navigate* (`script/navigate.rs`,
   wie seit 20c-2.
 - **Ablauf.** Unterscheidet sich die URL von der des Dokuments nur im
   Fragment, springt das Fenster sofort dorthin (*navigate to a
-  fragment*), wie bisher. Eine `javascript:`-URL läuft, wenn das Fenster,
+  fragment*), wie bisher; der neue Eintrag hat keinen Zustand, also wird
+  `history.state` *null*. Eine `javascript:`-URL läuft, wenn das Fenster,
   von dem die Navigation ausgeht, dieselbe Herkunft hat, in einer eigenen
   Task als klassisches Skript im Realm des Ziels; ergibt sie einen
-  String, wird er als UTF-8 das neue Dokument mit der URL des alten,
-  sonst bleibt alles, wie es ist, und ein gerade eingefügtes `iframe`
+  String, wird er als UTF-8 das neue Dokument mit der URL und der *about
+  base URL* des alten (ein `srcdoc` löst so weiter gegen die Basis-URL
+  auf, in der es entstand), sonst bleibt alles, wie es ist, und ein
+  gerade eingefügtes `iframe`
   mit seinem ersten `about:blank` bekommt `load`. Jede andere Navigation
   fragt erst, ob das Entladen abgebrochen wird: `beforeunload` kommt
   sofort an das Fenster und alle Fenster darin, in Baumreihenfolge, wie

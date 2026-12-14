@@ -42,6 +42,7 @@
 
 use std::rc::Rc;
 
+use mb_dom::NodeId;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
@@ -117,6 +118,23 @@ fn get_history<'s>(
         &HISTORY,
         &[state],
     )
+}
+
+/// *navigate to a fragment*: Der neue Eintrag hat keinen Zustand, also
+/// wird `state` des Dokuments `document` *null* (*restore the history
+/// object state*). Gibt es sein `History`-Objekt noch nicht, beginnt es
+/// ohnehin mit *null*.
+pub(crate) fn clear_state(agent: &mut Agent, scope: &Scope, host: &WindowHost, document: NodeId) {
+    let history = {
+        let associated = host.associated.borrow();
+        let Some(handle) = associated.get(&(document, Associated::History)) else {
+            return;
+        };
+        let heap = agent.heap();
+        heap.local(scope, heap.get_persistent(handle))
+    };
+    let state = null(agent, scope);
+    set_slot(agent, history, STATE, state);
 }
 
 /// `this` als `History`, mit Host, Objekt und dem Fenster seines
