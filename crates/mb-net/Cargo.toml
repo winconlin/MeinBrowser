@@ -9,3 +9,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mb-base = { path = "../mb-base" }
+mb-crypto = { path = "../mb-crypto" }
+mb-platform = { path = "../mb-platform" }
+mb-url = { path = "../mb-url" }

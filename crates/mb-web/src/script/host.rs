@@ -239,6 +239,7 @@ impl State {
 
 /// Der Host eines Realms mit `Window`.
 pub(crate) struct WindowHost {
+    pub(crate) cookies: Option<crate::page::CookieAccess>,
     clock: Clock,
     /// Der Zeitursprung auf der monotonen Uhr des Systems.
     start: Instant,
@@ -338,6 +339,7 @@ pub(crate) struct WindowHost {
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
 pub(crate) struct HostDocument {
+    pub(crate) cookies: Option<crate::page::CookieAccess>,
     pub(crate) document: Rc<RefCell<Document>>,
     /// Die Grenze aus [`super::Scripting::dom_bytes`].
     pub(crate) dom_limit: u64,
@@ -352,6 +354,7 @@ impl WindowHost {
     pub(super) fn new(clock: Clock, load: SharedLoad, info: &HostDocument) -> WindowHost {
         let counted = info.document.borrow().len();
         WindowHost {
+            cookies: info.cookies.clone(),
             clock,
             start: Instant::now(),
             base: system_time(),

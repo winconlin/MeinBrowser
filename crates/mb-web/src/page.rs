@@ -80,7 +80,12 @@ pub type Fetch = Box<dyn Fn(&Url, u64) -> Option<Vec<u8>> + Send + Sync>;
 
 /// Eine [`Fetch`], die die Seite mit dem Host ihrer Skripte teilt, damit
 /// Module auch nach dem Laden nachladen können.
-type SharedFetch = Arc<dyn Fn(&Url, u64) -> Option<Vec<u8>> + Send + Sync>;
+type SharedFetch = Arc<Resources>;
+pub(crate) type CookieAccess = Arc<dyn Fn(&Url, Option<&str>) -> Option<String> + Send + Sync>;
+struct Resources {
+    fetch: Fetch,
+    cookies: Option<CookieAccess>,
+}
 
 /// So viele Pixel darf ein Bild haben; größere werden nicht dekodiert.
 const MAX_IMAGE_PIXELS: u64 = 1 << 26;
@@ -175,7 +180,7 @@ impl Bytes {
         if left == 0 {
             return None;
         }
-        let bytes = fetch(url, left)?;
+        let bytes = (fetch.fetch)(url, left)?;
         self.spend(length(&bytes)).then_some(bytes)
     }
 }
@@ -236,7 +241,7 @@ impl Page {
     /// Wie [`Page::load`], aber mit `bytes` statt [`PAGE_BYTES`] für alles,
     /// was die Seite lädt und dekodiert.
     pub fn load_within(url: Url, fetch: Fetch, bytes: u64) -> Option<Page> {
-        Page::load_inner(url, fetch, bytes, None)
+        Page::load_inner(url, fetch, bytes, None, None)
     }
 
     /// Wie [`Page::load_within`], und die Seite führt Skripte aus, wie
@@ -255,16 +260,17 @@ impl Page {
         bytes: u64,
         scripting: Scripting,
     ) -> Option<Page> {
-        Page::load_inner(url, fetch, bytes, Some(scripting))
+        Page::load_inner(url, fetch, bytes, Some(scripting), None)
     }
 
-    fn load_inner(
+    pub(crate) fn load_inner(
         url: Url,
         fetch: Fetch,
         bytes: u64,
         scripting: Option<Scripting>,
+        cookies: Option<CookieAccess>,
     ) -> Option<Page> {
-        let fetch: SharedFetch = Arc::from(fetch);
+        let fetch = Arc::new(Resources { fetch, cookies });
         let budget = Arc::new(Bytes(AtomicU64::new(bytes)));
         let bytes = budget.fetch(&fetch, &url)?;
         let pathname = url.pathname().to_ascii_lowercase();
@@ -907,6 +913,7 @@ impl ScriptsOnDemand {
             let budget = Arc::clone(&self.budget);
             let load: LoadFile = Box::new(move |url: &Url| budget.fetch(&fetch, url));
             let info = HostDocument {
+                cookies: self.fetch.cookies.clone(),
                 document: Rc::clone(&self.document),
                 dom_limit: self.scripting.dom_bytes,
                 parser_limit: self.scripting.parser_bytes,

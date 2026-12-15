@@ -145,6 +145,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mb-net"
+version = "0.0.0"
+dependencies = [
+ "mb-base",
+ "mb-crypto",
+ "mb-platform",
+ "mb-url",
+]
+
+[[package]]
 name = "mb-platform"
 version = "0.0.0"
 
@@ -201,6 +211,7 @@ dependencies = [
  "mb-image",
  "mb-js",
  "mb-layout",
+ "mb-net",
  "mb-platform",
  "mb-scene",
  "mb-style",
@@ -240,6 +251,7 @@ dependencies = [
  "mb-js",
  "mb-json",
  "mb-layout",
+ "mb-net",
  "mb-scene",
  "mb-style",
  "mb-temporal",

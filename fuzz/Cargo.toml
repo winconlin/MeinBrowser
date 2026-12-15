@@ -23,6 +23,7 @@ mb-html = { path = "../crates/mb-html" }
 mb-image = { path = "../crates/mb-image" }
 mb-js = { path = "../crates/mb-js" }
 mb-json = { path = "../crates/mb-json" }
+mb-net = { path = "../crates/mb-net" }
 mb-layout = { path = "../crates/mb-layout" }
 mb-style = { path = "../crates/mb-style" }
 mb-temporal = { path = "../crates/mb-temporal" }
@@ -301,6 +302,69 @@ bench = false
 [[bin]]
 name = "x25519"
 path = "fuzz_targets/x25519.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ecdsa"
+path = "fuzz_targets/ecdsa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rsa"
+path = "fuzz_targets/rsa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ed25519"
+path = "fuzz_targets/ed25519.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chacha"
+path = "fuzz_targets/chacha.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mlkem"
+path = "fuzz_targets/mlkem.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "der"
+path = "fuzz_targets/der.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x509"
+path = "fuzz_targets/x509.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns"
+path = "fuzz_targets/dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
 test = false
 doc = false
 bench = false

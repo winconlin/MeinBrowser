@@ -48,6 +48,7 @@
 //! partial interface Document {
 //!   readonly attribute DocumentReadyState readyState;
 //!   [CEReactions] attribute DOMString title;
+//!   attribute DOMString cookie;
 //!   [CEReactions] attribute HTMLElement? body;
 //!   readonly attribute HTMLHeadElement? head;
 //!   readonly attribute HTMLOrSVGScriptElement? currentScript;
@@ -157,6 +158,8 @@ static DOCTYPE_GETTER: Builtin = entry("get doctype", 0, get_doctype);
 static DOCUMENT_ELEMENT_GETTER: Builtin = entry("get documentElement", 0, get_document_element);
 static ROOT_ELEMENT_GETTER: Builtin = entry("get rootElement", 0, get_root_element);
 static READY_STATE_GETTER: Builtin = entry("get readyState", 0, get_ready_state);
+static COOKIE_GETTER: Builtin = entry("get cookie", 0, get_cookie);
+static COOKIE_SETTER: Builtin = entry("set cookie", 1, set_cookie);
 static TITLE_GETTER: Builtin = entry("get title", 0, get_title);
 static TITLE_SETTER: Builtin = entry("set title", 1, set_title);
 static BODY_GETTER: Builtin = entry("get body", 0, get_body);
@@ -165,7 +168,7 @@ static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
 
-static ATTRIBUTES: [Attribute; 31] = [
+static ATTRIBUTES: [Attribute; 32] = [
     Attribute::readonly("implementation", &IMPLEMENTATION_GETTER),
     Attribute::readonly("URL", &URL_GETTER),
     Attribute::readonly("documentURI", &DOCUMENT_URI_GETTER),
@@ -177,6 +180,7 @@ static ATTRIBUTES: [Attribute; 31] = [
     Attribute::readonly("doctype", &DOCTYPE_GETTER),
     Attribute::readonly("documentElement", &DOCUMENT_ELEMENT_GETTER),
     Attribute::readonly("readyState", &READY_STATE_GETTER),
+    Attribute::writable("cookie", &COOKIE_GETTER, &COOKIE_SETTER),
     Attribute::writable("title", &TITLE_GETTER, &TITLE_SETTER),
     Attribute::writable("body", &BODY_GETTER, &BODY_SETTER),
     Attribute::readonly("head", &HEAD_GETTER),
@@ -359,6 +363,41 @@ fn get_url<'s>(
     let (host, this) = this_document(agent, scope, call)?;
     let url = host.document_url(this).serialize(false);
     str_value(agent, scope, &url)
+}
+
+fn get_cookie<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_document(agent, scope, call)?;
+    let mut value = String::new();
+    if let Some(access) = &host.cookies
+        && host.has_browsing_context(this)
+    {
+        agent.spend_host_steps(180)?;
+        value = access(&host.document_url(this), None).unwrap_or_default();
+        agent.spend_host_steps(value.len() as u64)?;
+    }
+    str_value(agent, scope, &value)
+}
+
+fn set_cookie<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_document(agent, scope, call)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let text = to_dom_string(agent, scope, value)?.to_string_lossy();
+    if let Some(access) = &host.cookies
+        && host.has_browsing_context(this)
+    {
+        agent.spend_host_steps(180 + text.len() as u64)?;
+        access(&host.document_url(this), Some(&text));
+    }
+    Ok(idl::undefined(agent, scope))
 }
 
 fn get_compat_mode<'s>(

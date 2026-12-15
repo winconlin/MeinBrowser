@@ -61,9 +61,14 @@
 #![forbid(unsafe_code)]
 
 mod aes;
+mod chacha;
+mod ecdsa;
+mod ed25519;
 mod gcm;
 mod hkdf;
 mod hmac;
+mod mlkem;
+mod rsa;
 mod sha256;
 mod sha512;
 mod x25519;
@@ -74,8 +79,12 @@ mod tests;
 use std::fmt;
 
 pub use aes::AesError;
+pub use chacha::ChaChaError;
+pub use ecdsa::EcdsaCurve;
 pub use hkdf::{HkdfError, HkdfPrk};
 pub use hmac::{HmacContext, HmacTag};
+pub use mlkem::{Ciphertext, DecapsulationKey, EncapsulationKey};
+pub use rsa::{RsaKey, RsaPadding};
 pub use x25519::{X25519_BASEPOINT, X25519Error};
 
 /// Ein Hashverfahren.
@@ -194,6 +203,88 @@ fn tags_equal(left: &[u8], right: &[u8]) -> bool {
 
 /// Die Schnittstelle zu einem Anbieter der Kryptografie.
 pub trait Provider: Send + Sync {
+    /// FIPS 203. d und z müssen unabhängig und frisch aus einem CSPRNG stammen.
+    fn mlkem768_keygen(
+        &self,
+        _d: &[u8; 32],
+        _z: &[u8; 32],
+        _ek: &mut EncapsulationKey,
+        _dk: &mut DecapsulationKey,
+    ) -> bool {
+        false
+    }
+    /// m muss frisch aus einem CSPRNG stammen. None bei ungültigem Schlüssel oder fehlender Unterstützung.
+    fn mlkem768_encaps(
+        &self,
+        _ek: &EncapsulationKey,
+        _m: &[u8; 32],
+        _secret: &mut [u8; 32],
+    ) -> Option<Ciphertext> {
+        None
+    }
+    /// Falscher Schlüsselhash oder fehlende Unterstützung ergibt false. Ungültige Chiffretexte liefern ein Ersatzgeheimnis.
+    fn mlkem768_decaps(
+        &self,
+        _dk: &DecapsulationKey,
+        _ct: &Ciphertext,
+        _secret: &mut [u8; 32],
+    ) -> bool {
+        false
+    }
+
+    /// RFC 8439. Jede Nonce pro Schlüssel nur einmal zum Versiegeln verwenden.
+    fn chacha20_poly1305_seal(
+        &self,
+        _key: &[u8; 32],
+        _nonce: &[u8; 12],
+        _aad: &[u8],
+        _data: &mut [u8],
+    ) -> Result<[u8; 16], ChaChaError> {
+        Err(ChaChaError::Unsupported)
+    }
+    /// Erst nach erfolgreicher Authentifizierung wird data verändert.
+    fn chacha20_poly1305_open(
+        &self,
+        _key: &[u8; 32],
+        _nonce: &[u8; 12],
+        _aad: &[u8],
+        _tag: &[u8; 16],
+        _data: &mut [u8],
+    ) -> Result<(), ChaChaError> {
+        Err(ChaChaError::Unsupported)
+    }
+
+    /// Reines Ed25519 nach RFC 8032, mit strenger Untergruppenprüfung.
+    fn ed25519_verify(&self, _key: &[u8; 32], _message: &[u8], _signature: &[u8; 64]) -> bool {
+        false
+    }
+
+    /// RSA-Signaturen nach RFC 8017. Nur öffentliche Eingaben.
+    fn rsa_verify(
+        &self,
+        _key: RsaKey<'_>,
+        _padding: RsaPadding,
+        _hash: HashAlgorithm,
+        _message: &[u8],
+        _signature: &[u8],
+    ) -> bool {
+        false
+    }
+
+    /// ECDSA nach FIPS 186-5. Unkomprimierter SEC1-Schlüssel (04 || x || y),
+    /// Signatur r || s in fester Breite, jeweils Big Endian. DER dekodiert
+    /// der Aufrufer. Nur für öffentliche Daten. Ohne Unterstützung: false.
+    fn ecdsa_verify(
+        &self,
+        _curve: EcdsaCurve,
+        _hash: HashAlgorithm,
+        _key: &[u8],
+        _message: &[u8],
+        _signature: &[u8],
+    ) -> bool {
+        false
+    }
+
     /// Beginnt einen Hash mit dem Verfahren `algorithm`.
     fn hash(&self, algorithm: HashAlgorithm) -> Box<dyn HashContext>;
 
@@ -303,6 +394,79 @@ pub trait Provider: Send + Sync {
 pub struct Builtin;
 
 impl Provider for Builtin {
+    fn mlkem768_keygen(
+        &self,
+        d: &[u8; 32],
+        z: &[u8; 32],
+        ek: &mut EncapsulationKey,
+        dk: &mut DecapsulationKey,
+    ) -> bool {
+        mlkem::keygen(d, z, ek, dk);
+        true
+    }
+    fn mlkem768_encaps(
+        &self,
+        ek: &EncapsulationKey,
+        m: &[u8; 32],
+        secret: &mut [u8; 32],
+    ) -> Option<Ciphertext> {
+        mlkem::encaps(ek, m, secret)
+    }
+    fn mlkem768_decaps(
+        &self,
+        dk: &DecapsulationKey,
+        ct: &Ciphertext,
+        secret: &mut [u8; 32],
+    ) -> bool {
+        mlkem::decaps(dk, ct, secret)
+    }
+
+    fn ed25519_verify(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+        ed25519::verify(key, message, signature)
+    }
+
+    fn chacha20_poly1305_seal(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; 12],
+        aad: &[u8],
+        data: &mut [u8],
+    ) -> Result<[u8; 16], ChaChaError> {
+        chacha::seal(key, nonce, aad, data)
+    }
+    fn chacha20_poly1305_open(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; 12],
+        aad: &[u8],
+        tag: &[u8; 16],
+        data: &mut [u8],
+    ) -> Result<(), ChaChaError> {
+        chacha::open(key, nonce, aad, tag, data)
+    }
+
+    fn rsa_verify(
+        &self,
+        key: RsaKey<'_>,
+        padding: RsaPadding,
+        hash: HashAlgorithm,
+        message: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        rsa::verify(key, padding, hash, message, signature)
+    }
+
+    fn ecdsa_verify(
+        &self,
+        curve: EcdsaCurve,
+        hash: HashAlgorithm,
+        key: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        ecdsa::verify(curve, self.digest(hash, message).as_bytes(), key, signature)
+    }
+
     fn hash(&self, algorithm: HashAlgorithm) -> Box<dyn HashContext> {
         match algorithm {
             HashAlgorithm::Sha256 => Box::new(sha256::Sha256::new()),

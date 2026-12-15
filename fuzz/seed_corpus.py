@@ -835,6 +835,15 @@ def main():
     write("x25519", "basispunkt", bytes(range(32)) + bytes([9]) + bytes(31))
     write("x25519", "nichtkanonisch", bytes(range(32)) + bytes([246]) + bytes([255]) * 31)
     write("x25519", "nullkoordinate", bytes(64))
+    write("ecdsa", "p256", b"0sample")
+    write("ecdsa", "p384", b"1sample")
+    write("chacha", "grenze", bytes(range(130)))
+    write("mlkem", "runde", bytes(range(96)))
+
+    write("der", "paar", bytes([48,6,2,1,1,2,1,2]))
+    write("x509", "leaf", (ROOT.parents[1] / "crates/mb-net/tests/certs/leaf.der").read_bytes())
+    write("dns", "frage", bytes.fromhex("1234010000010000000000000361626300001c0001"))
+    write("http", "chunked", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n")
 
 
 if __name__ == "__main__":

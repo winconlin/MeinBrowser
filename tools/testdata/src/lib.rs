@@ -31,6 +31,11 @@ pub const SOURCES: [Source; 11] = [
         // einiger Zeit in den WPT gepflegt.
         paths: &[
             "/url/resources/",
+            "/cookies/attributes/",
+            "/cookies/name/name.html",
+            "/cookies/value/value.html",
+            "/fetch/nosniff/resources/x-content-type-options.json",
+            "/fetch/api/cors/resources/not-cors-safelisted.json",
             "/html/syntax/parsing/resources/",
             "/dom/nodes/selectors.js",
             "/dom/nodes/ParentNode-querySelector-All-content.html",
@@ -259,6 +264,8 @@ pub const SOURCES: [Source; 11] = [
         // Verfahren Aufgaben und Antworten in einer Datei, siehe
         // `crates/mb-crypto/src/sha256/tests.rs`.
         paths: &[
+            "/gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json",
+            "/gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json",
             "/gen-val/json-files/SHA2-256-1.0/internalProjection.json",
             "/gen-val/json-files/SHA2-384-1.0/internalProjection.json",
             "/gen-val/json-files/SHA2-512-1.0/internalProjection.json",
@@ -300,6 +307,11 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmEncryptExtIV256.rsp",
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt128.rsp",
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt256.rsp",
+            "/vectors/cryptography_vectors/asymmetric/RSA/FIPS_186-2/SigVer15_186-3.rsp",
+            "/vectors/cryptography_vectors/asymmetric/RSA/FIPS_186-2/SigVerPSS_186-3.rsp",
+            "/vectors/cryptography_vectors/ciphers/ChaCha20Poly1305/boringssl.txt",
+            "/vectors/cryptography_vectors/asymmetric/Ed25519/sign.input",
+            "/vectors/cryptography_vectors/asymmetric/ECDSA/FIPS_186-3/SigVer.rsp",
             "/vectors/cryptography_vectors/asymmetric/X25519/rfc7748.txt",
         ],
     },

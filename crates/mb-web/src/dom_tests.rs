@@ -18,6 +18,7 @@ mod interaction;
 mod markup;
 mod messaging;
 mod navigation;
+mod network;
 mod token_lists;
 mod ui_events;
 mod window_names;

@@ -67,6 +67,20 @@ Das Fuzzing-Lockfile legt die vollständigen Entwicklungsabhängigkeiten fest, d
 | `hkdf` | HKDF-Extract und HKDF-Expand über HMAC-SHA-256, HMAC-SHA-384 und HMAC-SHA-512 gegen ein Modell der beiden RFC-5869-Gleichungen |
 | `aes` | AES-128 und AES-256 gegen ein skalares Modell nach FIPS 197, mit Verschlüsselung und Umkehrung |
 | `aes-gcm` | AES-GCM gegen ein Modell mit separat geprüfter AES-Blockchiffre, einschließlich Authentifizierung und unverändertem Puffer bei falschem Tag |
+| `x25519` | X25519 gegen ein separates Modell der Montgomery-Leiter |
+| `ecdsa` | P-256 und P-384 mit unabhängig berechneter Signatur, ungültigem s und freien Eingaben |
+| `rsa` | PKCS#1 v1.5 und PSS für bekannte Nachrichten, freie Schlüssel und Signaturen |
+| `ed25519` | RFC 8032 §7.1, leere und veränderte Nachricht, freie Schlüssel und Signaturen |
+| `chacha` | Vergleich mit dem Schlüsselstrom aus RFC 8439 §2.3.2, Tagfehler und Rundweg |
+| `mlkem` | Rundweg, implizite Zurückweisung mit unabhängigem SHAKE256-Wert und falscher Schlüsselhash |
+| `der` | Minimale Längenform, abgeschnittene Eingaben und ECDSA-INTEGER |
+| `x509` | Zertifikate ohne Vertrauensanker und unzulässige Referenznamen |
+| `http` | Vergleich zwischen Einzelbytes und ganzer Antwort |
+| `dns` | AAAA-Frage gegen separat erzeugte Bytes und Rundweg bekannter Typen |
+
+`python3 fuzz/signature_vectors.py` reproduziert die RSA- und Ed25519-Startfälle.
+Die öffentlichen RSA-Testfaktoren sind bekannte Mersenne-Primzahlen.
+Die übrigen neuen Startfälle erzeugt `fuzz/seed_corpus.py`.
 
 Die eingecheckten Startkorpora liegen unter `fuzz/seeds/ZIEL/`. Der Läufer kopiert sie in das veränderliche, ignorierte Arbeitskorpus `fuzz/corpus/ZIEL/`. Nach dem Einrichten der Werkzeuge und Abhängigkeiten brauchen die Testläufe keine externen Testsammlungen oder Netzverbindungen. Generierte Korpora, Rohprotokolle, Buildausgaben und Fehlerdateien bleiben in ignorierten lokalen Verzeichnissen.
 

@@ -56,6 +56,12 @@ mod aes_gcm;
 pub use aes::aes;
 pub use aes_gcm::aes_gcm;
 
+mod network;
+pub use network::{der, dns, http, x509};
+mod signatures;
+pub use signatures::{chacha, ed25519, mlkem, rsa};
+mod ecdsa;
+pub use ecdsa::ecdsa;
 mod x25519;
 pub use x25519::x25519;
 

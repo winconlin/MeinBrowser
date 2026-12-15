@@ -226,3 +226,25 @@ impl Window {
         self.inner.capture()
     }
 }
+
+/// Nicht blockierende Sockets und Ereignisse für den Netzwerkdienst.
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod network;
+
+mod random;
+pub use random::secure_random;
+#[cfg(windows)]
+#[path = "network/windows.rs"]
+pub mod network;
+pub mod system_network;
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+pub mod transport;

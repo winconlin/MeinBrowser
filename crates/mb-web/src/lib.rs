@@ -35,3 +35,57 @@ pub use script::{
     Clock, DOM_BYTES, DocumentReadiness, HEAP_BYTES, MAX_REPORTS, MAX_TIMERS, PAGE_STEPS,
     PARSER_BYTES, ReportKind, ScriptReport, Scripting, TASK_COST, TASK_STEPS,
 };
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+/// Lokale HTTP-Testseite mit eigenem Speicher. Die Fetch-Schnittstelle kann
+/// keine geänderte Basis-URL übermitteln und verwirft deshalb solche Antworten.
+pub fn local_http(page: &mb_url::Url) -> Option<Fetch> {
+    Some(local_resources(page)?.0)
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+/// Lädt eine Loopback-Testseite mit Skripten und gemeinsamem Cookie-Speicher.
+pub fn load_local_with_scripts(url: mb_url::Url, bytes: u64, scripting: Scripting) -> Option<Page> {
+    let (fetch, cookies) = local_resources(&url)?;
+    Page::load_inner(url, fetch, bytes, Some(scripting), Some(cookies))
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+fn local_resources(page: &mb_url::Url) -> Option<(Fetch, page::CookieAccess)> {
+    use std::sync::{Arc, Mutex};
+    let local = Arc::new(Mutex::new(mb_net::fetch::Local::new(page)?));
+    let state = Arc::clone(&local);
+    let cookies: page::CookieAccess =
+        Arc::new(move |url, write| state.lock().ok()?.document_cookie(url, write));
+    let fetch: Fetch = Box::new(move |url, limit| {
+        let (final_url, r) = local
+            .lock()
+            .ok()?
+            .get(
+                url,
+                usize::try_from(limit).ok()?,
+                &mb_base::Budget::new(10_000_000),
+            )
+            .ok()?;
+        (final_url.serialize(true) == url.serialize(true) && (200..300).contains(&r.status))
+            .then_some(r.body)
+    });
+    Some((fetch, cookies))
+}

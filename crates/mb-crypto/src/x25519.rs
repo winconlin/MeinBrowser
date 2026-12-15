@@ -40,13 +40,13 @@ const A24: u128 = 121_665;
 /// Fünf Glieder zur Basis 2⁵¹. Jedes Glied hat höchstens 51 Bits.
 /// Repräsentanten ab p werden erst beim Kodieren kanonisch reduziert.
 #[derive(Clone, Copy)]
-struct Field([u64; 5]);
+pub(super) struct Field([u64; 5]);
 
 impl Field {
-    const ZERO: Self = Self([0; 5]);
-    const ONE: Self = Self([1, 0, 0, 0, 0]);
+    pub(super) const ZERO: Self = Self([0; 5]);
+    pub(super) const ONE: Self = Self([1, 0, 0, 0, 0]);
 
-    fn decode(bytes: &[u8; 32]) -> Self {
+    pub(super) fn decode(bytes: &[u8; 32]) -> Self {
         let [a, b, c, d] = std::array::from_fn(|i| u64::from_le_bytes(bytes.as_chunks::<8>().0[i]));
         // Die Maske am obersten Glied verwirft auch Bit 255 der Eingabe.
         Self([
@@ -58,7 +58,7 @@ impl Field {
         ])
     }
 
-    fn encode(&mut self) -> [u8; 32] {
+    pub(super) fn encode(&mut self) -> [u8; 32] {
         let limbs = &mut self.0;
         // Ein Übertrag über Bit 254 bei der Addition von 19 zeigt x ≥ p.
         // In diesem Fall ist die Addition modulo 2²⁵⁵ gleich x − p.
@@ -102,11 +102,11 @@ impl Field {
         Self(limbs.map(|limb| u64::try_from(limb & WIDE_MASK).expect("51 Bits")))
     }
 
-    fn add(self, right: Self) -> Self {
+    pub(super) fn add(self, right: Self) -> Self {
         Self::reduce(std::array::from_fn(|i| u128::from(self.0[i] + right.0[i])))
     }
 
-    fn sub(self, right: Self) -> Self {
+    pub(super) fn sub(self, right: Self) -> Self {
         // 2p gliedweise addieren, damit bei der Subtraktion kein
         // Übertrag mit negativem Vorzeichen auftreten kann.
         let twice_modulus = [2 * (MASK - 18), 2 * MASK, 2 * MASK, 2 * MASK, 2 * MASK];
@@ -115,7 +115,7 @@ impl Field {
         }))
     }
 
-    fn mul(self, right: Self) -> Self {
+    pub(super) fn mul(self, right: Self) -> Self {
         let [a, b, c, d, e] = self.0.map(u128::from);
         let [f, g, h, i, j] = right.0.map(u128::from);
         // Die Produkte ab Glied fünf tragen bei der Reduktion den Faktor 19.
@@ -132,7 +132,7 @@ impl Field {
         Self::reduce(self.0.map(|limb| u128::from(limb) * A24))
     }
 
-    fn square(self) -> Self {
+    pub(super) fn square(self) -> Self {
         self.mul(self)
     }
 
@@ -143,7 +143,7 @@ impl Field {
         self
     }
 
-    fn invert(self) -> Self {
+    pub(super) fn invert(self) -> Self {
         // Die feste Kette berechnet x^(p−2) = x^(2²⁵⁵−21).
         // Ab x31 ergänzt Quadrieren mit anschließender Multiplikation
         // zusammenhängende Folgen von Einsen im Exponenten.
