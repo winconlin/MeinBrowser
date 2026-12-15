@@ -791,6 +791,23 @@ def main():
           b" parent.log.push(e.type, e.persisted); document.open(); });</script>"
           + part + b"<!doctype html><title>Zwei</title><script>history.replaceState(null, '', '?q');"
           b"parent.log.push(location.search, history.length);</script>")
+    write("page-scripts", "form-submission", "<!doctype html><meta charset=utf-8><body><script>var log = [];</script>"
+          "<iframe name=f onload=\"log.push('f', this.contentWindow.location.search)\"></iframe>"
+          "<iframe name=g onload=\"log.push('g', this.contentDocument.title)\"></iframe><iframe name=h></iframe>"
+          "<form id=a action=1.html target=f accept-charset='bogus windows-1252'><input name=t value='\u00e4 \u20ac\u2603'>"
+          "<textarea name=ta dir=rtl dirname=d>x\ny</textarea><input type=checkbox name=c checked>"
+          "<select name=s><option>o<option selected>p</select><input type=hidden name=_charset_>"
+          "<input type=file name=file><input type=image name=i></form>"
+          "<form id=b action=2.html method=post enctype=multipart/form-data><input name='n\"' value=1>"
+          "<button id=s formtarget=g formenctype=text/plain>s</button></form>"
+          "<form id=m action='mailto:x@example.test' method=post enctype=text/plain><input name=n value='a b'></form>"
+          "<form id=j action=\"javascript:parent.log.push('js')\" target=h></form>"
+          "<script>onload = function () { var b = document.getElementById('b');"
+          "b.onsubmit = function (e) { log.push(e.submitter.id); };"
+          "document.getElementById('a').submit(); document.getElementById('s').click();"
+          "document.getElementById('j').requestSubmit(); document.getElementById('m').submit(); };</script>"
+          + part.decode() + "<!doctype html><title>Eins</title>"
+          + part.decode() + "<!doctype html><title>Zwei</title>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

@@ -61,6 +61,7 @@ pub(crate) mod messaging;
 mod modules;
 pub(crate) mod navigate;
 pub(crate) mod parser;
+pub(crate) mod submission;
 pub(crate) mod windows;
 
 #[cfg(test)]
@@ -69,6 +70,7 @@ mod tests;
 pub(crate) use event_loop::{Deferred, Scripts};
 pub(crate) use host::HostDocument;
 pub(crate) use modules::LoadFile;
+pub use submission::RequestBody;
 
 /// Die Uhr einer Seite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

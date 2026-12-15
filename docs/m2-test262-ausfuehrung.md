@@ -188,7 +188,8 @@ einem frischen Agent mit dem Host für Test262 und denselben Quoten, hier
 mit normaler Garbage Collection; im Belastungsmodus laufen bei jedem Push die
 Auswahl und nachts die ganzen Läufe (siehe
 [Nächtliche Belastungstests](#nächtliche-belastungstests)). Die Dateien verteilen sich auf so viele Fäden, wie das System
-anbietet. Auf vier Kernen dauert der Lauf im Debug-Build knapp vier Minuten.
+anbietet. In der CI läuft er optimiert im Profil `pruefung` (siehe
+[Bei jedem Pull Request](#bei-jedem-pull-request)).
 
 Die Datei `crates/mb-js/src/script/test262/erwartete-fehlschlaege.txt` nennt
 jede Variante, die noch nicht besteht: eine Zeile je Datei, wenn alle ihre
@@ -925,6 +926,31 @@ Objekt mit [[IsHTMLDDA]] verlangen (`typeof`, `==`, `!=`, `!`, `&&`,
 | 4 | ReferenceError im Test: Mit *undefined* statt des Objekts werten `??` und `??=` die rechte Seite aus, einen unbekannten Namen (`expressions/coalesce/`, `expressions/logical-assignment/`) |
 | 4 | TypeError im Test: *undefined* statt des Objekts als Oberklasse (`statements/class/subclass/`) |
 | 2 | `AsyncFailure`: `statements/for-await-of/iterator-close-return-emulates-undefined-throws-when-called.js` |
+
+## Bei jedem Pull Request
+
+`.github/workflows/ci.yml` führt die Läufe über Test262 auf Linux, Windows
+und macOS in einem eigenen Schritt aus, nicht im Debug-Build von
+`cargo test --workspace`: die Syntax (`test262_syntax`), die Vorprüfung
+(`test262_pre_checked`), die feste Auswahl (`test262_execution`) und die
+vier Verzeichnisse mit erwarteten Fehlschlägen (`test262_language`,
+`test262_built_ins`, `test262_annex_b_built_ins`, `test262_annex_b_language`).
+Der Schritt baut im Profil `pruefung` aus `Cargo.toml`: optimiert wie der
+Release-Build, aber mit Überlaufprüfung und `debug_assert!`, damit ein
+Überlauf eine Panik bleibt und nicht still umbricht.
+
+```sh
+cargo test --locked --profile pruefung -p mb-js --lib -- test262_syntax test262_pre_checked test262_execution test262_language test262_built_ins test262_annex_b
+```
+
+Im Debug-Build brauchten diese Läufe in der CI fast eine Stunde,
+`language/` und `built-ins/` allein je rund 46 Minuten, und jeder der drei
+Jobs dauerte 60 bis 80 Minuten. Am 14.12.2026 brauchten sie im Profil
+`pruefung` auf vier Kernen 51 Sekunden zum Bauen und gut 2 Minuten zum
+Laufen, mit denselben erwarteten Fehlschlägen; der Rest von
+`cargo test --workspace` ohne sie lief in gut 5 Minuten. Die übrigen Tests
+von `script::test262`, etwa die des Hosts und des Lesers der Metadaten,
+bleiben im Debug-Build.
 
 ## Nächtliche Belastungstests
 

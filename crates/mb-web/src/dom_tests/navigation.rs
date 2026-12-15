@@ -2,31 +2,8 @@
 //! `javascript:`-URLs, `beforeunload`, `pagehide`, `unload` und
 //! `pageshow`, der *unload counter* und `History`.
 
-use std::collections::BTreeMap;
-
-use mb_url::Url;
-
-use super::{VIRTUAL, check, eval, load_files, loaded, log, report, reports};
-use crate::{PAGE_BYTES, Page, ReportKind};
-
-/// Eine Seite aus `a.html` unter `http://x.test/` mit den Dateien
-/// `files` daneben, nachdem alle Tasks liefen.
-fn loaded_http(files: &[(&str, &str)]) -> Page {
-    let files: BTreeMap<String, Vec<u8>> = files
-        .iter()
-        .map(|(name, text)| (format!("http://x.test/{name}"), text.as_bytes().to_vec()))
-        .collect();
-    let url = Url::parse("http://x.test/a.html", None).expect("URL");
-    let mut page = Page::load_with_scripts(
-        url,
-        Box::new(move |url: &Url, _| files.get(&url.serialize(true)).cloned()),
-        PAGE_BYTES,
-        VIRTUAL,
-    )
-    .expect("Seite");
-    assert_eq!(page.run_until_idle(f64::INFINITY), None);
-    page
-}
+use super::{VIRTUAL, check, eval, load_files, loaded, loaded_http, log, report, reports};
+use crate::{Page, ReportKind};
 
 /// Wie [`load_files`], und alle Tasks laufen.
 fn loaded_files(files: &[(&str, &str)]) -> Page {

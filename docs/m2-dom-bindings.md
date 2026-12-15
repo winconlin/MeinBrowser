@@ -524,12 +524,12 @@ die WPT prüft, HTML aber nicht kennt.
 - **Zurücksetzen und Absenden.** `reset()` und Schaltflächen vom Typ
   `reset` feuern `reset` und setzen jedes Element zurück, solange nicht
   schon ein Zurücksetzen läuft. `requestSubmit()` und Schaltflächen zum
-  Absenden feuern `submit` als `SubmitEvent` mit `submitter`; geschickt
-  wird noch nichts, denn es gibt keine Navigation (Schritt 20), und
-  `submit()` tut deshalb nichts. Der Typ einer Schaltfläche gilt, wie er
-  bei der Aktivierung ist, nicht beim Klick davor; ohne gültiges `type`
-  ist ein `button` mit `command` oder `commandfor` oder in einem
-  `select` vom Typ `button`.
+  Absenden feuern `submit` als `SubmitEvent` mit `submitter`; seit
+  20d-2a senden sie danach ab, `submit()` ohne Ereignis
+  ([Absenden von Formularen](#absenden-von-formularen-20d-2a)). Der Typ
+  einer Schaltfläche gilt, wie er bei der Aktivierung ist, nicht beim
+  Klick davor; ohne gültiges `type` ist ein `button` mit `command` oder
+  `commandfor` oder in einem `select` vom Typ `button`.
 - **Werte.** `input` hat die vier Arten von `value` (*value*,
   *default*, *default/on*, *filename*) mit Bereinigung je Typ: Text ohne
   Zeilenumbrüche, URL und E-Mail ohne Leerraum am Rand, Zahlen,
@@ -941,9 +941,76 @@ ein Fenster nach *navigate* (`script/navigate.rs`,
   weder `beforeunload` noch `pagehide` und `unload`. `beforeunload` hat
   nach der Spezifikation das Fenster als Ziel; die Browser nehmen das
   Dokument. Eine neuere Navigation verdrängt auch eine `javascript:`-URL,
-  deren Task noch wartet; nach der Spezifikation liefe sie trotzdem. Ein entferntes `iframe` bekommt kein
-  `unload`. `visibilitychange` beim Entladen und die Navigation API
-  fehlen. Formulare senden noch nicht ab (20d-2).
+  deren Task noch wartet; nach der Spezifikation liefe sie trotzdem. Ein
+  entferntes `iframe` bekommt kein `unload`. `visibilitychange` beim Entladen und die Navigation API
+  fehlen. Formulare senden seit 20d-2a ab
+  ([Absenden von Formularen](#absenden-von-formularen-20d-2a)).
+
+## Absenden von Formularen (20d-2a)
+
+Seit 20d-2a senden Formulare ab (*form submission*, `bindings/forms.rs`,
+`script/submission.rs`, die Eintragsliste in `mb-dom` unter
+`entry_list.rs` und die Richtung in `directionality.rs`).
+
+- **Wann.** `requestSubmit()` und die Aktivierung einer Schaltfläche zum
+  Absenden feuern erst `submit`; bricht ein Listener das ab, bleibt es
+  dabei. `submit()` feuert nichts. Ein Formular, das nicht im Dokument
+  eines Fensters steht, sendet nicht ab, auch nicht, wenn es ein
+  Listener von `submit` entfernt. Während `submit` läuft, feuert ein
+  zweites `requestSubmit()` desselben Formulars nicht noch einmal.
+- **Eintragsliste.** Sie hat die Felder, deren Besitzer das Formular
+  ist, in Baumreihenfolge, ohne Felder in `datalist`, deaktivierte
+  Felder, Schaltflächen außer der absendenden, nicht gewählte Checkboxen
+  und Radios und Felder ohne Namen. Ein Bild als absendende Schaltfläche
+  gibt `name.x` und `name.y` (ohne Namen `x` und `y`), beide `0`, denn
+  es gibt keine Koordinaten. `select` gibt jede gewählte, nicht
+  deaktivierte Option, `textarea` den rohen Wert mit CRLF, ein
+  verstecktes Feld namens `_charset_` den Namen der Kodierung und ein
+  Feld für Dateien eine leere Datei ohne Dateinamen vom Typ
+  `application/octet-stream`, denn es gibt noch keine Auswahl. `dirname` an Text und `textarea` gibt
+  dazu `ltr` oder `rtl`: die Richtung des Elements nach `dir`, bei
+  `auto` nach dem ersten starken Zeichen seines Werts.
+- **Methode, Ziel und Adresse.** `formmethod`, `formaction`,
+  `formenctype` und `formtarget` der absendenden Schaltfläche gehen vor
+  denen des Formulars. Ohne `action` geht es an die URL des Dokuments,
+  sonst an die URL, die sich gegen dessen Basis-URL auflöst, mit der
+  Kodierung des Dokuments für die Anfrage. Das
+  Fenster kommt aus `target` wie bei Links (*get an element's target*).
+- **Kodierung.** `accept-charset` nimmt das erste Label, das eine
+  Kodierung kennt, sonst UTF-8; ohne Attribut gilt die Kodierung des
+  Dokuments. Zeichen, die sie nicht hat, werden zu `&#NNNN;`.
+- **Formen.** GET ersetzt die Anfrage der URL durch die Einträge nach
+  `application/x-www-form-urlencoded`. POST schickt einen Körper nach
+  `enctype`: URL-kodiert, `multipart/form-data` mit Grenze und
+  `Content-Disposition` (Zeilenumbrüche und `"` in Namen als `%0A`,
+  `%0D` und `%22`) oder `text/plain`. `mailto:` bekommt die Einträge in
+  die Anfrage (GET, Leerzeichen als `%20`) oder als `body=` (POST);
+  `data:` mit POST und `javascript:` navigieren zur URL selbst.
+- **Geplante Navigation.** Die Navigation beginnt in eigener Task
+  (*planned navigation*); ein neues Absenden desselben Formulars ersetzt
+  sie. Sie gehört zum Dokument des Formulars: Zeigt dessen Fenster
+  inzwischen ein anderes, läuft sie nicht; zieht nur das Formular um,
+  läuft sie trotzdem. Navigiert das Formular sein eigenes Fenster,
+  solange sein Dokument noch lädt, ersetzt die Navigation den Eintrag im
+  Verlauf. Die Antwort
+  auf POST lädt wie GET aus der Datei, denn Fetch kommt mit M3; im
+  obersten Fenster meldet die Seite URL und Körper dem Einbetter
+  (`Page::requested_navigation`, `Page::requested_body`).
+- **Grenzen.** Namen und Werte einer Eintragsliste dürfen zusammen
+  höchstens 4 Mi Code-Einheiten haben, jeder Eintrag zählt dazu 16 für
+  die Zeilen um ihn; jede Kopie eines Namens, die ein `select` für eine
+  gewählte Option anlegt, zählt mit und kostet Arbeit. URLs und Körper
+  aller geplanten Absendungen dürfen zusammen höchstens 64 MiB belegen;
+  eine neue Absendung desselben Formulars gibt die alte Anfrage frei.
+  Reicht eine Grenze nicht, ist der Speicher der Seite erschöpft wie bei
+  vollem Heap.
+- Abweichungen: Eine andere Navigation desselben Fensters, etwa aus
+  `location` oder einem Link, verdrängt eine geplante, die noch wartet,
+  wie in den Browsern; nach der Spezifikation liefe sie danach. Die
+  Grenze für `multipart/form-data` ist fest, nicht zufällig, und nur so
+  gewählt, dass sie in keinem Teil vorkommt. `method=dialog` schließt
+  noch keinen Dialog und meldet das. Neue Fenster (`_blank`) und
+  `FormData` fehlen noch.
 
 ## Selektoren
 
@@ -1174,15 +1241,15 @@ Später oder auf anderen Spuren:
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
-- Aus 19d: das Absenden selbst (20d-2), `FormData` und
-  das Ereignis `formdata`, die Gültigkeit (`validity`, `willValidate`,
+- Aus 19d: `FormData` und das Ereignis `formdata` (20d-2b), die
+  Gültigkeit (`validity`, `willValidate`,
   `checkValidity()`, `reportValidity()`, `setCustomValidity()`,
   `:invalid`) und die Prüfung vor dem Absenden, `valueAsNumber`,
   `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list`,
   `showPicker()`, Farben nach CSS an `input type=color` (bisher nur
-  `#rrggbb` und `#rgb`), `dirName`, der Setter für Indizes an `select`
-  und `HTMLOptionsCollection`, die Wiederherstellung von Formularen und
-  die Eingabe über Tastatur und Maus
+  `#rrggbb` und `#rgb`), der Setter für Indizes an `select` und
+  `HTMLOptionsCollection`, die Wiederherstellung von Formularen und die
+  Eingabe über Tastatur und Maus
 - Aus 20a: `open`, `write` und `close` an HTML-Dokumenten ohne
   Browsing-Kontext, `base` in anderen Dokumenten als dem des
   Fensters, ein Speicher, der Dokumente und Knoten wieder freigibt,
@@ -1199,6 +1266,10 @@ Später oder auf anderen Spuren:
   des Verlaufs mit `popstate`, ein anderes Dokument im obersten Fenster
   innerhalb der Seite, `unload` beim Entfernen eines `iframe`,
   `visibilitychange` und die Navigation API
+- Aus 20d-2a: `FormData`, `formdata`, `Blob` und `File` (20d-2b), der
+  Körper von POST beim Laden (Fetch, M3), `method=dialog`, `URL` und
+  `URLSearchParams`, die Prüfung der Gültigkeit vor dem Absenden und
+  `wrap=hard`
 
 ## Prüfung
 
@@ -1331,7 +1402,14 @@ Später oder auf anderen Spuren:
   `write`, die Rückgabe von `onbeforeunload`, `PageTransitionEvent`,
   `pushState` und `replaceState` mit Klon, URL und allen Fehlern,
   `scrollRestoration`, das `History` jedes Dokuments und `SecurityError`
-  für ein Dokument, das nicht mehr gezeigt wird.
+  für ein Dokument, das nicht mehr gezeigt wird. Seit 20d-2a
+  (`dom_tests/submission.rs`) das Absenden: GET mit allen Arten von
+  Feldern, die geplante Navigation, die ein zweites Absenden ersetzt und
+  `location` verdrängt, ein Formular, das vorher umzieht, Ziel, Methode
+  und Adresse von der Schaltfläche, POST in allen drei Formen,
+  `mailto:`, `accept-charset` und `_charset_`, `dirname`, das
+  Ersetzen des Eintrags, solange das Dokument lädt, und die Grenzen für
+  Eintragsliste und geplante Anfragen.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

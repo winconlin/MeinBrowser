@@ -417,6 +417,13 @@ impl Page {
         self.scripts.as_ref()?.requested_navigation()
     }
 
+    /// Der Körper zu [`Page::requested_navigation`], wenn ein Formular mit
+    /// POST das oberste Fenster navigieren wollte; bei GET und jeder anderen
+    /// Navigation `None`.
+    pub fn requested_body(&self) -> Option<crate::RequestBody> {
+        self.scripts.as_ref()?.requested_body()
+    }
+
     /// Die Uhr der Seite in Millisekunden seit ihrem Zeitursprung; 0 ohne
     /// Skripte.
     pub fn clock_time(&self) -> f64 {

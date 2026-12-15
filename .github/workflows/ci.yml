@@ -18,8 +18,19 @@ on:
 permissions:
   contents: read
 
+# Ein neuer Push auf einen Pull Request bricht dessen älteren Lauf ab; auf
+# main läuft jeder Merge zu Ende.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # Die Läufe über Test262 in mb-js (Syntax, Vorprüfung, feste Auswahl und
+  # die ganzen Verzeichnisse mit erwarteten Fehlschlägen). Im Debug-Build
+  # brauchten sie fast eine Stunde; sie laufen deshalb im Schritt „Test262“
+  # im Profil `pruefung` (Cargo.toml) und in „Tests“ nicht noch einmal.
+  TEST262_LAEUFE: test262_syntax test262_pre_checked test262_execution test262_language test262_built_ins test262_annex_b
 
 defaults:
   run:
@@ -67,7 +78,19 @@ jobs:
         run: cargo run --locked -p testdata
 
       - name: Tests
-        run: cargo test --locked --workspace
+        run: |
+          read -ra laeufe <<< "$TEST262_LAEUFE"
+          skip=()
+          for lauf in "${laeufe[@]}"; do skip+=(--skip "$lauf"); done
+          cargo test --locked --workspace -- "${skip[@]}"
+
+      # Dieselben Tests wie in `cargo test`, nur optimiert gebaut, auf allen
+      # drei Systemen. Die Filter treffen auch die Varianten mit #[ignore]
+      # aus belastung.yml, die ohne --ignored aber nicht laufen.
+      - name: Test262
+        run: |
+          read -ra laeufe <<< "$TEST262_LAEUFE"
+          cargo test --locked --profile pruefung -p mb-js --lib -- "${laeufe[@]}"
 
       # M1: die Referenztests aus tools/testrunner/m1-referenztests.txt, mit
       # den Schriften des Systems. Vorerst nur unter Linux, wo die Liste

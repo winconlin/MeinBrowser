@@ -368,28 +368,29 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 11.12.2026
+### Stand am 14.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
 | `dom/nodes` | 360 | 339 | 9.541 von 11.283 | 84,5 % |
 | `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
-| `html/browsers` | 659 | 432 | 630 von 1.913 | 32,9 % |
+| `html/browsers` | 659 | 442 | 638 von 1.913 | 33,3 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 81 von 193 | 41,9 % |
-| `html/semantics/forms` | 504 | 442 | 2.200 von 4.830 | 45,5 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 82 von 193 | 42,4 % |
+| `html/semantics/forms` | 504 | 469 | 2.222 von 4.830 | 46,0 % |
 | `html/semantics/scripting-1` | 493 | 406 | 1.540 von 2.842 | 54,1 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 143 | 175 von 328 | 53,3 % |
 | `html/webappapis/scripting` | 112 | 81 | 177 von 270 | 65,5 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
 | `webidl/ecmascript-binding` | 44 | 40 | 199 von 289 | 68,8 % |
-| **alle** | 2.745 | 2.221 | 76.433 von 86.112 | 88,7 % |
+| **alle** | 2.745 | 2.258 | 76.464 von 86.112 | 88,7 % |
 
-Seit dem ersten Teil von 20d navigieren `location`, Links und
-`javascript:`-URLs, und es gibt `History`, `beforeunload`, `pagehide`,
-`unload` und `pageshow` (siehe unten). Ohne die Reflexionstests bestehen
-15.512 von 24.810 Untertests (62,5 %). Nach dem dritten Teil von 20c, mit
+Seit 20d-2a senden Formulare ab (siehe unten). Ohne die Reflexionstests
+bestehen 15.543 von 24.810 Untertests (62,6 %). Nach dem ersten Teil von
+20d, mit Navigation, `History`, `beforeunload`, `pagehide`, `unload` und
+`pageshow`, waren es 76.433 insgesamt, Harness OK in 2.221 Dateien, und
+ohne die Reflexionstests 15.512 (62,5 %). Nach dem dritten Teil von 20c, mit
 `postMessage`, waren es 76.135 von 85.951 insgesamt, Harness OK in 2.204
 Dateien, und ohne die Reflexionstests 15.214 von 24.649 (61,7 %); nach
 dem zweiten Teil von 20c
@@ -755,6 +756,28 @@ mit anderem Status:
   auf `sandbox` (meist TIMEOUT statt OK, ohne bestandenen Untertest
   vorher); vorher endeten sie früher, weil `history` oder die Navigation
   fehlte.
+
+Mit dem Absenden von Formularen (20d-2a,
+[m2-dom-bindings.md](m2-dom-bindings.md#absenden-von-formularen-20d-2a))
+bestehen 31 Untertests mehr und Harness OK in 37 Dateien mehr; 40
+Dateien bestehen mehr oder enden mit besserem Status, keine geht zurück.
+Am meisten gewinnen `form-submission-algorithm.html` (8 statt 1 von 11),
+`url-encoded.html` (3 von 3), `action-encoding.html`,
+`request-submit-activation.html`, `button-submit-children.html` und die
+Tests, die beim Absenden die Kinder einer Schaltfläche entfernen, und die
+Fragmente und `javascript:`-URLs unter
+`navigating-across-documents/`, die ein Formular absenden. Dass so viele
+Dateien jetzt OK mit 0 bestandenen Untertests enden statt mit TIMEOUT,
+liegt an dem, was noch fehlt: Die meisten lesen das Ergebnis mit `URL`
+und `URLSearchParams` aus der Adresse des Frames (`form-double-submit-*`,
+`form-submit-action.html`, `image-click-form-data.html`,
+`hidden-charset-case-sensitive.html` und `wrap-enumerated-…`), andere
+brauchen `FormData` und `formdata` (20d-2b) oder ein Skript auf dem
+Server, das den Körper von POST zurückgibt (`form-data-set-usv.html`,
+`form-data-set-empty-file.window.js`). Die drei `dirname-*.html` enden
+deshalb mit ERROR statt TIMEOUT, weiter ohne bestandenen Untertest. In
+`form-submission-algorithm.html` fehlen `formdata` und die Prüfung der
+Gültigkeit mit `invalid`.
 
 ## Befunde
 

@@ -19,6 +19,7 @@ mod markup;
 mod messaging;
 mod navigation;
 mod network;
+mod submission;
 mod token_lists;
 mod ui_events;
 mod window_names;
@@ -54,6 +55,30 @@ fn load_files(files: &[(&str, &[u8])], scripting: Scripting) -> Page {
         scripting,
     )
     .expect("Seite")
+}
+
+/// Eine Seite aus `a.html` unter `http://x.test/` mit den Dateien
+/// `files` daneben, nachdem alle Tasks liefen. Wie ein Server für
+/// statische Dateien übergeht der Lader die Anfrage einer URL.
+fn loaded_http(files: &[(&str, &str)]) -> Page {
+    let files: BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .map(|(name, text)| (format!("http://x.test/{name}"), text.as_bytes().to_vec()))
+        .collect();
+    let url = Url::parse("http://x.test/a.html", None).expect("URL");
+    let mut page = Page::load_with_scripts(
+        url,
+        Box::new(move |url: &Url, _| {
+            let mut path = url.clone();
+            path.set_search("");
+            files.get(&path.serialize(true)).cloned()
+        }),
+        PAGE_BYTES,
+        VIRTUAL,
+    )
+    .expect("Seite");
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    page
 }
 
 /// Eine Seite mit `html`, die Skripte ausführt, mit der virtuellen Uhr.

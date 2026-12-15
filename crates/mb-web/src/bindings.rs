@@ -144,7 +144,9 @@ pub(crate) fn measure<T>(
     match (result, failed) {
         (Some(value), _) => Ok(value),
         (None, Some(abrupt)) => Err(abrupt),
-        // Ohne Absage endet keine Zählung vorzeitig.
+        // Ohne Absage endet eine Zählung nur vorzeitig, wenn eine Grenze für
+        // den Speicher nicht reicht, etwa die der Eintragsliste eines
+        // Formulars.
         (None, None) => Err(Abrupt::OutOfMemory),
     }
 }
