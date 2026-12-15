@@ -169,6 +169,17 @@ fn form_data_keeps_entries_in_order() {
                 "false,g.txt,7,1",
             ),
             ("fd.append('h', blob, 'h.bin'); fd.get('h').name", "h.bin"),
+            // Ein Dateiname *undefined* fehlt.
+            (
+                "fd.set('u', file, undefined); fd.append('v', blob, undefined); \
+                 var r = [fd.get('u') === file, fd.get('v').name].join(); \
+                 fd.delete('u'); fd.delete('v'); r",
+                "true,blob",
+            ),
+            (
+                "try { fd.append('x', 'y', undefined); } catch (e) { e.name }",
+                "TypeError",
+            ),
             (
                 "try { fd.append('x', 'y', 'z'); } catch (e) { e.name }",
                 "TypeError",

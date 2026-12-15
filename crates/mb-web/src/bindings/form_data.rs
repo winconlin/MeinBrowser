@@ -331,7 +331,9 @@ fn usv_argument<'s>(
 /// Overloads, als Eintrag (*create an entry*): Mit drei Argumenten gilt
 /// nur der mit Blob, mit zweien entscheidet, ob der Wert ein Blob ist. Ein
 /// Blob, der kein File ist, wird ein File namens `blob`, mit Dateinamen
-/// ein File mit diesem Namen.
+/// ein File mit diesem Namen. Ein Dateiname *undefined* fehlt, wie jedes
+/// optionale Argument ohne Vorgabe (WebIDL, *overload resolution
+/// algorithm*: „missing“).
 fn entry_arguments<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -348,10 +350,11 @@ fn entry_arguments<'s>(
         let value = idl::to_usv_string(agent, scope, value)?;
         return Ok((name, value));
     }
-    let filename = if call.arguments.len() >= 3 {
-        Some(usv_argument(agent, scope, call, 2)?)
-    } else {
+    let filename = call.argument(agent, scope, 2);
+    let filename = if agent.heap().get(filename).is_undefined() {
         None
+    } else {
+        Some(idl::to_usv_string(agent, scope, filename)?)
     };
     let value = match filename {
         Some(filename) => file_api::renamed_file(agent, scope, call.realm, value, filename)?,
