@@ -9,6 +9,7 @@ mod dataset;
 mod document_collections;
 mod documents;
 mod dom_parsing;
+mod form_data;
 mod forms;
 mod frames;
 mod handler_attributes;

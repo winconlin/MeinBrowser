@@ -24,6 +24,8 @@ Quellstand wie beim [Parser](m2-webidl-parser.md).
 | `Host::create_global_object` | `host.rs` | Hook, mit dem der Host das globale Objekt eines neuen Realms selbst anlegt |
 | `idl` | `platform/idl.rs` | Umwandlungen nach Abschnitt 3.2 |
 | `DOM_EXCEPTION` | `platform/dom_exception.rs` | DOMException als gewöhnliche Schnittstelle der Laufzeit |
+| `PairGetter`, Iteratoren | `platform.rs`, `platform/pair_iterator.rs` | `iterable<K, V>` mit seinen Iteratoren (seit 20d-2b) |
+| Puffer und Promises | `platform/buffer_source.rs` | `BufferSource` annehmen, `ArrayBuffer` und `Uint8Array` anlegen, Promises als Ergebnis (seit 20d-2b) |
 
 Eine Schnittstelle ist eine `static`-Tabelle wie die eingebauten Funktionen
 (`Builtin`). Der Agent nummeriert sie beim ersten Gebrauch nach ihrer
@@ -196,8 +198,11 @@ Was in Rust aus der Kopie wächst, begrenzt der Host selbst, in mb-web etwa
 Nullable Typen (`T?`) prüft das Binding mit `is_nullish` vor der
 Umwandlung. Unions wandelt bisher jedes Binding selbst nach Abschnitt
 3.2.24 um (etwa `(boolean or ImportNodeOptions)` in `importNode`).
-`Promise<T>`, `record<K, V>`, Puffertypen und Enumerationen fehlen noch;
-sie kommen, wenn das erste Binding sie braucht.
+Puffertypen und `Promise<T>` als Ergebnis gibt es seit 20d-2b
+([Paar-Iteratoren und Bytes](#paar-iteratoren-und-bytes-seit-20d-2b));
+`record<K, V>` fehlt noch, und Enumerationen prüft jedes Binding selbst
+(etwa `endings` an `Blob`). Sie kommen in die Laufzeit, wenn das nächste
+Binding sie braucht.
 
 ## Indizes, Namen und Iteration (seit 17d)
 
@@ -236,11 +241,60 @@ pub static SAMMLUNG: Interface = Interface {
   iterator*): `entries`, `keys`, `values`, `forEach` und @@iterator sind
   die Funktionen von %Array.prototype%. Eine Schnittstelle mit Indizes und
   einem Attribut `length` bekommt auch ohne `iterable` @@iterator als
-  %Array.prototype.values% (Abschnitt 3.7.10.1), etwa `HTMLCollection`.
+  %Array.prototype.values% (Abschnitt 3.7.10.1), etwa `HTMLCollection`;
+  seit 20d-2b zählt dazu auch ein `length` aus einem Mixin, etwa an
+  `HTMLSelectElement`.
+- `pair_iterable: Some(paare)` ist `iterable<K, V>` (seit 20d-2b, siehe
+  unten).
 - Woher die Werte kommen, entscheidet der Host über die Plätze. mb-web
   legt für ein lebendes `NodeList` Wurzel und Filter ab, für ein festes
   (`querySelectorAll`) eine interne Zelle des Heaps mit den Nummern der
   Knoten; die verfolgt der Garbage Collector wie jeden Platz.
+
+## Paar-Iteratoren und Bytes (seit 20d-2b)
+
+Eine Schnittstelle mit `iterable<K, V>` (Abschnitt 3.7.9) nennt in
+`pair_iterable` eine Funktion vom Typ `PairGetter`: Sie bekommt das
+Objekt und einen Index und gibt das Paar an dieser Stelle als Schlüssel
+und Wert, schon in JavaScript-Werte umgewandelt, oder `None` dahinter.
+Daraus macht die Laufzeit (`platform/pair_iterator.rs`):
+
+- `entries`, `keys`, `values` und `forEach` am Prototyp, @@iterator als
+  dieselbe Funktion wie `entries`. Die Funktionen sind Closures, die die
+  Nummer der Schnittstelle einfangen, und prüfen damit die Marke von
+  `this`. `forEach` ruft den Callback mit Wert, Schlüssel und Objekt und
+  bezahlt jeden Schritt.
+- je Realm ein Prototyp der Iteratoren mit `next` und @@toStringTag
+  „*Name* Iterator“ über %IteratorPrototype% (*iterator prototype
+  object*, Abschnitt 3.7.10.2). Er hängt am Realm, nicht am Prototyp der
+  Schnittstelle.
+- die Iteratoren (*default iterator objects*): Plattformobjekte, deren
+  internes Feld statt einer Nummer die Marke `-1 - MARKER_SPAN -
+  Nummer` hält; die Objekte der benannten Eigenschaften haben `-1 -
+  Nummer`, also nummeriert der Agent höchstens `MARKER_SPAN` = 2²⁹
+  Schnittstellen. Ihre Plätze sind Ziel, Art und Index. Jeder Schritt
+  fragt die Paare neu, also sieht ein Iterator, was sich am Ziel ändert.
+
+`platform/buffer_source.rs` hat die Bausteine für Bindings mit Bytes:
+
+- `is_buffer_source` entscheidet, ob ein Wert ein `BufferSource` ist
+  (Abschnitt 3.2.26): `ArrayBuffer` und Sichten ja, `SharedArrayBuffer`
+  nein; ein `ArrayBuffer`, der wachsen kann, und Sichten auf ihn oder auf
+  geteilten Speicher geben einen TypeError, denn ohne [AllowResizable]
+  und [AllowShared] sind sie verboten.
+- `buffer_source_bytes` kopiert die Bytes (*get a copy of the bytes held
+  by the buffer source*), `array_buffer_bytes` einen Bereich eines
+  `ArrayBuffer`, den nur der Host kennt. Beide bezahlen die Arbeit wie
+  `ArrayBuffer` selbst; ein abgelöster Puffer gibt keine Bytes.
+- `bytes_fit` sagt, ob so viele Bytes überhaupt in einen `ArrayBuffer`
+  passen, damit ein Binding nicht weiter sammelt, was es dann doch nicht
+  anlegen kann; `create_array_buffer` und `create_uint8_array` legen
+  einen mit einer Kopie an.
+- `promise_resolved_with`, `promise_rejected_with` und
+  `promise_from_result` machen ein Promise im Realm des Aufrufs (Abschnitt
+  3.2.24, *a promise resolved with*); das Letzte wandelt eine Ausnahme in
+  ein abgelehntes Promise, wie es eine Operation mit `Promise<T>`
+  verlangt.
 
 ## Das globale Objekt
 
@@ -425,8 +479,7 @@ Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
 - Operationen mit [LegacyUnforgeable] (nur Attribute gehen; `Location`
   hat ihre Operationen deshalb seit 19c am Prototyp)
 - Overloads in der Tabelle (siehe oben)
-- `iterable` mit Paaren, `async iterable`, `maplike`, `setlike` und die
-  Iteratorprototypen; es gibt nur den *value iterator*
+- `async iterable`, `maplike` und `setlike`
 - Setter und Deleter für Indizes (für Namen gibt es sie seit 19b, siehe
   `Named::setter` und `Named::deleter`) und `document.all`
 - Ein Realm, dessen globale Prototypkette veränderlich ist (*is global
@@ -446,7 +499,11 @@ Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
   Eigenschaften mit allen internen Methoden, seit 20c den `WindowProxy`
   mit Indizes und privaten Feldern, DOMException, Plätze über Sammlungen
   des Garbage Collectors (auch im Belastungsmodus), Indizes und Namen mit
-  ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen.
+  ihren internen Methoden, auch hinter einem Proxy, und die Umwandlungen;
+  seit 20d-2b Paar-Iteratoren mit Deskriptoren, Marken, `forEach`,
+  Änderungen während der Iteration und Iteratoren, die eine Sammlung
+  überleben, und die Puffer mit allen Arten von Sichten, abgelösten,
+  wachsenden und geteilten Puffern und Promises.
 - `cargo test -p mb-js structured_clone` prüft seit 20c-3 das Klonen
   zwischen zwei Realms mit einer Sammlung bei jeder Anlage im Heap: einen
   Graphen mit allen Arten von Werten und einem Kreis, Sammlungen zwischen

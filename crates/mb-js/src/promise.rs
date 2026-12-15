@@ -548,7 +548,7 @@ fn fulfill_promise(
 }
 
 /// RejectPromise (Abschnitt 27.5.1.7). `realm` ist der aktuelle Realm.
-fn reject_promise(
+pub(crate) fn reject_promise(
     agent: &mut Agent,
     scope: &Scope,
     realm: RealmId,

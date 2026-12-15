@@ -10,7 +10,8 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `associated.rs`, `token_list.rs` und `dataset.rs`, seit 19c
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
 `location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`
-und `dom_parsing.rs`, seit 20c `iframe.rs`, seit 20c-3 `messaging.rs`),
+und `dom_parsing.rs`, seit 20c `iframe.rs`, seit 20c-3 `messaging.rs`,
+seit 20d-2b `file_api.rs` und `form_data.rs`),
 die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
@@ -60,6 +61,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)), seit 20d-1 `history` |
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
+| `Blob`, `File`, `FormData`, `FormDataEvent` | seit 20d-2b alle Mitglieder außer `Blob.stream()` ([FormData, Blob und File](#formdata-blob-und-file-20d-2b)) |
 
 ## Wrapper
 
@@ -964,7 +966,8 @@ Seit 20d-2a senden Formulare ab (*form submission*, `bindings/forms.rs`,
   und Radios und Felder ohne Namen. Ein Bild als absendende Schaltfläche
   gibt `name.x` und `name.y` (ohne Namen `x` und `y`), beide `0`, denn
   es gibt keine Koordinaten. `select` gibt jede gewählte, nicht
-  deaktivierte Option, `textarea` den rohen Wert mit CRLF, ein
+  deaktivierte Option, `textarea` seit 20d-2b seinen Wert mit LF (die
+  Kodierungen machen daraus CRLF), ein
   verstecktes Feld namens `_charset_` den Namen der Kodierung und ein
   Feld für Dateien eine leere Datei ohne Dateinamen vom Typ
   `application/octet-stream`, denn es gibt noch keine Auswahl. `dirname` an Text und `textarea` gibt
@@ -1009,8 +1012,72 @@ Seit 20d-2a senden Formulare ab (*form submission*, `bindings/forms.rs`,
   wie in den Browsern; nach der Spezifikation liefe sie danach. Die
   Grenze für `multipart/form-data` ist fest, nicht zufällig, und nur so
   gewählt, dass sie in keinem Teil vorkommt. `method=dialog` schließt
-  noch keinen Dialog und meldet das. Neue Fenster (`_blank`) und
-  `FormData` fehlen noch.
+  noch keinen Dialog und meldet das. Neue Fenster (`_blank`) fehlen
+  noch. Seit 20d-2b feuert die Eintragsliste `formdata`, und Dateien
+  gehen mit ihren Bytes in `multipart/form-data`
+  ([FormData, Blob und File](#formdata-blob-und-file-20d-2b)).
+
+## FormData, Blob und File (20d-2b)
+
+Seit 20d-2b gibt es `Blob` und `File` aus der File API
+(`bindings/file_api.rs`), `FormData` aus XHR und `FormDataEvent` aus HTML
+(`bindings/form_data.rs`). Die Iteratoren von `FormData` und die
+Umwandlung von `BufferSource` stellt die Laufzeit
+([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md#paar-iteratoren-und-bytes-seit-20d-2b)).
+
+- **Blob.** Der Konstruktor nimmt eine Folge von Teilen: andere Blobs,
+  `ArrayBuffer` und ihre Sichten und alles andere als `USVString` in
+  UTF-8. Ein `SharedArrayBuffer` ist kein `BufferSource` und wird zum
+  String; ein `ArrayBuffer`, der wachsen kann, und Sichten auf ihn oder
+  auf geteilten Speicher geben einen TypeError. `endings: "native"`
+  macht aus CR, LF und CR LF in Strings das Zeilenende der Plattform. Ein
+  `type` mit Zeichen außerhalb von U+0020 bis U+007E wird leer, sonst
+  klein geschrieben. `slice()` nimmt relative Positionen wie
+  `Array.prototype.slice` und einen neuen Typ; `text()` dekodiert UTF-8
+  und entfernt eine BOM am Anfang, `arrayBuffer()` und `bytes()` geben eine Kopie.
+- **Speicher.** Die Bytes liegen in einem `ArrayBuffer`, den kein Skript
+  sieht; ein Ausschnitt teilt ihn und merkt sich Anfang und Länge. So
+  zählen sie zum Heap der Seite und verschwinden mit dem letzten Blob, der
+  sie nennt. Was nicht in einen `ArrayBuffer` passt, gibt einen
+  RangeError, schon während die Teile gesammelt werden; Kopieren kostet
+  Arbeit wie bei `ArrayBuffer`.
+- **File.** Dazu `name` und `lastModified`, ohne Angabe die Zeit des
+  Fensters in ganzen Millisekunden. Die Optionen liest der Konstruktor
+  in der Reihenfolge `endings`, `type`, `lastModified`.
+- **FormData.** `append`, `set`, `delete`, `get`, `getAll` und `has`
+  mit beiden Overloads: Ein Blob wird ein `File` namens `blob`, mit
+  Dateinamen ein neues `File` mit denselben Bytes und dem Namen; ein
+  `File` ohne Dateinamen bleibt dasselbe Objekt. `set` ersetzt den ersten
+  Eintrag des Namens und entfernt die anderen. Dazu `entries`, `keys`,
+  `values`, `forEach` und @@iterator aus `iterable<USVString,
+  FormDataEntryValue>`; die Iteratoren sehen Änderungen, denn sie zählen
+  nur einen Index.
+- **Aus einem Formular.** `new FormData(form, submitter)` baut die
+  Eintragsliste des Formulars mit `submitter` als absendender
+  Schaltfläche; eine Schaltfläche, die nicht absendet, gibt einen
+  TypeError, eine eines anderen Formulars `NotFoundError`.
+- **Das Ereignis `formdata`.** Jede Eintragsliste, ob für `new
+  FormData(form)` oder das Absenden, geht als `FormData` im Realm des
+  Formulars mit einem vertrauenswürdigen `FormDataEvent` an das Formular
+  (steigt auf, nicht abbrechbar). Was die Listener daran ändern, gilt:
+  Der Konstruktor kopiert danach die Einträge, das Absenden liest sie
+  zurück, Dateien mit ihren Bytes nur für `multipart/form-data` (mit
+  Dateinamen und `Content-Type`), sonst nur ihren Namen. Solange die
+  Liste eines Formulars entsteht, wirft `new FormData(form)`
+  `InvalidStateError`, und `submit()` oder `requestSubmit()` tun nichts.
+  `FormDataEvent` hat einen Konstruktor, der `formData` verlangt.
+- **Grenzen.** Die Einträge, die ein Listener anfügt, zählen beim
+  Absenden zu den 4 Mi Code-Einheiten der Eintragsliste, die Bytes aller
+  Dateien darin zusammen höchstens 64 MiB wie eine geplante Anfrage;
+  sonst ist der Speicher der Seite erschöpft. Ohne die Grenze ergäbe eine
+  große Datei, oft angefügt, beliebig viele Kopien.
+- Abweichungen: `stream()` fehlt, denn es gibt noch keine Streams;
+  `text()`, `arrayBuffer()` und `bytes()` geben ein Promise, das schon
+  erfüllt ist, statt die Bytes in Tasks zu lesen. Blob und File lassen
+  sich noch nicht klonen (`structuredClone`, `postMessage`), es gibt keine
+  Blob-URLs, keinen `FileReader` und keine Auswahl von Dateien an `input
+  type=file`. Ein Zeilenende für `native` ist unter Windows CR LF, sonst
+  LF.
 
 ## Selektoren
 
@@ -1241,7 +1308,7 @@ Später oder auf anderen Spuren:
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
-- Aus 19d: `FormData` und das Ereignis `formdata` (20d-2b), die
+- Aus 19d: die
   Gültigkeit (`validity`, `willValidate`,
   `checkValidity()`, `reportValidity()`, `setCustomValidity()`,
   `:invalid`) und die Prüfung vor dem Absenden, `valueAsNumber`,
@@ -1266,10 +1333,13 @@ Später oder auf anderen Spuren:
   des Verlaufs mit `popstate`, ein anderes Dokument im obersten Fenster
   innerhalb der Seite, `unload` beim Entfernen eines `iframe`,
   `visibilitychange` und die Navigation API
-- Aus 20d-2a: `FormData`, `formdata`, `Blob` und `File` (20d-2b), der
+- Aus 20d-2a: der
   Körper von POST beim Laden (Fetch, M3), `method=dialog`, `URL` und
   `URLSearchParams`, die Prüfung der Gültigkeit vor dem Absenden und
   `wrap=hard`
+- Aus 20d-2b: `Blob.stream()` (Streams), `FileReader`, Blob-URLs,
+  Blob und File in `structuredClone` und `postMessage`, die Auswahl von
+  Dateien, `TextEncoder` und `TextDecoder`
 
 ## Prüfung
 
@@ -1409,7 +1479,13 @@ Später oder auf anderen Spuren:
   und Adresse von der Schaltfläche, POST in allen drei Formen,
   `mailto:`, `accept-charset` und `_charset_`, `dirname`, das
   Ersetzen des Eintrags, solange das Dokument lädt, und die Grenzen für
-  Eintragsliste und geplante Anfragen.
+  Eintragsliste und geplante Anfragen. Seit 20d-2b
+  (`dom_tests/form_data.rs`) Blobs aus allen Arten von Teilen mit Typ,
+  `endings`, `slice()` und den drei Promises, Files mit Name und Zeit,
+  `FormData` mit allen Methoden, Overloads und Iteratoren, `formdata` mit
+  Listener und Handler, `InvalidStateError` und `FormDataEvent`, das
+  Absenden mit Einträgen und Dateien aus `formdata` und die Grenze für die
+  Bytes der Dateien.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

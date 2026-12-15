@@ -59,6 +59,8 @@ use crate::bindings::element::{
 };
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
+use crate::bindings::file_api::{BLOB, FILE};
+use crate::bindings::form_data::{FORM_DATA, FORM_DATA_EVENT};
 use crate::bindings::history::HISTORY;
 use crate::bindings::html_element::INTERFACES as HTML_INTERFACES;
 use crate::bindings::location::LOCATION;
@@ -336,6 +338,9 @@ pub(crate) struct WindowHost {
     pub(crate) submitting: RefCell<BTreeSet<NodeId>>,
     /// Die `form`, die gerade zurückgesetzt werden (*locked for reset*).
     pub(crate) resetting: RefCell<BTreeSet<NodeId>>,
+    /// Die Formulare, deren Eintragsliste gerade entsteht (HTML,
+    /// *constructing entry list*), solange das Ereignis `formdata` läuft.
+    pub(crate) constructing_entry_list: RefCell<BTreeSet<NodeId>>,
     /// Die geplante Navigation je `form` (*planned navigation*). Eine
     /// neuere Absendung ersetzt sie ([`super::submission`]).
     planned_navigations: RefCell<BTreeMap<NodeId, PlannedNavigation>>,
@@ -427,6 +432,7 @@ impl WindowHost {
             clicking: RefCell::new(BTreeSet::new()),
             submitting: RefCell::new(BTreeSet::new()),
             resetting: RefCell::new(BTreeSet::new()),
+            constructing_entry_list: RefCell::new(BTreeSet::new()),
             planned_navigations: RefCell::new(BTreeMap::new()),
             planned_bytes: Cell::new(0),
             form_navigation: Cell::new(false),
@@ -1604,7 +1610,11 @@ impl Host for WindowHost {
             &BEFORE_UNLOAD_EVENT,
             &PAGE_TRANSITION_EVENT,
             &SUBMIT_EVENT,
+            &FORM_DATA_EVENT,
             &MESSAGE_EVENT,
+            &BLOB,
+            &FILE,
+            &FORM_DATA,
             &LOCATION,
             &HISTORY,
             &NODE,

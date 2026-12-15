@@ -131,6 +131,7 @@ use super::collections::{self, Members};
 use super::element::HTML_ELEMENT;
 use super::event;
 use super::event_target::{dispatch, fire_event};
+use super::form_data;
 use super::html_element::{
     HTML_BUTTON_ELEMENT, HTML_FIELD_SET_ELEMENT, HTML_FORM_ELEMENT, HTML_INPUT_ELEMENT,
     HTML_LABEL_ELEMENT, HTML_LEGEND_ELEMENT, HTML_METER_ELEMENT, HTML_OBJECT_ELEMENT,
@@ -547,7 +548,7 @@ pub(crate) fn submit_form(
     submitter: Option<NodeId>,
     from_method: bool,
 ) -> Completion<()> {
-    if cannot_navigate(host, form) {
+    if cannot_navigate(host, form) || form_data::constructing_entry_list(host, form) {
         return Ok(());
     }
     if !from_method {
@@ -560,12 +561,12 @@ pub(crate) fn submit_form(
             return Ok(());
         }
     }
-    submission::submit_entries(agent, host, form, submitter.unwrap_or(form))
+    submission::submit_entries(agent, scope, host, form, submitter.unwrap_or(form))
 }
 
 /// *cannot navigate*: nicht verbunden oder in einem Dokument ohne
 /// Browsing-Kontext.
-fn cannot_navigate(host: &WindowHost, form: NodeId) -> bool {
+pub(crate) fn cannot_navigate(host: &WindowHost, form: NodeId) -> bool {
     !host.document.borrow().is_connected(form) || !host.has_browsing_context(form)
 }
 

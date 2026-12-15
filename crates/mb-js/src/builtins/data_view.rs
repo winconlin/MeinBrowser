@@ -258,7 +258,7 @@ pub(super) fn data_view_create<'s>(
 /// [[ViewedArrayBuffer]], [[ByteLength]] (`None` für ~auto~) und
 /// [[ByteOffset]], dazu ob die Sicht außerhalb ihres ArrayBuffer liegt
 /// (IsViewOutOfBounds). `None` für andere Werte.
-pub(super) fn data_view_parts<'s>(
+pub(crate) fn data_view_parts<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     value: Local<'_>,

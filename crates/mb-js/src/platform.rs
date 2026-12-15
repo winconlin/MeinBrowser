@@ -28,10 +28,15 @@
 //! [`create_platform_object_for`] an; eine Schnittstelle ohne Konstruktor
 //! nimmt [`illegal_constructor`].
 //!
+//! Eine Schnittstelle mit `iterable<K, V>` nennt eine Funktion für ihre
+//! Paare ([`Interface::pair_iterable`]); die Iteratoren dazu stehen in
+//! `platform/pair_iterator.rs`. Bindings, die Puffer annehmen oder liefern
+//! oder Promises zurückgeben, finden die Bausteine in
+//! `platform/buffer_source.rs`.
+//!
 //! Was es noch nicht gibt: [LegacyNoInterfaceObject], Operationen mit
 //! [LegacyUnforgeable], Overloads (eine Operation wählt selbst nach ihren
-//! Argumenten), Deklarationen mit iterable (außer *value iterators*),
-//! maplike und setlike, Setter indizierter Eigenschaften und
+//! Argumenten), *async iterable*, maplike und setlike, Setter indizierter Eigenschaften und
 //! Callback-Schnittstellen. Plattformobjekte mit indizierten und benannten
 //! Eigenschaften (*legacy platform objects*) stehen in
 //! `object/legacy_platform.rs`, ebenso die internen Methoden des Objekts
@@ -40,14 +45,20 @@
 
 #![forbid(unsafe_code)]
 
+mod buffer_source;
 mod dom_exception;
 pub mod idl;
+mod pair_iterator;
 
 #[cfg(test)]
 mod tests;
 
 pub use crate::builtins::structured_clone::{
     Serialized, structured_deserialize, structured_serialize,
+};
+pub use buffer_source::{
+    array_buffer_bytes, buffer_source_bytes, bytes_fit, create_array_buffer, create_uint8_array,
+    is_buffer_source, promise_from_result, promise_rejected_with, promise_resolved_with,
 };
 pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
 pub(crate) use dom_exception::{MESSAGE as DOM_EXCEPTION_MESSAGE, NAME as DOM_EXCEPTION_NAME};
@@ -73,6 +84,24 @@ pub const SLOTS: usize = PLATFORM_FIELDS - 1;
 
 /// Das interne Feld mit der Nummer der Schnittstelle.
 const INTERFACE: usize = 0;
+
+/// Wie viele Schnittstellen der Agent höchstens nummeriert. Darunter hält
+/// das interne Feld eines Plattformobjekts die Nummer seiner Schnittstelle,
+/// eines Objekts der benannten Eigenschaften `-1 - number`
+/// ([`named_properties_of`]) und eines Iterators `-1 - MARKER_SPAN -
+/// number` (`platform/pair_iterator.rs`).
+const MARKER_SPAN: i32 = 1 << 29;
+
+/// Die Paare eines *pair iterator* (`iterable<K, V>`, Abschnitt 3.7.9,
+/// *value pairs to iterate over*): das Paar an der Stelle `index` des
+/// Objekts als Schlüssel und Wert, schon in JavaScript-Werte umgewandelt,
+/// `None` hinter dem letzten. Die Iteratoren fragen bei jedem Schritt neu.
+pub type PairGetter = for<'s> fn(
+    &mut Agent,
+    &'s Scope,
+    Local<'_>,
+    usize,
+) -> Completion<Option<(Local<'s>, Local<'s>)>>;
 
 /// Eine Konstante (WebIDL, Abschnitt 3.7.5). Konstanten der Plattform sind
 /// Zahlen; ihr Wert steht als Number da.
@@ -210,6 +239,9 @@ pub struct Interface {
     /// indizierten Eigenschaften): `entries`, `keys`, `values`, `forEach`
     /// und @@iterator sind die Funktionen von %Array.prototype%.
     pub value_iterable: bool,
+    /// Ein *pair iterator* (`iterable<K, V>`): die Paare, über die
+    /// `entries`, `keys`, `values`, `forEach` und @@iterator laufen.
+    pub pair_iterable: Option<PairGetter>,
     /// Die Namen der Mitglieder mit [Unscopable], auch aus Mixins; sie
     /// stehen im Objekt @@unscopables des Prototyps (Abschnitt 3.7.3).
     pub unscopables: &'static [&'static str],
@@ -234,6 +266,7 @@ impl Interface {
             indexed: None,
             named: None,
             value_iterable: false,
+            pair_iterable: None,
             unscopables: &[],
         }
     }
@@ -318,6 +351,9 @@ impl Agent {
             return Ok(number);
         }
         let number = i32::try_from(self.interfaces.len()).map_err(|_| OutOfMemory)?;
+        if number >= MARKER_SPAN {
+            return Err(OutOfMemory);
+        }
         self.interfaces.push(interface);
         self.interface_numbers.insert(address, number);
         Ok(number)
@@ -639,10 +675,11 @@ fn create_objects(
         define_operations(agent, scope, realm, prototype, interface.operations)?;
         if interface.value_iterable {
             define_iteration_methods(agent, scope, realm, prototype)?;
+        } else if interface.pair_iterable.is_some() {
+            pair_iterator::define_iteration_methods(agent, scope, realm, prototype, number)?;
         } else if interface.indexed.is_some()
             && interface
-                .attributes
-                .iter()
+                .all_attributes()
                 .any(|attribute| attribute.name == "length")
         {
             // Mit indiziertem Getter und `length` ist die Schnittstelle
@@ -669,11 +706,18 @@ fn create_objects(
         define_attribute(agent, scope, realm, function, attribute)?;
     }
     define_operations(agent, scope, realm, function, interface.static_operations)?;
+    let iterator_prototype = match interface.pair_iterable {
+        Some(_) if !interface.global => Some(pair_iterator::create_iterator_prototype(
+            agent, scope, realm, interface, number,
+        )?),
+        _ => None,
+    };
     let heap = agent.heap_mut();
     let objects = PlatformObjects {
         interface: heap.persist(function),
         prototype: heap.persist(prototype),
         unforgeables: unforgeables.map(|object| heap.persist(object)),
+        iterator_prototype: iterator_prototype.map(|object| heap.persist(object)),
     };
     let old = agent
         .realms
@@ -685,6 +729,9 @@ fn create_objects(
         heap.release(old.prototype);
         if let Some(unforgeables) = old.unforgeables {
             heap.release(unforgeables);
+        }
+        if let Some(iterator_prototype) = old.iterator_prototype {
+            heap.release(iterator_prototype);
         }
     }
     Ok(())
@@ -750,6 +797,9 @@ pub(crate) fn named_properties_of(
         return None;
     }
     let number = (-1i32).checked_sub(marker)?;
+    if number >= MARKER_SPAN {
+        return None;
+    }
     let interface = agent
         .interfaces
         .get(usize::try_from(number).ok()?)

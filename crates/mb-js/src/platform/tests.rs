@@ -1600,3 +1600,284 @@ fn event_handler_bodies_stay_inside_their_function() {
         None
     );
 }
+
+// Paar-Iteratoren und Puffer
+
+static PAIRS_OBJECT: Builtin = Builtin {
+    name: "Pairs",
+    length: 0,
+    constructor: true,
+    behaviour: construct_pairs,
+};
+static PAIRS_OPERATIONS: [Builtin; 1] = [entry("add", 2, pairs_add)];
+static PAIRS_STATIC: [Builtin; 4] = [
+    entry("copy", 1, pairs_copy),
+    entry("range", 3, pairs_range),
+    entry("later", 1, pairs_later),
+    entry("refuse", 0, pairs_refuse),
+];
+
+/// `Pairs` mit `iterable<any, any>`: Schlüssel und Werte stehen
+/// abwechselnd in einem Array im ersten Platz.
+static PAIRS: Interface = Interface {
+    operations: &PAIRS_OPERATIONS,
+    static_operations: &PAIRS_STATIC,
+    pair_iterable: Some(pairs_pair),
+    ..Interface::new("Pairs", &PAIRS_OBJECT)
+};
+
+static OTHER_PAIRS_OBJECT: Builtin = Builtin {
+    name: "OtherPairs",
+    length: 0,
+    constructor: true,
+    behaviour: construct_other_pairs,
+};
+
+/// Eine zweite Schnittstelle mit denselben Paaren, für die Markenprüfung.
+static OTHER_PAIRS: Interface = Interface {
+    pair_iterable: Some(pairs_pair),
+    ..Interface::new("OtherPairs", &OTHER_PAIRS_OBJECT)
+};
+
+/// `constructor(any... items)`: die Argumente als Paare.
+fn construct_pairs<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_new_target(agent, call)?;
+    let array =
+        crate::operations::create_array_from_list(agent, scope, call.realm, call.arguments)?;
+    create_platform_object_for(agent, scope, call, &PAIRS, &[array])
+}
+
+fn construct_other_pairs<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_new_target(agent, call)?;
+    let array =
+        crate::operations::create_array_from_list(agent, scope, call.realm, call.arguments)?;
+    create_platform_object_for(agent, scope, call, &OTHER_PAIRS, &[array])
+}
+
+/// Das Element `index` des Arrays `array`.
+fn array_item<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    array: Local<'_>,
+    index: usize,
+) -> Completion<Local<'s>> {
+    let key = agent.key_from_units(scope, &units(&index.to_string()))?;
+    get(agent, scope, array, key)
+}
+
+fn array_length(agent: &mut Agent, scope: &Scope, array: Local<'_>) -> Completion<usize> {
+    let key = agent.key_from_units(scope, &units("length"))?;
+    let length = get(agent, scope, array, key)?;
+    Ok(agent.heap().get(length).as_number().unwrap_or(0.0) as usize)
+}
+
+fn pairs_pair<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    object: Local<'_>,
+    index: usize,
+) -> Completion<Option<(Local<'s>, Local<'s>)>> {
+    let array = slot(agent, scope, object, 0);
+    if index * 2 + 1 >= array_length(agent, scope, array)? {
+        return Ok(None);
+    }
+    let key = array_item(agent, scope, array, index * 2)?;
+    let value = array_item(agent, scope, array, index * 2 + 1)?;
+    Ok(Some((key, value)))
+}
+
+/// `add(key, value)`
+fn pairs_add<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let this = this_object(agent, scope, call, &PAIRS)?;
+    let array = slot(agent, scope, this, 0);
+    for index in 0..2 {
+        let length = array_length(agent, scope, array)?;
+        let key = agent.key_from_units(scope, &units(&length.to_string()))?;
+        let value = call.argument(agent, scope, index);
+        crate::operations::create_data_property_or_throw(agent, scope, array, key, value)?;
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+/// `static Uint8Array copy(BufferSource source)`
+fn pairs_copy<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let source = call.argument(agent, scope, 0);
+    if !is_buffer_source(agent, scope, source)? {
+        return Err(throw_type_error(agent));
+    }
+    let bytes = buffer_source_bytes(agent, scope, source)?;
+    create_uint8_array(agent, scope, call.realm, &bytes)
+}
+
+/// `static ArrayBuffer range(ArrayBuffer buffer, long offset, long length)`
+fn pairs_range<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let buffer = call.argument(agent, scope, 0);
+    let offset = call.argument(agent, scope, 1);
+    let offset = to_long(agent, scope, offset, Integer::Wrap)?;
+    let length = call.argument(agent, scope, 2);
+    let length = to_long(agent, scope, length, Integer::Wrap)?;
+    let bytes = array_buffer_bytes(
+        agent,
+        buffer,
+        usize::try_from(offset).unwrap_or(0),
+        usize::try_from(length).unwrap_or(0),
+    )?;
+    create_array_buffer(agent, scope, call.realm, &bytes)
+}
+
+/// `static Promise<any> later(any value)`
+fn pairs_later<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let value = call.argument(agent, scope, 0);
+    promise_resolved_with(agent, scope, call.realm, value)
+}
+
+/// `static Promise<undefined> refuse()`: abgelehnt mit einem TypeError.
+fn pairs_refuse<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let failed: Completion<Local<'_>> = Err(throw_type_error(agent));
+    promise_from_result(agent, scope, call.realm, failed)
+}
+
+/// Ein Host mit `Pairs` und `OtherPairs`.
+struct PairPlatform;
+
+impl Host for PairPlatform {
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        for interface in [&PAIRS, &OTHER_PAIRS] {
+            define_interface(agent, scope, realm, interface)?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn pair_iterators_follow_webidl() {
+    let (mut agent, realm) = agent_with(Rc::new(PairPlatform), false);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Pairs.prototype[Symbol.iterator] === Pairs.prototype.entries",
+            "['entries', 'keys', 'values', 'forEach'].every(name => { \
+               var d = Object.getOwnPropertyDescriptor(Pairs.prototype, name); \
+               return d.writable && d.enumerable && d.configurable \
+                 && d.value.name === name && d.value.length === (name === 'forEach' ? 1 : 0); })",
+            "var d = Object.getOwnPropertyDescriptor(Pairs.prototype, Symbol.iterator); \
+             d.writable && !d.enumerable && d.configurable",
+            "var proto = Object.getPrototypeOf(new Pairs().entries()); \
+             Object.getPrototypeOf(proto) === Object.getPrototypeOf(Object.getPrototypeOf([].values()))",
+            "proto[Symbol.toStringTag] === 'Pairs Iterator' \
+             && String(new Pairs().keys()) === '[object Pairs Iterator]' \
+             && Object.getOwnPropertyNames(proto).join() === 'next'",
+            "var n = Object.getOwnPropertyDescriptor(proto, 'next'); \
+             n.writable && n.enumerable && n.configurable && n.value.length === 0 \
+             && n.value.name === 'next'",
+            "proto === Object.getPrototypeOf(new Pairs().values()) \
+             && proto !== Object.getPrototypeOf(new OtherPairs().values())",
+            "JSON.stringify([...new Pairs('a', 1, 'b', 2)]) === '[[\"a\",1],[\"b\",2]]'",
+            "var p = new Pairs('a', 1, 'b', 2); [...p.keys()].join() === 'a,b' \
+             && [...p.values()].join() === '1,2'",
+            // Ein Iterator sieht, was danach dazukommt.
+            "var it = p.keys(); it.next().value === 'a' && (p.add('c', 3), true) \
+             && it.next().value === 'b' && it.next().value === 'c' && it.next().done",
+            "var seen = []; var q = new Pairs('a', 1); \
+             q.forEach(function (v, k, o) { seen.push(k + v + (o === q) + this.x); \
+               if (k === 'a') q.add('b', 2); }, { x: '!' }); \
+             seen.join() === 'a1true!,b2true!'",
+        ],
+    );
+    for source in [
+        "Pairs.prototype.entries.call(new OtherPairs())",
+        "Pairs.prototype.forEach.call({}, () => {})",
+        "new Pairs().forEach(1)",
+        "Object.getPrototypeOf(new OtherPairs().keys()).next.call(new Pairs().keys())",
+        "proto.next.call({})",
+        "proto.next.call(new Pairs())",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
+    // Ziel und Index überleben eine Sammlung.
+    check(
+        &mut agent,
+        realm,
+        &["var kept = new Pairs('x', [1], 'y', [2]).values(); kept.next(); true"],
+    );
+    agent.heap_mut().collect();
+    agent.heap().verify().expect("gültiger Heap");
+    check(
+        &mut agent,
+        realm,
+        &["kept.next().value[0] === 2 && kept.next().done"],
+    );
+}
+
+#[test]
+fn buffer_sources_copy_and_create_buffers() {
+    let (mut agent, realm) = agent_with(Rc::new(PairPlatform), false);
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Pairs.copy(new Uint8Array([1, 2, 3]).subarray(1)).join() === '2,3'",
+            "Pairs.copy(new DataView(new Uint8Array([4, 5, 6]).buffer, 1, 1)).join() === '5'",
+            "var c = Pairs.copy(new Uint8Array([7, 8]).buffer); \
+             c.join() === '7,8' && c instanceof Uint8Array && c.buffer instanceof ArrayBuffer",
+            "Pairs.copy(new Uint16Array([0x102])).length === 2",
+            "var b = new ArrayBuffer(4); var v = new Uint8Array(b); b.transfer(); \
+             Pairs.copy(v).length === 0 && Pairs.copy(b).length === 0",
+            "new Uint8Array(Pairs.range(new Uint8Array([1, 2, 3, 4]).buffer, 1, 2)).join() === '2,3'",
+            "Pairs.range(new Uint8Array([1]).buffer, 1, 2).byteLength === 0",
+            "Pairs.range(new Uint8Array([1]), 0, 1).byteLength === 0",
+        ],
+    );
+    for source in [
+        "Pairs.copy(new ArrayBuffer(2, { maxByteLength: 4 }))",
+        "Pairs.copy(new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 })))",
+        "Pairs.copy(new Uint8Array(new SharedArrayBuffer(2)))",
+        "Pairs.copy(new SharedArrayBuffer(2))",
+        "Pairs.copy('x')",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
+    check(
+        &mut agent,
+        realm,
+        &["var log = []; Pairs.later(5).then(v => log.push(v)); \
+           Pairs.later(Pairs.later(6)).then(v => log.push(v)); \
+           Pairs.refuse().catch(e => log.push(e instanceof TypeError)); log.length === 0"],
+    );
+    agent.run_jobs().expect("Jobs");
+    check(&mut agent, realm, &["log.join() === '5,true,6'"]);
+}
