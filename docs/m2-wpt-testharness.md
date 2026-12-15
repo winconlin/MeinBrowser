@@ -226,6 +226,12 @@ ergeben dieselbe Datei.
 1.783 Dateien in 77 Bereichen, Harness OK in 1.194, bestanden 110 von
 11.964 Untertests (0,9 %). Die meisten bestandenen Untertests haben
 `workers` (51 von 192), `streams` (22 von 1.077) und `html` (10 von 679).
+Am 15.12.2026, nach Schritt 21a, ist die Harness in 1.199 Dateien OK,
+und es bestehen 328 von 12.465 Untertests, vorher 1.194 und 228 von
+12.014: Mit den URI-Funktionen der Engine enden vier Dateien in `fetch/`
+und `url-setters-stripping.any.js` mit OK statt ERROR, und die 100
+Untertests von `json-module/invalid-content-type.any.js`, die ihre
+Adressen mit `encodeURIComponent` bauen, bestehen.
 
 Bei 589 Dateien ist die Harness nicht OK:
 
