@@ -977,3 +977,38 @@ fn thenable_job(
 
 #[cfg(test)]
 mod tests;
+
+impl Agent {
+    /// Web-IDL-Ergebnis als Promise. Nur Skriptausnahmen werden zur
+    /// Ablehnung, die Grenzen des Hosts bleiben wirksam.
+    pub fn host_promise<'s>(
+        &mut self,
+        scope: &'s Scope,
+        realm: RealmId,
+        result: Completion<Local<'s>>,
+    ) -> Completion<Local<'s>> {
+        let prototype = self.intrinsic(scope, realm, Intrinsic::PromisePrototype);
+        let promise = promise_create(self, scope, prototype)?;
+        match result {
+            Ok(value) => resolve_promise(self, scope, realm, promise, value)?,
+            Err(Abrupt::Throw) => {
+                let reason = self
+                    .take_exception_value(scope, realm)?
+                    .expect("geworfener Wert");
+                reject_promise(self, scope, realm, promise, reason)?;
+            }
+            Err(other) => return Err(other),
+        }
+        Ok(promise)
+    }
+
+    /// JSON für eine Host-Antwort ohne Zugriff auf das veränderliche globale JSON-Objekt.
+    pub fn parse_host_json<'s>(
+        &mut self,
+        scope: &'s Scope,
+        realm: RealmId,
+        source: &[u16],
+    ) -> Completion<Local<'s>> {
+        crate::builtins::json::parse_text(self, scope, realm, source)
+    }
+}

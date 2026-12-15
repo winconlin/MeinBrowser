@@ -82,7 +82,9 @@ pub type Fetch = Box<dyn Fn(&Url, u64) -> Option<Vec<u8>> + Send + Sync>;
 /// Module auch nach dem Laden nachladen können.
 type SharedFetch = Arc<Resources>;
 pub(crate) type CookieAccess = Arc<dyn Fn(&Url, Option<&str>) -> Option<String> + Send + Sync>;
+pub(crate) type ScriptFetch = Arc<dyn Fn(&Url, u64) -> Option<(Url, u16, Vec<u8>)> + Send + Sync>;
 struct Resources {
+    request: Option<ScriptFetch>,
     fetch: Fetch,
     cookies: Option<CookieAccess>,
 }
@@ -241,7 +243,7 @@ impl Page {
     /// Wie [`Page::load`], aber mit `bytes` statt [`PAGE_BYTES`] für alles,
     /// was die Seite lädt und dekodiert.
     pub fn load_within(url: Url, fetch: Fetch, bytes: u64) -> Option<Page> {
-        Page::load_inner(url, fetch, bytes, None, None)
+        Page::load_inner(url, fetch, bytes, None, None, None)
     }
 
     /// Wie [`Page::load_within`], und die Seite führt Skripte aus, wie
@@ -260,7 +262,7 @@ impl Page {
         bytes: u64,
         scripting: Scripting,
     ) -> Option<Page> {
-        Page::load_inner(url, fetch, bytes, Some(scripting), None)
+        Page::load_inner(url, fetch, bytes, Some(scripting), None, None)
     }
 
     pub(crate) fn load_inner(
@@ -269,8 +271,13 @@ impl Page {
         bytes: u64,
         scripting: Option<Scripting>,
         cookies: Option<CookieAccess>,
+        request: Option<ScriptFetch>,
     ) -> Option<Page> {
-        let fetch = Arc::new(Resources { fetch, cookies });
+        let fetch = Arc::new(Resources {
+            fetch,
+            cookies,
+            request,
+        });
         let budget = Arc::new(Bytes(AtomicU64::new(bytes)));
         let bytes = budget.fetch(&fetch, &url)?;
         let pathname = url.pathname().to_ascii_lowercase();
@@ -919,7 +926,21 @@ impl ScriptsOnDemand {
             let fetch = Arc::clone(&self.fetch);
             let budget = Arc::clone(&self.budget);
             let load: LoadFile = Box::new(move |url: &Url| budget.fetch(&fetch, url));
+            let request = self.fetch.request.clone().map(|request| {
+                let budget = Arc::clone(&self.budget);
+                let mut remaining = 32u8;
+                Box::new(move |url: &Url| {
+                    remaining = remaining.checked_sub(1)?;
+                    let left = budget.left().min(1024 * 1024);
+                    if left == 0 {
+                        return None;
+                    }
+                    let response = request(url, left)?;
+                    budget.spend(length(&response.2)).then_some(response)
+                }) as crate::script::host::Request
+            });
             let info = HostDocument {
+                request: std::cell::RefCell::new(request),
                 cookies: self.fetch.cookies.clone(),
                 document: Rc::clone(&self.document),
                 dom_limit: self.scripting.dom_bytes,

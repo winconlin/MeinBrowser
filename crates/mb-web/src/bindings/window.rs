@@ -161,7 +161,8 @@ static ATTRIBUTES: [Attribute; 13] = [
     Attribute::readonly("history", &history::HISTORY_GETTER),
 ];
 
-static OPERATIONS: [Builtin; 8] = [
+static OPERATIONS: [Builtin; 9] = [
+    entry("fetch", 1, super::fetch::fetch),
     entry("postMessage", 1, messaging::post_message),
     entry("reportError", 1, report_error),
     entry("setTimeout", 1, set_timeout),

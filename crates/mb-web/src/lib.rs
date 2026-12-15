@@ -57,8 +57,15 @@ pub fn local_http(page: &mb_url::Url) -> Option<Fetch> {
 ))]
 /// Lädt eine Loopback-Testseite mit Skripten und gemeinsamem Cookie-Speicher.
 pub fn load_local_with_scripts(url: mb_url::Url, bytes: u64, scripting: Scripting) -> Option<Page> {
-    let (fetch, cookies) = local_resources(&url)?;
-    Page::load_inner(url, fetch, bytes, Some(scripting), Some(cookies))
+    let (fetch, cookies, request) = local_resources(&url)?;
+    Page::load_inner(
+        url,
+        fetch,
+        bytes,
+        Some(scripting),
+        Some(cookies),
+        Some(request),
+    )
 }
 
 #[cfg(any(
@@ -68,13 +75,13 @@ pub fn load_local_with_scripts(url: mb_url::Url, bytes: u64, scripting: Scriptin
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 ))]
-fn local_resources(page: &mb_url::Url) -> Option<(Fetch, page::CookieAccess)> {
+fn local_resources(page: &mb_url::Url) -> Option<(Fetch, page::CookieAccess, page::ScriptFetch)> {
     use std::sync::{Arc, Mutex};
     let local = Arc::new(Mutex::new(mb_net::fetch::Local::new(page)?));
     let state = Arc::clone(&local);
     let cookies: page::CookieAccess =
         Arc::new(move |url, write| state.lock().ok()?.document_cookie(url, write));
-    let fetch: Fetch = Box::new(move |url, limit| {
+    let request: page::ScriptFetch = Arc::new(move |url, limit| {
         let (final_url, r) = local
             .lock()
             .ok()?
@@ -84,8 +91,13 @@ fn local_resources(page: &mb_url::Url) -> Option<(Fetch, page::CookieAccess)> {
                 &mb_base::Budget::new(10_000_000),
             )
             .ok()?;
-        (final_url.serialize(true) == url.serialize(true) && (200..300).contains(&r.status))
-            .then_some(r.body)
+        Some((final_url, r.status, r.body))
     });
-    Some((fetch, cookies))
+    let resource = Arc::clone(&request);
+    let fetch: Fetch = Box::new(move |url, limit| {
+        let (final_url, status, body) = resource(url, limit)?;
+        (final_url.serialize(true) == url.serialize(true) && (200..300).contains(&status))
+            .then_some(body)
+    });
+    Some((fetch, cookies, request))
 }

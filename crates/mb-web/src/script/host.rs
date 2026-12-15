@@ -246,6 +246,7 @@ impl State {
 
 /// Der Host eines Realms mit `Window`.
 pub(crate) struct WindowHost {
+    pub(crate) request: RefCell<Option<Request>>,
     pub(crate) cookies: Option<crate::page::CookieAccess>,
     clock: Clock,
     /// Der Zeitursprung auf der monotonen Uhr des Systems.
@@ -373,6 +374,7 @@ pub(crate) struct PlannedNavigation {
 
 /// Was der Host über das Dokument weiß, wenn er entsteht.
 pub(crate) struct HostDocument {
+    pub(crate) request: RefCell<Option<Request>>,
     pub(crate) cookies: Option<crate::page::CookieAccess>,
     pub(crate) document: Rc<RefCell<Document>>,
     /// Die Grenze aus [`super::Scripting::dom_bytes`].
@@ -388,6 +390,7 @@ impl WindowHost {
     pub(super) fn new(clock: Clock, load: SharedLoad, info: &HostDocument) -> WindowHost {
         let counted = info.document.borrow().len();
         WindowHost {
+            request: RefCell::new(info.request.take()),
             cookies: info.cookies.clone(),
             clock,
             start: Instant::now(),
@@ -1610,6 +1613,7 @@ impl Host for WindowHost {
             &MESSAGE_EVENT,
             &LOCATION,
             &HISTORY,
+            &crate::bindings::fetch::RESPONSE,
             &NODE,
             &NODE_LIST,
             &RADIO_NODE_LIST,
@@ -1820,3 +1824,5 @@ fn tree_path(
 pub(crate) fn about_blank() -> Url {
     Url::parse("about:blank", None).expect("about:blank ist eine URL")
 }
+
+pub(crate) type Request = Box<dyn FnMut(&Url) -> Option<(Url, u16, Vec<u8>)>>;

@@ -39,6 +39,7 @@ pub(crate) mod element;
 pub(crate) mod event;
 pub(crate) mod event_handlers;
 pub(crate) mod event_target;
+pub(crate) mod fetch;
 pub(crate) mod focus;
 pub(crate) mod forms;
 pub(crate) mod history;

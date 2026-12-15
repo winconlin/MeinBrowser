@@ -226,6 +226,7 @@ fn document_cases(file: &str, count: usize) {
         super::PAGE_BYTES,
         Some(super::VIRTUAL),
         Some(cookies),
+        None,
     )
     .unwrap();
     let harness = r#"
@@ -254,4 +255,84 @@ fn document_cases(file: &str, count: usize) {
         eval(&mut page, &format!("{harness}\n{script}\npassed")),
         count.to_string()
     );
+}
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+#[test]
+fn script_fetch() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(
+        &format!("http://{}/page", listener.local_addr().unwrap()),
+        None,
+    )
+    .unwrap();
+    let html = r#"<!doctype html><base href="/api/"><script>
+ var log=[];
+ async function run(){
+    document.cookie="a=1; Path=/";
+    const p=fetch("start");
+    log.push(p instanceof Promise);
+    const r=await p;
+    log.push(r instanceof Response,r.status,r.ok,r.redirected,r.url.endsWith('/api/data'),r.bodyUsed);
+    log.push((await r.json()).n,r.bodyUsed,document.cookie);
+    try { await r.text() } catch(e){ log.push(e.name) }
+    const error=await fetch('/missing');
+    log.push(error.status,error.ok,await error.text());
+    for(const input of ['http://example.test/','http://127.0.0.1:1/','file:///tmp/file']){
+      try { await fetch(input) } catch(e){ log.push(e.name) }
+    }
+    try { await fetch('/ignored',{method:'POST'}) } catch(e){ log.push(e.name) }
+ }
+ run().catch(e=>log.push(String(e)));
+ log.push('sync');
+ </script>"#;
+    let server = std::thread::spawn(move || {
+        for (path, status, extra, body) in [
+            ("/page", "200 OK", "", html),
+            ("/api/start", "302 Found", "Location: data\r\n", ""),
+            (
+                "/api/data",
+                "200 OK",
+                "Set-Cookie: b=2; Path=/\r\n",
+                "{\"n\":42}",
+            ),
+            ("/missing", "404 Not Found", "", "\u{feff}fehlt"),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let lines: Vec<_> = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .collect();
+            assert_eq!(lines[0], format!("GET {path} HTTP/1.1"));
+            if path == "/missing" {
+                assert!(lines.iter().any(|s| s == "Cookie: a=1; b=2"))
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let mut page = crate::load_local_with_scripts(url, super::PAGE_BYTES, super::VIRTUAL).unwrap();
+    page.run_until_idle(f64::INFINITY);
+    assert_eq!(
+        eval(&mut page, "log.join()"),
+        "true,sync,true,200,true,true,true,false,42,true,a=1; b=2,TypeError,404,false,fehlt,TypeError,TypeError,TypeError,TypeError"
+    );
+    server.join().unwrap();
 }

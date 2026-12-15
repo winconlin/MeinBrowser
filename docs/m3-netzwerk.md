@@ -270,6 +270,28 @@ Die reine Ladefunktion `mb_web::local_http` liefert nur Bytes. Bei
 Dokumenten ohne aktiven Browsing-Kontext liefert der Getter eine leere
 Zeichenkette. Schreibversuche bleiben dort ohne Wirkung.
 
+### Lokales JavaScript-Fetch
+
+Auf den mit `load_local_with_scripts` geladenen Seiten löst `fetch(url)`
+relative URLs gegen die Dokumentbasis auf. Nur ein GET zum selben
+Loopback-Ursprung ist erlaubt. Die Prüfung umfasst auch Weiterleitungen.
+Fremde Ursprünge, eingebettete Zugangsdaten, nicht unterstützte Optionen
+und Netzwerkfehler führen zu einer Promise-Ablehnung mit TypeError.
+HTTP-Fehler wie 404 liefern eine Response mit `ok === false`.
+
+Die Response stellt `status`, `ok`, `url`, `redirected`, `bodyUsed`,
+`text()` und `json()` bereit. Der Inhalt wird einmal als UTF-8 gelesen.
+Die JSON-Auswertung verwendet den Parser der Engine. Skriptanfragen
+teilen sich den Cookie-Speicher, den Cache und das Bytebudget der Seite.
+Pro Skripthost sind 32 Anfragen mit jeweils bis zu 1 MiB Antwortinhalt
+zugelassen. Die lokale I/O blockiert den aufrufenden Thread während
+des Abrufs. Promise-Reaktionen laufen als Jobs. Asynchrone I/O,
+Abbruchsignale, Request-Optionen, Header-API und Streams stehen aus.
+
+Der Test `dom_tests::network::script_fetch` startet einen Loopback-Server
+und prüft unter anderem die Reihenfolge der Promise-Reaktionen, relative
+Weiterleitungen, Cookies, JSON, einmaliges Lesen, 404 und gesperrte Ziele.
+
 ### Lokale Messung
 
 Nach `cargo run --locked -p testdata` führt
@@ -305,5 +327,5 @@ Testzertifikate und Testzufallswerte dürfen nicht als Konfiguration für
 externe Verbindungen dienen. Für Zufallsbytes steht
 `mb_platform::secure_random` über getentropy bzw. BCryptGenRandom bereit.
 Offen sind insbesondere Widerruf, CT, TLS 1.2, die Sicherheitsprüfung
-vor öffentlicher Navigation, HTTPS-Seiten, Skript-`fetch()`,
+vor öffentlicher Navigation, HTTPS-Seiten, vollständiges Skript-`fetch()`,
 CORS und vollständige WPT-Läufe mit Server und testharness.js.
