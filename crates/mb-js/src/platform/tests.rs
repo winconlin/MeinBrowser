@@ -51,10 +51,11 @@ static BASE_ATTRIBUTES: [Attribute; 3] = [
     },
 ];
 static BASE_OPERATIONS: [Builtin; 2] = [entry("twice", 1, twice), entry("fail", 0, fail)];
-static BASE_STATIC: [Builtin; 3] = [
+static BASE_STATIC: [Builtin; 4] = [
     entry("make", 0, make),
     entry("sum", 1, sum),
     entry("pick", 1, pick),
+    entry("pairs", 1, pairs),
 ];
 static COUNT_GETTER: Builtin = entry("get count", 0, count);
 static BASE_STATIC_ATTRIBUTES: [Attribute; 1] = [Attribute::readonly("count", &COUNT_GETTER)];
@@ -240,6 +241,33 @@ fn pick<'s>(
             to_long(agent, scope, item, Integer::Wrap)
         })?;
     Ok(total(agent, scope, &values))
+}
+
+/// `static DOMString pairs(record<USVString, long> values)`: die Paare als
+/// `k=v`, durch Kommas getrennt.
+fn pairs<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let value = call.argument(agent, scope, 0);
+    let record = idl::to_record(
+        agent,
+        scope,
+        value,
+        idl::to_usv_string,
+        |agent, scope, item| to_long(agent, scope, item, Integer::Wrap),
+    )?;
+    let mut text = Vec::new();
+    for (key, value) in record {
+        if !text.is_empty() {
+            text.push(u16::from(b','));
+        }
+        text.extend(idl::string_units(agent, key));
+        text.push(u16::from(b'='));
+        text.extend(value.to_string().encode_utf16());
+    }
+    Ok(agent.heap_mut().alloc_string(scope, &text)?)
 }
 
 /// `static Base make()`: ein Objekt, das der Host anlegt.
@@ -1406,6 +1434,35 @@ fn sequences_use_the_iterator_method_once() {
             "try { Base.pick({ [Symbol.iterator]: 1 }); false } \
              catch (e) { e instanceof TypeError }",
             "try { Base.sum([1, { valueOf() { throw new RangeError() } }]); false } \
+             catch (e) { e instanceof RangeError }",
+        ],
+    );
+}
+
+#[test]
+fn records_take_enumerable_own_properties_in_order() {
+    let (mut agent, realm) = platform();
+    check(
+        &mut agent,
+        realm,
+        &[
+            "Base.pairs({ b: 1, a: '2', 3: 3 }) === '3=3,b=1,a=2'",
+            "Base.pairs([5, 6]) === '0=5,1=6'",
+            "var hidden = Object.defineProperty({ x: 1 }, 'y', { value: 2 }); \
+             Base.pairs(hidden) === 'x=1'",
+            "Base.pairs(Object.create({ inherited: 1 })) === ''",
+            "Base.pairs(Object.defineProperty({ a: 1 }, Symbol(), { value: 1 })) === 'a=1'",
+            "try { Base.pairs({ [Symbol()]: 1 }); false } catch (e) { e instanceof TypeError }",
+            "Base.pairs({ '\\uD835x': 1, xx: 2, '\\uD83Dx': 3 }) === '\\uFFFDx=3,xx=2'",
+            "var order = []; var traced = new Proxy({ a: 1, b: 2 }, { \
+             ownKeys(t) { order.push('keys'); return Reflect.ownKeys(t); }, \
+             getOwnPropertyDescriptor(t, k) { order.push('desc ' + k); \
+             return Reflect.getOwnPropertyDescriptor(t, k); }, \
+             get(t, k) { order.push('get ' + String(k)); return Reflect.get(t, k); } }); \
+             Base.pairs(traced) === 'a=1,b=2' && \
+             order.join() === 'keys,desc a,get a,desc b,get b'",
+            "try { Base.pairs(5); false } catch (e) { e instanceof TypeError }",
+            "try { Base.pairs({ get a() { throw new RangeError() } }); false } \
              catch (e) { e instanceof RangeError }",
         ],
     );

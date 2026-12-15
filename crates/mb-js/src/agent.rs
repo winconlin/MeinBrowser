@@ -103,14 +103,16 @@ pub enum ErrorKind {
     ReferenceError,
     SyntaxError,
     TypeError,
+    URIError,
 }
 
 impl ErrorKind {
-    const ALL: [ErrorKind; 4] = [
+    const ALL: [ErrorKind; 5] = [
         ErrorKind::RangeError,
         ErrorKind::ReferenceError,
         ErrorKind::SyntaxError,
         ErrorKind::TypeError,
+        ErrorKind::URIError,
     ];
 
     /// Die Nummer der Art in einer Zelle für [`Agent::rethrow`].
@@ -120,6 +122,7 @@ impl ErrorKind {
             ErrorKind::ReferenceError => 1,
             ErrorKind::SyntaxError => 2,
             ErrorKind::TypeError => 3,
+            ErrorKind::URIError => 4,
         }
     }
 

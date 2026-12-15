@@ -368,5 +368,20 @@ mod tests {
             evaluate(&mut page, "log.join()"),
             "f,,4,text/x,2,x+y,w.txt,[object FormData Iterator],0,3,bCd,0,f,?n=1&up=&h=i"
         );
+
+        // URL und URLSearchParams: eine relative URL zu einer Basis mit
+        // Benutzer, Port und Host aus IDNA, Setter, die die Suchparameter
+        // nachführen, eine Liste aus einem Record und aus Paaren, die
+        // statischen Methoden und die URI-Funktionen der Engine mit
+        // `URIError` (Schritt 21a).
+        let mut page = seed("url");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "https://user:pw@xn--h-bga.example:8443/a%20b?x=1&y=%C3%A4#f,\
+             https://xn--h-bga.example:8443,xn--h-bga.example:8443,/a%20b,\u{e4},\
+             https://user:pw@other/n?k=v&k=w&z=1+2,xy,xz,1,a=3,false,,\
+             %C3%A4%20%26,A%2F,URIError,TypeError"
+        );
     }
 }

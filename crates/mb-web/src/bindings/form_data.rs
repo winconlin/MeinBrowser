@@ -29,10 +29,8 @@
 //! };
 //! ```
 //!
-//! Die Einträge eines `FormData` stehen in einer internen Zelle am Platz
-//! [`ENTRIES`]: im ersten Feld ihre Zahl, danach Name und Wert jedes
-//! Eintrags, ein Wert als String oder `File`. Die Zelle wächst wie die
-//! Liste der Listener auf das Doppelte.
+//! Die Einträge eines `FormData` stehen als Liste von Paaren
+//! ([`pair_list`]) am Platz [`ENTRIES`], ein Wert als String oder `File`.
 //!
 //! Die Eintragsliste eines Formulars baut mb-dom; daraus wird hier ein
 //! `FormData` im Realm des Formulars, das mit dem Ereignis `formdata` an
@@ -49,13 +47,12 @@ use mb_dom::NodeId;
 use mb_dom::entry_list::{ENTRY_UNITS, Entry, EntryValue, FileEntry};
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
-use mb_js::compare::is_strictly_equal;
 use mb_js::heap::{Local, Scope};
 use mb_js::operations::create_array_from_list;
 use mb_js::platform::idl;
 use mb_js::platform::{
     Attribute, Interface, create_platform_object, create_platform_object_for, implements,
-    require_new_target, set_slot, slot, this_object, throw_dom_exception, throw_type_error,
+    require_new_target, this_object, throw_dom_exception, throw_type_error,
 };
 use mb_js::realm::RealmId;
 
@@ -66,17 +63,16 @@ use super::file_api::{self, BLOB, FILE};
 use super::forms::is_submit_button;
 use super::html_element::HTML_FORM_ELEMENT;
 use super::node::{node_of, wrap};
+use super::pair_list::{self, same_string};
 use super::{
-    boolean, cell_get, cell_int, cell_len, cell_set, cell_set_int, entry, interface_object,
-    measure, new_cell, null, require_arguments, spend_nodes, spend_units, str_value,
+    boolean, cell_set, entry, interface_object, measure, null, require_arguments, spend_nodes,
+    spend_units, str_value,
 };
 use crate::script::host::{WindowHost, window_host};
 use crate::script::submission::{MAX_ENTRY_UNITS, MAX_PLANNED_BYTES};
 
-/// Der Platz mit der Zelle der Einträge.
+/// Der Platz mit der Liste der Einträge ([`pair_list`]).
 const ENTRIES: usize = 0;
-/// Für so viele Einträge hat eine Zelle mindestens Platz, wenn sie wächst.
-const INITIAL_CAPACITY: usize = 8;
 
 static FORM_DATA_OBJECT: Builtin = interface_object("FormData", 0, construct_form_data);
 static FORM_DATA_OPERATIONS: [Builtin; 6] = [
@@ -111,41 +107,14 @@ pub(crate) static FORM_DATA_EVENT: Interface = Interface {
 /// `FormDataEvent.formData` im Feld der Zelle des Ereignisses.
 const FORM_DATA_FIELD: usize = 6;
 
-// Die Zelle der Einträge
-
-/// Eine leere Zelle für `capacity` Einträge.
-fn new_entries<'s>(agent: &mut Agent, scope: &'s Scope, capacity: usize) -> Completion<Local<'s>> {
-    let fields = capacity.saturating_mul(2).saturating_add(1);
-    let cell = new_cell(agent, scope, fields)?;
-    cell_set_int(agent, cell, 0, 0);
-    Ok(cell)
-}
-
-/// Die Zahl der Einträge einer Zelle.
-fn entry_count(agent: &Agent, cell: Local<'_>) -> usize {
-    usize::try_from(cell_int(agent, cell, 0)).unwrap_or(0)
-}
-
-/// Name und Wert des Eintrags `index`.
-fn entry_at<'s>(
-    agent: &Agent,
+/// *value pairs to iterate over*: der Eintrag `index`, `None` dahinter.
+fn form_data_pair<'s>(
+    agent: &mut Agent,
     scope: &'s Scope,
-    cell: Local<'_>,
+    form_data: Local<'_>,
     index: usize,
-) -> (Local<'s>, Local<'s>) {
-    let name = cell_get(
-        agent,
-        scope,
-        cell,
-        index.saturating_mul(2).saturating_add(1),
-    );
-    let value = cell_get(
-        agent,
-        scope,
-        cell,
-        index.saturating_mul(2).saturating_add(2),
-    );
-    (name, value)
+) -> Completion<Option<(Local<'s>, Local<'s>)>> {
+    Ok(pair_list::pair(agent, scope, form_data, ENTRIES, index))
 }
 
 /// Die Einträge des `FormData` `form_data` als Paare.
@@ -154,85 +123,7 @@ fn all_entries<'s>(
     scope: &'s Scope,
     form_data: Local<'_>,
 ) -> Vec<(Local<'s>, Local<'s>)> {
-    let cell = slot(agent, scope, form_data, ENTRIES);
-    (0..entry_count(agent, cell))
-        .map(|index| entry_at(agent, scope, cell, index))
-        .collect()
-}
-
-/// Hängt einen Eintrag an, an Ort und Stelle, solange Platz ist.
-fn push_entry(
-    agent: &mut Agent,
-    scope: &Scope,
-    form_data: Local<'_>,
-    name: Local<'_>,
-    value: Local<'_>,
-) -> Completion<()> {
-    let mut cell = slot(agent, scope, form_data, ENTRIES);
-    let count = entry_count(agent, cell);
-    let next = i32::try_from(count.saturating_add(1)).map_err(|_| Abrupt::OutOfMemory)?;
-    if count.saturating_mul(2).saturating_add(3) > cell_len(agent, cell) {
-        let capacity = count.saturating_mul(2).max(INITIAL_CAPACITY);
-        let grown = new_entries(agent, scope, capacity)?;
-        for field in 1..=count.saturating_mul(2) {
-            let value = cell_get(agent, scope, cell, field);
-            cell_set(agent, grown, field, value);
-        }
-        set_slot(agent, form_data, ENTRIES, grown);
-        cell = grown;
-    }
-    cell_set(agent, cell, count.saturating_mul(2).saturating_add(1), name);
-    cell_set(
-        agent,
-        cell,
-        count.saturating_mul(2).saturating_add(2),
-        value,
-    );
-    cell_set_int(agent, cell, 0, next);
-    Ok(())
-}
-
-/// Ersetzt die Einträge von `form_data` durch `entries`.
-fn replace_entries(
-    agent: &mut Agent,
-    scope: &Scope,
-    form_data: Local<'_>,
-    entries: &[(Local<'_>, Local<'_>)],
-) -> Completion<()> {
-    let count = i32::try_from(entries.len()).map_err(|_| Abrupt::OutOfMemory)?;
-    let cell = new_entries(agent, scope, entries.len().max(INITIAL_CAPACITY))?;
-    for (index, &(name, value)) in entries.iter().enumerate() {
-        cell_set(agent, cell, index.saturating_mul(2).saturating_add(1), name);
-        cell_set(
-            agent,
-            cell,
-            index.saturating_mul(2).saturating_add(2),
-            value,
-        );
-    }
-    cell_set_int(agent, cell, 0, count);
-    set_slot(agent, form_data, ENTRIES, cell);
-    Ok(())
-}
-
-/// Ob zwei Namen gleich sind.
-fn same_name(agent: &Agent, left: Local<'_>, right: Local<'_>) -> bool {
-    let heap = agent.heap();
-    is_strictly_equal(heap, heap.get(left), heap.get(right))
-}
-
-/// *value pairs to iterate over*: der Eintrag `index`, `None` dahinter.
-fn form_data_pair<'s>(
-    agent: &mut Agent,
-    scope: &'s Scope,
-    form_data: Local<'_>,
-    index: usize,
-) -> Completion<Option<(Local<'s>, Local<'s>)>> {
-    let cell = slot(agent, scope, form_data, ENTRIES);
-    if index >= entry_count(agent, cell) {
-        return Ok(None);
-    }
-    Ok(Some(entry_at(agent, scope, cell, index)))
+    pair_list::all_pairs(agent, scope, form_data, ENTRIES)
 }
 
 // Konstruktor und Operationen
@@ -243,7 +134,7 @@ fn create_form_data<'s>(
     scope: &'s Scope,
     realm: RealmId,
 ) -> Completion<Local<'s>> {
-    let cell = new_entries(agent, scope, INITIAL_CAPACITY)?;
+    let cell = pair_list::new_list(agent, scope, 0)?;
     create_platform_object(agent, scope, realm, &FORM_DATA, &[cell])
 }
 
@@ -269,7 +160,7 @@ fn construct_form_data<'s>(
     } else {
         return Err(throw_type_error(agent));
     };
-    let cell = new_entries(agent, scope, INITIAL_CAPACITY)?;
+    let cell = pair_list::new_list(agent, scope, 0)?;
     let object = create_platform_object_for(agent, scope, call, &FORM_DATA, &[cell])?;
     let Some(form) = form else {
         return Ok(object);
@@ -312,7 +203,7 @@ fn construct_form_data<'s>(
     };
     let entries = all_entries(agent, scope, list);
     spend_nodes(agent, entries.len())?;
-    replace_entries(agent, scope, object, &entries)?;
+    pair_list::replace_pairs(agent, scope, object, ENTRIES, &entries)?;
     Ok(object)
 }
 
@@ -375,7 +266,7 @@ fn form_data_append<'s>(
 ) -> Completion<Local<'s>> {
     let this = this_object(agent, scope, call, &FORM_DATA)?;
     let (name, value) = entry_arguments(agent, scope, call)?;
-    push_entry(agent, scope, this, name, value)?;
+    pair_list::push_pair(agent, scope, this, ENTRIES, name, value)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -392,22 +283,22 @@ fn form_data_set<'s>(
     spend_nodes(agent, entries.len())?;
     if !entries
         .iter()
-        .any(|&(found, _)| same_name(agent, found, name))
+        .any(|&(found, _)| same_string(agent, found, name))
     {
-        push_entry(agent, scope, this, name, value)?;
+        pair_list::push_pair(agent, scope, this, ENTRIES, name, value)?;
         return Ok(idl::undefined(agent, scope));
     }
     let mut replaced = false;
     let mut kept = Vec::with_capacity(entries.len());
     for (found, old) in entries {
-        if !same_name(agent, found, name) {
+        if !same_string(agent, found, name) {
             kept.push((found, old));
         } else if !replaced {
             kept.push((name, value));
             replaced = true;
         }
     }
-    replace_entries(agent, scope, this, &kept)?;
+    pair_list::replace_pairs(agent, scope, this, ENTRIES, &kept)?;
     Ok(idl::undefined(agent, scope))
 }
 
@@ -434,13 +325,13 @@ fn form_data_delete<'s>(
     spend_nodes(agent, entries.len())?;
     if entries
         .iter()
-        .any(|&(found, _)| same_name(agent, found, name))
+        .any(|&(found, _)| same_string(agent, found, name))
     {
         let kept: Vec<_> = entries
             .into_iter()
-            .filter(|&(found, _)| !same_name(agent, found, name))
+            .filter(|&(found, _)| !same_string(agent, found, name))
             .collect();
-        replace_entries(agent, scope, this, &kept)?;
+        pair_list::replace_pairs(agent, scope, this, ENTRIES, &kept)?;
     }
     Ok(idl::undefined(agent, scope))
 }
@@ -456,7 +347,7 @@ fn values_named<'s>(
     spend_nodes(agent, entries.len())?;
     Ok(entries
         .into_iter()
-        .filter(|&(found, _)| same_name(agent, found, name))
+        .filter(|&(found, _)| same_string(agent, found, name))
         .map(|(_, value)| value)
         .collect())
 }
@@ -598,7 +489,7 @@ fn entry_list_steps<'s>(
                 )?
             }
         };
-        push_entry(agent, scope, form_data, name, value)?;
+        pair_list::push_pair(agent, scope, form_data, ENTRIES, name, value)?;
     }
     let (event, record) = event::create_event(
         agent,

@@ -184,6 +184,7 @@ fn tu<'s>(agent: &mut Agent, scope: &'s Scope, call: &BuiltinCall<'_, '_>) -> Co
 | Callback-Funktion | `to_callback_function` | mit [LegacyTreatNonObjectAsNull] |
 | `sequence<T>` | `to_sequence(agent, scope, wert, umwandlung)` | über `@@iterator`; die Umwandlung je Element gibt der Aufrufer |
 | `sequence<T>` nach einer Auswahl | `to_sequence_from_method(agent, scope, wert, methode, umwandlung)` | mit der Methode für `@@iterator`, die Overloads oder eine Union schon geholt haben, damit der Getter nur einmal läuft (seit 17d) |
+| `record<K, V>` | `to_record(agent, scope, wert, schlüssel, umwandlung)` | seit 21a; `K` ist ein Zeichenkettentyp: die eigenen aufzählbaren Eigenschaften in der Reihenfolge von [[OwnPropertyKeys]], erst der Schlüssel, dann Get und der Wert umgewandelt; ein Symbol als Schlüssel wirft, ein Schlüssel, der nach der Umwandlung schon vorkommt, ersetzt den Wert an der alten Stelle |
 | Dictionary | `dictionary`, `dictionary_member` | erst prüfen, dann die Mitglieder in lexikographischer Reihenfolge lesen, wie 3.2.17 es vorschreibt; die Reihenfolge erzeugt der Generator |
 | `undefined` | `undefined` | |
 
@@ -200,7 +201,7 @@ Umwandlung. Unions wandelt bisher jedes Binding selbst nach Abschnitt
 3.2.24 um (etwa `(boolean or ImportNodeOptions)` in `importNode`).
 Puffertypen und `Promise<T>` als Ergebnis gibt es seit 20d-2b
 ([Paar-Iteratoren und Bytes](#paar-iteratoren-und-bytes-seit-20d-2b));
-`record<K, V>` fehlt noch, und Enumerationen prüft jedes Binding selbst
+seit 21a auch `record<K, V>`. Enumerationen prüft jedes Binding selbst
 (etwa `endings` an `Blob`). Sie kommen in die Laufzeit, wenn das nächste
 Binding sie braucht.
 

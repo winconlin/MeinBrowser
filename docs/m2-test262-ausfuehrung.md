@@ -351,8 +351,9 @@ Objekte es schon mit allen Eigenschaften gibt: `AggregateError/`, `Array/`,
 `Promise/`, `Proxy/`, `Reflect/`, `RegExp/`, `RegExpStringIteratorPrototype/`,
 `Set/`, `SetIteratorPrototype/`, `SharedArrayBuffer/`, `String/`, `StringIteratorPrototype/`,
 `SuppressedError/`, `Symbol/`, `Temporal/`, `TypedArray/`, `TypedArrayConstructors/`, `Uint8Array/`, `WeakMap/`,
-`WeakRef/`, `WeakSet/` und die globalen Funktionen `eval/`, `isFinite/`,
-`isNaN/`, `parseFloat/` und `parseInt/`. Ihre erwarteten Fehlschläge stehen in
+`WeakRef/`, `WeakSet/` und die globalen Funktionen `decodeURI/`,
+`decodeURIComponent/`, `encodeURI/`, `encodeURIComponent/`, `eval/`,
+`isFinite/`, `isNaN/`, `parseFloat/` und `parseInt/`. Ihre erwarteten Fehlschläge stehen in
 `crates/mb-js/src/script/test262/erwartete-fehlschlaege-built-ins.txt`, mit
 Pfaden relativ zu `test/built-ins/`, sonst wie oben. Dass es eine eigene
 Datei ist und nicht die für `language/`, ist eine Lesart von „in denselben
@@ -361,13 +362,13 @@ ein neuer Teil von `built-ins/` ändert nur die zweite. Ein dritter Lauf
 nimmt ebenso die Teile von `test/annexB/built-ins/`, bisher `Date/`,
 `Function/`, `Object/`, `RegExp/` und `String/`, gegen `erwartete-fehlschlaege-annexb-built-ins.txt`.
 
-Von 23.397 Dateien laufen 23.184. Übersprungen werden 213 mit Vorschlägen aus
+Von 23.570 Dateien laufen 23.357. Übersprungen werden 213 mit Vorschlägen aus
 `features.txt`: 89 unter `Promise/`, 61 mit `immutable-arraybuffer`, 29 unter
 `ArrayBuffer/`, elf unter `DataView/`, neun unter `Atomics/`, acht unter `TypedArray/` und je zwei
 unter `TypedArrayConstructors/` und `Uint8Array/`, 35 unter `Error/` mit
 `error-stack-accessor`, 18 unter `Iterator/prototype/join/` mit
 `Iterator.prototype.join` und zehn unter `Temporal/` mit `Intl.Era-monthcode`.
-Es bestehen 22.453 Dateien und 44.644 von 46.085 Varianten:
+Es bestehen 22.584 Dateien und 44.906 von 46.431 Varianten:
 
 | Teil | Dateien | Varianten |
 | --- | ---: | ---: |
@@ -396,7 +397,7 @@ Es bestehen 22.453 Dateien und 44.644 von 46.085 Varianten:
 | `Math/` | 324 von 327 | 648 von 654 |
 | `NativeErrors/` | 94 von 94 | 188 von 188 |
 | `Number/` | 340 von 340 | 680 von 680 |
-| `Object/` | 3.405 von 3.411 | 6.790 von 6.802 |
+| `Object/` | 3.409 von 3.411 | 6.798 von 6.802 |
 | `Promise/` | 643 von 643 | 1.280 von 1.280 |
 | `Proxy/` | 311 von 311 | 607 von 607 |
 | `Reflect/` | 153 von 153 | 306 von 306 |
@@ -416,6 +417,10 @@ Es bestehen 22.453 Dateien und 44.644 von 46.085 Varianten:
 | `WeakMap/` | 141 von 141 | 281 von 281 |
 | `WeakRef/` | 29 von 29 | 58 von 58 |
 | `WeakSet/` | 85 von 85 | 170 von 170 |
+| `decodeURI/` | 39 von 55 | 78 von 110 |
+| `decodeURIComponent/` | 40 von 56 | 80 von 112 |
+| `encodeURI/` | 24 von 31 | 48 von 62 |
+| `encodeURIComponent/` | 24 von 31 | 48 von 62 |
 | `eval/` | 10 von 10 | 20 von 20 |
 | `isFinite/` | 15 von 15 | 30 von 30 |
 | `isNaN/` | 15 von 15 | 30 von 30 |
@@ -472,18 +477,23 @@ wie vielen Jobs `disposeAsync` sein Promise erfüllt. Mit Schritt 16a läuft
 16c weitere 1.448, mit 16d weitere 492, mit 16e-1 weitere 884 und mit 16e-2
 weitere 241; das
 steht im eigenen Abschnitt unten. Mit 16d bestehen auch die acht Dateien unter
-`Date/prototype/toTemporalInstant/`.
-Jede der 722 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
+`Date/prototype/toTemporalInstant/`. Mit Schritt 21a laufen die vier Teile
+für die globalen Funktionen für URIs neu mit: Von 173 Dateien bestehen 127,
+die übrigen 46 erschöpfen die Arbeitsschritte mit Schleifen über große
+Bereiche von Codeeinheiten oder Bytes (etwa alle Zeichen von U+0800 bis
+U+D7FF oder alle Folgen von drei Bytes mit 1110xxxx am Anfang). Unter
+`Object/` bestehen damit die vier Dateien, die die Funktionen lesen oder ihre
+Namen am globalen Objekt erwarten.
+Jede der 764 Dateien außerhalb von `Temporal/`, die noch scheitern, ist einem Grund
 zugeordnet, nach dem Grund, den der Läufer meldet, und den Namen in der
 Datei:
 
 | Dateien | Grund unter `built-ins/` außerhalb von `Temporal/` |
 | ---: | --- |
-| 583 | Die Arbeitsschritte sind erschöpft, siehe unten; 377 davon unter `RegExp/` scheiterten bis Schritt 15 an einer Unicode-Eigenschaft ohne Daten |
+| 629 | Die Arbeitsschritte sind erschöpft, siehe unten; 377 davon unter `RegExp/` scheiterten bis Schritt 15 an einer Unicode-Eigenschaft ohne Daten, 46 sind die Dateien für URIs aus Schritt 21a |
 | 112 | Die Harness `atomicsHelper.js` liest `$262.agent`, das der Host noch nicht hat (alle unter `Atomics/`, siehe unten) |
 | 21 | Das Feature `caller` unter `Function/`: Die Dateien setzen die Erweiterung aus Abschnitt 17.1 voraus |
 | 1 | `RegExp/property-escapes/generated/Script_Extensions_-_Devanagari.js` mit `Test262Error`, siehe unten |
-| 4 | Die globalen Funktionen für URIs fehlen: `15.2.3.3-4-9.js`, `-10.js` und `-11.js` unter `Object/getOwnPropertyDescriptor/` lesen `decodeURI`, `decodeURIComponent` und `encodeURIComponent`, `Object/getOwnPropertyNames/15.2.3.4-4-1.js` erwartet ihre Namen am globalen Objekt |
 | 1 | `Function/prototype/toString/line-terminator-normalisation-CR.js`: ein ReferenceError, obwohl die Datei keinen fehlenden Namen nennt |
 
 Vor Schritt 9a nannten von den 35 Dateien mit einem ReferenceError im Test

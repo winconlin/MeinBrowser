@@ -30,7 +30,6 @@ pub const SOURCES: [Source; 11] = [
         // Die Tests für den HTML-Baumaufbau aus html5lib-tests werden seit
         // einiger Zeit in den WPT gepflegt.
         paths: &[
-            "/url/resources/",
             "/html/syntax/parsing/resources/",
             "/dom/nodes/selectors.js",
             "/dom/nodes/ParentNode-querySelector-All-content.html",
@@ -83,6 +82,7 @@ pub const SOURCES: [Source; 11] = [
             "/html/webappapis/dynamic-markup-insertion/",
             "/html/webappapis/scripting/",
             "/html/webappapis/timers/",
+            "/url/",
             "/webidl/ecmascript-binding/",
             "/xhr/formdata/",
             "/FileAPI/support/Blob.js",
@@ -242,6 +242,10 @@ pub const SOURCES: [Source; 11] = [
             "/test/built-ins/WeakMap/",
             "/test/built-ins/WeakRef/",
             "/test/built-ins/WeakSet/",
+            "/test/built-ins/decodeURI/",
+            "/test/built-ins/decodeURIComponent/",
+            "/test/built-ins/encodeURI/",
+            "/test/built-ins/encodeURIComponent/",
             "/test/built-ins/eval/",
             "/test/built-ins/isFinite/",
             "/test/built-ins/isNaN/",

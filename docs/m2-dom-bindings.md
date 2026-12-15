@@ -62,6 +62,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)), seit 20d-1 `history` |
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
 | `Blob`, `File`, `FormData`, `FormDataEvent` | seit 20d-2b alle Mitglieder außer `Blob.stream()` ([FormData, Blob und File](#formdata-blob-und-file-20d-2b)) |
+| `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
 
 ## Wrapper
 
@@ -1079,6 +1080,57 @@ Umwandlung von `BufferSource` stellt die Laufzeit
   type=file`. Ein Zeilenende für `native` ist unter Windows CR LF, sonst
   LF.
 
+## URL und URLSearchParams (21a)
+
+Seit 21a gibt es `URL` und `URLSearchParams` aus dem URL Standard
+(`bindings/url.rs`) auf dem Parser aus `mb-url`, dazu am `window`
+`webkitURL` als anderen Namen für `URL` ([LegacyWindowAlias]). Die Liste
+von `URLSearchParams` hält dieselbe Liste von Paaren wie `FormData`
+(`bindings/pair_list.rs`); `record<K, V>` für den Konstruktor kommt aus
+der Laufzeit ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).
+
+- **URL.** Der Konstruktor und `URL.parse()` nehmen eine Basis als
+  Zeichenkette; lässt sich eines nicht parsen, wirft der Konstruktor einen
+  TypeError, `parse()` gibt *null* und `canParse()` *false*. Alle Teile
+  sind Attribute mit Settern wie in `mb-url`; `href` wirft beim Setzen
+  einen TypeError, wenn der Wert keine absolute URL ist. `toJSON()` und
+  `toString()` geben `href`.
+- **Speicher.** Ein `URL` hält nur die Serialisierung seiner URL; jeder
+  Getter und Setter außer `href` parst sie neu. Das ergibt dieselbe URL,
+  denn Parser, Serialisierer und Setter sind zusammen idempotent; die
+  Tests von `mb-url` prüfen das für alle URL-Testdaten der WPT, auch nach
+  jedem Setter. So bleibt die URL im Heap, und kein Verzeichnis des Hosts
+  muss wissen, wann der Collector ein `URL` freigibt.
+- **searchParams.** Jedes `URL` hat von Anfang an sein `URLSearchParams`
+  ([SameObject]). Nach `href` und `search` kommt dessen Liste aus der
+  neuen Query; ändert eine Methode die Liste, wird ihre Serialisierung die
+  Query, eine leere keine Query. Wie die WPT
+  (`url-setters-stripping.any.js`) verlangen, zeigt die Liste nach
+  `search` die Query, aus der Tab und Zeilenumbrüche schon entfernt sind.
+- **URLSearchParams.** Der Konstruktor nimmt eine Zeichenkette (ohne `?`
+  am Anfang), eine Folge von Paaren, deren Elemente genau zwei Werte haben
+  müssen, oder ein Objekt als `record`: seine eigenen aufzählbaren
+  Eigenschaften in ihrer Reihenfolge, zwei Schlüssel, die als `USVString`
+  gleich werden, an der Stelle des ersten mit dem Wert des letzten. Ein
+  Objekt mit @@iterator ist eine Folge; die Auswahl holt @@iterator genau
+  einmal. Dazu `size`, `append`, `delete` und `has` mit optionalem Wert,
+  `get`, `getAll`, `set`, `sort` (stabil nach Code-Einheiten der Namen),
+  `toString` und die Iteratoren aus `iterable<USVString, USVString>`, die
+  wie bei `FormData` Änderungen sehen.
+- **Grenzen.** Die Serialisierung einer Liste darf nicht länger werden als
+  die längste Zeichenkette, die in den Heap der Seite passt, sonst ist der
+  Speicher erschöpft, bevor Rust dafür mehr als den halben Heap belegt.
+  Kopien zwischen Heap und Rust und das Sortieren kosten Arbeit nach ihrer
+  Größe.
+- Abweichungen: `createObjectURL` und `revokeObjectURL` fehlen, denn es
+  gibt keine Blob-URLs. `URL` und `URLSearchParams` lassen sich wie in
+  den Browsern nicht klonen.
+
+Mit 21a bekam `mb-js` auch die vier globalen Funktionen für URIs,
+`encodeURI`, `encodeURIComponent`, `decodeURI` und `decodeURIComponent`
+(ECMAScript, Abschnitt 19.2.6), mit `URIError` als Fehler der Engine; viele
+Tests der WPT bauen damit ihre Adressen.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1334,12 +1386,14 @@ Später oder auf anderen Spuren:
   innerhalb der Seite, `unload` beim Entfernen eines `iframe`,
   `visibilitychange` und die Navigation API
 - Aus 20d-2a: der
-  Körper von POST beim Laden (Fetch, M3), `method=dialog`, `URL` und
-  `URLSearchParams`, die Prüfung der Gültigkeit vor dem Absenden und
-  `wrap=hard`
+  Körper von POST beim Laden (Fetch, M3), `method=dialog`, die Prüfung der
+  Gültigkeit vor dem Absenden und `wrap=hard`
 - Aus 20d-2b: `Blob.stream()` (Streams), `FileReader`, Blob-URLs,
   Blob und File in `structuredClone` und `postMessage`, die Auswahl von
   Dateien, `TextEncoder` und `TextDecoder`
+- Aus 21a: `fetch` (die Tests unter `url/`, die ihre Daten damit laden,
+  scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
+  `revokeObjectURL`
 
 ## Prüfung
 
