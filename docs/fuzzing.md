@@ -215,3 +215,15 @@ der binären Darstellung von p − 2. Die Startdateien enthalten den
 Basispunkt, seine nichtkanonische Kodierung mit gesetztem oberstem Bit
 und die Nullkoordinate. Bei einem Nullergebnis muss der Anbieter den
 Vorgang ablehnen und den Ausgabepuffer unverändert lassen.
+
+## ECDSA
+
+Das Ziel `ecdsa` verarbeitet bis zu 4 KiB. Das erste Byte wählt Kurve,
+Hashverfahren und Prüfpfad. Für den Basispunkt als öffentlichen Schlüssel
+berechnet ein Byte-Modell `s = e + r mod n` mit `r = x(G)`. Die Summe
+der Punkte ergibt damit `G` und mit `n − s` den Punkt `−G`. Beide haben
+dieselbe x-Koordinate. Mit `2s mod n` ergibt sich ein Punkt mit anderer
+x-Koordinate, und die Prüfung muss fehlschlagen. Ein zweiter Pfad teilt
+die Eingabe in öffentliche Schlüsselbytes und rohe Signaturbytes. Bei
+einer erfolgreichen Prüfung kontrolliert er die Kodierung, die Grenzen
+für `r` und `s` und die Gleichwertigkeit von `s` und `n − s`.
