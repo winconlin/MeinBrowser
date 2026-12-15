@@ -863,6 +863,9 @@ def main():
     write("x25519", "basispunkt", bytes(range(32)) + bytes([9]) + bytes(31))
     write("x25519", "nichtkanonisch", bytes(range(32)) + bytes([246]) + bytes([255]) * 31)
     write("x25519", "nullkoordinate", bytes(64))
+    write("ecdsa", "p256", bytes([0]))
+    write("ecdsa", "p384", bytes([5]) + b"Nachricht")
+    write("ecdsa", "rohdaten", bytes([8, 65, 4]) + bytes(63) + bytes([1, 0]) + bytes([1]) * 63)
 
 
 if __name__ == "__main__":

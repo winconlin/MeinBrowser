@@ -365,6 +365,8 @@ AES-128 und AES-256 ergänzen den Anbieter als Blockchiffren. Die Byte-Ersetzung
 
 X25519 ergänzt den Anbieter um die Schlüsselvereinbarung mit der Montgomery-Leiter. Die Leiter tauscht Feldglieder mit Bitmasken. Sie verarbeitet auch nichtkanonische Koordinaten und lehnt ein gemeinsames Geheimnis aus lauter Nullbytes ab. [RFC 7748, Januar 2016](https://www.rfc-editor.org/rfc/rfc7748)
 
+ECDSA prüft Signaturen für P-256 und P-384 hinter der Anbieter-Schnittstelle. Der Anbieter prüft die Koordinaten des öffentlichen Schlüssels und die Wertebereiche der Signatur. Er verarbeitet vorab berechnete SHA-2-Hashwerte und rohe Signaturwerte fester Breite. [FIPS 186-5, Februar 2023](https://doi.org/10.6028/NIST.FIPS.186-5) [NIST SP 800-186, Februar 2023](https://doi.org/10.6028/NIST.SP.800-186)
+
 ### 4.12 Speicherung
 
 Ein eigener, absturzsicherer Speicherkern (Schreib-Log plus B-Baum) trägt alles, was dauerhaft gespeichert wird: Cookies, `localStorage`, IndexedDB, Cache API, das Origin Private File System, Verlauf, Lesezeichen, Einstellungen und Erweiterungsspeicher. Passwörter werden zusätzlich mit dem Schlüsselbund des Systems verschlüsselt.
@@ -559,6 +561,8 @@ HKDF wird mit RFC-5869- und NIST-ACVP-Vektoren sowie dem Fuzz-Ziel `hkdf` geprü
 AES und AES-GCM werden mit NIST-CAVP- und ACVP-Vektoren sowie mit den Fuzz-Zielen `aes` und `aes-gcm` geprüft.
 
 X25519 wird mit RFC-7748- und NIST-ACVP-Vektoren sowie mit dem Fuzz-Ziel `x25519` gegen ein unabhängiges Feldmodell geprüft.
+
+ECDSA für P-256 und P-384 wird mit NIST-ACVP- und CAVP-Vektoren sowie mit dem Fuzz-Ziel `ecdsa` gegen algebraische Erwartungen geprüft.
 
 ### 8.4 Restrisiken, ehrlich benannt
 

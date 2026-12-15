@@ -304,3 +304,10 @@ path = "fuzz_targets/x25519.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ecdsa"
+path = "fuzz_targets/ecdsa.rs"
+test = false
+doc = false
+bench = false

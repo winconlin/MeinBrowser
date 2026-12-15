@@ -7,7 +7,8 @@
 //! Die Hashverfahren SHA-256, SHA-384 und SHA-512 folgen FIPS 180-4.
 //! HMAC verwendet diese Verfahren nach FIPS 198-1. HKDF baut nach
 //! RFC 5869 darauf auf. AES-128 und AES-256 folgen FIPS 197.
-//! AES-GCM folgt NIST SP 800-38D. X25519 folgt RFC 7748.
+//! AES-GCM folgt NIST SP 800-38D. X25519 folgt RFC 7748. Die ECDSA-
+//! Signaturprüfung für P-256 und P-384 folgt FIPS 186-5.
 //!
 //! # Konstante Laufzeit
 //!
@@ -55,12 +56,18 @@
 //! gemeinsame Geheimnis werden mit der oben beschriebenen Schranke
 //! überschrieben. Der Ausgabepuffer gehört dem Aufrufer.
 //!
+//! Die ECDSA-Prüfung verarbeitet öffentliche Schlüssel, Hashwerte und
+//! Signaturen. Feldarithmetik und Punktmultiplikation dürfen nach diesen
+//! Werten verzweigen. Die Arbeit bleibt durch die gewählte Kurvengröße
+//! begrenzt. Die Schnittstelle dient ausschließlich der Signaturprüfung.
+//!
 //! Ein Vergleich von [`Digest`] mit `==` hat keine konstante
 //! Laufzeit; für geheime Werte wie MACs ist er nicht gedacht.
 
 #![forbid(unsafe_code)]
 
 mod aes;
+mod ecdsa;
 mod gcm;
 mod hkdf;
 mod hmac;
@@ -74,6 +81,7 @@ mod tests;
 use std::fmt;
 
 pub use aes::AesError;
+pub use ecdsa::{EcdsaCurve, EcdsaError};
 pub use hkdf::{HkdfError, HkdfPrk};
 pub use hmac::{HmacContext, HmacTag};
 pub use x25519::{X25519_BASEPOINT, X25519Error};
@@ -296,6 +304,22 @@ pub trait Provider: Send + Sync {
     ) -> Result<(), X25519Error> {
         Err(X25519Error::Unsupported)
     }
+
+    /// Prüft eine ECDSA-Signatur zu einem Hashwert nach FIPS 186-5.
+    /// Der Schlüssel hat die SEC-1-Form `04 || x || y`, die Signatur
+    /// die Form `r || s`. Zahlen sind Big-Endian und je 32 Bytes (P-256)
+    /// oder 48 Bytes (P-384) lang. Der Aufrufer wählt das für sein
+    /// Protokoll zulässige Hashverfahren. Die Prüfung erwartet öffentliche
+    /// Eingaben und arbeitet mit datenabhängigen Verzweigungen.
+    fn ecdsa_verify(
+        &self,
+        _curve: EcdsaCurve,
+        _public_key: &[u8],
+        _digest: &Digest,
+        _signature: &[u8],
+    ) -> Result<(), EcdsaError> {
+        Err(EcdsaError::Unsupported)
+    }
 }
 
 /// Der eigene Anbieter mit den Verfahren dieses Crates.
@@ -369,5 +393,15 @@ impl Provider for Builtin {
         output: &mut [u8; 32],
     ) -> Result<(), X25519Error> {
         x25519::exchange(private, peer, output)
+    }
+
+    fn ecdsa_verify(
+        &self,
+        curve: EcdsaCurve,
+        public_key: &[u8],
+        digest: &Digest,
+        signature: &[u8],
+    ) -> Result<(), EcdsaError> {
+        ecdsa::verify(curve, public_key, digest, signature)
     }
 }

@@ -277,6 +277,7 @@ pub const SOURCES: [Source; 11] = [
             "/gen-val/json-files/XECDH-SSC-RFC7748/internalProjection.json",
             "/gen-val/json-files/XECDH-keyGen-RFC7748/internalProjection.json",
             "/gen-val/json-files/XECDH-keyVer-RFC7748/internalProjection.json",
+            "/gen-val/json-files/ECDSA-SigVer-FIPS186-5/internalProjection.json",
         ],
     },
     Source {
@@ -307,6 +308,7 @@ pub const SOURCES: [Source; 11] = [
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt128.rsp",
             "/vectors/cryptography_vectors/ciphers/AES/GCM/gcmDecrypt256.rsp",
             "/vectors/cryptography_vectors/asymmetric/X25519/rfc7748.txt",
+            "/vectors/cryptography_vectors/asymmetric/ECDSA/FIPS_186-3/SigVer.rsp",
         ],
     },
 ];
