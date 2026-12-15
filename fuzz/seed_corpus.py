@@ -819,6 +819,17 @@ def main():
           " e.formData.append('h', 'i'); log.push(e.formData.get('up').size); });"
           "log.push([...new FormData(a)].length); onload = function () { a.submit(); };</script>"
           + part.decode() + "<!doctype html><title>Eins</title>")
+    write("page-scripts", "url", "<!doctype html><meta charset=utf-8><body><script>var log = [];"
+          "var u = new URL('../a b?x=1&y=%C3%A4#f', 'https://user:pw@h\u00e9.example:8443/p/q');"
+          "log.push(u.href, u.origin, u.host, u.pathname, u.searchParams.get('y'));"
+          "u.search = '?k=v&k=w'; u.searchParams.append('z', '1 2'); u.searchParams.sort();"
+          "u.hostname = 'other'; u.port = ''; u.hash = ''; u.pathname = '/n'; log.push(String(u));"
+          "var p = new URLSearchParams({ b: 2, a: 1 }); p.set('a', 3); p.delete('b', '2');"
+          "for (var [k, v] of new URLSearchParams([['x', 'y'], ['x', 'z']])) log.push(k + v);"
+          "log.push(p.size, String(p), URL.canParse('nope'), URL.parse('x', 'data:,y'));"
+          "log.push(encodeURIComponent('\u00e4 &'), decodeURI('%41%2F'));"
+          "try { decodeURIComponent('%E0%A4'); } catch (e) { log.push(e.name); }"
+          "try { u.href = 'relativ'; } catch (e) { log.push(e.name); }</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

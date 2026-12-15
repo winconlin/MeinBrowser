@@ -11,11 +11,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
+
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::conversion::{to_number, to_string};
 use crate::heap::{Local, Scope};
 use crate::iterator::{get_iterator_from_method, iterator_step_value};
 use crate::key::{PropertyKey, WellKnownSymbol};
+use crate::object::{get_own_property, own_property_keys};
 use crate::operations::{get, get_method, is_callable};
 use crate::value::{Kind, Value};
 
@@ -456,6 +459,55 @@ pub fn to_sequence_from_method<'s, T>(
         items.push(convert(agent, scope, item)?);
     }
     Ok(items)
+}
+
+/// `record<K, V>` (Abschnitt 3.2.28) mit einem Zeichenkettentyp als `K`,
+/// wie WebIDL es verlangt: die eigenen aufzählbaren Eigenschaften in der
+/// Reihenfolge von [[OwnPropertyKeys]], jeder Schlüssel mit `convert_key`
+/// gewandelt (ein Symbol wirft dabei den TypeError aus ToString), dann
+/// sein Wert mit Get und `convert_value`. Ergibt ein Schlüssel nach der
+/// Umwandlung einen schon vorhandenen, etwa zwei verschiedene einzelne
+/// Surrogate als `USVString`, ersetzt der neue Wert den alten an dessen
+/// Stelle (Infra, *set*). Andere Werte als Objekte werfen einen
+/// TypeError. Jeder Schlüssel wird für den Vergleich kopiert und kostet
+/// Arbeit wie [`string_units_charged`].
+pub fn to_record<'s, V>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    value: Local<'_>,
+    mut convert_key: impl FnMut(&mut Agent, &'s Scope, Local<'s>) -> Completion<Local<'s>>,
+    mut convert_value: impl FnMut(&mut Agent, &'s Scope, Local<'s>) -> Completion<V>,
+) -> Completion<Vec<(Local<'s>, V)>> {
+    if !matches!(agent.heap().get(value).kind(), Kind::Object(_)) {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    let mut result: Vec<(Local<'s>, V)> = Vec::new();
+    let mut positions: BTreeMap<Vec<u16>, usize> = BTreeMap::new();
+    for key in own_property_keys(agent, scope, value)? {
+        let Some(descriptor) = get_own_property(agent, scope, value, key)? else {
+            continue;
+        };
+        if descriptor.enumerable != Some(true) {
+            continue;
+        }
+        let key_value = agent.key_as_value(scope, key)?;
+        let typed_key = convert_key(agent, scope, key_value)?;
+        let property = get(agent, scope, value, key)?;
+        let typed_value = convert_value(agent, scope, property)?;
+        let units = string_units_charged(agent, typed_key)?;
+        match positions.get(&units) {
+            Some(&index) => {
+                if let Some(entry) = result.get_mut(index) {
+                    entry.1 = typed_value;
+                }
+            }
+            None => {
+                positions.insert(units, result.len());
+                result.push((typed_key, typed_value));
+            }
+        }
+    }
+    Ok(result)
 }
 
 /// Schritt 1 der Umwandlung in ein Dictionary (Abschnitt 3.2.19): ob der

@@ -226,6 +226,12 @@ ergeben dieselbe Datei.
 1.783 Dateien in 77 Bereichen, Harness OK in 1.194, bestanden 110 von
 11.964 Untertests (0,9 %). Die meisten bestandenen Untertests haben
 `workers` (51 von 192), `streams` (22 von 1.077) und `html` (10 von 679).
+Am 15.12.2026, nach Schritt 21a, ist die Harness in 1.199 Dateien OK,
+und es bestehen 328 von 12.465 Untertests, vorher 1.194 und 228 von
+12.014: Mit den URI-Funktionen der Engine enden vier Dateien in `fetch/`
+und `url-setters-stripping.any.js` mit OK statt ERROR, und die 100
+Untertests von `json-module/invalid-content-type.any.js`, die ihre
+Adressen mit `encodeURIComponent` bauen, bestehen.
 
 Bei 589 Dateien ist die Harness nicht OK:
 
@@ -292,7 +298,7 @@ nennt.
 
 ### Auswahl
 
-Fünfzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
+Sechzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
 `FileAPI/file/` (seit Schritt 20d-2b), `dom/events/`, `dom/nodes/`,
 `domparsing/` (seit Schritt 20a), `html/browsers/` (seit Schritt 20c;
 davor seit 20b nur
@@ -303,16 +309,17 @@ davor seit 20b nur
 `html/semantics/forms/` (seit Schritt 19d),
 `html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
-`html/webappapis/timers/`, `webidl/ecmascript-binding/` und
-`xhr/formdata/` (seit Schritt 20d-2b). Darin zählt
+`html/webappapis/timers/`, `url/` (seit Schritt 21a),
+`webidl/ecmascript-binding/` und `xhr/formdata/` (seit Schritt 20d-2b).
+Darin zählt
 wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 `/resources/testharness.js` lädt, jede Datei `*.any.js` mit `window` in
 `global=` und jede Datei `*.window.js`; nicht dabei sind Dateien in
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.792 Dateien. Die
-Testdaten enthalten die fünfzehn Bereiche und die 42 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.824 Dateien. Die
+Testdaten enthalten die sechzehn Bereiche und die 42 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -370,29 +377,35 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 14.12.2026
+### Stand am 15.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 260 von 295 | 88,1 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
-| `dom/nodes` | 360 | 339 | 9.541 von 11.283 | 84,5 % |
+| `dom/nodes` | 360 | 339 | 9.543 von 11.283 | 84,5 % |
 | `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
-| `html/browsers` | 659 | 442 | 638 von 1.913 | 33,3 % |
+| `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
-| `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 82 von 193 | 42,4 % |
-| `html/semantics/forms` | 504 | 474 | 2.249 von 5.014 | 44,8 % |
-| `html/semantics/scripting-1` | 493 | 406 | 1.540 von 2.842 | 54,1 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 143 | 175 von 328 | 53,3 % |
-| `html/webappapis/scripting` | 112 | 81 | 192 von 284 | 67,6 % |
+| `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
+| `html/semantics/forms` | 504 | 477 | 2.330 von 5.014 | 46,4 % |
+| `html/semantics/scripting-1` | 493 | 406 | 1.543 von 2.842 | 54,2 % |
+| `html/webappapis/dynamic-markup-insertion` | 155 | 142 | 186 von 333 | 55,8 % |
+| `html/webappapis/scripting` | 112 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `webidl/ecmascript-binding` | 44 | 40 | 211 von 289 | 73,0 % |
-| `xhr/formdata` | 18 | 18 | 77 von 81 | 95,0 % |
-| **alle** | 2.792 | 2.308 | 76.918 von 86.859 | 88,5 % |
+| `url` | 32 | 30 | 478 von 563 | 84,9 % |
+| `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
+| `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
+| **alle** | 2.824 | 2.388 | 77.603 von 87.612 | 88,5 % |
 
-Seit 20d-2b gibt es `FormData`, `Blob` und `File` (siehe unten). Ohne
-die Reflexionstests bestehen 15.997 von 25.557 Untertests (62,6 %). Nach
+Seit 21a gibt es `URL` und `URLSearchParams` (siehe unten). Ohne die
+Reflexionstests bestehen 16.682 von 26.310 Untertests (63,4 %); in den
+fünfzehn Bereichen von vorher sind es 77.125 von 87.049 insgesamt,
+Harness OK in 2.358 Dateien, und ohne die Reflexionstests 16.204 von
+25.747 (62,9 %). Nach 20d-2b, mit `FormData`, `Blob` und `File`, waren es
+76.918 von 86.859 insgesamt in fünfzehn Bereichen, Harness OK in 2.308
+Dateien, und ohne die Reflexionstests 15.997 von 25.557 (62,6 %). Nach
 dem zweiten Teil von 20d, mit dem Absenden von Formularen, waren es
 76.464 von 86.112 insgesamt in zwölf Bereichen, Harness OK in 2.258
 Dateien, und ohne die Reflexionstests 15.543 von 24.810 (62,6 %). Nach dem ersten Teil von
@@ -809,6 +822,36 @@ Was sonst fehlt: `TextEncoder` (`Blob-array-buffer`, `Blob-bytes`),
 (`Blob-stream`, `Blob-textStream`), `DataTransfer` und die Skripte auf
 dem Server, die die Dateien in `send-file-form*` zurückschicken.
 
+Mit `URL` und `URLSearchParams` (21a,
+[m2-dom-bindings.md](m2-dom-bindings.md#url-und-urlsearchparams-21a))
+und den vier URI-Funktionen der Engine (`encodeURI`, `decodeURI` und die
+beiden für Komponenten) kommt der Bereich `url` dazu: Harness OK in 30
+von 32 Dateien, 478 von 563 Untertests. Dort fehlt vor allem `fetch`:
+Elf Dateien laden ihre Testdaten als JSON mit `fetch` und bestehen
+deshalb nichts (`urltestdata.json`, `urltestdata-javascript-only.json`
+und `setters_tests.json` laufen dafür in einem Test von `mb-web` über die
+Bindings ohne Fehler durch), `urlencoded-parser.any.js` verliert 70
+Untertests an `Request` und `Response`, und `idlharness.any.js` endet
+mit ERROR. `javascript-urls.window.js` besteht 3 von 6, weil eine neuere
+Navigation eine wartende `javascript:`-URL ablöst (die Abweichung aus
+20d-1), und `data-uri-fragment.html` läuft in die Zeitgrenze, weil Frames
+keine `data:`-URLs laden. In den alten Bereichen bestehen 207 Untertests
+mehr und Harness OK in 50 Dateien mehr; 60 Dateien bestehen mehr, keine
+weniger. Am meisten gewinnen die Dateien, die das Ergebnis mit `URL` und
+`URLSearchParams` aus der Adresse eines Frames lesen
+(`form-double-submit-*`, `form-submit-action.html` und die vier
+`dirname-*.html`) oder sie mit `new URL` vergleichen
+(`initial-empty-document/`, `promise-job-incumbent.html`), dazu
+`location-protocol-setter.html` mit 47 von 48, das `encodeURI` braucht,
+und vier Dateien in `webidl/ecmascript-binding/`, die `URLSearchParams`
+als Beispiel einer Schnittstelle mit Iterator nehmen. 27 Dateien enden jetzt
+mit TIMEOUT statt OK, weiter ohne bestandenen Untertest, und zwei weitere
+mit TIMEOUT und einem bestandenen statt keinem: Vorher scheiterten sie
+sofort, weil `URL` oder `encodeURIComponent` fehlte; jetzt warten sie auf
+Frames anderer Herkunft, auf Ersetzungen des Servers wie `{{GET[code]}}`
+in `replace-before-load/resources/code-injector.html` oder auf Skripte des
+Servers.
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -847,9 +890,9 @@ Im Dokument:
 - Kein `variant=` und keine `<meta name="variant">`; jede Datei läuft
   einmal, ohne Anfrage in der URL.
 - Keine Rückkehr im Verlauf, kein anderes Dokument im obersten Fenster,
-  keine neuen Fenster, kein Absenden von Formularen, kein `sandbox`, kein
-  `MessageChannel`, keine Dialoge wie `alert`; Tests, die mehr brauchen,
-  laufen in die Zeitgrenze oder scheitern.
+  keine neuen Fenster, kein `sandbox`, kein `MessageChannel`, kein
+  `fetch`, keine Dialoge wie `alert`; Tests, die mehr brauchen, laufen in
+  die Zeitgrenze oder scheitern.
 - Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
 - Keine XML-Dokumente.
@@ -859,5 +902,5 @@ Im Dokument:
 
 Für beide Läufer wären `variant=`, die Ersetzungen des Servers und für die
 Shell Dateien für Module als Modul die nächsten Schritte, im Dokument dazu
-Navigation, Dateien in Frames und Skripte in XML-Dokumenten, wenn
+`fetch`, die Rückkehr im Verlauf und Skripte in XML-Dokumenten, wenn
 `mb-web` sie kann.

@@ -22,6 +22,7 @@ mod navigation;
 mod submission;
 mod token_lists;
 mod ui_events;
+mod urls;
 mod window_names;
 
 use std::collections::BTreeMap;

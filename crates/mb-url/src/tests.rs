@@ -71,6 +71,35 @@ fn set(url: &mut Url, attribute: &str, value: &str) {
     }
 }
 
+/// Prüft, dass die Serialisierung von `url` wieder genau `url` ergibt: alle
+/// Bestandteile gleich, auch der Unterschied zwischen fehlender und leerer
+/// Query, fehlendem und leerem Fragment, fehlendem und leerem Host und
+/// zwischen undurchsichtigem Pfad und Segmenten. Darauf verlässt sich
+/// `URL` in mb-web, das nur die Serialisierung speichert.
+fn check_round_trip(url: &Url, context: &str, failures: &mut Vec<String>) {
+    let href = url.href();
+    match Url::parse(&href, None) {
+        Ok(again) => {
+            let same = again.scheme == url.scheme
+                && again.username == url.username
+                && again.password == url.password
+                && again.host == url.host
+                && again.port == url.port
+                && again.path == url.path
+                && again.query == url.query
+                && again.fragment == url.fragment;
+            if !same {
+                failures.push(format!(
+                    "{context}: <{href}> ergibt neu geparst {again:?} statt {url:?}"
+                ));
+            }
+        }
+        Err(error) => failures.push(format!(
+            "{context}: <{href}> lässt sich nicht parsen: {error}"
+        )),
+    }
+}
+
 /// Endet mit allen Abweichungen auf einmal, damit ein Lauf alles zeigt.
 fn assert_no_failures(name: &str, total: usize, failures: &[String]) {
     assert!(total > 0, "{name}: keine Testfälle");
@@ -107,6 +136,7 @@ fn urltestdata() {
                     continue;
                 }
             };
+            check_round_trip(&url, &format!("<{input}> gegen {base:?}"), &mut failures);
             for attribute in [
                 "href",
                 "origin",
@@ -156,6 +186,11 @@ fn setters() {
             let new_value = string(test, "new_value");
             let mut url = Url::parse(href, None).unwrap_or_else(|error| panic!("{href}: {error}"));
             set(&mut url, attribute, new_value);
+            check_round_trip(
+                &url,
+                &format!("<{href}>.{attribute} = {new_value:?}"),
+                &mut failures,
+            );
             let Some(Value::Object(expected)) = test.get("expected") else {
                 panic!("expected fehlt: {test:?}");
             };

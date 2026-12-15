@@ -579,6 +579,7 @@ pub(super) fn engine_error<'s>(
         ErrorKind::ReferenceError => Intrinsic::ReferenceError,
         ErrorKind::SyntaxError => Intrinsic::SyntaxError,
         ErrorKind::TypeError => Intrinsic::TypeError,
+        ErrorKind::URIError => Intrinsic::URIError,
     };
     let constructor = agent.intrinsic(scope, realm, constructor);
     let undefined = agent.heap().local(scope, Value::UNDEFINED);

@@ -73,6 +73,7 @@ use crate::bindings::ui_events::{
     KEYBOARD_EVENT, MOUSE_EVENT, PAGE_TRANSITION_EVENT, SUBMIT_EVENT, TEXT_EVENT, UI_EVENT,
     WHEEL_EVENT,
 };
+use crate::bindings::url::{URL, URL_SEARCH_PARAMS};
 use crate::bindings::window::WINDOW;
 use crate::page::{BaseTracker, classify_change};
 
@@ -1459,6 +1460,7 @@ pub(super) fn error_name(kind: ErrorKind) -> &'static str {
         ErrorKind::ReferenceError => "ReferenceError",
         ErrorKind::SyntaxError => "SyntaxError",
         ErrorKind::TypeError => "TypeError",
+        ErrorKind::URIError => "URIError",
     }
 }
 
@@ -1615,6 +1617,8 @@ impl Host for WindowHost {
             &BLOB,
             &FILE,
             &FORM_DATA,
+            &URL,
+            &URL_SEARCH_PARAMS,
             &LOCATION,
             &HISTORY,
             &NODE,
@@ -1655,6 +1659,7 @@ impl Host for WindowHost {
         }
         // HTML: `HTMLDocument` ist das Schnittstellenobjekt von `Document`.
         platform::define_legacy_window_alias(agent, scope, realm, "HTMLDocument", &DOCUMENT)?;
+        platform::define_legacy_window_alias(agent, scope, realm, "webkitURL", &URL)?;
         platform::define_legacy_factory_function(
             agent,
             scope,

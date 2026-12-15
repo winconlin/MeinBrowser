@@ -275,6 +275,14 @@ pub enum Intrinsic {
     ParseFloat,
     /// %parseInt% (Abschnitt 19.2.5), zugleich `Number.parseInt`.
     ParseInt,
+    /// %decodeURI% (Abschnitt 19.2.6.1).
+    DecodeUri,
+    /// %decodeURIComponent% (Abschnitt 19.2.6.2).
+    DecodeUriComponent,
+    /// %encodeURI% (Abschnitt 19.2.6.3).
+    EncodeUri,
+    /// %encodeURIComponent% (Abschnitt 19.2.6.4).
+    EncodeUriComponent,
     /// %eval% (Abschnitt 19.2.1); ein Aufruf über den Namen `eval`, der
     /// sie findet, ist ein direktes `eval`.
     Eval,
@@ -372,6 +380,7 @@ impl Intrinsic {
             ErrorKind::ReferenceError => Intrinsic::ReferenceErrorPrototype,
             ErrorKind::SyntaxError => Intrinsic::SyntaxErrorPrototype,
             ErrorKind::TypeError => Intrinsic::TypeErrorPrototype,
+            ErrorKind::URIError => Intrinsic::URIErrorPrototype,
         }
     }
 }
@@ -1013,6 +1022,10 @@ fn set_default_global_bindings(
         ("isNaN", Intrinsic::IsNaN),
         ("parseFloat", Intrinsic::ParseFloat),
         ("parseInt", Intrinsic::ParseInt),
+        ("decodeURI", Intrinsic::DecodeUri),
+        ("decodeURIComponent", Intrinsic::DecodeUriComponent),
+        ("encodeURI", Intrinsic::EncodeUri),
+        ("encodeURIComponent", Intrinsic::EncodeUriComponent),
         ("Atomics", Intrinsic::Atomics),
         ("JSON", Intrinsic::Json),
         ("Math", Intrinsic::Math),

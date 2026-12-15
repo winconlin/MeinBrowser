@@ -5,7 +5,7 @@
 # Untertests; Tabulatoren trennen die Felder. Bei einer Abweichung
 # schreibt `testrunner --testharness --alle --pruefen` die neue Fassung
 # nach target/testrunner/testharness-alle-erwartet.txt.
-# 1783 Dateien, Harness OK in 1194; bestanden 228 von 12014 Untertests
+# 1783 Dateien, Harness OK in 1199; bestanden 328 von 12465 Untertests
 # FileAPI	36	31	0	274
 # IndexedDB	210	190	5	933
 # WebCryptoAPI	133	44	3	903
@@ -29,12 +29,12 @@
 # encoding	37	33	0	1169
 # event-timing	1	1	0	1
 # eventsource	37	36	0	37
-# fetch	184	117	0	1244
+# fetch	184	121	0	1377
 # file-system-access	3	1	0	1
 # fs	21	21	1	188
 # gpc	1	1	0	1
 # hr-time	3	3	0	8
-# html	66	53	10	679
+# html	66	53	110	679
 # infrastructure	8	6	4	12
 # intervention-reporting	1	1	0	1
 # js	9	9	0	17
@@ -65,7 +65,7 @@
 # subresource-integrity	1	0	0	0
 # timing-entrytypes-registry	1	0	0	1
 # ua-client-hints	2	2	0	9
-# url	24	21	0	228
+# url	24	22	0	546
 # urlpattern	7	7	0	8
 # user-timing	21	19	0	60
 # wasm	100	87	1	861
@@ -734,8 +734,8 @@ fetch/api/credentials/authentication-redirection.any.js	ERROR	0	0
 fetch/api/credentials/cookies.any.js	OK	0	7
 fetch/api/headers/header-setcookie.any.js	OK	0	24
 fetch/api/headers/header-values-last-event-id.any.js	OK	0	1
-fetch/api/headers/header-values-normalize.any.js	ERROR	0	0
-fetch/api/headers/header-values.any.js	ERROR	0	0
+fetch/api/headers/header-values-normalize.any.js	OK	0	62
+fetch/api/headers/header-values.any.js	OK	0	8
 fetch/api/headers/headers-basic.any.js	OK	0	23
 fetch/api/headers/headers-casing.any.js	OK	0	4
 fetch/api/headers/headers-combine.any.js	OK	0	6
@@ -747,12 +747,12 @@ fetch/api/headers/headers-record.any.js	OK	0	13
 fetch/api/headers/headers-structure.any.js	ERROR	0	0
 fetch/api/idlharness.https.any.js	OK	0	1
 fetch/api/redirect/redirect-back-to-original-origin.any.js	ERROR	0	0
-fetch/api/redirect/redirect-count.any.js	ERROR	0	0
+fetch/api/redirect/redirect-count.any.js	OK	0	10
 fetch/api/redirect/redirect-empty-location.any.js	OK	0	2
 fetch/api/redirect/redirect-keepalive.any.js	ERROR	0	0
 fetch/api/redirect/redirect-keepalive.https.any.js	ERROR	0	0
 fetch/api/redirect/redirect-location-escape.tentative.any.js	OK	0	5
-fetch/api/redirect/redirect-location.any.js	ERROR	0	2
+fetch/api/redirect/redirect-location.any.js	OK	0	55
 fetch/api/redirect/redirect-method.any.js	ERROR	0	1
 fetch/api/redirect/redirect-mode.any.js	ERROR	0	0
 fetch/api/redirect/redirect-origin.any.js	ERROR	0	0
@@ -903,7 +903,7 @@ html/infrastructure/safe-passing-of-structured-data/shared-array-buffers/seriali
 html/infrastructure/safe-passing-of-structured-data/shared-array-buffers/serialization-via-notifications-api.any.js	OK	0	2
 html/semantics/scripting-1/the-script-element/import-attributes/dynamic-import-with-attributes-argument.any.js	OK	2	3
 html/semantics/scripting-1/the-script-element/json-module/charset-bom.any.js	OK	0	3
-html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js	OK	0	100
+html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js	OK	100	100
 html/semantics/scripting-1/the-script-element/json-module/non-object.any.js	OK	0	5
 html/semantics/scripting-1/the-script-element/json-module/repeated-imports.any.js	OK	0	8
 html/semantics/scripting-1/the-script-element/microtasks/checkpoint-importScripts.any.js	OK	0	1
@@ -1175,7 +1175,7 @@ url/idlharness.any.js	OK	0	1
 url/url-constructor.any.js	ERROR	0	0
 url/url-origin.any.js	OK	0	1
 url/url-searchparams.any.js	OK	0	4
-url/url-setters-stripping.any.js	ERROR	0	2
+url/url-setters-stripping.any.js	OK	0	320
 url/url-setters.any.js	ERROR	0	0
 url/url-statics-canparse.any.js	OK	0	8
 url/url-statics-parse.any.js	OK	0	8
