@@ -45,6 +45,8 @@ fn validity_states_follow_the_controls() {
                 "$('mails').value = 'a@b,,c@d'; flags($('mails'))",
                 "typeMismatch",
             ),
+            // Leer bleibt ein optionales Feld gültig, auch mit `multiple`.
+            ("$('mails').value = ''; flags($('mails'))", "valid"),
             ("flags($('url'))", "valid"),
             (
                 "$('url').value = 'kein url'; flags($('url'))",

@@ -505,9 +505,14 @@ impl Document {
         let multiple = self.has_attribute(input, "multiple");
         let mismatch = match kind {
             InputKind::Url => !value.is_empty() && !is_absolute_url(value),
-            InputKind::Email if multiple => email_values(value)
-                .iter()
-                .any(|address| !is_valid_email(&address.code_units().collect::<Vec<_>>())),
+            // Ein leerer Wert ist eine leere Liste; nur leere Einträge in
+            // einer Liste sind falsch.
+            InputKind::Email if multiple => {
+                !value.is_empty()
+                    && email_values(value)
+                        .iter()
+                        .any(|address| !is_valid_email(&address.code_units().collect::<Vec<_>>()))
+            }
             InputKind::Email => {
                 !value.is_empty() && !is_valid_email(&value.code_units().collect::<Vec<_>>())
             }
