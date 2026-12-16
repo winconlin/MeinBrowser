@@ -830,6 +830,19 @@ def main():
           "log.push(encodeURIComponent('\u00e4 &'), decodeURI('%41%2F'));"
           "try { decodeURIComponent('%E0%A4'); } catch (e) { log.push(e.name); }"
           "try { u.href = 'relativ'; } catch (e) { log.push(e.name); }</script>")
+    write("page-scripts", "encoding", "<!doctype html><meta charset=utf-8><body><script>var log = [];"
+          "var e = new TextEncoder(); var bytes = e.encode('a\\u00e4\\u20ac\\ud83d\\ude00\\ud800');"
+          "log.push(e.encoding, bytes.length);"
+          "var target = new Uint8Array(6); var r = e.encodeInto('x\\u20ac\\ud83d\\ude00', target);"
+          "log.push(r.read, r.written);"
+          "var d = new TextDecoder('utf-8', { fatal: false }); log.push(d.decode(bytes.subarray(0, 4), { stream: true }));"
+          "log.push(d.decode(bytes.subarray(4), { stream: true }) + d.decode());"
+          "var j = new TextDecoder('iso-2022-jp'); [27, 36, 66, 36, 34, 27, 40, 66].forEach("
+          "function (b) { log.push(j.decode(new Uint8Array([b]), { stream: true })); }); log.push(j.decode());"
+          "log.push(new TextDecoder('utf-16be').decode(new Uint8Array([254, 255, 0, 65]).buffer));"
+          "log.push(new TextDecoder('shift_jis').decode(new DataView(new Uint8Array([130, 160]).buffer)));"
+          "try { new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([255])); } catch (x) { log.push(x.name); }"
+          "try { new TextDecoder('replacement'); } catch (x) { log.push(x.name); }</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

@@ -58,7 +58,8 @@ pub use crate::builtins::structured_clone::{
 };
 pub use buffer_source::{
     array_buffer_bytes, buffer_source_bytes, bytes_fit, create_array_buffer, create_uint8_array,
-    is_buffer_source, promise_from_result, promise_rejected_with, promise_resolved_with,
+    is_allow_shared_buffer_source, is_buffer_source, promise_from_result, promise_rejected_with,
+    promise_resolved_with, uint8_array_length, write_uint8_array,
 };
 pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
 pub(crate) use dom_exception::{MESSAGE as DOM_EXCEPTION_MESSAGE, NAME as DOM_EXCEPTION_NAME};

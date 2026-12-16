@@ -383,5 +383,17 @@ mod tests {
              https://user:pw@other/n?k=v&k=w&z=1+2,xy,xz,1,a=3,false,,\
              %C3%A4%20%26,A%2F,URIError,TypeError"
         );
+
+        // TextEncoder und TextDecoder: UTF-8 mit einem einzelnen Surrogat,
+        // `encodeInto` in einen zu kleinen Puffer, ein Zeichen über zwei
+        // Stücke, ISO-2022-JP Byte für Byte mit Escape-Folgen, eine
+        // Byte-Order-Mark in UTF-16BE und die Fehler (Schritt 21b).
+        let mut page = seed("encoding");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "utf-8,13,2,4,a\u{e4},\u{20ac}\u{1f600}\u{fffd},,,,,\u{3042},,,,,A,\u{3042},\
+             TypeError,RangeError"
+        );
     }
 }

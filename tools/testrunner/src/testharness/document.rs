@@ -48,12 +48,13 @@ const MAX_ROUNDS: usize = 100_000;
 /// WPT: ein Verzeichnis mit `/` am Ende samt allen Unterverzeichnissen,
 /// sonst die Dateien eines Verzeichnisses, deren Namen so beginnen (die
 /// Tests für spiegelnde Attribute, `html/dom/reflection-*.html`).
-pub const DOCUMENT_AREAS: [&str; 16] = [
+pub const DOCUMENT_AREAS: [&str; 17] = [
     "FileAPI/blob/",
     "FileAPI/file/",
     "dom/events/",
     "dom/nodes/",
     "domparsing/",
+    "encoding/",
     "html/browsers/",
     "html/dom/reflection-",
     "html/semantics/embedded-content/the-iframe-element/",

@@ -63,6 +63,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
 | `Blob`, `File`, `FormData`, `FormDataEvent` | seit 20d-2b alle Mitglieder außer `Blob.stream()` ([FormData, Blob und File](#formdata-blob-und-file-20d-2b)) |
 | `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
+| `TextEncoder`, `TextDecoder` | seit 21b alle Mitglieder ([TextEncoder und TextDecoder](#textencoder-und-textdecoder-21b)) |
 
 ## Wrapper
 
@@ -1131,6 +1132,41 @@ Mit 21a bekam `mb-js` auch die vier globalen Funktionen für URIs,
 (ECMAScript, Abschnitt 19.2.6), mit `URIError` als Fehler der Engine; viele
 Tests der WPT bauen damit ihre Adressen.
 
+## TextEncoder und TextDecoder (21b)
+
+Seit 21b gibt es `TextEncoder` und `TextDecoder` aus dem Encoding
+Standard (`bindings/encoding.rs`) auf den Kodierungen aus `mb-encoding`.
+
+- **TextEncoder.** `encode()` gibt die Bytes von UTF-8 in einem neuen
+  `Uint8Array`; einzelne Surrogate werden bei der Umwandlung in
+  `USVString` zu U+FFFD. `encodeInto()` schreibt so viele ganze Zeichen,
+  wie in das `Uint8Array` passen, auch eines über einem
+  `SharedArrayBuffer`, und gibt ein neues Objekt mit `read` (gelesene
+  Code-Units) und `written` (geschriebene Bytes). Ein Puffer, der wachsen
+  kann, gibt wie bei jedem Typ ohne [AllowResizable] einen TypeError.
+- **TextDecoder.** Der Konstruktor nimmt jedes Label aus dem Standard
+  außer denen von *replacement*, sonst wirft er einen RangeError;
+  `encoding` gibt den Namen der Kodierung in Kleinbuchstaben. `decode()`
+  nimmt `ArrayBuffer`, `SharedArrayBuffer` und Sichten auf beide. Mit
+  `fatal` wirft ein Fehler in den Bytes einen TypeError, sonst wird er zu
+  U+FFFD. Ohne `ignoreBOM` fällt bei UTF-8, UTF-16BE und UTF-16LE eine
+  Byte-Order-Mark am Anfang weg, auch wenn sie erst mit einem späteren
+  Stück kommt.
+- **stream.** Mit `stream: true` hebt `decode()` den Dekodierer für den
+  nächsten Aufruf auf. Sein Zustand samt zurückgelegter Bytes kommt als
+  Bytes aus `mb-encoding` (`Decoder::state`) und steht als Zeichenkette
+  aus Code-Units unter 256 in einem Platz des Objekts; der nächste Aufruf
+  baut daraus den Dekodierer wieder (`Decoder::from_state`), der Zustände
+  ablehnt, die es nicht geben kann. So bleibt alles im Heap, und kein
+  Verzeichnis des Hosts muss wissen, wann der Collector einen
+  `TextDecoder` freigibt. Die Tests von `mb-encoding` prüfen für alle
+  Kodierungen, dass ein Dekodierer nach einem Abbild nach jedem Byte
+  dasselbe ausgibt wie ohne.
+- **Grenzen.** Kopien zwischen Heap und Rust kosten Arbeit nach ihrer
+  Größe, wie bei `ArrayBuffer`.
+- Abweichungen: `TextDecoderStream` und `TextEncoderStream` fehlen, denn
+  es gibt noch keine Streams.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1390,10 +1426,11 @@ Später oder auf anderen Spuren:
   Gültigkeit vor dem Absenden und `wrap=hard`
 - Aus 20d-2b: `Blob.stream()` (Streams), `FileReader`, Blob-URLs,
   Blob und File in `structuredClone` und `postMessage`, die Auswahl von
-  Dateien, `TextEncoder` und `TextDecoder`
+  Dateien
 - Aus 21a: `fetch` (die Tests unter `url/`, die ihre Daten damit laden,
   scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
   `revokeObjectURL`
+- Aus 21b: `TextDecoderStream` und `TextEncoderStream` (Streams)
 
 ## Prüfung
 
@@ -1539,7 +1576,11 @@ Später oder auf anderen Spuren:
   `FormData` mit allen Methoden, Overloads und Iteratoren, `formdata` mit
   Listener und Handler, `InvalidStateError` und `FormDataEvent`, das
   Absenden mit Einträgen und Dateien aus `formdata` und die Grenze für die
-  Bytes der Dateien.
+  Bytes der Dateien. Seit 21b (`dom_tests/encodings.rs`) `TextEncoder`
+  mit einzelnen Surrogaten, `encodeInto()` in zu kleine, abgelöste und
+  verschobene Sichten, `TextDecoder` mit Labels, Namen und allen Fehlern
+  der Argumente, `fatal`, Byte-Order-Marks mit und ohne `ignoreBOM` und
+  das Dekodieren in Stücken, auch Byte für Byte.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

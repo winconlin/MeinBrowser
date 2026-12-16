@@ -1667,8 +1667,10 @@ static PAIRS_OBJECT: Builtin = Builtin {
     behaviour: construct_pairs,
 };
 static PAIRS_OPERATIONS: [Builtin; 1] = [entry("add", 2, pairs_add)];
-static PAIRS_STATIC: [Builtin; 4] = [
+static PAIRS_STATIC: [Builtin; 6] = [
     entry("copy", 1, pairs_copy),
+    entry("copyShared", 1, pairs_copy_shared),
+    entry("fill", 2, pairs_fill),
     entry("range", 3, pairs_range),
     entry("later", 1, pairs_later),
     entry("refuse", 0, pairs_refuse),
@@ -1780,6 +1782,48 @@ fn pairs_copy<'s>(
     }
     let bytes = buffer_source_bytes(agent, scope, source)?;
     create_uint8_array(agent, scope, call.realm, &bytes)
+}
+
+/// `static Uint8Array copyShared(AllowSharedBufferSource source)`
+fn pairs_copy_shared<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let source = call.argument(agent, scope, 0);
+    if !is_allow_shared_buffer_source(agent, scope, source)? {
+        return Err(throw_type_error(agent));
+    }
+    let bytes = buffer_source_bytes(agent, scope, source)?;
+    create_uint8_array(agent, scope, call.realm, &bytes)
+}
+
+/// `static unsigned long fill(octet value, [AllowShared] Uint8Array
+/// destination)`: füllt die Sicht mit `value` und gibt ihre Länge.
+fn pairs_fill<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let value = call.argument(agent, scope, 0);
+    let value = to_long(agent, scope, value, Integer::Wrap)?;
+    let destination = call.argument(agent, scope, 1);
+    let Some(length) = uint8_array_length(agent, scope, destination)? else {
+        return Err(throw_type_error(agent));
+    };
+    let byte = u8::try_from(value & 0xFF).unwrap_or(0);
+    write_uint8_array(agent, scope, destination, &vec![byte; length])?;
+    // Mehr, als hineinpasst, schreibt es nicht.
+    write_uint8_array(
+        agent,
+        scope,
+        destination,
+        &vec![0; length.saturating_add(1)],
+    )?;
+    Ok(agent.heap().local(
+        scope,
+        Value::number(f64::from(u32::try_from(length).unwrap_or(0))),
+    ))
 }
 
 /// `static ArrayBuffer range(ArrayBuffer buffer, long offset, long length)`
@@ -1917,8 +1961,27 @@ fn buffer_sources_copy_and_create_buffers() {
             "new Uint8Array(Pairs.range(new Uint8Array([1, 2, 3, 4]).buffer, 1, 2)).join() === '2,3'",
             "Pairs.range(new Uint8Array([1]).buffer, 1, 2).byteLength === 0",
             "Pairs.range(new Uint8Array([1]), 0, 1).byteLength === 0",
+            "Pairs.copyShared(new Uint8Array(new SharedArrayBuffer(2)).fill(9)).join() === '9,9'",
+            "Pairs.copyShared(new SharedArrayBuffer(1)).join() === '0'",
+            "Pairs.copyShared(new Uint8Array([3, 4]).subarray(1)).join() === '4'",
+            "var s = new Uint8Array(new SharedArrayBuffer(4)); \
+             Pairs.fill(7, s.subarray(1, 3)) === 2 && s.join() === '0,7,7,0'",
+            "var a = new Uint8Array(new ArrayBuffer(4), 1); Pairs.fill(258, a) === 3 && \
+             new Uint8Array(a.buffer).join() === '0,2,2,2'",
+            "var d = new ArrayBuffer(4); var dv = new Uint8Array(d); d.transfer(); Pairs.fill(1, dv) === 0",
         ],
     );
+    for source in [
+        "Pairs.copyShared(new SharedArrayBuffer(2, { maxByteLength: 4 }))",
+        "Pairs.copyShared(new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 })))",
+        "Pairs.copyShared('x')",
+        "Pairs.fill(1, new Uint8ClampedArray(2))",
+        "Pairs.fill(1, new Uint16Array(2))",
+        "Pairs.fill(1, new DataView(new ArrayBuffer(2)))",
+        "Pairs.fill(1, new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 })))",
+    ] {
+        assert_eq!(run(&mut agent, realm, source), "TypeError", "{source}");
+    }
     for source in [
         "Pairs.copy(new ArrayBuffer(2, { maxByteLength: 4 }))",
         "Pairs.copy(new Uint8Array(new ArrayBuffer(2, { maxByteLength: 4 })))",
