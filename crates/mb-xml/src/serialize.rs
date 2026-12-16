@@ -465,12 +465,14 @@ impl<'d, 'w> Serializer<'d, 'w> {
         Ok(())
     }
 
-    /// *the serialization of the ID*: in `'`, wenn `"` darin steht.
+    /// Ein Bezeichner des Doctype in `"`, auch wenn `"` darin steht (DOM
+    /// Parsing, *XML serializing a DocumentType node*, Schritte 6 und 8). So
+    /// erwarten es die WPT (`domparsing/xml-serialization.xhtml`) und
+    /// Chrome; Firefox nähme dann `'`.
     fn push_id(&mut self, id: &DomString) -> Result<()> {
-        let quote = if contains(id, "\"") { "'" } else { "\"" };
-        self.push_str(quote)?;
+        self.push_str("\"")?;
         self.push(id)?;
-        self.push_str(quote)
+        self.push_str("\"")
     }
 
     /// *XML serializing an Element node*.

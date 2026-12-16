@@ -878,6 +878,22 @@ def main():
           "try { $('x').stepUp(); } catch (e) { log.push(e.name); }"
           "try { $('n').valueAsNumber = -Infinity; } catch (e) { log.push(e.name); }"
           "try { $('d').valueAsDate = {}; } catch (e) { log.push(e.name); }</script>")
+    write("page-scripts", "xml-documents", b"<!doctype html><body><script>var log = [];</script>"
+          b"<iframe src=1.xhtml onload=\"log.push('load', this.contentDocument.contentType)\"></iframe>"
+          b"<iframe src=3.xml></iframe><iframe src=4.svg></iframe>"
+          b"<script>onload = function () { log.push(frames[1].document.documentElement.localName,"
+          b" frames[2].document.contentType, frames[0].document.querySelectorAll('p').length); };</script>"
+          + part + b"<?xml version='1.0'?><!DOCTYPE html [<!ENTITY e 'Entit&#228;t'>]>"
+          b"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>&e;</p>"
+          b"<script>parent.log.push(document.querySelector('p').textContent);"
+          b" try { document.write('x'); } catch (e) { parent.log.push(e.name); }</script>"
+          b"<script src='2.js'/><iframe/><script><![CDATA[parent.log.push(frames.length < 2);"
+          b" document.body.remove();]]></script><p>weiter</p>"
+          b"<svg xmlns='http://www.w3.org/2000/svg'><script>parent.log.push('svg')</script></svg>"
+          b"</body></html>"
+          + part + b"parent.log.push('extern', document.body.childNodes.length);"
+          + part + b"<r><x/>"
+          + part + b"<svg xmlns='http://www.w3.org/2000/svg'/>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

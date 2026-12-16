@@ -4,8 +4,9 @@
 //!
 //! Die Eingabe hat das Format des Ziels `page`: Teil 0 ist das Dokument
 //! `0.html`, Teil `N` kommt für jede URL unter dem Ursprung, deren Pfad mit
-//! `N` beginnt, für externe Skripte, Module, Stylesheets und Bilder. Eine
-//! Seite aus XML führt keine Skripte aus; dafür gibt es `page`.
+//! `N` beginnt, für externe Skripte, Module, Stylesheets, Bilder und
+//! Frames. Einen Frame mit einer XML-Endung, etwa `1.xhtml`, liest der
+//! XML-Parser mit Skripten; eine Seite aus XML ohne Skripte prüft `page`.
 
 use std::hint::black_box;
 
@@ -422,6 +423,18 @@ mod tests {
              0.9,2027-01-01,2028-01,2027-W01,00:00,\
              10:54:10.944,275760-09-13T00:00,,2020-02,\
              InvalidStateError,TypeError,TypeError"
+        );
+
+        // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
+        // `document.write`, externem `<script/>`, einem `iframe` davor und
+        // einem Skript, das das offene `body` herausnimmt; ein kaputtes
+        // XML zeigt `parsererror`, SVG-Skripte laufen nicht (Schritt 21d).
+        let mut page = seed("xml-documents");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "Entit\u{e4}t,InvalidStateError,extern,3,true,load,application/xhtml+xml,\
+             parsererror,image/svg+xml,0"
         );
     }
 }

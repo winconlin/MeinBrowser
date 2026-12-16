@@ -410,3 +410,259 @@ fn scripts_are_marked_as_parsed() {
     );
     assert!(document.take_post_connection().is_empty());
 }
+
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
+
+/// Liest `text` mit [`DocumentParser`] und Pausen an Skripten in ein neues
+/// Dokument; vor jedem Fortsetzen ruft es `at_pause` mit der Pause.
+fn parse_pausing(
+    text: &str,
+    mut at_pause: impl FnMut(&mut Document, Pause),
+) -> (Document, Vec<Pause>, Option<XmlError>) {
+    let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+    parser.pause_at_scripts();
+    parser.pause_at_connections();
+    let mut document = Document::new();
+    let mut pauses = Vec::new();
+    loop {
+        let pause = parser.resume(&mut document);
+        pauses.push(pause);
+        if pause == Pause::Finished {
+            break;
+        }
+        at_pause(&mut document, pause);
+    }
+    (document, pauses, parser.error())
+}
+
+fn local_names(document: &Document, node: NodeId) -> Vec<String> {
+    document
+        .children(node)
+        .map(|child| match document.element(child) {
+            Some(element) => element.local_name.to_string_lossy(),
+            None => format!("#{}", data(document, child)),
+        })
+        .collect()
+}
+
+#[test]
+fn parser_pauses_after_html_scripts() {
+    let text = format!(
+        "<html xmlns='{XHTML}'><script>a&amp;b</script><p/>\
+         <script src='x'/><svg xmlns='http://www.w3.org/2000/svg'><script>c</script></svg>\
+         <s:script xmlns:s='urn:x'>d</s:script></html><!--e-->"
+    );
+    let mut seen = Vec::new();
+    let (document, pauses, error) = parse_pausing(&text, |document, pause| {
+        let Pause::Script(script) = pause else {
+            return;
+        };
+        let html = document.document_element(document.root()).expect("html");
+        // Das Skript ist ganz gelesen, das Markup danach noch nicht.
+        seen.push((
+            document
+                .text_content(script)
+                .map(|text| text.to_string_lossy()),
+            local_names(document, html),
+        ));
+    });
+    assert_eq!(error, None);
+    assert_eq!(pauses.len(), 3, "{pauses:?}");
+    assert_eq!(
+        seen,
+        [
+            (Some("a&b".to_owned()), vec!["script".to_owned()]),
+            (
+                Some(String::new()),
+                vec!["script".to_owned(), "p".to_owned(), "script".to_owned()]
+            ),
+        ]
+    );
+    let html = document.document_element(document.root()).expect("html");
+    assert_eq!(
+        local_names(&document, html),
+        ["script", "p", "script", "svg", "script"]
+    );
+    assert_eq!(local_names(&document, document.root()), ["html", "#e"]);
+}
+
+#[test]
+fn script_as_root_element_pauses_before_the_epilog() {
+    let text = format!("<script xmlns='{XHTML}'>1</script><!--nach-->");
+    let mut comments = Vec::new();
+    let (document, pauses, error) = parse_pausing(&text, |document, _| {
+        comments.push(document.children(document.root()).count());
+    });
+    assert_eq!(error, None);
+    assert!(matches!(
+        pauses.as_slice(),
+        [Pause::Script(_), Pause::Finished]
+    ));
+    assert_eq!(comments, [1]);
+    assert_eq!(local_names(&document, document.root()), ["script", "#nach"]);
+}
+
+#[test]
+fn scripts_may_change_the_tree_between_pauses() {
+    let text = format!("<html xmlns='{XHTML}'><body><script/><p>x</p></body></html><?pi?>");
+    let mut body = None;
+    let (document, _, error) = parse_pausing(&text, |document, pause| {
+        if !matches!(pause, Pause::Script(_)) {
+            return;
+        }
+        // Das Skript nimmt das Wurzelelement heraus und setzt ein neues ein.
+        let root = document.root();
+        let html = document.document_element(root).expect("html");
+        body = document.first_child(html);
+        document.remove(html);
+        let other =
+            document.create_element(Some(Namespace::Html), DomString::from("div"), Vec::new());
+        assert!(document.append(root, other).is_ok());
+    });
+    assert_eq!(error, None);
+    // Der Parser baut im herausgenommenen Element weiter.
+    let body = body.expect("body");
+    assert_eq!(local_names(&document, body), ["script", "p"]);
+    assert_eq!(local_names(&document, document.root()), ["div", "#"]);
+}
+
+#[test]
+fn parser_pauses_when_frames_are_inserted() {
+    let text = format!("<html xmlns='{XHTML}'><iframe/><p/></html>");
+    let mut frames = Vec::new();
+    let (_, pauses, error) = parse_pausing(&text, |document, pause| {
+        if pause == Pause::Connected {
+            let html = document.document_element(document.root()).expect("html");
+            assert_eq!(local_names(document, html), ["iframe"]);
+            frames.extend(document.take_post_connection());
+        }
+    });
+    assert_eq!(error, None);
+    assert_eq!(pauses, [Pause::Connected, Pause::Finished]);
+    assert_eq!(frames.len(), 1);
+}
+
+#[test]
+fn parser_builds_into_another_document() {
+    let mut document = Document::new();
+    let frame = document.create_document(false, mb_dom::ContentType::ApplicationXhtmlXml, false);
+    let mut parser = DocumentParser::new(
+        format!("<html xmlns='{XHTML}'><a/></html>").as_bytes(),
+        &Options::default(),
+    );
+    parser.build_into(frame);
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert_eq!(parser.error(), None);
+    assert_eq!(parser.encoding(), Some(Encoding::Utf8));
+    assert_eq!(document.children(document.root()).count(), 0);
+    let html = document.document_element(frame).expect("html");
+    assert_eq!(document.node_document(html), Some(frame));
+    let a = document.first_child(html).expect("a");
+    assert_eq!(document.node_document(a), Some(frame));
+}
+
+#[test]
+fn resuming_without_pauses_builds_the_same_tree() {
+    let texts = [
+        format!(
+            "<?xml version='1.0'?><!DOCTYPE html [<!ENTITY e '<b>&#38;amp;</b>'>]><html xmlns='{XHTML}'>&e;<script>1</script><![CDATA[x]]></html>"
+        ),
+        "<a><b></a>".to_owned(),
+        "<a/><b/>".to_owned(),
+        "".to_owned(),
+    ];
+    for text in texts {
+        let parsed = parse(text.as_bytes(), &Options::default());
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished);
+        assert_eq!(parser.error(), parsed.error, "{text}");
+        let expected =
+            serialize_children(&parsed.document, parsed.document.root(), false, &mut |_| {
+                true
+            });
+        let built = serialize_children(&document, document.root(), false, &mut |_| true);
+        assert_eq!(built, expected, "{text}");
+    }
+}
+
+#[test]
+fn undecodable_documents_stay_empty() {
+    let mut parser = DocumentParser::new(
+        b"<?xml version='1.0' encoding='x-unbekannt'?><a/>",
+        &Options::default(),
+    );
+    let mut document = Document::new();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert_eq!(parser.encoding(), None);
+    assert!(parser.error().is_some());
+    assert_eq!(document.children(document.root()).count(), 0);
+}
+
+#[test]
+fn byte_limit_ends_the_document() {
+    let mut text = format!("<html xmlns='{XHTML}'>");
+    for _ in 0..1000 {
+        text.push_str("<p>Text</p>");
+    }
+    text.push_str("</html>");
+    let read = |limit: u64| {
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        parser.limit_bytes(limit);
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished);
+        let html = document.document_element(document.root()).expect("html");
+        (
+            parser.error().map(|error| error.message),
+            document.children(html).count(),
+        )
+    };
+    assert_eq!(read(u64::MAX), (None, 1000));
+    let (error, count) = read(20_000);
+    assert_eq!(error, Some("das Dokument braucht zu viel Speicher"));
+    assert!(count > 10 && count < 1000, "{count}");
+    // Entitäten dürfen nicht mehr Text einsetzen, als in die Grenze passt.
+    let bomb = "<!DOCTYPE a [<!ENTITY a 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'>\
+                <!ENTITY b '&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;'>\
+                <!ENTITY c '&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;'>]><a>&c;</a>";
+    let mut parser = DocumentParser::new(bomb.as_bytes(), &Options::default());
+    parser.limit_bytes(10_000);
+    let mut document = Document::new();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert_eq!(
+        parser.error().map(|error| error.message),
+        Some("Entitäten setzen zu viel Text ein")
+    );
+    assert!(parse(bomb.as_bytes(), &Options::default()).error.is_none());
+}
+
+#[test]
+fn byte_limit_counts_the_nodes_before_pauses_and_after_the_root() {
+    let spaces = " ".repeat(100_000);
+    let comments = "<!--x-->".repeat(10_000);
+    let documents = [
+        // Der Text kommt erst mit dem Endtag des Wurzelelements in den Baum.
+        format!("<r>{spaces}</r>"),
+        // Der Text des Skripts kommt direkt vor der Pause in den Baum.
+        format!("<html xmlns='{XHTML}'><script>{spaces}</script></html>"),
+        // Knoten im Epilog.
+        format!("<r/>{comments}"),
+    ];
+    for text in &documents {
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        parser.pause_at_scripts();
+        parser.limit_bytes(2000);
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished, "{text:.40}");
+        assert_eq!(
+            parser.error().map(|error| error.message),
+            Some("das Dokument braucht zu viel Speicher"),
+            "{text:.40}"
+        );
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        parser.pause_at_scripts();
+        let mut document = Document::new();
+        while parser.resume(&mut document) != Pause::Finished {}
+        assert!(parser.error().is_none(), "{text:.40}");
+    }
+}

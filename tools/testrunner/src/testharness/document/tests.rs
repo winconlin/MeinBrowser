@@ -353,7 +353,10 @@ fn document_tests_are_chosen_like_the_manifest() {
     assert!(!is_document_test("dom/support/a.html", harness));
     assert!(!is_document_test("dom/nodes/a-manual.html", harness));
     assert!(!is_document_test("dom/nodes/a.sub.html", harness));
-    assert!(!is_document_test("dom/nodes/a.xhtml", harness));
+    // Seit 21d laufen Seiten aus XHTML mit, aus SVG noch nicht.
+    assert!(is_document_test("dom/nodes/a.xhtml", harness));
+    assert!(is_document_test("dom/nodes/a.xht", harness));
+    assert!(!is_document_test("dom/nodes/a.svg", harness));
     assert!(is_document_test("dom/a.any.js", "test(() => {});"));
     assert!(is_document_test(
         "dom/a.any.js",

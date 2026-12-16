@@ -27,6 +27,7 @@ mod urls;
 mod validation;
 mod value_as;
 mod window_names;
+mod xml_documents;
 
 use std::collections::BTreeMap;
 

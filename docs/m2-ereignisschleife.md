@@ -89,6 +89,19 @@ vorher auf anderem Weg navigiert oder das Fenster des Formulars ein
 anderes Dokument zeigt
 ([m2-dom-bindings.md](m2-dom-bindings.md#absenden-von-formularen-20d-2a)).
 
+Seit 21d liest der XML-Parser (`mb_xml::DocumentParser`) Dateien mit
+den Endungen `.xml`, `.xhtml`, `.xht` und `.svg`, als Seite wie in einem
+Frame. Er hält ebenso nach jedem HTML-`script` an (`Pause::Script`, nach
+dem End-Tag oder einem `<script/>`) und nach jedem Element mit Schritten
+nach dem Einfügen (`Pause::Connected`), und dann geschieht dasselbe wie
+beim HTML-Parser. Den Parser leiht die Seite nicht aus
+(`Scripts::run_parser_script_steps` statt `run_parser_script`), denn
+`document.write()` und `open()` werfen in XML-Dokumenten. Neu zu parsen
+gibt es nichts, weil die Kodierung vor dem ersten Element feststeht. Ein
+fataler Fehler beendet das Parsen wie das Dateiende; dann zeigt das
+Dokument nur noch die Meldung
+([m2-dom-bindings.md](m2-dom-bindings.md#xml-dokumente-21d)).
+
 - Es läuft ein `script` im Dokument mit Quelltext oder `src`, dessen
   `type` und `language` es klassisch machen, ohne `nomodule`, und mit
   einem alten `for` und `event` nur für `window` und `onload`, dazu jedes
@@ -404,7 +417,7 @@ seit 20d-1 `history`.
 - `window.open` und `document.open()`, während das Dokument aus dem Netz
   geparst wird, ohne dass eines seiner Skripte läuft (den Parser
   abzubrechen fehlt)
-- Skripte in XML-Dokumenten und das `script` von SVG
+- das `script` von SVG
 - Laden über das Netz, und damit auch Stylesheets, auf die ein Skript
   warten muss (*has a style sheet that is blocking scripts*)
 - `requestAnimationFrame`, `performance.now` und das Darstellen zwischen

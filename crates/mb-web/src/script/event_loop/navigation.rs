@@ -24,9 +24,13 @@
 //! aus den Bytes, ohne Angabe gilt die des Elternfensters (*encoding
 //! sniffing algorithm*, Schritt 8). `srcdoc` ist schon Text, und sein
 //! Dokument bleibt ohne DOCTYPE im No-Quirks-Modus (*iframe srcdoc
-//! document*). Danach kommt *the end* wie im obersten Fenster: `defer`,
-//! `DOMContentLoaded`, und wenn nichts mehr aufhält, `load` und `pageshow`
-//! am Fenster des Frames und `load` an seinem `iframe`.
+//! document*). Geholte Dateien mit einer XML-Endung
+//! ([`crate::page::xml_content_type`]) liest der XML-Parser in ein
+//! XML-Dokument (*page load processing model for XML files*); er hält
+//! ebenso an HTML-`script` und an `iframe` an. Danach kommt *the end* wie
+//! im obersten Fenster: `defer`, `DOMContentLoaded`, und wenn nichts mehr
+//! aufhält, `load` und `pageshow` am Fenster des Frames und `load` an
+//! seinem `iframe`.
 
 #![forbid(unsafe_code)]
 
@@ -42,7 +46,8 @@ use mb_js::value::Kind;
 use mb_url::Url;
 
 use super::Scripts;
-use crate::page::BaseTracker;
+use crate::bindings::dom_parsing::show_parse_error;
+use crate::page::{BaseTracker, xml_content_type};
 use crate::script::element::{self, Prepared};
 use crate::script::frames::{
     NavigationTarget, REALM_STEPS, iframe_load_event_steps, matches_about_blank, retire_window,
@@ -67,6 +72,13 @@ enum Input {
 enum DocumentBase {
     Fetched(bool),
     About(Option<Url>),
+}
+
+/// Der Parser eines Frames: der HTML-Parser oder, für Dateien mit einer
+/// XML-Endung, der XML-Parser.
+enum FrameParser {
+    Html(Box<DocumentParser>),
+    Xml(mb_xml::DocumentParser),
 }
 
 /// Die Einstellungen des Parsers eines Frames.
@@ -275,19 +287,43 @@ impl Scripts {
             .parent
             .and_then(|parent| self.host.window(parent))
             .map_or(Encoding::Utf8, |parent| parent.encoding());
-        let mut parser = match &input {
-            Input::Text(text) => DocumentParser::new(text.code_points(), OPTIONS),
-            Input::Bytes(bytes) => DocumentParser::from_bytes(bytes, fallback, OPTIONS),
+        // Bis M3 MIME-Typen bringt, entscheidet die Endung.
+        let xml = match &input {
+            Input::Bytes(_) => xml_content_type(&url),
+            Input::Text(_) => None,
         };
+        let content_type = xml.unwrap_or(ContentType::TextHtml);
         let document =
             self.host
                 .document
                 .borrow_mut()
-                .create_document(true, ContentType::TextHtml, false);
-        self.prepare_parser(&mut parser, document, srcdoc);
+                .create_document(xml.is_none(), content_type, false);
+        let (parser, encoding) = match &input {
+            Input::Bytes(bytes) if xml.is_some() => {
+                let mut parser = mb_xml::DocumentParser::new(bytes, &mb_xml::Options::default());
+                parser.build_into(document);
+                parser.pause_at_scripts();
+                parser.pause_at_connections();
+                parser.limit_bytes(self.host.parser_limit);
+                let encoding = parser.encoding().unwrap_or(Encoding::Utf8);
+                (FrameParser::Xml(parser), encoding)
+            }
+            Input::Bytes(bytes) => {
+                let mut parser = DocumentParser::from_bytes(bytes, fallback, OPTIONS);
+                self.prepare_parser(&mut parser, document, srcdoc);
+                let encoding = parser.encoding();
+                (FrameParser::Html(Box::new(parser)), encoding)
+            }
+            Input::Text(text) => {
+                let mut parser = DocumentParser::new(text.code_points(), OPTIONS);
+                self.prepare_parser(&mut parser, document, srcdoc);
+                let encoding = parser.encoding();
+                (FrameParser::Html(Box::new(parser)), encoding)
+            }
+        };
         let info = DocumentInfo {
             url,
-            encoding: parser.encoding(),
+            encoding,
             base,
         };
         let window = if window.is_initial_blank() {
@@ -312,7 +348,12 @@ impl Scripts {
             Input::Bytes(bytes) => Some(bytes),
             Input::Text(_) => None,
         };
-        self.parse_frame(&window, parser, bytes.as_deref(), srcdoc);
+        match parser {
+            FrameParser::Html(parser) => {
+                self.parse_frame(&window, *parser, bytes.as_deref(), srcdoc);
+            }
+            FrameParser::Xml(parser) => self.parse_xml_frame(&window, parser),
+        }
     }
 
     /// Gibt dem Fenster `window` das Dokument `document`. Das alte wird
@@ -411,25 +452,12 @@ impl Scripts {
             let pause = parser.resume(&mut self.host.document.borrow_mut());
             match pause {
                 Pause::Script(node) => {
-                    // *tree construction*, „text“, `</script>`: erst die
-                    // Mikroaufgaben, dann das Skript.
-                    self.host
-                        .document
-                        .borrow_mut()
-                        .perform_microtask_checkpoint();
-                    self.run_post_connection();
-                    if self.stopped || !window.is_active() {
-                        return;
-                    }
-                    let base = self.host.module_base(window);
-                    let prepared = {
-                        let mut document = self.host.document.borrow_mut();
-                        let scripting = document.node_document(node) == Some(window.document());
-                        element::prepare(&mut document, node, &base, scripting)
+                    // *tree construction*, „text“, `</script>`.
+                    let (prepared, base) = match self.prepare_parser_script(window, node) {
+                        Some(Some(prepared)) => prepared,
+                        Some(None) => continue,
+                        None => return,
                     };
-                    if prepared == Prepared::Skip {
-                        continue;
-                    }
                     match self.run_parser_script(window, parser, node, prepared, &base) {
                         Some(back) => parser = back,
                         None => return,
@@ -462,6 +490,76 @@ impl Scripts {
                 Pause::Finished => break,
             }
         }
+        self.finish_frame_parsing(window);
+    }
+
+    /// Parst das XML-Dokument des Frames `window` wie
+    /// [`Scripts::parse_frame`]: Der XML-Parser hält an jedem HTML-`script`
+    /// (HTML, „Parsing XML documents“, *when the element's end tag is
+    /// subsequently parsed*) und an jedem `iframe` an. Den Parser leiht
+    /// niemand aus, weil `document.write()` in einem XML-Dokument wirft.
+    /// Nach einem fatalen Fehler zeigt das Dokument nur noch `parsererror`.
+    fn parse_xml_frame(&mut self, window: &Rc<WindowState>, mut parser: mb_xml::DocumentParser) {
+        loop {
+            if self.stopped || !window.is_active() {
+                return;
+            }
+            let pause = parser.resume(&mut self.host.document.borrow_mut());
+            match pause {
+                mb_xml::Pause::Script(node) => {
+                    let (prepared, base) = match self.prepare_parser_script(window, node) {
+                        Some(Some(prepared)) => prepared,
+                        Some(None) => continue,
+                        None => return,
+                    };
+                    self.run_parser_script_steps(window, node, prepared, &base);
+                }
+                mb_xml::Pause::Connected => self.run_post_connection(),
+                mb_xml::Pause::Finished => break,
+            }
+        }
+        if let Some(error) = parser.error() {
+            show_parse_error(
+                &mut self.host.document.borrow_mut(),
+                window.document(),
+                &error,
+            );
+        }
+        self.finish_frame_parsing(window);
+    }
+
+    /// Am Ende eines `script` des Parsers im Frame `window`: erst die
+    /// Mikroaufgaben und die gemeldeten Schritte nach dem Einfügen, dann
+    /// bereitet es `node` vor (*prepare the script element*). Gibt das
+    /// Vorbereitete mit der Basis-URL zurück, innen `None`, wenn das Skript
+    /// nicht läuft, und außen `None`, wenn das Parsen enden muss, weil die
+    /// Seite angehalten hat oder das Fenster seinen Browsing-Kontext
+    /// verloren hat.
+    fn prepare_parser_script(
+        &mut self,
+        window: &Rc<WindowState>,
+        node: NodeId,
+    ) -> Option<Option<(Prepared, Url)>> {
+        self.host
+            .document
+            .borrow_mut()
+            .perform_microtask_checkpoint();
+        self.run_post_connection();
+        if self.stopped || !window.is_active() {
+            return None;
+        }
+        let base = self.host.module_base(window);
+        let prepared = {
+            let mut document = self.host.document.borrow_mut();
+            let scripting = document.node_document(node) == Some(window.document());
+            element::prepare(&mut document, node, &base, scripting)
+        };
+        Some((prepared != Prepared::Skip).then_some((prepared, base)))
+    }
+
+    /// Nach dem Dateiende im Frame `window`: die letzten Mikroaufgaben und
+    /// Schritte nach dem Einfügen, dann *the end*.
+    fn finish_frame_parsing(&mut self, window: &Rc<WindowState>) {
         self.host
             .document
             .borrow_mut()
