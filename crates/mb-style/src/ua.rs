@@ -6,7 +6,7 @@
 //! eigenen `@namespace`-Regel. Bisher gelten die Blöcke für alle Dokumente,
 //! die für den *quirks mode*, für HTML-Dokumente und für die Kodierung
 //! ISO-8859-8 sowie die *presentational hints*. Es fehlen die Stile im
-//! Shadow Tree von `details` (es gibt noch keine Shadow Trees) und die für
+//! Shadow Tree von `details` (Stile je Shadow Tree kommen mit M4) und die für
 //! die Darstellungsarten von `select`. Die Zuordnung von Attributen zu
 //! Eigenschaften, die der Standard in Prosa beschreibt, steht in [`hints`],
 //! bisher nur für `width` und `height`.

@@ -20,7 +20,11 @@
 //!
 //! Fokussiert ist entweder ein Element oder der Viewport des Dokuments
 //! ([`mb_dom::Document::focused`]). Was fokussierbar ist, entscheidet
-//! [`mb_dom::Document::is_focusable_area`] ohne Layout. Der Fokuswechsel
+//! [`mb_dom::Document::is_focusable_area`] ohne Layout; ein Shadow Host mit
+//! `delegatesFocus` gibt den Fokus an ein Element in seinem Shadow Tree
+//! weiter. `activeElement` an Dokument und `ShadowRoot` sieht das
+//! fokussierte Element so, wie der eigene Baum es sieht (*retarget*): im
+//! Dokument etwa den äußersten Host statt eines Elements darin. Der Fokuswechsel
 //! (*focus update steps*) schickt `blur` und `focusout` an das alte
 //! Element und `focus` und `focusin` an das neue, jeweils mit dem anderen
 //! als `relatedTarget`; `focusout` und `focusin` steigen auf, wie Browser
@@ -34,7 +38,7 @@
 
 use std::rc::Rc;
 
-use mb_dom::NodeId;
+use mb_dom::{NodeId, NodeKind};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::BuiltinCall;
 use mb_js::heap::{Local, Scope};
@@ -45,6 +49,7 @@ use super::element::HTML_ELEMENT;
 use super::event;
 use super::event_target::dispatch;
 use super::node::{this_node, wrap_option};
+use super::shadow_root::SHADOW_ROOT;
 use super::ui_events;
 use super::{boolean, measure, null};
 use crate::script::host::WindowHost;
@@ -94,32 +99,67 @@ pub(crate) fn blur<'s>(
     Ok(idl::undefined(agent, scope))
 }
 
-/// `activeElement`: das fokussierte Element, sonst `body` oder das
-/// Wurzelelement.
+/// `activeElement` am Dokument: das fokussierte Element, so wie es das
+/// Dokument sieht, sonst `body` oder das Wurzelelement.
 pub(crate) fn get_active_element<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, this) = this_node(agent, scope, call, &DOCUMENT)?;
+    active_element(agent, scope, &host, this)
+}
+
+/// `activeElement` an einem `ShadowRoot`: das fokussierte Element, wenn
+/// es in diesem Shadow Tree liegt oder darin Host eines liegt, das den
+/// Fokus hat; sonst *null*.
+pub(crate) fn get_shadow_active_element<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, this) = this_node(agent, scope, call, &SHADOW_ROOT)?;
+    active_element(agent, scope, &host, this)
+}
+
+/// *DocumentOrShadowRoot*, `activeElement`: Der Anker des fokussierten
+/// Bereichs, *retarget* gegen `this`; liegt er dann nicht in dem Baum, dessen
+/// Wurzel `this` ist, *null*. Ist er das Dokument (der Viewport hat den
+/// Fokus), sein `body` oder Wurzelelement.
+fn active_element<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &Rc<WindowHost>,
+    this: NodeId,
+) -> Completion<Local<'s>> {
     // Nur das Dokument des Fensters hat einen Fokus; in den anderen ist
     // das Dokument selbst der Kandidat.
-    let main = host.document.borrow().root() == this;
+    let main = host.document.borrow().document_of(this) == host.document.borrow().root();
     let focused = if main {
-        current_focus(agent, &host)?
+        current_focus(agent, host)?
     } else {
         None
     };
-    let active = match focused {
-        Some(element) => Some(element),
-        None => {
-            let document = host.document.borrow();
+    let active = {
+        let document = host.document.borrow();
+        let candidate = match focused {
+            Some(element) => {
+                measure(agent, |work| document.measure_ancestors(this, work))?;
+                document.retarget(element, Some(this))
+            }
+            None => document.document_of(this),
+        };
+        if document.root_of(candidate) != this {
+            None
+        } else if document.kind(candidate) == Some(NodeKind::Document) {
             document
-                .body(this)
-                .or_else(|| document.document_element(this))
+                .body(candidate)
+                .or_else(|| document.document_element(candidate))
+        } else {
+            Some(candidate)
         }
     };
-    wrap_option(agent, scope, &host, active)
+    wrap_option(agent, scope, host, active)
 }
 
 /// `hasFocus()`: Das Dokument des Fensters ist immer sein aktives, und
@@ -153,8 +193,10 @@ fn current_focus(agent: &Agent, host: &WindowHost) -> Completion<Option<NodeId>>
     Ok(None)
 }
 
-/// *focusing steps* für ein Element: Ist es nicht fokussierbar oder schon
-/// fokussiert, geschieht nichts.
+/// *focusing steps* für ein Element: Fokussiert wird das Element selbst
+/// oder, für einen Shadow Host mit `delegatesFocus`, sein *focus delegate*
+/// ([`mb_dom::Document::focus_target`]). Gibt es keinen oder hat der schon
+/// den Fokus, geschieht nichts.
 fn focusing_steps(
     agent: &mut Agent,
     scope: &Scope,
@@ -165,14 +207,18 @@ fn focusing_steps(
         let document = host.document.borrow();
         measure(agent, |work| document.measure_ancestors(target, work))?;
     }
-    if !host.document.borrow().is_focusable_area(target) {
-        return Ok(());
-    }
     let old = current_focus(agent, host)?;
-    if old == Some(target) {
+    let new = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.focus_target(target, old, work))?
+    };
+    let Some(new) = new else {
+        return Ok(());
+    };
+    if old == Some(new) {
         return Ok(());
     }
-    focus_update(agent, scope, host, old, Some(target))
+    focus_update(agent, scope, host, old, Some(new))
 }
 
 /// *focus update steps* ohne Frames: Beide Ketten enden am Dokument, das

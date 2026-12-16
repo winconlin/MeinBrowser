@@ -6,6 +6,11 @@
 //! aus WebKit: Scheitert etwa `a > b c` an einem Vorfahren für `b`, muss kein
 //! weiterer Vorfahr für `c` mehr probiert werden.
 //!
+//! Aus einem Shadow Tree heraus ist der Host der Elternknoten des Shadow
+//! Root, aber ohne Merkmale: Ihn treffen nur `:host` und `:host()`. Als
+//! Subjekt trifft `:host` nie, denn Stile je Shadow Tree kommen erst mit
+//! der Darstellung (M4).
+//!
 //! Ein Durchgang über viele Elemente ([`MatchingPass`]) merkt sich, was sich
 //! wiederholt: die Ergebnisse von Listen in Pseudoklassen, die über das
 //! Element hinausgehen, und die Stellen unter den Geschwistern je
@@ -293,7 +298,18 @@ enum Outcome {
 /// in Frage kommt.
 struct Frame {
     index: usize,
-    candidate: Option<NodeId>,
+    candidate: Option<Candidate>,
+}
+
+/// Ein Element, gegen das ein Verbundselektor abgeglichen wird. Den Host
+/// eines Shadow Tree sieht ein Selektor aus dem Shadow Tree heraus als
+/// Elternknoten des Shadow Root, aber ohne Merkmale (*featureless*, CSS
+/// Scoping §3.1.1): Ihn treffen nur `:host` und `:host()`, und über ihm
+/// gibt es nichts mehr.
+#[derive(Clone, Copy)]
+struct Candidate {
+    node: NodeId,
+    featureless: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -424,7 +440,11 @@ impl<'c, 'd> Matcher<'c, 'd> {
             return false;
         };
         let mut stack = Vec::new();
-        let mut returned = self.enter(selector, last, node, &mut stack);
+        let subject = Candidate {
+            node,
+            featureless: false,
+        };
+        let mut returned = self.enter(selector, last, subject, &mut stack);
         loop {
             if self.exhausted() {
                 return false;
@@ -481,13 +501,16 @@ impl<'c, 'd> Matcher<'c, 'd> {
         self,
         selector: &Selector,
         index: usize,
-        node: NodeId,
+        candidate: Candidate,
         stack: &mut Vec<Frame>,
     ) -> Option<Outcome> {
-        let matched = selector
-            .compounds
-            .get(index)
-            .is_some_and(|compound| self.compound(compound, node));
+        let matched = selector.compounds.get(index).is_some_and(|compound| {
+            if candidate.featureless {
+                self.featureless_host(compound, candidate.node)
+            } else {
+                self.compound(compound, candidate.node)
+            }
+        });
         if !matched {
             return Some(Outcome::RestartFromClosestLaterSibling);
         }
@@ -499,22 +522,54 @@ impl<'c, 'd> Matcher<'c, 'd> {
         };
         stack.push(Frame {
             index,
-            candidate: self.next_candidate(node, combinator),
+            candidate: self.next_candidate(candidate, combinator),
         });
         None
     }
 
-    /// Der nächste Kandidat für den Verbundselektor links von `combinator`.
-    fn next_candidate(self, node: NodeId, combinator: Combinator) -> Option<NodeId> {
+    /// Der nächste Kandidat für den Verbundselektor links von `combinator`:
+    /// vom Kind eines Shadow Root aus dessen Host ohne Merkmale, über dem
+    /// es dann nichts mehr gibt.
+    fn next_candidate(self, candidate: Candidate, combinator: Combinator) -> Option<Candidate> {
+        if candidate.featureless {
+            return None;
+        }
+        let node = candidate.node;
         match combinator {
-            Combinator::Descendant | Combinator::Child => self
-                .document
-                .parent(node)
-                .filter(|&parent| self.document.element(parent).is_some()),
+            Combinator::Descendant | Combinator::Child => {
+                let parent = self.document.parent(node)?;
+                if self.document.element(parent).is_some() {
+                    return Some(Candidate {
+                        node: parent,
+                        featureless: false,
+                    });
+                }
+                self.document.shadow_host(parent).map(|host| Candidate {
+                    node: host,
+                    featureless: true,
+                })
+            }
             Combinator::NextSibling | Combinator::SubsequentSibling => {
-                self.previous_element_sibling(node)
+                self.previous_element_sibling(node).map(|node| Candidate {
+                    node,
+                    featureless: false,
+                })
             }
         }
+    }
+
+    /// Ein Verbundselektor gegen den Host ohne Merkmale: Er passt nur, wenn
+    /// er allein aus `:host` und `:host()` besteht und jedes `:host()` mit
+    /// seinem Argument den Host selbst trifft.
+    fn featureless_host(self, compound: &Compound, host: NodeId) -> bool {
+        if !self.spend(1) || compound.is_empty() {
+            return false;
+        }
+        compound.iter().all(|simple| match simple {
+            Simple::PseudoClass(PseudoClass::Host(None)) => true,
+            Simple::PseudoClass(PseudoClass::Host(Some(argument))) => self.compound(argument, host),
+            _ => false,
+        })
     }
 
     fn previous_element_sibling(self, node: NodeId) -> Option<NodeId> {
@@ -659,6 +714,9 @@ impl<'c, 'd> Matcher<'c, 'd> {
             PseudoClass::Target => self.context.target == Some(node),
             PseudoClass::Scope | PseudoClass::Nesting(None) => self.is_scope(node),
             PseudoClass::Nesting(Some(list)) => self.nesting(list, node),
+            // Außerhalb seines Shadow Tree ist kein Element ein Host im Sinn
+            // von `:host` (siehe `featureless_host`).
+            PseudoClass::Host(_) => false,
             // Ohne Nutzer und Fokus trifft keine Nutzeraktion zu.
             PseudoClass::Hover
             | PseudoClass::Active

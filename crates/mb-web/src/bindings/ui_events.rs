@@ -213,6 +213,45 @@ const DETAIL: usize = 7;
 const WHICH: usize = 8;
 /// `relatedTarget` von `FocusEvent` und `MouseEvent`.
 const RELATED_TARGET: usize = 9;
+
+/// Ob das Ereignis ein `relatedTarget` hat (`FocusEvent`, `MouseEvent`);
+/// für alle anderen ist es im DOM immer *null*.
+pub(crate) fn has_related_target(agent: &Agent, event: Local<'_>) -> bool {
+    implements(agent, event, &FOCUS_EVENT) || implements(agent, event, &MOUSE_EVENT)
+}
+
+/// Das `relatedTarget` des Ereignisses, `None` für *null* und für
+/// Ereignisse ohne.
+pub(crate) fn related_target<'s>(
+    agent: &Agent,
+    scope: &'s Scope,
+    event: Local<'_>,
+    record: Local<'_>,
+) -> Option<Local<'s>> {
+    if !has_related_target(agent, event) {
+        return None;
+    }
+    let value = cell_get(agent, scope, record, RELATED_TARGET);
+    (!agent.heap().get(value).is_null()).then_some(value)
+}
+
+/// Setzt das `relatedTarget` eines Ereignisses, von dem der Aufrufer weiß,
+/// dass es eines hat ([`has_related_target`]).
+pub(crate) fn store_related_target(agent: &Agent, record: Local<'_>, value: Local<'_>) {
+    cell_set(agent, record, RELATED_TARGET, value);
+}
+
+/// Setzt das `relatedTarget` eines Ereignisses, das eines hat.
+pub(crate) fn set_related_target(
+    agent: &Agent,
+    event: Local<'_>,
+    record: Local<'_>,
+    value: Local<'_>,
+) {
+    if has_related_target(agent, event) {
+        cell_set(agent, record, RELATED_TARGET, value);
+    }
+}
 const SCREEN_X: usize = 10;
 const SCREEN_Y: usize = 11;
 const CLIENT_X: usize = 12;

@@ -70,6 +70,9 @@ fn specificity() {
         ("::before", (0, 0, 1)),
         ("a:hover::before:hover", (0, 2, 2)),
         ("::slotted(.a)", (0, 1, 1)),
+        (":host", (0, 1, 0)),
+        (":host(.a#b)", (1, 2, 0)),
+        (":host(div) > p", (0, 1, 2)),
         (".a.a", (0, 2, 0)),
     ] {
         let list = parse(selector).unwrap_or_else(|_| panic!("ungültig: {selector}"));
@@ -106,6 +109,11 @@ fn validity() {
         ":dir(ltr)",
         "::-webkit-thing()",
         "a,",
+        ":host()",
+        ":host(div p)",
+        ":host(::before)",
+        ":host-context(div)",
+        "::before:host",
     ] {
         assert!(parse(selector).is_err(), "gültig: {selector}");
     }
@@ -124,6 +132,9 @@ fn validity() {
         "[a|=b]",
         "|a",
         "*|*",
+        ":host",
+        ":HOST(.a:not(.b))",
+        ":host > a",
     ] {
         assert!(parse(selector).is_ok(), "ungültig: {selector}");
     }
@@ -509,4 +520,65 @@ fn spent_budget_stops_matching() {
     let budget = Budget::with_cancel(u64::MAX, cancel);
     assert!(select_within(&document, "div", &budget).is_empty());
     assert_eq!(budget.exhausted(), Some(Exhausted::Cancelled));
+}
+
+/// `:host` trifft den Host nur aus seinem Shadow Tree heraus, dort ohne
+/// Merkmale und als oberster Vorfahr; als Subjekt und von außen nie.
+#[test]
+fn host_from_its_shadow_tree() {
+    let mut document = document("<div id=h class=x><p id=light></p></div>");
+    let mut host = None;
+    let mut current = document.first_child(document.root());
+    while let Some(node) = current {
+        if document
+            .element(node)
+            .and_then(|element| element.attribute("id"))
+            .is_some_and(|id| *id == *"h")
+        {
+            host = Some(node);
+        }
+        current = document.following(node, document.root());
+    }
+    let host = host.expect("Host");
+    let shadow = document
+        .attach_shadow(host, mb_dom::ShadowRoot::new(mb_dom::ShadowRootMode::Open))
+        .expect("Shadow Root");
+    let inner = document.create_element(
+        Some(mb_dom::Namespace::Html),
+        DomString::from("p"),
+        vec![mb_dom::Attribute::new(
+            DomString::from("id"),
+            DomString::from("inner"),
+        )],
+    );
+    document.append(shadow, inner).expect("Einfügen");
+    let found = |selector: &str| -> Vec<String> {
+        let list = parse(selector).unwrap_or_else(|_| panic!("ungültig: {selector}"));
+        list.scope_match(shadow, &MatchingContext::new(&document))
+            .into_iter()
+            .map(|node| {
+                document
+                    .element(node)
+                    .and_then(|element| element.attribute("id"))
+                    .map_or_else(|| "-".to_owned(), DomString::to_string_lossy)
+            })
+            .collect()
+    };
+    assert_eq!(found(":host > p"), ["inner"]);
+    assert_eq!(found(":host p"), ["inner"]);
+    assert_eq!(found(":host(.x) > p"), ["inner"]);
+    assert_eq!(found(":host(#h.x) p"), ["inner"]);
+    assert!(found(":host(.y) > p").is_empty());
+    // Ohne Merkmale: weder Typ noch Klasse treffen den Host, und über ihm
+    // gibt es nichts.
+    assert!(found("div > p").is_empty());
+    assert!(found(".x p").is_empty());
+    assert!(found(":host.x > p").is_empty());
+    assert!(found("body :host p").is_empty());
+    assert!(found("body p").is_empty());
+    // Von außen und als Subjekt ist kein Element ein Host im Sinn von
+    // `:host`, und der Shadow Tree liegt nicht im Dokument.
+    assert!(select(&document, ":host").is_empty());
+    assert!(select(&document, ":host > p").is_empty());
+    assert_eq!(select(&document, "div > p"), ["light"]);
 }

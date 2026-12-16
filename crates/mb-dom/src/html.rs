@@ -535,8 +535,9 @@ impl Document {
         Some(self.heading_offset(element).saturating_add(level).min(9))
     }
 
-    /// „Get an element's computed heading offset“. Shadow Roots gibt es noch
-    /// nicht.
+    /// „Get an element's computed heading offset“ über die Vorfahren im
+    /// *flat tree*: von einem Shadow Root weiter zu seinem Host. Bis zu den
+    /// Slots (22b) ist der Elternknoten eines Kindes eines Host der Host.
     fn heading_offset(&self, element: NodeId) -> u64 {
         let mut offset: u64 = 0;
         let mut current = Some(element);
@@ -555,7 +556,9 @@ impl Document {
                     return offset;
                 }
             }
-            current = self.parent(node);
+            current = self
+                .parent(node)
+                .map(|parent| self.shadow_host(parent).unwrap_or(parent));
         }
         offset
     }

@@ -957,8 +957,8 @@ impl Document {
         size
     }
 
-    /// Zählt `node` und seine Nachkommen, mit allen Template-Inhalten
-    /// darin.
+    /// Zählt `node` und seine Nachkommen, mit allen Template-Inhalten und
+    /// Shadow Trees darin.
     pub fn measure_tree(
         &self,
         node: NodeId,
@@ -978,10 +978,37 @@ impl Document {
                 if let Some(contents) = self.template_contents(visited) {
                     roots.push(contents);
                 }
-                current = self.following(visited, root);
+                current = self.following_shadow_including(visited, root);
             }
         }
         tally.flush()?;
+        Some(size)
+    }
+
+    /// Zählt, was *clone a node* für `node` anlegt: mit `subtree` den
+    /// ganzen Teilbaum ([`Document::measure_tree`]), sonst den Knoten und
+    /// seinen Shadow Root mit Inhalt, wenn der *clonable* ist; den kopiert
+    /// es auch ohne `subtree`.
+    pub fn measure_clone(
+        &self,
+        node: NodeId,
+        subtree: bool,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<TreeSize> {
+        if subtree {
+            return self.measure_tree(node, work);
+        }
+        let mut size = self.measure_node(node);
+        let clonable = self.shadow_root(node).filter(|&shadow| {
+            self.shadow_root_data(shadow)
+                .is_some_and(|data| data.clonable)
+        });
+        if let Some(shadow) = clonable {
+            let shadow = self.measure_tree(shadow, work)?;
+            size.nodes = size.nodes.saturating_add(shadow.nodes);
+            size.options = size.options.saturating_add(shadow.options);
+            size.units = size.units.saturating_add(shadow.units);
+        }
         Some(size)
     }
 

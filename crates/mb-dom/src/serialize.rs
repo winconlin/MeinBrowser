@@ -1,6 +1,6 @@
 //! *HTML fragment serialization algorithm* (HTML, Abschnitt 13.3) für
-//! `innerHTML` und `outerHTML` in HTML-Dokumenten. Ohne Shadow Trees und
-//! ohne `is`-Werte; der Durchlauf kommt ohne Rekursion aus und zählt seine
+//! `innerHTML` und `outerHTML` in HTML-Dokumenten. Shadow Roots kommen
+//! nicht mit (das tut erst `getHTML()`, 22b), `is`-Werte noch nicht; der Durchlauf kommt ohne Rekursion aus und zählt seine
 //! Arbeit wie [`Document::measure_tree`].
 
 use mb_base::DomString;

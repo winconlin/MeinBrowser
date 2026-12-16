@@ -324,7 +324,12 @@ impl Scripts {
             });
             return;
         };
-        let old = window.current_script.replace(Some(element));
+        // In einem Shadow Tree bleibt `currentScript` *null*.
+        let current = {
+            let document = self.host.document.borrow();
+            (!document.is_shadow_root(document.root_of(element))).then_some(element)
+        };
+        let old = window.current_script.replace(current);
         let previous = std::mem::replace(&mut self.task_realm, window.realm);
         if url.is_some() {
             let host = Rc::clone(&self.host);

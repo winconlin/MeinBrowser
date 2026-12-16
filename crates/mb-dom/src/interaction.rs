@@ -8,6 +8,8 @@
 //! Element mit `hidden` liegt (das UA-Stylesheet macht es `display:
 //! none`). Den Formularbesitzer der Radiogruppe liefert `forms.rs`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use mb_base::DomString;
 
 use crate::html::State;
@@ -215,34 +217,61 @@ impl Document {
     }
 
     /// Ob `node` ohne Layout als *focusable area* gilt: ein Element im
-    /// Dokument, nicht unter `inert` oder `hidden`, nicht deaktiviert
-    /// (*actually disabled*) und kein `input` „hidden“, das nicht gerendert
-    /// wird, das ein gültiges `tabindex` hat oder von sich aus fokussierbar
-    /// ist: `a` und `area` mit `href`, `button`, `select`, `textarea` und
-    /// `input`, `iframe`, das `summary` für sein `details`, `audio` und
-    /// `video` mit `controls`, ein *editing host* und SVG-`a` mit `href`.
-    /// Der Aufrufer bezahlt den Weg zu den Vorfahren.
+    /// Dokument, nicht unter `inert` oder `hidden` (auch nicht über einen
+    /// Shadow Host hinweg), kein Shadow Host, der den Fokus weitergibt
+    /// (`delegatesFocus`), nicht deaktiviert (*actually disabled*) und kein
+    /// `input` „hidden“, das nicht gerendert wird, das ein gültiges
+    /// `tabindex` hat oder von sich aus fokussierbar ist: `a` und `area` mit
+    /// `href`, `button`, `select`, `textarea` und `input`, `iframe`, das
+    /// `summary` für sein `details`, `audio` und `video` mit `controls`, ein
+    /// *editing host* und SVG-`a` mit `href`. Der Aufrufer bezahlt den Weg
+    /// zu den Vorfahren.
+    ///
+    /// Kinder eines Shadow Host gelten bis zu den Slots (22b) als
+    /// gerendert.
     pub fn is_focusable_area(&self, node: NodeId) -> bool {
+        self.focusable_area_walk(node).0
+    }
+
+    /// [`Document::is_focusable_area`] und wie viele Vorfahren der Weg
+    /// besucht hat; die anderen Wege (`fieldset`, `select`) sind höchstens
+    /// so lang.
+    fn focusable_area_walk(&self, node: NodeId) -> (bool, usize) {
         let Some(element) = self.element(node) else {
-            return false;
+            return (false, 0);
         };
+        let mut steps = 0usize;
         let mut root = node;
         let mut current = Some(node);
         while let Some(ancestor) = current {
+            steps = steps.saturating_add(1);
             if let Some(element) = self.element(ancestor)
                 && element.namespace == Some(Namespace::Html)
                 && (element.attribute("inert").is_some() || element.attribute("hidden").is_some())
             {
-                return false;
+                return (false, steps);
             }
             root = ancestor;
-            current = self.parent(ancestor);
+            current = self.parent(ancestor).or_else(|| self.shadow_host(ancestor));
         }
         // Nur das Dokument der Seite hat einen Browsing-Kontext und wird
         // dargestellt; Elemente anderer Dokumente sind nie fokussierbar.
-        if root != self.root() {
-            return false;
+        if root != self.root() || self.delegates_focus(node) {
+            return (false, steps);
         }
+        (self.focusable_element(node, element), steps)
+    }
+
+    /// Ob das Element einen Shadow Root mit `delegatesFocus` hat.
+    pub fn delegates_focus(&self, element: NodeId) -> bool {
+        self.shadow_root(element)
+            .and_then(|shadow| self.shadow_root_data(shadow))
+            .is_some_and(|shadow| shadow.delegates_focus)
+    }
+
+    /// Die Bedingungen von [`Document::is_focusable_area`], die am Element
+    /// selbst hängen.
+    fn focusable_element(&self, node: NodeId, element: &crate::Element) -> bool {
         // Auch ein `tabindex` macht ein deaktiviertes Element oder ein
         // verstecktes `input` nicht fokussierbar.
         if self.is_actually_disabled(node) || self.is_input_of_type(node, "hidden") {
@@ -278,6 +307,128 @@ impl Document {
             }
             _ => false,
         }
+    }
+
+    /// Was `focus()` an `target` fokussiert (HTML, *focusing steps*,
+    /// Schritt 1, mit *get the focusable area*): `target` selbst, wenn es
+    /// eine *focusable area* ist; für einen Shadow Host mit `delegatesFocus`
+    /// das fokussierte Element `focused`, wenn es im Host liegt, sonst
+    /// seinen *focus delegate*; sonst nichts. Der Viewport für das
+    /// Wurzelelement und Frames kommen hier nicht vor; der Auslöser ist nie
+    /// ein Klick.
+    ///
+    /// Der *focus delegate* eines Host sucht in seinem Shadow Tree erst ein
+    /// Element mit `autofocus` (*autofocus delegate*), dann irgendeines, das
+    /// fokussierbar ist oder selbst weitergibt. Das geht ohne Rekursion über
+    /// einen Stapel; das Ergebnis je Host merkt es sich, also besucht es
+    /// jeden Shadow Tree höchstens zweimal. `work` bekommt jeden Knoten und
+    /// die Wege zu den Vorfahren; `None`, wenn es nein sagt.
+    pub fn focus_target(
+        &self,
+        target: NodeId,
+        focused: Option<NodeId>,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Option<NodeId>> {
+        let mut tally = Tally::new(work);
+        let (focusable, steps) = self.focusable_area_walk(target);
+        tally.add(steps.saturating_mul(3))?;
+        let result = if focusable {
+            Some(target)
+        } else if self.delegates_focus(target) {
+            self.delegated_focus(target, focused, &mut tally)?
+        } else {
+            None
+        };
+        tally.flush()?;
+        Some(result)
+    }
+
+    /// *get the focusable area* für den Shadow Host `host` mit
+    /// `delegatesFocus`, siehe [`Document::focus_target`].
+    fn delegated_focus(
+        &self,
+        host: NodeId,
+        focused: Option<NodeId>,
+        tally: &mut Tally<'_>,
+    ) -> Option<Option<NodeId>> {
+        /// Ein Host, dessen *focus delegate* noch gesucht wird: wo (`root`),
+        /// in welchem Durchgang und bis wohin.
+        struct Search {
+            host: NodeId,
+            root: NodeId,
+            autofocus: bool,
+            cursor: Option<NodeId>,
+        }
+        // Liegt das fokussierte Element in einem Host, bleibt es.
+        let mut holding = BTreeSet::new();
+        let mut current = focused;
+        while let Some(node) = current {
+            tally.visit()?;
+            holding.insert(node);
+            current = self.parent(node).or_else(|| self.shadow_host(node));
+        }
+        let mut known: BTreeMap<NodeId, Option<NodeId>> = BTreeMap::new();
+        let start = |host: NodeId| -> Option<Search> {
+            let root = self.shadow_root(host)?;
+            Some(Search {
+                host,
+                root,
+                autofocus: true,
+                cursor: None,
+            })
+        };
+        if holding.contains(&host) {
+            return Some(focused);
+        }
+        let Some(first) = start(host) else {
+            return Some(None);
+        };
+        let mut stack = vec![first];
+        while let Some(search) = stack.last_mut() {
+            let next = match search.cursor {
+                None => self.first_child(search.root),
+                Some(node) => self.following(node, search.root),
+            };
+            let Some(node) = next else {
+                if search.autofocus {
+                    search.autofocus = false;
+                    search.cursor = None;
+                    continue;
+                }
+                // Nichts gefunden: Der Host darunter sucht weiter.
+                known.insert(search.host, None);
+                stack.pop();
+                continue;
+            };
+            search.cursor = Some(node);
+            tally.visit()?;
+            if self.element(node).is_none()
+                || (search.autofocus && !self.has_attribute(node, "autofocus"))
+            {
+                continue;
+            }
+            let (focusable, steps) = self.focusable_area_walk(node);
+            tally.add(steps.saturating_mul(3))?;
+            let found = if focusable {
+                Some(node)
+            } else if !self.delegates_focus(node) {
+                None
+            } else if holding.contains(&node) {
+                focused
+            } else if let Some(&result) = known.get(&node) {
+                result
+            } else if let Some(nested) = start(node) {
+                stack.push(nested);
+                continue;
+            } else {
+                None
+            };
+            // Gefunden: Das gilt für alle Hosts auf dem Stapel.
+            if found.is_some() {
+                return Some(found);
+            }
+        }
+        Some(None)
     }
 
     /// Ob `node` das erste `summary`-Kind eines `details` ist (*summary

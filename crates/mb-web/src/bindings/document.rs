@@ -1044,6 +1044,15 @@ fn adopt_node<'s>(
     let node = node_argument(agent, scope, node_value)?;
     {
         let document = host.document.borrow();
+        if document.is_shadow_root(node) {
+            drop(document);
+            return Err(throw_dom_error(
+                agent,
+                scope,
+                call.realm,
+                DomError::HierarchyRequest,
+            ));
+        }
         if document.kind(node) == Some(NodeKind::DocumentFragment) && document.host(node).is_some()
         {
             drop(document);

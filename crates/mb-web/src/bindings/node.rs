@@ -92,6 +92,7 @@ use super::element::{ELEMENT, html_uppercased_qualified_name};
 use super::event_handlers;
 use super::event_target::EVENT_TARGET;
 use super::html_element::html_interface;
+use super::shadow_root::SHADOW_ROOT;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
     optional_boolean, require_arguments, spend_nodes, spend_units, str_value, throw_dom_error,
@@ -205,6 +206,7 @@ fn interface_for(document: &Document, node: NodeId) -> Option<&'static Interface
         }
         NodeKind::Document => &DOCUMENT,
         NodeKind::DocumentType => &DOCUMENT_TYPE,
+        NodeKind::DocumentFragment if document.is_shadow_root(node) => &SHADOW_ROOT,
         NodeKind::DocumentFragment => &DOCUMENT_FRAGMENT,
         NodeKind::Element => {
             let element = document.element(node)?;
@@ -607,8 +609,8 @@ fn get_owner_document<'s>(
     })
 }
 
-/// `getRootNode(options)`: ohne Shadow Trees die Wurzel, auch mit
-/// `composed`.
+/// `getRootNode(options)`: die Wurzel des eigenen Baums, mit `composed`
+/// die über alle Shadow Roots hinweg (*shadow-including root*).
 fn get_root_node<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -616,13 +618,14 @@ fn get_root_node<'s>(
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &NODE)?;
     let options = call.argument(agent, scope, 0);
-    if let Some(composed) = idl::dictionary_member(agent, scope, options, "composed")? {
-        idl::to_boolean(agent, composed);
-    }
+    let composed = match idl::dictionary_member(agent, scope, options, "composed")? {
+        Some(composed) => idl::to_boolean(agent, composed),
+        None => false,
+    };
     let root = {
         let document = host.document.borrow();
         measure(agent, |work| document.measure_ancestors(node, work))?;
-        document.root_of(node)
+        document.get_root_node(node, composed)
     };
     wrap_option(agent, scope, &host, Some(root))
 }
@@ -829,11 +832,7 @@ pub(crate) fn clone<'s>(
 ) -> Completion<Local<'s>> {
     let size = {
         let document = host.document.borrow();
-        if subtree {
-            measure(agent, |work| document.measure_tree(node, work))?
-        } else {
-            document.measure_node(node)
-        }
+        measure(agent, |work| document.measure_clone(node, subtree, work))?
     };
     // Kopien von `option` in einer Kopie ihres `select` suchen beim
     // Einfügen ihr `select` und dessen Optionen.

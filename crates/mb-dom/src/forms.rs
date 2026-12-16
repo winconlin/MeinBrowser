@@ -259,7 +259,7 @@ impl Document {
             root = ancestor;
             current = self.parent(ancestor);
         }
-        if self.kind(root) == Some(NodeKind::Document)
+        if self.is_connected_root(root)
             && self.is_listed(element)
             && let Some(id) = self
                 .element(element)
@@ -269,6 +269,15 @@ impl Document {
             return Some(found.filter(|&found| self.html_name(found) == Some("form")));
         }
         Some(nearest)
+    }
+
+    /// Ob `root`, die Wurzel eines Baums, im Dokument liegt: das Dokument
+    /// selbst oder ein Shadow Root, dessen Host im Dokument liegt. Nur
+    /// dann sucht das Attribut `form` nach seiner ID, und zwar im Baum des
+    /// Elements.
+    fn is_connected_root(&self, root: NodeId) -> bool {
+        self.kind(root) == Some(NodeKind::Document)
+            || (self.is_shadow_root(root) && self.is_connected(root))
     }
 
     /// Die formularzugeordneten Elemente im Baum von `node` in
@@ -285,7 +294,7 @@ impl Document {
             tally.visit()?;
             root = parent;
         }
-        let connected = self.kind(root) == Some(NodeKind::Document);
+        let connected = self.is_connected_root(root);
         let mut first_by_id: BTreeMap<&DomString, NodeId> = BTreeMap::new();
         let mut by_attribute: Vec<(usize, &DomString)> = Vec::new();
         let mut found = Vec::new();

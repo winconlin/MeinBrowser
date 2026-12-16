@@ -7,9 +7,10 @@
 //!
 //! Einfügen, Entfernen, Ersetzen und Klonen folgen den Algorithmen des DOM
 //! Standard mit den Schritten, die andere Standards daran hängen; die des
-//! HTML Standard stehen in `html.rs`. Mutation Records, Live Ranges und
-//! Shadow Trees gibt es noch nicht, also auch nicht deren Teile der
-//! Algorithmen.
+//! HTML Standard stehen in `html.rs`. Durch Shadow Trees gehen die
+//! Schritte beim Einfügen, Entfernen und Adoptieren wie der Standard
+//! (*shadow-including*, `shadow.rs`). Mutation Records, Live Ranges und
+//! Slots gibt es noch nicht, also auch nicht deren Teile der Algorithmen.
 //!
 //! Ein Speicher hält alle Dokumente einer Seite, jeder Knoten kennt sein
 //! Dokument (`documents.rs`). Knoten werden noch nicht freigegeben (also
@@ -33,6 +34,7 @@ pub mod input;
 mod interaction;
 mod node_api;
 mod serialize;
+mod shadow;
 pub mod token_list;
 pub mod validity;
 
@@ -41,6 +43,10 @@ pub use directionality::Direction;
 pub use documents::ContentType;
 pub use forms::FormNamed;
 pub use html::{FrameAttribute, ScriptFlags};
+pub use shadow::{
+    ShadowRoot, ShadowRootMode, SlotAssignment, is_valid_custom_element_name,
+    is_valid_shadow_host_name,
+};
 
 pub use node_api::{
     DomError, ElementFilter, ExtractedName, NODE_BYTES, NameContext, NodeOrText, TreeSize,
@@ -145,6 +151,8 @@ pub struct Element {
     pub attributes: Vec<Attribute>,
     /// Der Inhalt eines HTML-`template` (*template contents*).
     template_contents: Option<NodeId>,
+    /// Der Shadow Root des Elements (*shadow root*), siehe `shadow.rs`.
+    shadow_root: Option<NodeId>,
     /// Zustand nach dem HTML Standard, zum Beispiel die Auswahl einer
     /// `option`.
     state: html::State,
@@ -204,9 +212,11 @@ pub struct Doctype {
 enum Payload {
     Document(documents::DocumentData),
     Doctype(Doctype),
-    /// `host` ist bei einem Template-Inhalt das `template` (DOM: *host*).
+    /// `host` ist bei einem Template-Inhalt das `template` (DOM: *host*),
+    /// bei einem Shadow Root sein Host; nur der hat `shadow`.
     Fragment {
         host: Option<NodeId>,
+        shadow: Option<Box<ShadowRoot>>,
     },
     Element(Element),
     Text(DomString),
@@ -547,6 +557,7 @@ impl Document {
             local_name,
             attributes,
             template_contents: None,
+            shadow_root: None,
             state,
         }));
         if is_template {
@@ -554,6 +565,7 @@ impl Document {
             let contents = self.push_owned(
                 Payload::Fragment {
                     host: Some(element),
+                    shadow: None,
                 },
                 owner.index,
             );
@@ -588,7 +600,10 @@ impl Document {
     }
 
     pub fn create_fragment(&mut self) -> NodeId {
-        self.push(Payload::Fragment { host: None })
+        self.push(Payload::Fragment {
+            host: None,
+            shadow: None,
+        })
     }
 
     // Lesen
@@ -652,7 +667,7 @@ impl Document {
     /// Der *host* eines Fragments, beim Template-Inhalt das `template`.
     pub fn host(&self, node: NodeId) -> Option<NodeId> {
         match self.payload(node)? {
-            Payload::Fragment { host } => *host,
+            Payload::Fragment { host, .. } => *host,
             _ => None,
         }
     }
@@ -702,7 +717,10 @@ impl Document {
     pub fn is_host_including_inclusive_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
         // Ohne Kinder und Template-Inhalt ist `ancestor` nur sein eigener
         // Vorfahr; neue Knoten brauchen so keinen Weg nach oben.
-        if self.first_child(ancestor).is_none() && self.template_contents(ancestor).is_none() {
+        if self.first_child(ancestor).is_none()
+            && self.template_contents(ancestor).is_none()
+            && self.shadow_root(ancestor).is_none()
+        {
             return ancestor == node;
         }
         let mut current = Some(node);
@@ -716,15 +734,21 @@ impl Document {
         false
     }
 
-    /// Ob der Knoten in seinem Dokument hängt (*connected*). Ein
-    /// Template-Inhalt hängt nie, er ist kein Shadow Root.
+    /// Ob der Knoten in seinem Dokument hängt (*connected*): Seine Wurzel
+    /// über Shadow Roots hinweg ist ein Dokument. Ein Template-Inhalt hängt
+    /// nie, er ist kein Shadow Root.
     pub fn is_connected(&self, node: NodeId) -> bool {
         let mut current = node;
-        while let Some(parent) = self.parent(current) {
-            self.visit(1);
-            current = parent;
+        loop {
+            while let Some(parent) = self.parent(current) {
+                self.visit(1);
+                current = parent;
+            }
+            match self.shadow_host(current) {
+                Some(host) => current = host,
+                None => return self.kind(current) == Some(NodeKind::Document),
+            }
         }
-        self.kind(current) == Some(NodeKind::Document)
     }
 
     /// Wie viele Knoten Wege durch den Baum bisher besucht haben, die mit
@@ -888,7 +912,7 @@ impl Document {
             self.tree_version = self.tree_version.wrapping_add(1);
             self.update_option_lists(node);
             // Die *insertion steps* ändern den Baum nicht, also darf der
-            // Durchlauf ihn dabei lesen.
+            // Durchlauf ihn dabei lesen. Sie gelten auch in Shadow Trees.
             let mut named = Vec::new();
             let mut current = Some(node);
             while let Some(descendant) = current {
@@ -897,7 +921,7 @@ impl Document {
                 if self.has_past_names(descendant) {
                     named.push(descendant);
                 }
-                current = self.following(descendant, node);
+                current = self.following_shadow_including(descendant, node);
             }
             for element in named {
                 self.recheck_past_names(element);
@@ -915,7 +939,7 @@ impl Document {
                 if self.has_post_connection_steps(descendant) {
                     static_nodes.push(descendant);
                 }
-                current = self.following(descendant, node);
+                current = self.following_shadow_including(descendant, node);
             }
         }
         for node in static_nodes {
@@ -982,7 +1006,7 @@ impl Document {
             if self.has_past_names(descendant) {
                 named.push(descendant);
             }
-            current = self.following(descendant, node);
+            current = self.following_shadow_including(descendant, node);
         }
         for element in named {
             self.recheck_past_names(element);
@@ -1036,25 +1060,35 @@ impl Document {
         document: NodeId,
     ) -> Option<NodeId> {
         /// Ein Schritt des Durchlaufs ohne Rekursion: erst die Kopie
-        /// anlegen, dann sie einhängen und die Kinder kopieren.
+        /// anlegen, dann sie einhängen und die Kinder kopieren, mit
+        /// `subtree` auch deren Nachkommen. Die Kinder eines Shadow Root
+        /// kommen immer mit Nachkommen mit.
         enum Work {
             Clone {
                 source: NodeId,
                 parent: Option<NodeId>,
                 document: NodeId,
+                subtree: bool,
             },
             Attach {
                 source: NodeId,
                 copy: NodeId,
                 parent: Option<NodeId>,
                 document: NodeId,
+                subtree: bool,
             },
+        }
+        // Einen Shadow Root kopiert niemand (`cloneNode` und `importNode`
+        // werfen vorher).
+        if self.is_shadow_root(node) {
+            return None;
         }
         let mut result = None;
         let mut work = vec![Work::Clone {
             source: node,
             parent: None,
             document: self.document_of(document),
+            subtree,
         }];
         while let Some(step) = work.pop() {
             match step {
@@ -1062,6 +1096,7 @@ impl Document {
                     source,
                     parent,
                     document,
+                    subtree,
                 } => {
                     let (copy, document) = match self.payload(source)? {
                         Payload::Document(data) => {
@@ -1082,6 +1117,7 @@ impl Document {
                         copy,
                         parent,
                         document,
+                        subtree,
                     });
                     // Die *cloning steps* eines `template` (HTML Standard)
                     // kopieren seinen Inhalt in den Inhalt der Kopie, bevor
@@ -1097,6 +1133,7 @@ impl Document {
                                 source: child,
                                 parent: Some(to),
                                 document: contents_document,
+                                subtree: true,
                             });
                         }
                     }
@@ -1106,9 +1143,35 @@ impl Document {
                     copy,
                     parent,
                     document,
+                    subtree,
                 } => {
                     if let Some(parent) = parent {
                         self.insert(copy, parent, None);
+                    }
+                    // Schritt 7: Ein Shadow Root mit *clonable* kommt mit
+                    // seinen Kindern mit, auch ohne `subtree`. Seine Kinder
+                    // liegen unter denen des Elements auf dem Stapel, kommen
+                    // also nach ihnen dran, wie im Standard.
+                    if let Some(shadow) = self.shadow_root(source)
+                        && let Some(&data) = self.shadow_root_data(shadow)
+                        && data.clonable
+                        && let Ok(copied) = self.attach_shadow(
+                            copy,
+                            ShadowRoot {
+                                available_to_element_internals: false,
+                                ..data
+                            },
+                        )
+                    {
+                        let children: Vec<NodeId> = self.children(shadow).collect();
+                        for child in children.into_iter().rev() {
+                            work.push(Work::Clone {
+                                source: child,
+                                parent: Some(copied),
+                                document,
+                                subtree: true,
+                            });
+                        }
                     }
                     if subtree {
                         let children: Vec<NodeId> = self.children(source).collect();
@@ -1117,6 +1180,7 @@ impl Document {
                                 source: child,
                                 parent: Some(copy),
                                 document,
+                                subtree: true,
                             });
                         }
                     }

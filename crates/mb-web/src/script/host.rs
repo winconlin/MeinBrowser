@@ -68,6 +68,7 @@ use crate::bindings::location::LOCATION;
 use crate::bindings::measure;
 use crate::bindings::messaging::MESSAGE_EVENT;
 use crate::bindings::node::{NODE, wrap_option};
+use crate::bindings::shadow_root::SHADOW_ROOT;
 use crate::bindings::token_list::DOM_TOKEN_LIST;
 use crate::bindings::ui_events::{
     self, BEFORE_UNLOAD_EVENT, COMPOSITION_EVENT, CUSTOM_EVENT, FOCUS_EVENT, HASH_CHANGE_EVENT,
@@ -1638,6 +1639,7 @@ impl Host for WindowHost {
             &XML_SERIALIZER,
             &DOCUMENT_TYPE,
             &DOCUMENT_FRAGMENT,
+            &SHADOW_ROOT,
             &ELEMENT,
             &HTML_ELEMENT,
             &HTML_TEMPLATE_ELEMENT,

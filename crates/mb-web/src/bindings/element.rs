@@ -22,6 +22,7 @@
 //!   Element? closest(DOMString selectors);
 //! };
 //! // innerHTML, outerHTML und die insertAdjacent…()-Methoden siehe `markup.rs`
+//! // attachShadow() und shadowRoot siehe `shadow_root.rs`
 //! Element includes ParentNode; // siehe `parent_node.rs`
 //! Element includes NonDocumentTypeChildNode;
 //! Element includes ChildNode;
@@ -67,6 +68,7 @@ use super::html_element;
 use super::markup;
 use super::node::{NODE, this_node, wrap_option};
 use super::parent_node::{self, IN_ELEMENT};
+use super::shadow_root;
 use super::token_list;
 use super::{
     boolean, dom_string_value, entry, interface_object, null, nullable_string, require_arguments,
@@ -80,7 +82,7 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static TAG_NAME_GETTER: Builtin = entry("get tagName", 0, get_tag_name);
 
-static ATTRIBUTES: [Attribute; 16] = [
+static ATTRIBUTES: [Attribute; 17] = [
     Attribute::readonly("namespaceURI", &NAMESPACE_URI_GETTER),
     Attribute::readonly("prefix", &PREFIX_GETTER),
     Attribute::readonly("localName", &LOCAL_NAME_GETTER),
@@ -125,9 +127,10 @@ static ATTRIBUTES: [Attribute; 16] = [
         &markup::OUTER_HTML_GETTER,
         &markup::OUTER_HTML_SETTER,
     ),
+    Attribute::readonly("shadowRoot", &shadow_root::SHADOW_ROOT_GETTER),
 ];
 
-static OPERATIONS: [Builtin; 34] = [
+static OPERATIONS: [Builtin; 35] = [
     entry("hasAttributes", 0, attributes::has_attributes),
     entry("getAttributeNames", 0, attributes::get_attribute_names),
     entry("getAttribute", 1, attributes::get_attribute),
@@ -194,6 +197,7 @@ static OPERATIONS: [Builtin; 34] = [
     entry("insertAdjacentElement", 2, markup::insert_adjacent_element),
     entry("insertAdjacentText", 2, markup::insert_adjacent_text),
     entry("insertAdjacentHTML", 2, markup::insert_adjacent_html),
+    entry("attachShadow", 1, shadow_root::attach_shadow),
 ];
 
 /// Die Schnittstelle `Element`.
