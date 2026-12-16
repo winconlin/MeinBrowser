@@ -75,6 +75,7 @@ use crate::bindings::ui_events::{
     WHEEL_EVENT,
 };
 use crate::bindings::url::{URL, URL_SEARCH_PARAMS};
+use crate::bindings::validation::VALIDITY_STATE;
 use crate::bindings::window::WINDOW;
 use crate::page::{BaseTracker, classify_change};
 
@@ -1655,6 +1656,7 @@ impl Host for WindowHost {
             &NAMED_NODE_MAP,
             &DOM_TOKEN_LIST,
             &DOM_STRING_MAP,
+            &VALIDITY_STATE,
             &WINDOW,
             &DOM_EXCEPTION,
         ]) {

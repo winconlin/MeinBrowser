@@ -6,18 +6,19 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 2976 Dateien, Harness OK in 2536; bestanden 1216918 von 1227476 Untertests
+# 3008 Dateien, Harness OK in 2567; bestanden 1217967 von 1227570 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # dom/events	178	137	561	789
-# dom/nodes	360	339	9543	11283
+# dom/nodes	360	339	9548	11283
 # domparsing	84	68	386	2048
-# encoding	152	148	1139305	1139864
+# encoding	152	149	1139305	1139864
 # html/browsers	659	487	719	2070
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
-# html/semantics/forms	504	477	2330	5014
+# html/semantics/forms	504	477	3326	5014
 # html/semantics/scripting-1	493	406	1543	2842
+# html/semantics/selectors/pseudo-classes	32	30	48	94
 # html/webappapis/dynamic-markup-insertion	155	142	186	333
 # html/webappapis/scripting	112	83	198	307
 # html/webappapis/timers	16	15	22	25
@@ -309,7 +310,7 @@ dom/nodes/Element-childElementCount.html	OK	1	1
 dom/nodes/Element-children.html	OK	2	2
 dom/nodes/Element-classlist.html	OK	1420	1420
 dom/nodes/Element-closest-null-selectors.html	OK	2	2
-dom/nodes/Element-closest.html	OK	28	29
+dom/nodes/Element-closest.html	OK	29	29
 dom/nodes/Element-firstElementChild-namespace.html	OK	1	1
 dom/nodes/Element-firstElementChild.html	OK	1	1
 dom/nodes/Element-getElementsByClassName.html	OK	3	3
@@ -455,7 +456,7 @@ dom/nodes/attributes-namednodemap.html	OK	8	8
 dom/nodes/attributes.html	OK	66	67
 dom/nodes/case.html	OK	285	285
 dom/nodes/create-element-realm-after-adoption.html	ERROR	0	0
-dom/nodes/getElementById-namespaced-id.html	OK	0	4
+dom/nodes/getElementById-namespaced-id.html	OK	4	4
 dom/nodes/getElementsByClassName-01.htm	OK	1	1
 dom/nodes/getElementsByClassName-02.htm	OK	1	1
 dom/nodes/getElementsByClassName-03.htm	OK	1	1
@@ -750,7 +751,7 @@ encoding/legacy-mb-korean/euc-kr/euckr-decode-windows-949.html	OK	17048	17048
 encoding/legacy-mb-korean/euc-kr/euckr-decode.html	OK	17048	17048
 encoding/legacy-mb-korean/euc-kr/euckr-encode-form-cseuckr.html	OK	17048	17048
 encoding/legacy-mb-korean/euc-kr/euckr-encode-form-csksc56011987.html	OK	17048	17048
-encoding/legacy-mb-korean/euc-kr/euckr-encode-form-errors-han.html	ERROR	23097	23097
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-errors-han.html	OK	23097	23097
 encoding/legacy-mb-korean/euc-kr/euckr-encode-form-errors-misc.html	OK	3119	3119
 encoding/legacy-mb-korean/euc-kr/euckr-encode-form-iso-ir-149.html	OK	17048	17048
 encoding/legacy-mb-korean/euc-kr/euckr-encode-form-korean.html	OK	17048	17048
@@ -1634,35 +1635,35 @@ html/semantics/forms/attributes-common-to-form-controls/disabled-elements-01.htm
 html/semantics/forms/attributes-common-to-form-controls/formAction_document_address.html	OK	8	8
 html/semantics/forms/attributes-common-to-form-controls/formaction.html	OK	8	8
 html/semantics/forms/beforeinput.tentative.html	OK	0	16
-html/semantics/forms/constraints/form-validation-checkValidity.html	OK	0	130
-html/semantics/forms/constraints/form-validation-reportValidity.html	OK	0	130
-html/semantics/forms/constraints/form-validation-validate.html	OK	1	8
-html/semantics/forms/constraints/form-validation-validity-badInput.html	OK	0	11
-html/semantics/forms/constraints/form-validation-validity-customError.html	OK	0	8
-html/semantics/forms/constraints/form-validation-validity-patternMismatch.html	OK	0	85
-html/semantics/forms/constraints/form-validation-validity-rangeOverflow-weekmonth.html	OK	0	19
-html/semantics/forms/constraints/form-validation-validity-rangeOverflow.html	OK	0	49
-html/semantics/forms/constraints/form-validation-validity-rangeUnderflow-weekmonth.html	OK	0	19
-html/semantics/forms/constraints/form-validation-validity-rangeUnderflow.html	OK	0	47
-html/semantics/forms/constraints/form-validation-validity-stepMismatch.html	OK	0	28
-html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html	OK	0	5
-html/semantics/forms/constraints/form-validation-validity-tooLong.html	OK	0	63
-html/semantics/forms/constraints/form-validation-validity-tooShort.html	OK	0	63
-html/semantics/forms/constraints/form-validation-validity-typeMismatch.html	OK	0	11
-html/semantics/forms/constraints/form-validation-validity-valid-weekmonth.html	OK	0	8
-html/semantics/forms/constraints/form-validation-validity-valid.html	OK	0	35
-html/semantics/forms/constraints/form-validation-validity-valueMissing-weekmonth.html	OK	0	19
-html/semantics/forms/constraints/form-validation-validity-valueMissing.html	OK	0	78
-html/semantics/forms/constraints/form-validation-willValidate-datalist.html	OK	0	17
-html/semantics/forms/constraints/form-validation-willValidate.html	OK	0	73
-html/semantics/forms/constraints/infinite_backtracking.tentative.html	OK	0	1
+html/semantics/forms/constraints/form-validation-checkValidity.html	OK	130	130
+html/semantics/forms/constraints/form-validation-reportValidity.html	OK	130	130
+html/semantics/forms/constraints/form-validation-validate.html	OK	8	8
+html/semantics/forms/constraints/form-validation-validity-badInput.html	OK	11	11
+html/semantics/forms/constraints/form-validation-validity-customError.html	OK	8	8
+html/semantics/forms/constraints/form-validation-validity-patternMismatch.html	OK	85	85
+html/semantics/forms/constraints/form-validation-validity-rangeOverflow-weekmonth.html	OK	19	19
+html/semantics/forms/constraints/form-validation-validity-rangeOverflow.html	OK	49	49
+html/semantics/forms/constraints/form-validation-validity-rangeUnderflow-weekmonth.html	OK	19	19
+html/semantics/forms/constraints/form-validation-validity-rangeUnderflow.html	OK	47	47
+html/semantics/forms/constraints/form-validation-validity-stepMismatch.html	OK	28	28
+html/semantics/forms/constraints/form-validation-validity-textarea-defaultValue.html	OK	2	5
+html/semantics/forms/constraints/form-validation-validity-tooLong.html	OK	63	63
+html/semantics/forms/constraints/form-validation-validity-tooShort.html	OK	63	63
+html/semantics/forms/constraints/form-validation-validity-typeMismatch.html	OK	11	11
+html/semantics/forms/constraints/form-validation-validity-valid-weekmonth.html	OK	8	8
+html/semantics/forms/constraints/form-validation-validity-valid.html	OK	35	35
+html/semantics/forms/constraints/form-validation-validity-valueMissing-weekmonth.html	OK	19	19
+html/semantics/forms/constraints/form-validation-validity-valueMissing.html	OK	78	78
+html/semantics/forms/constraints/form-validation-willValidate-datalist.html	OK	17	17
+html/semantics/forms/constraints/form-validation-willValidate.html	OK	73	73
+html/semantics/forms/constraints/infinite_backtracking.tentative.html	OK	1	1
 html/semantics/forms/constraints/input-maxlength-emoji.html	OK	0	1
-html/semantics/forms/constraints/input-number-validity-dynamic-value-no-change.html	OK	0	1
-html/semantics/forms/constraints/input-pattern-dynamic-value.html	OK	0	1
-html/semantics/forms/constraints/inputwillvalidate.html	OK	0	2
-html/semantics/forms/constraints/radio-group-valueMissing.html	OK	0	2
-html/semantics/forms/constraints/radio-valueMissing.html	OK	0	6
-html/semantics/forms/constraints/using-form-attribute.html	OK	0	1
+html/semantics/forms/constraints/input-number-validity-dynamic-value-no-change.html	OK	1	1
+html/semantics/forms/constraints/input-pattern-dynamic-value.html	OK	1	1
+html/semantics/forms/constraints/inputwillvalidate.html	OK	2	2
+html/semantics/forms/constraints/radio-group-valueMissing.html	OK	2	2
+html/semantics/forms/constraints/radio-valueMissing.html	OK	6	6
+html/semantics/forms/constraints/using-form-attribute.html	OK	1	1
 html/semantics/forms/customizable-combobox/customizable-combobox-beforefilter.tentative.html	OK	0	1
 html/semantics/forms/customizable-combobox/customizable-combobox-filtered-pseudo.tentative.html	OK	0	2
 html/semantics/forms/customizable-combobox/customizable-combobox-keyboard-behavior.tentative.html	OK	0	4
@@ -1692,13 +1693,13 @@ html/semantics/forms/form-submission-0/form-double-submit-preventdefault.html	OK
 html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html	OK	36	36
 html/semantics/forms/form-submission-0/form-double-submit-to-different-origin-frame.html	OK	0	1
 html/semantics/forms/form-submission-0/form-double-submit.html	OK	1	1
-html/semantics/forms/form-submission-0/form-submission-algorithm.html	OK	10	11
+html/semantics/forms/form-submission-0/form-submission-algorithm.html	OK	11	11
 html/semantics/forms/form-submission-0/form-submit-action.html	OK	10	10
 html/semantics/forms/form-submission-0/form-submit-iframe-then-location-navigate.html	OK	1	1
-html/semantics/forms/form-submission-0/form-submit-invalid.html	OK	2	3
+html/semantics/forms/form-submission-0/form-submit-invalid.html	OK	3	3
 html/semantics/forms/form-submission-0/form-submitters.html	OK	5	5
 html/semantics/forms/form-submission-0/getactionurl.html	TIMEOUT	0	1
-html/semantics/forms/form-submission-0/historical.window.js	OK	0	1
+html/semantics/forms/form-submission-0/historical.window.js	OK	1	1
 html/semantics/forms/form-submission-0/implicit-submission.optional.html	OK	0	3
 html/semantics/forms/form-submission-0/jsurl-form-submit.tentative.html	OK	0	1
 html/semantics/forms/form-submission-0/jsurl-navigation-then-form-submit.html	OK	0	1
@@ -1748,14 +1749,14 @@ html/semantics/forms/textfieldselection/textfieldselection-setSelectionRange.htm
 html/semantics/forms/the-button-element/active-onblur.html	OK	0	1
 html/semantics/forms/the-button-element/button-activate-keyup-prevented.html	OK	0	1
 html/semantics/forms/the-button-element/button-activate.html	OK	1	1
-html/semantics/forms/the-button-element/button-checkvalidity.html	OK	0	1
+html/semantics/forms/the-button-element/button-checkvalidity.html	OK	1	1
 html/semantics/forms/the-button-element/button-click-resets-with-commandfor.html	OK	3	3
 html/semantics/forms/the-button-element/button-click-submits-with-commandfor.html	OK	6	6
 html/semantics/forms/the-button-element/button-click-submits.html	OK	12	12
 html/semantics/forms/the-button-element/button-events.html	OK	9	9
 html/semantics/forms/the-button-element/button-labels.html	OK	1	1
 html/semantics/forms/the-button-element/button-menu-historical.html	OK	2	2
-html/semantics/forms/the-button-element/button-setcustomvalidity.html	OK	0	1
+html/semantics/forms/the-button-element/button-setcustomvalidity.html	OK	1	1
 html/semantics/forms/the-button-element/button-submit-children.html	OK	2	2
 html/semantics/forms/the-button-element/button-submit-remove-children-jssubmit.html	OK	1	1
 html/semantics/forms/the-button-element/button-submit-remove-children.html	OK	1	1
@@ -1763,24 +1764,24 @@ html/semantics/forms/the-button-element/button-submit-remove-jssubmit.html	OK	1	
 html/semantics/forms/the-button-element/button-type-enumerated-ascii-case-insensitive.html	OK	2	2
 html/semantics/forms/the-button-element/button-type.html	OK	2	2
 html/semantics/forms/the-button-element/button-untrusted-key-event.html	OK	6	6
-html/semantics/forms/the-button-element/button-validation.html	OK	0	6
-html/semantics/forms/the-button-element/button-validationmessage.html	OK	0	1
-html/semantics/forms/the-button-element/button-validity.html	OK	0	1
-html/semantics/forms/the-button-element/button-willvalidate-readonly-attribute.html	OK	0	1
-html/semantics/forms/the-button-element/button-willvalidate.html	OK	0	1
+html/semantics/forms/the-button-element/button-validation.html	OK	6	6
+html/semantics/forms/the-button-element/button-validationmessage.html	OK	1	1
+html/semantics/forms/the-button-element/button-validity.html	OK	1	1
+html/semantics/forms/the-button-element/button-willvalidate-readonly-attribute.html	OK	1	1
+html/semantics/forms/the-button-element/button-willvalidate.html	OK	1	1
 html/semantics/forms/the-button-element/controls-inside-link-activation.tentative.html	ERROR	0	49
-html/semantics/forms/the-datalist-element/datalistoptions.html	OK	0	2
+html/semantics/forms/the-datalist-element/datalistoptions.html	OK	1	2
 html/semantics/forms/the-datalist-element/input-list-detached.html	OK	0	1
 html/semantics/forms/the-fieldset-element/HTMLFieldSetElement.html	OK	4	4
-html/semantics/forms/the-fieldset-element/disabled-001.html	OK	0	5
+html/semantics/forms/the-fieldset-element/disabled-001.html	OK	5	5
 html/semantics/forms/the-fieldset-element/disabled-003.html	OK	0	2
 html/semantics/forms/the-fieldset-element/disabled-nested-legend.html	OK	4	4
-html/semantics/forms/the-fieldset-element/fieldset-checkvalidity.html	OK	0	1
+html/semantics/forms/the-fieldset-element/fieldset-checkvalidity.html	OK	1	1
 html/semantics/forms/the-fieldset-element/fieldset-intrinsic-size.html	OK	0	6
-html/semantics/forms/the-fieldset-element/fieldset-setcustomvalidity.html	OK	0	1
-html/semantics/forms/the-fieldset-element/fieldset-validationmessage.html	OK	0	1
-html/semantics/forms/the-fieldset-element/fieldset-validity.html	OK	0	1
-html/semantics/forms/the-fieldset-element/fieldset-willvalidate.html	OK	0	1
+html/semantics/forms/the-fieldset-element/fieldset-setcustomvalidity.html	OK	1	1
+html/semantics/forms/the-fieldset-element/fieldset-validationmessage.html	OK	1	1
+html/semantics/forms/the-fieldset-element/fieldset-validity.html	OK	1	1
+html/semantics/forms/the-fieldset-element/fieldset-willvalidate.html	OK	1	1
 html/semantics/forms/the-form-element/form-action-reflection-with-base-url.html	OK	3	3
 html/semantics/forms/the-form-element/form-action-reflection.html	OK	3	3
 html/semantics/forms/the-form-element/form-action-submission-with-base-url.html	TIMEOUT	0	3
@@ -1788,7 +1789,7 @@ html/semantics/forms/the-form-element/form-action-submission.html	TIMEOUT	0	3
 html/semantics/forms/the-form-element/form-action.html	OK	1	1
 html/semantics/forms/the-form-element/form-attribute-form-owner.html	OK	3	4
 html/semantics/forms/the-form-element/form-autocomplete.html	OK	0	67
-html/semantics/forms/the-form-element/form-checkvalidity.html	OK	0	1
+html/semantics/forms/the-form-element/form-checkvalidity.html	OK	1	1
 html/semantics/forms/the-form-element/form-elements-filter.html	OK	1	2
 html/semantics/forms/the-form-element/form-elements-form-owner.html	OK	1	1
 html/semantics/forms/the-form-element/form-elements-interfaces-01.html	OK	3	3
@@ -1801,10 +1802,10 @@ html/semantics/forms/the-form-element/form-indexed-element.html	OK	2	2
 html/semantics/forms/the-form-element/form-indexed-property-names.html	OK	1	1
 html/semantics/forms/the-form-element/form-length.html	OK	1	1
 html/semantics/forms/the-form-element/form-nameditem.html	OK	17	17
-html/semantics/forms/the-form-element/form-requestsubmit.html	OK	7	10
+html/semantics/forms/the-form-element/form-requestsubmit.html	OK	10	10
 html/semantics/forms/the-input-element/anchor-active-contenteditable.html	OK	0	1
 html/semantics/forms/the-input-element/anchor-contenteditable-navigate.html	OK	0	1
-html/semantics/forms/the-input-element/button.html	OK	4	5
+html/semantics/forms/the-input-element/button.html	OK	5	5
 html/semantics/forms/the-input-element/change-set-value.html	OK	1	2
 html/semantics/forms/the-input-element/change-to-empty-value.html	OK	0	1
 html/semantics/forms/the-input-element/checkable-active-onblur-with-click.html	OK	1	7
@@ -1831,21 +1832,21 @@ html/semantics/forms/the-input-element/default-type.html	OK	72	72
 html/semantics/forms/the-input-element/defaultValue-clobbering.html	OK	0	2
 html/semantics/forms/the-input-element/email-set-value.html	OK	0	1
 html/semantics/forms/the-input-element/email-value-idn.html	OK	0	4
-html/semantics/forms/the-input-element/email.html	OK	6	8
+html/semantics/forms/the-input-element/email.html	OK	8	8
 html/semantics/forms/the-input-element/files.html	OK	0	24
 html/semantics/forms/the-input-element/focus-dynamic-type-change-on-blur.html	OK	0	81
 html/semantics/forms/the-input-element/focus-dynamic-type-change.html	ERROR	0	40
 html/semantics/forms/the-input-element/hidden-charset-case-sensitive.html	OK	1	1
-html/semantics/forms/the-input-element/hidden.html	OK	2	9
+html/semantics/forms/the-input-element/hidden.html	OK	3	9
 html/semantics/forms/the-input-element/image-click-form-data.html	OK	1	1
 html/semantics/forms/the-input-element/image-width-height.html	TIMEOUT	0	32
-html/semantics/forms/the-input-element/input-checkvalidity.html	OK	0	1
+html/semantics/forms/the-input-element/input-checkvalidity.html	OK	1	1
 html/semantics/forms/the-input-element/input-disabled-fieldset-dynamic.html	OK	0	1
 html/semantics/forms/the-input-element/input-height.html	OK	1	1
 html/semantics/forms/the-input-element/input-labels.html	OK	1	1
 html/semantics/forms/the-input-element/input-list.html	OK	0	6
 html/semantics/forms/the-input-element/input-seconds-leading-zeroes.html	OK	4	12
-html/semantics/forms/the-input-element/input-setcustomvalidity.html	OK	0	1
+html/semantics/forms/the-input-element/input-setcustomvalidity.html	OK	1	1
 html/semantics/forms/the-input-element/input-step-float.html	OK	0	1
 html/semantics/forms/the-input-element/input-step-realignment.html	OK	0	1
 html/semantics/forms/the-input-element/input-stepdown-02.html	OK	0	6
@@ -1859,8 +1860,8 @@ html/semantics/forms/the-input-element/input-type-change-value.html	OK	2	2
 html/semantics/forms/the-input-element/input-type-checkbox-switch.tentative.window.js	OK	0	3
 html/semantics/forms/the-input-element/input-type-checkbox.html	OK	7	7
 html/semantics/forms/the-input-element/input-untrusted-key-event.html	OK	44	44
-html/semantics/forms/the-input-element/input-validationmessage.html	OK	0	1
-html/semantics/forms/the-input-element/input-validity.html	OK	0	1
+html/semantics/forms/the-input-element/input-validationmessage.html	OK	1	1
+html/semantics/forms/the-input-element/input-validity.html	OK	1	1
 html/semantics/forms/the-input-element/input-value-dirty-flag.html	OK	5	5
 html/semantics/forms/the-input-element/input-value-invalidstateerr.html	OK	1	1
 html/semantics/forms/the-input-element/input-valueasdate-invalidstateerr.html	OK	0	1
@@ -1875,22 +1876,22 @@ html/semantics/forms/the-input-element/input-valueasnumber-typeerror.html	OK	0	4
 html/semantics/forms/the-input-element/input-valueasnumber.html	OK	7	64
 html/semantics/forms/the-input-element/input-whitespace.html	OK	0	1
 html/semantics/forms/the-input-element/input-width.html	OK	1	1
-html/semantics/forms/the-input-element/input-willvalidate.html	OK	0	1
+html/semantics/forms/the-input-element/input-willvalidate.html	OK	1	1
 html/semantics/forms/the-input-element/maxlength-number.html	OK	0	1
 html/semantics/forms/the-input-element/maxlength.html	OK	5	5
 html/semantics/forms/the-input-element/minlength.html	OK	5	5
 html/semantics/forms/the-input-element/month.html	OK	14	15
-html/semantics/forms/the-input-element/number-constraint-validation.html	OK	0	5
+html/semantics/forms/the-input-element/number-constraint-validation.html	OK	2	5
 html/semantics/forms/the-input-element/number-disabled.html	OK	1	1
 html/semantics/forms/the-input-element/number-invalid-scientific-key-events.html	OK	0	4
-html/semantics/forms/the-input-element/number-lang-change.html	OK	0	2
+html/semantics/forms/the-input-element/number-lang-change.html	OK	2	2
 html/semantics/forms/the-input-element/number.html	OK	34	34
 html/semantics/forms/the-input-element/password-delete-space.html	OK	0	1
 html/semantics/forms/the-input-element/password.html	OK	5	5
-html/semantics/forms/the-input-element/pattern_attribute.html	OK	0	4
-html/semantics/forms/the-input-element/pattern_attribute_v_flag.html	OK	0	3
+html/semantics/forms/the-input-element/pattern_attribute.html	OK	4	4
+html/semantics/forms/the-input-element/pattern_attribute_v_flag.html	OK	3	3
 html/semantics/forms/the-input-element/radio-click-events.html	OK	3	4
-html/semantics/forms/the-input-element/radio-disconnected-group-owner.html	OK	2	8
+html/semantics/forms/the-input-element/radio-disconnected-group-owner.html	OK	7	8
 html/semantics/forms/the-input-element/radio-double-activate-pseudo.html	OK	0	1
 html/semantics/forms/the-input-element/radio-focus-navigation-checked.html	OK	1	5
 html/semantics/forms/the-input-element/radio-focus-navigation-disabled.html	OK	0	1
@@ -1902,13 +1903,13 @@ html/semantics/forms/the-input-element/radio-groupname-case.html	OK	7	7
 html/semantics/forms/the-input-element/radio-input-cancel.html	OK	2	2
 html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html	OK	0	1
 html/semantics/forms/the-input-element/radio-morphed.html	OK	1	1
-html/semantics/forms/the-input-element/radio-multiple-selected.html	OK	0	1
-html/semantics/forms/the-input-element/radio.html	OK	11	12
+html/semantics/forms/the-input-element/radio-multiple-selected.html	OK	1	1
+html/semantics/forms/the-input-element/radio.html	OK	12	12
 html/semantics/forms/the-input-element/range-2.html	OK	5	5
 html/semantics/forms/the-input-element/range-restore-oninput-onchange-event.https.html	OK	0	2
 html/semantics/forms/the-input-element/range.html	OK	20	25
 html/semantics/forms/the-input-element/required_attribute.html	OK	1	1
-html/semantics/forms/the-input-element/reset.html	OK	5	6
+html/semantics/forms/the-input-element/reset.html	OK	6	6
 html/semantics/forms/the-input-element/search_input.html	OK	2	2
 html/semantics/forms/the-input-element/selection-pointer.html	ERROR	0	0
 html/semantics/forms/the-input-element/selection-weekmonth.html	OK	6	6
@@ -1962,8 +1963,8 @@ html/semantics/forms/the-option-element/option-text-setter.html	OK	1	1
 html/semantics/forms/the-option-element/option-text-spaces.html	OK	50	50
 html/semantics/forms/the-option-element/option-value.html	OK	12	12
 html/semantics/forms/the-output-element/mutations.window.js	OK	2	2
-html/semantics/forms/the-output-element/output-setcustomvalidity.html	OK	0	1
-html/semantics/forms/the-output-element/output-validity.html	OK	0	1
+html/semantics/forms/the-output-element/output-setcustomvalidity.html	OK	1	1
+html/semantics/forms/the-output-element/output-validity.html	OK	1	1
 html/semantics/forms/the-output-element/output.html	OK	1	1
 html/semantics/forms/the-progress-element/progress-2.html	OK	4	4
 html/semantics/forms/the-progress-element/progress-max-setting.html	OK	1	1
@@ -1995,7 +1996,7 @@ html/semantics/forms/the-select-element/customizable-select/option-form-ancestor
 html/semantics/forms/the-select-element/customizable-select/option-list-wrapped-optgroup.html	OK	2	2
 html/semantics/forms/the-select-element/customizable-select/option-list.html	OK	1	1
 html/semantics/forms/the-select-element/customizable-select/picker-icon-animation.html	OK	0	1
-html/semantics/forms/the-select-element/customizable-select/placeholder-label-option-wrapper.html	OK	0	5
+html/semantics/forms/the-select-element/customizable-select/placeholder-label-option-wrapper.html	OK	5	5
 html/semantics/forms/the-select-element/customizable-select/select-accessibility-minimum-target-size.html	OK	0	6
 html/semantics/forms/the-select-element/customizable-select/select-anchor-regression.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-ask-for-reset-base-appearance.html	OK	0	2
@@ -2098,16 +2099,16 @@ html/semantics/forms/the-select-element/select-selectedOptions-and-selected.html
 html/semantics/forms/the-select-element/select-selectedOptions-and-value.html	OK	1	1
 html/semantics/forms/the-select-element/select-selectedOptions-nesting.window.js	OK	11	11
 html/semantics/forms/the-select-element/select-selectedOptions.html	OK	10	10
-html/semantics/forms/the-select-element/select-setcustomvalidity.html	OK	0	1
+html/semantics/forms/the-select-element/select-setcustomvalidity.html	OK	1	1
 html/semantics/forms/the-select-element/select-setter-dirtiness.html	OK	7	7
 html/semantics/forms/the-select-element/select-tab-navigation.tentative.html	OK	0	1
 html/semantics/forms/the-select-element/select-user-selection-dirtiness.html	OK	0	4
-html/semantics/forms/the-select-element/select-validity-option-descendants.html	OK	0	4
-html/semantics/forms/the-select-element/select-validity.html	OK	0	6
-html/semantics/forms/the-select-element/select-validity.tentative.html	OK	0	2
+html/semantics/forms/the-select-element/select-validity-option-descendants.html	OK	3	4
+html/semantics/forms/the-select-element/select-validity.html	OK	6	6
+html/semantics/forms/the-select-element/select-validity.tentative.html	OK	1	2
 html/semantics/forms/the-select-element/select-value-option.tentative.html	OK	1	1
 html/semantics/forms/the-select-element/select-value.html	OK	4	4
-html/semantics/forms/the-select-element/select-willvalidate-readonly-attribute.html	OK	0	1
+html/semantics/forms/the-select-element/select-willvalidate-readonly-attribute.html	OK	1	1
 html/semantics/forms/the-select-element/selected-index.html	OK	14	14
 html/semantics/forms/the-select-element/show-picker-being-cv-hidden.html	OK	0	1
 html/semantics/forms/the-select-element/show-picker-being-rendered.html	OK	0	1
@@ -2122,11 +2123,11 @@ html/semantics/forms/the-textarea-element/selection-after-whitespace-change.html
 html/semantics/forms/the-textarea-element/textarea-maxlength.html	OK	5	5
 html/semantics/forms/the-textarea-element/textarea-minlength.html	OK	5	5
 html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html	ERROR	0	0
-html/semantics/forms/the-textarea-element/textarea-setcustomvalidity.html	OK	0	1
+html/semantics/forms/the-textarea-element/textarea-setcustomvalidity.html	OK	1	1
 html/semantics/forms/the-textarea-element/textarea-textLength.html	OK	1	1
 html/semantics/forms/the-textarea-element/textarea-type.html	OK	1	1
-html/semantics/forms/the-textarea-element/textarea-validity-clone.html	OK	0	1
-html/semantics/forms/the-textarea-element/textarea-validity-valueMissing-inside-datalist.html	OK	0	1
+html/semantics/forms/the-textarea-element/textarea-validity-clone.html	OK	1	1
+html/semantics/forms/the-textarea-element/textarea-validity-valueMissing-inside-datalist.html	OK	1	1
 html/semantics/forms/the-textarea-element/value-defaultValue-textContent.html	OK	12	12
 html/semantics/forms/the-textarea-element/wrap-enumerated-ascii-case-insensitive.html	OK	0	1
 html/semantics/forms/the-textarea-element/wrapping-transformation.window.js	OK	1	8
@@ -2623,6 +2624,38 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-supers
 html/semantics/scripting-1/the-template-element/template-for/template-for-supersedes-invalid-shadowrootmode.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-title.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-unclosed-content.html	OK	0	10
+html/semantics/selectors/pseudo-classes/active-disabled.html	OK	0	5
+html/semantics/selectors/pseudo-classes/autofill.html	OK	0	2
+html/semantics/selectors/pseudo-classes/checked-002.html	OK	1	1
+html/semantics/selectors/pseudo-classes/checked-after-clone.html	OK	1	1
+html/semantics/selectors/pseudo-classes/checked-indeterminate.window.js	OK	0	1
+html/semantics/selectors/pseudo-classes/checked-type-change.html	OK	0	1
+html/semantics/selectors/pseudo-classes/checked.html	OK	3	3
+html/semantics/selectors/pseudo-classes/default.html	OK	0	2
+html/semantics/selectors/pseudo-classes/dir-dynamic.html	OK	0	4
+html/semantics/selectors/pseudo-classes/dir-html-input-dynamic-text.html	OK	0	1
+html/semantics/selectors/pseudo-classes/dir.html	OK	0	3
+html/semantics/selectors/pseudo-classes/dir01.html	OK	0	1
+html/semantics/selectors/pseudo-classes/disabled.html	OK	7	7
+html/semantics/selectors/pseudo-classes/enabled.html	OK	1	1
+html/semantics/selectors/pseudo-classes/focus-autofocus.html	TIMEOUT	0	1
+html/semantics/selectors/pseudo-classes/focus.html	OK	1	5
+html/semantics/selectors/pseudo-classes/indeterminate-radio.html	OK	0	1
+html/semantics/selectors/pseudo-classes/indeterminate-type-change.html	OK	0	1
+html/semantics/selectors/pseudo-classes/indeterminate.html	OK	0	6
+html/semantics/selectors/pseudo-classes/input-checkbox-switch.tentative.window.js	OK	1	6
+html/semantics/selectors/pseudo-classes/inrange-outofrange-time-reversed.html	OK	4	4
+html/semantics/selectors/pseudo-classes/inrange-outofrange-type-change.html	OK	0	2
+html/semantics/selectors/pseudo-classes/inrange-outofrange.html	OK	6	6
+html/semantics/selectors/pseudo-classes/invalid-after-clone.html	OK	0	1
+html/semantics/selectors/pseudo-classes/link.html	OK	1	1
+html/semantics/selectors/pseudo-classes/placeholder-shown-type-change.html	OK	0	1
+html/semantics/selectors/pseudo-classes/readwrite-readonly-type-change.html	OK	0	1
+html/semantics/selectors/pseudo-classes/readwrite-readonly.html	ERROR	0	0
+html/semantics/selectors/pseudo-classes/required-optional-hidden.html	OK	0	1
+html/semantics/selectors/pseudo-classes/required-optional.html	OK	6	6
+html/semantics/selectors/pseudo-classes/valid-invalid-fieldset-disconnected.html	OK	2	2
+html/semantics/selectors/pseudo-classes/valid-invalid.html	OK	14	16
 html/webappapis/dynamic-markup-insertion/closing-the-input-stream/document-close-with-pending-script.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/closing-the-input-stream/load-event-after-location-set-during-write.window.js	OK	0	1
 html/webappapis/dynamic-markup-insertion/document-write/001.html	OK	1	1

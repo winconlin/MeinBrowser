@@ -974,7 +974,7 @@ impl Document {
     }
 
     /// *display size* eines `select`
-    fn display_size(&self, select: NodeId) -> u64 {
+    pub(crate) fn display_size(&self, select: NodeId) -> u64 {
         let size = self
             .element(select)
             .and_then(|element| element.attribute("size"))

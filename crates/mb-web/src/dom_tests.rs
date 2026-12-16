@@ -24,6 +24,7 @@ mod submission;
 mod token_lists;
 mod ui_events;
 mod urls;
+mod validation;
 mod window_names;
 
 use std::collections::BTreeMap;

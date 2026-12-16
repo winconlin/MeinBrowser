@@ -547,21 +547,24 @@ fn parse_month_component(units: &[u16], position: usize) -> Option<(u64, u64, us
         .then_some((year, month, position.saturating_add(3)))
 }
 
-/// *parse a date component*: gibt das Ende.
-fn parse_date_component(units: &[u16], position: usize) -> Option<usize> {
+/// *parse a date component*: gibt Jahr, Monat, Tag und das Ende.
+fn parse_date_component(units: &[u16], position: usize) -> Option<(u64, u64, u64, usize)> {
     let (year, month, position) = parse_month_component(units, position)?;
     if units.get(position) != Some(&0x2D) {
         return None;
     }
     let day = two_digits(units, position.saturating_add(1))?;
-    (1..=days_in_month(year, month))
-        .contains(&day)
-        .then_some(position.saturating_add(3))
+    (1..=days_in_month(year, month)).contains(&day).then_some((
+        year,
+        month,
+        day,
+        position.saturating_add(3),
+    ))
 }
 
-/// *parse a time component*: gibt die Sekunden mit Bruch als Text in
-/// kürzester Form und das Ende.
-fn parse_time_component(units: &[u16], position: usize) -> Option<(String, usize)> {
+/// *parse a time component*: gibt die Zeit in kürzester Form als Text,
+/// die Millisekunden seit Mitternacht und das Ende.
+fn parse_time_component(units: &[u16], position: usize) -> Option<(String, u64, usize)> {
     let hour = two_digits(units, position)?;
     if hour > 23 || units.get(position.saturating_add(2)) != Some(&0x3A) {
         return None;
@@ -572,11 +575,15 @@ fn parse_time_component(units: &[u16], position: usize) -> Option<(String, usize
     }
     let mut position = position.saturating_add(5);
     let mut text = format!("{hour:02}:{minute:02}");
+    let mut milliseconds = hour
+        .saturating_mul(3_600_000)
+        .saturating_add(minute.saturating_mul(60_000));
     if units.get(position) == Some(&0x3A) {
         let second = two_digits(units, position.saturating_add(1))?;
         if second > 59 {
             return None;
         }
+        milliseconds = milliseconds.saturating_add(second.saturating_mul(1000));
         position = position.saturating_add(3);
         let mut fraction = String::new();
         if units.get(position) == Some(&0x2E) {
@@ -589,6 +596,9 @@ fn parse_time_component(units: &[u16], position: usize) -> Option<(String, usize
                 fraction.push(char::from(u8::try_from(unit).ok()?));
             }
             position = position.saturating_add(count).saturating_add(1);
+            // Ein bis drei Ziffern, auf Millisekunden aufgefüllt.
+            let padded = format!("{fraction:0<3}");
+            milliseconds = milliseconds.saturating_add(padded.parse::<u64>().unwrap_or(0));
         }
         let fraction = fraction.trim_end_matches('0');
         if second != 0 || !fraction.is_empty() {
@@ -599,43 +609,45 @@ fn parse_time_component(units: &[u16], position: usize) -> Option<(String, usize
             }
         }
     }
-    Some((text, position))
+    Some((text, milliseconds, position))
 }
 
 fn is_valid_date(units: &[u16]) -> bool {
-    parse_date_component(units, 0) == Some(units.len())
+    parse_date_component(units, 0).is_some_and(|(_, _, _, end)| end == units.len())
 }
 
 fn is_valid_month(units: &[u16]) -> bool {
     parse_month_component(units, 0).is_some_and(|(_, _, end)| end == units.len())
 }
 
-fn is_valid_week(units: &[u16]) -> bool {
-    let Some((year, position)) = parse_year(units, 0) else {
-        return false;
-    };
+/// *parse a week string*: Jahr und Woche.
+fn parse_week(units: &[u16]) -> Option<(u64, u64)> {
+    let (year, position) = parse_year(units, 0)?;
     if units.get(position) != Some(&0x2D) || units.get(position.saturating_add(1)) != Some(&0x57) {
-        return false;
+        return None;
     }
-    let Some(week) = two_digits(units, position.saturating_add(2)) else {
-        return false;
-    };
+    let week = two_digits(units, position.saturating_add(2))?;
     let last = if has_53_weeks(year) { 53 } else { 52 };
-    (1..=last).contains(&week) && position.saturating_add(4) == units.len()
+    ((1..=last).contains(&week) && position.saturating_add(4) == units.len())
+        .then_some((year, week))
+}
+
+fn is_valid_week(units: &[u16]) -> bool {
+    parse_week(units).is_some()
 }
 
 fn is_valid_time(units: &[u16]) -> bool {
-    parse_time_component(units, 0).is_some_and(|(_, end)| end == units.len())
+    parse_time_component(units, 0).is_some_and(|(_, _, end)| end == units.len())
 }
 
 /// Ein *valid normalized local date and time string* zu `units`, wenn es
 /// ein *valid local date and time string* ist.
 fn normalized_local_date_time(units: &[u16]) -> Option<DomString> {
-    let date_end = parse_date_component(units, 0)?;
+    let (_, _, _, date_end) = parse_date_component(units, 0)?;
     if !matches!(units.get(date_end), Some(0x54 | 0x20)) {
         return None;
     }
-    let (time, end) = parse_time_component(units, date_end.saturating_add(1))?;
+    let (time, _, end) = parse_time_component(units, date_end.saturating_add(1))?;
     if end != units.len() {
         return None;
     }
@@ -643,6 +655,98 @@ fn normalized_local_date_time(units: &[u16]) -> Option<DomString> {
     text.push('T');
     text.push_str(&time);
     Some(text)
+}
+
+// Umwandlung in Zahlen
+
+/// Die Millisekunden eines Tages.
+const DAY: i128 = 86_400_000;
+
+/// Die Tage vom 1. Januar 1970 bis zum angegebenen Tag im proleptischen
+/// gregorianischen Kalender (Howard Hinnant, „days_from_civil“). Jahre
+/// haben höchstens 18 Ziffern, also bleibt alles weit unter den Grenzen
+/// von `i128`.
+fn days_from_civil(year: u64, month: u64, day: u64) -> i128 {
+    let year = i128::from(year).saturating_sub(i128::from(month <= 2));
+    let era = year.div_euclid(400);
+    let year_of_era = year.saturating_sub(era.saturating_mul(400));
+    // Monate ab März, damit der Schalttag am Ende des Jahres liegt.
+    let month = i128::from(month).saturating_add(9) % 12;
+    let day_of_year = month
+        .saturating_mul(153)
+        .saturating_add(2)
+        .saturating_div(5)
+        .saturating_add(i128::from(day))
+        .saturating_sub(1);
+    let day_of_era = year_of_era
+        .saturating_mul(365)
+        .saturating_add(year_of_era / 4)
+        .saturating_sub(year_of_era / 100)
+        .saturating_add(day_of_year);
+    era.saturating_mul(146_097)
+        .saturating_add(day_of_era)
+        .saturating_sub(719_468)
+}
+
+/// Eine ganze Zahl als `f64`; bei großen Beträgen gerundet.
+fn to_f64(value: i128) -> f64 {
+    // Ohne Verlust bis 2⁵³; darüber genügt der nächste Wert.
+    value as f64
+}
+
+/// *convert a string to a number* des Zustands `kind` (HTML, Abschnitt
+/// 4.10.5.1): Millisekunden seit 1970 für *Date*, *Week* und *Local Date
+/// and Time*, Monate seit Januar 1970 für *Month*, Millisekunden seit
+/// Mitternacht für *Time*, die Zahl für *Number* und *Range*. `None` für
+/// einen Fehler und für Zustände ohne Umwandlung.
+pub fn string_to_number(kind: InputKind, value: &DomString) -> Option<f64> {
+    let units: Vec<u16> = value.code_units().collect();
+    let end = units.len();
+    match kind {
+        InputKind::Date => {
+            let (year, month, day, position) = parse_date_component(&units, 0)?;
+            (position == end).then(|| to_f64(days_from_civil(year, month, day).saturating_mul(DAY)))
+        }
+        InputKind::Month => {
+            let (year, month, position) = parse_month_component(&units, 0)?;
+            let months = i128::from(year)
+                .saturating_sub(1970)
+                .saturating_mul(12)
+                .saturating_add(i128::from(month))
+                .saturating_sub(1);
+            (position == end).then(|| to_f64(months))
+        }
+        InputKind::Week => {
+            let (year, week) = parse_week(&units)?;
+            // Woche 1 enthält den ersten Donnerstag; sie beginnt am Montag
+            // davor.
+            let weekday = january_first_weekday(year);
+            let first_monday = days_from_civil(year, 1, 1)
+                .saturating_sub(i128::from(weekday))
+                .saturating_add(if weekday <= 3 { 0 } else { 7 });
+            let monday =
+                first_monday.saturating_add(i128::from(week.saturating_sub(1)).saturating_mul(7));
+            Some(to_f64(monday.saturating_mul(DAY)))
+        }
+        InputKind::Time => {
+            let (_, milliseconds, position) = parse_time_component(&units, 0)?;
+            (position == end).then(|| to_f64(i128::from(milliseconds)))
+        }
+        InputKind::DateTimeLocal => {
+            let (year, month, day, date_end) = parse_date_component(&units, 0)?;
+            if !matches!(units.get(date_end), Some(0x54 | 0x20)) {
+                return None;
+            }
+            let (_, milliseconds, position) =
+                parse_time_component(&units, date_end.saturating_add(1))?;
+            let total = days_from_civil(year, month, day)
+                .saturating_mul(DAY)
+                .saturating_add(i128::from(milliseconds));
+            (position == end).then(|| to_f64(total))
+        }
+        InputKind::Number | InputKind::Range => parse_float(value),
+        _ => None,
+    }
 }
 
 /// Ob `units` eine Hexadezimalfarbe ist; gibt sie als `#rrggbb` klein.
@@ -1446,6 +1550,40 @@ mod tests {
         let more = document.create_text(string("cdef"));
         document.append(textarea, more).expect("einfügen");
         assert_eq!(selection(&document, textarea), Some((2, 2)));
+    }
+
+    #[test]
+    fn strings_convert_to_numbers_per_type() {
+        let number = |kind, value: &str| string_to_number(kind, &string(value));
+        assert_eq!(number(InputKind::Date, "1970-01-02"), Some(86_400_000.0));
+        assert_eq!(number(InputKind::Date, "1969-12-31"), Some(-86_400_000.0));
+        assert_eq!(
+            number(InputKind::Date, "2000-03-01"),
+            Some(951_868_800_000.0)
+        );
+        assert_eq!(number(InputKind::Date, "2000-02-30"), None);
+        assert_eq!(number(InputKind::Date, "2000-01-01 "), None);
+        assert_eq!(number(InputKind::Month, "1970-01"), Some(0.0));
+        assert_eq!(number(InputKind::Month, "1969-12"), Some(-1.0));
+        assert_eq!(number(InputKind::Month, "2000-03"), Some(362.0));
+        // Woche 1 von 1970 beginnt am Montag, dem 29. Dezember 1969.
+        assert_eq!(number(InputKind::Week, "1970-W01"), Some(-259_200_000.0));
+        assert_eq!(
+            number(InputKind::Week, "2021-W01"),
+            Some(1_609_718_400_000.0)
+        );
+        assert_eq!(number(InputKind::Week, "2021-W53"), None);
+        assert_eq!(number(InputKind::Time, "00:00"), Some(0.0));
+        assert_eq!(number(InputKind::Time, "12:34:56.7"), Some(45_296_700.0));
+        assert_eq!(number(InputKind::Time, "12:34:56.007"), Some(45_296_007.0));
+        assert_eq!(number(InputKind::Time, "24:00"), None);
+        assert_eq!(
+            number(InputKind::DateTimeLocal, "1970-01-02 00:00:01"),
+            Some(86_401_000.0)
+        );
+        assert_eq!(number(InputKind::DateTimeLocal, "1970-01-02T"), None);
+        assert_eq!(number(InputKind::Number, " 1.5e1x"), Some(15.0));
+        assert_eq!(number(InputKind::Text, "1"), None);
     }
 
     #[test]

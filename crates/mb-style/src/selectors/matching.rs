@@ -690,6 +690,12 @@ impl<'c, 'd> Matcher<'c, 'd> {
             // Ohne Skript zeigt sich kein Popover, und kein Dialog ist modal;
             // ohne Formulardaten füllt nichts automatisch aus.
             PseudoClass::PopoverOpen | PseudoClass::Modal | PseudoClass::Autofill => false,
+            PseudoClass::Valid => self.validity(node) == Some(true),
+            PseudoClass::Invalid => self.validity(node) == Some(false),
+            PseudoClass::InRange => self.in_range(node) == Some(true),
+            PseudoClass::OutOfRange => self.in_range(node) == Some(false),
+            PseudoClass::Required => self.document.required_match(node) == Some(true),
+            PseudoClass::Optional => self.document.required_match(node) == Some(false),
             PseudoClass::Checked => {
                 let checkable = element.is_html("input")
                     && element.attribute("type").is_some_and(|kind| {
@@ -698,6 +704,19 @@ impl<'c, 'd> Matcher<'c, 'd> {
                 (checkable && self.document.checkedness(node)) || self.document.selectedness(node)
             }
         }
+    }
+
+    /// Für `:valid` und `:invalid` ([`Document::validity_match`]); die
+    /// Arbeit zahlt das Budget, ein Knoten je Schritt.
+    fn validity(self, node: NodeId) -> Option<bool> {
+        let mut work = |nodes: usize| self.spend(u64::try_from(nodes).unwrap_or(u64::MAX));
+        self.document.validity_match(node, &mut work).flatten()
+    }
+
+    /// Für `:in-range` und `:out-of-range` ([`Document::range_match`]).
+    fn in_range(self, node: NodeId) -> Option<bool> {
+        let mut work = |nodes: usize| self.spend(u64::try_from(nodes).unwrap_or(u64::MAX));
+        self.document.range_match(node, &mut work).flatten()
     }
 
     fn parent_kind(self, node: NodeId) -> Option<NodeKind> {

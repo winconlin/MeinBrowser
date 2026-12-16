@@ -395,5 +395,19 @@ mod tests {
             "utf-8,13,2,4,a\u{e4},\u{20ac}\u{1f600}\u{fffd},,,,,\u{3042},,,,,A,\u{3042},\
              TypeError,RangeError"
         );
+
+        // Prüfung von Formularen: jeder Zustand an seinem Element, ein
+        // Muster, das zurückverfolgt, eine eigene Meldung,
+        // `invalid` in Baumreihenfolge vor dem Absenden, `novalidate` und
+        // die Pseudoklassen in Stilen und Selektoren (Schritt 21c).
+        let mut page = seed("validation");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "m-valueMissing,e-typeMismatch,p-patternMismatch,n-stepMismatch,\
+             w-rangeUnderflow,t-rangeUnderflow/rangeOverflow,s-valueMissing,nein,true,\
+             i:m,i:e,i:p,i:n,i:w,i:t,i:s,i:,false,9,true,\
+             i:m,i:e,i:p,i:n,i:w,i:t,i:s,i:,submit,false,6"
+        );
     }
 }

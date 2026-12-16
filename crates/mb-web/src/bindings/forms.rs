@@ -103,10 +103,11 @@
 //! ([`mb_dom::Document::form_owner`], [`mb_dom::input`]). `submit()` und
 //! `requestSubmit()` schicken nichts ab, denn Navigation gibt es noch
 //! nicht: `requestSubmit()` und Schaltflächen zum Absenden feuern nur das
-//! Ereignis `submit`. Noch nicht da sind die Gültigkeit (`validity`,
-//! `checkValidity()` und die Prüfung vor dem Absenden), `valueAsNumber`,
-//! `valueAsDate`, `stepUp()`, `files`, `list`, das Ereignis `formdata` und
-//! der Setter für Indizes an `select` und `HTMLOptionsCollection`.
+//! Ereignis `submit`. Die Prüfung (`validity`, `checkValidity()` und
+//! Verwandte) steht in [`super::validation`]. Noch nicht da sind
+//! `valueAsNumber`, `valueAsDate`, `stepUp()`, `files`, `list`, das
+//! Ereignis `formdata` und der Setter für Indizes an `select` und
+//! `HTMLOptionsCollection`.
 
 #![forbid(unsafe_code)]
 
@@ -143,6 +144,7 @@ use super::node::{
 };
 use super::parent_node;
 use super::ui_events;
+use super::validation;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, number, require_arguments,
     spend_units, str_value, throw_dom_error, to_dom_string, to_dom_string_null_empty,
@@ -295,10 +297,12 @@ attributes!(FORM_OWN:
 );
 
 /// Die Operationen von `HTMLFormElement`.
-pub(crate) static FORM_OPERATIONS: [Builtin; 3] = [
+pub(crate) static FORM_OPERATIONS: [Builtin; 5] = [
     entry("submit", 0, form_submit),
     entry("requestSubmit", 0, form_request_submit),
     entry("reset", 0, form_reset),
+    entry("checkValidity", 0, validation::form_check_validity),
+    entry("reportValidity", 0, validation::form_check_validity),
 ];
 
 /// Die Indizes eines `form`: die von `elements`.
@@ -439,46 +443,15 @@ fn form_submit<'s>(
     Ok(idl::undefined(agent, scope))
 }
 
-/// Ob `element` eine Schaltfläche zum Absenden ist (*submit button*).
+/// Ob `element` eine Schaltfläche zum Absenden ist (*submit button*,
+/// [`Document::is_submit_button`]).
 pub(crate) fn is_submit_button(document: &Document, element: NodeId) -> bool {
-    match document.element(element) {
-        Some(data) if data.is_html("button") => button_type(document, element) == "submit",
-        Some(data) if data.is_html("input") => {
-            matches!(
-                document.input_kind(element),
-                Some(InputKind::Submit | InputKind::Image)
-            )
-        }
-        _ => false,
-    }
+    document.is_submit_button(element)
 }
 
-/// Was ein `button` ist: `submit` (*submit button*), `reset` oder
-/// `button`. Ohne gültiges Attribut `type` (Zustand *Auto*) ist es eine
-/// Schaltfläche zum Absenden, außer es hat `command` oder `commandfor`
-/// oder steht direkt in einem `select`. Das ist auch der Getter von
-/// `type`.
+/// Was ein `button` ist ([`Document::button_type`]).
 pub(crate) fn button_type(document: &Document, button: NodeId) -> &'static str {
-    let Some(data) = document.element(button) else {
-        return "button";
-    };
-    if let Some(value) = data.attribute("type") {
-        let value = value.to_ascii_lowercase();
-        for keyword in ["submit", "reset", "button"] {
-            if value == *keyword {
-                return keyword;
-            }
-        }
-    }
-    let in_select = document
-        .parent(button)
-        .and_then(|parent| document.element(parent))
-        .is_some_and(|parent| parent.is_html("select"));
-    if data.attribute("command").is_some() || data.attribute("commandfor").is_some() || in_select {
-        "button"
-    } else {
-        "submit"
-    }
+    document.button_type(button)
 }
 
 fn get_button_type<'s>(
@@ -537,9 +510,11 @@ fn form_request_submit<'s>(
 }
 
 /// *submit* `form` von `submitter` (`None`: vom Formular selbst). Ohne
-/// `submit()` (`from_method`) feuert es erst `submit` und bricht ab, wenn
-/// ein Listener es absagt; Gültigkeitsprüfungen gibt es noch nicht. Dann
-/// plant es die Navigation ([`submission::submit_entries`]).
+/// `submit()` (`from_method`) prüft es erst das Formular, außer
+/// `novalidate` oder `formnovalidate` verbietet das (*interactively
+/// validate the constraints*), feuert dann `submit` und bricht ab, wenn
+/// die Prüfung scheitert oder ein Listener absagt. Dann plant es die
+/// Navigation ([`submission::submit_entries`]).
 pub(crate) fn submit_form(
     agent: &mut Agent,
     scope: &Scope,
@@ -555,7 +530,7 @@ pub(crate) fn submit_form(
         if !host.submitting.borrow_mut().insert(form) {
             return Ok(());
         }
-        let result = fire_submit(agent, scope, host, form, submitter);
+        let result = validate_and_fire_submit(agent, scope, host, form, submitter);
         host.submitting.borrow_mut().remove(&form);
         if !result? || cannot_navigate(host, form) {
             return Ok(());
@@ -568,6 +543,32 @@ pub(crate) fn submit_form(
 /// Browsing-Kontext.
 pub(crate) fn cannot_navigate(host: &WindowHost, form: NodeId) -> bool {
     !host.document.borrow().is_connected(form) || !host.has_browsing_context(form)
+}
+
+/// Die Schritte 9 bis 11 von *submit*: die Prüfung, wenn der Absender
+/// sie nicht abschaltet (*no-validate state*), dann `submit`. `false`,
+/// wenn die Prüfung scheitert oder ein Listener absagt.
+fn validate_and_fire_submit(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    form: NodeId,
+    submitter: Option<NodeId>,
+) -> Completion<bool> {
+    let no_validate = {
+        let document = host.document.borrow();
+        let has = |element: NodeId, name: &str| {
+            document
+                .element(element)
+                .is_some_and(|data| data.attribute(name).is_some())
+        };
+        submitter.is_some_and(|submitter| has(submitter, "formnovalidate"))
+            || has(form, "novalidate")
+    };
+    if !no_validate && validation::statically_validate(agent, scope, host, form)?.is_some() {
+        return Ok(false);
+    }
+    fire_submit(agent, scope, host, form, submitter)
 }
 
 fn fire_submit(
@@ -733,7 +734,10 @@ attributes!(INPUT_OWN:
 );
 
 /// Die Operationen von `HTMLInputElement`.
-pub(crate) static INPUT_OPERATIONS: [Builtin; 3] = [
+pub(crate) static INPUT_OPERATIONS: [Builtin; 6] = [
+    entry("checkValidity", 0, validation::input_check),
+    entry("reportValidity", 0, validation::input_check),
+    entry("setCustomValidity", 1, validation::input_custom),
     entry("select", 0, input_select),
     entry("setRangeText", 1, input_set_range_text),
     entry("setSelectionRange", 2, input_set_selection_range),
@@ -1124,6 +1128,13 @@ attributes!(BUTTON_OWN:
     "labels" => get_button_labels,
 );
 
+/// Die Operationen von `HTMLButtonElement`.
+pub(crate) static BUTTON_OPERATIONS: [Builtin; 3] = [
+    entry("checkValidity", 0, validation::button_check),
+    entry("reportValidity", 0, validation::button_check),
+    entry("setCustomValidity", 1, validation::button_custom),
+];
+
 // HTMLSelectElement
 
 attributes!(SELECT_OWN:
@@ -1138,11 +1149,14 @@ attributes!(SELECT_OWN:
 );
 
 /// Die Operationen von `HTMLSelectElement`.
-pub(crate) static SELECT_OPERATIONS: [Builtin; 4] = [
+pub(crate) static SELECT_OPERATIONS: [Builtin; 7] = [
     entry("item", 1, select_item),
     entry("namedItem", 1, select_named_item),
     entry("add", 1, select_add),
     entry("remove", 0, select_remove),
+    entry("checkValidity", 0, validation::select_check),
+    entry("reportValidity", 0, validation::select_check),
+    entry("setCustomValidity", 1, validation::select_custom),
 ];
 
 /// Die Indizes eines `select`: die seiner Optionen.
@@ -1815,7 +1829,10 @@ attributes!(TEXT_AREA_OWN:
 );
 
 /// Die Operationen von `HTMLTextAreaElement`.
-pub(crate) static TEXT_AREA_OPERATIONS: [Builtin; 3] = [
+pub(crate) static TEXT_AREA_OPERATIONS: [Builtin; 6] = [
+    entry("checkValidity", 0, validation::textarea_check),
+    entry("reportValidity", 0, validation::textarea_check),
+    entry("setCustomValidity", 1, validation::textarea_custom),
     entry("select", 0, textarea_select),
     entry("setRangeText", 1, textarea_set_range_text),
     entry("setSelectionRange", 2, textarea_set_selection_range),
@@ -1915,6 +1932,13 @@ attributes!(OUTPUT_OWN:
     "value" => get_output_value / set_output_value,
     "labels" => get_output_labels,
 );
+
+/// Die Operationen von `HTMLOutputElement`.
+pub(crate) static OUTPUT_OPERATIONS: [Builtin; 3] = [
+    entry("checkValidity", 0, validation::output_check),
+    entry("reportValidity", 0, validation::output_check),
+    entry("setCustomValidity", 1, validation::output_custom),
+];
 
 fn get_output_type<'s>(
     agent: &mut Agent,
@@ -2026,6 +2050,13 @@ attributes!(FIELD_SET_OWN:
     "elements" => get_fieldset_elements,
 );
 
+/// Die Operationen von `HTMLFieldSetElement`.
+pub(crate) static FIELD_SET_OPERATIONS: [Builtin; 3] = [
+    entry("checkValidity", 0, validation::fieldset_check),
+    entry("reportValidity", 0, validation::fieldset_check),
+    entry("setCustomValidity", 1, validation::fieldset_custom),
+];
+
 fn get_fieldset_type<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -2079,6 +2110,13 @@ fn get_legend_form<'s>(
 attributes!(OBJECT_OWN:
     "form" => get_object_form,
 );
+
+/// Die Operationen von `HTMLObjectElement`.
+pub(crate) static OBJECT_OPERATIONS: [Builtin; 3] = [
+    entry("checkValidity", 0, validation::object_check),
+    entry("reportValidity", 0, validation::object_check),
+    entry("setCustomValidity", 1, validation::object_custom),
+];
 
 // progress und meter
 

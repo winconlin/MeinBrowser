@@ -52,6 +52,7 @@ use super::forms;
 use super::node::{charge_mutation, finish_mutation, this_node};
 use super::reflect::{Keywords, Kind, parse_integer, reflect, resolve};
 use super::token_list;
+use super::validation;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, number, require_arguments,
     str_value, to_dom_string, to_dom_string_null_empty,
@@ -331,10 +332,12 @@ static SHADOW_ROOT_MODE: Keywords = Keywords::plain(&[("open", "open"), ("closed
 /// Attribute, mit einer Tabelle spiegelnder Attribute im Modul `$module`
 /// oder mit Listen von Attributen (`mixins`).
 macro_rules! element {
-    ($interface:ident = $name:literal : $parent:ident, mixins [$($mixin:expr),* $(,)?]) => {
+    ($interface:ident = $name:literal : $parent:ident, mixins [$($mixin:expr),* $(,)?]
+        $(, operations $operations:expr)?) => {
         pub(crate) static $interface: Interface = Interface {
             parent: Some(&$parent),
             mixin_attributes: &[$($mixin),*],
+            $(operations: $operations,)?
             ..Interface::new($name, {
                 static OBJECT: Builtin = interface_object($name, 0, illegal_constructor);
                 &OBJECT
@@ -583,7 +586,8 @@ element!(HTML_EMBED_ELEMENT = "HTMLEmbedElement": HTML_ELEMENT, html_embed {
 element!(HTML_OBJECT_ELEMENT = "HTMLObjectElement": HTML_ELEMENT, mixins [
     &html_object::ATTRIBUTES,
     &forms::OBJECT_OWN,
-]);
+    &validation::OBJECT_ATTRIBUTES,
+], operations &forms::OBJECT_OPERATIONS);
 reflect!(html_object for HTML_OBJECT_ELEMENT {
     "data" = "data": UrlKind,
     "type" = "type": Str,
@@ -748,7 +752,12 @@ static INPUT_OBJECT: Builtin = interface_object("HTMLInputElement", 0, illegal_c
 /// `HTMLInputElement` mit Wert und Auswahl ([`forms`]).
 pub(crate) static HTML_INPUT_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &[&html_input::ATTRIBUTES, &INPUT_OWN, &forms::INPUT_OWN],
+    mixin_attributes: &[
+        &html_input::ATTRIBUTES,
+        &INPUT_OWN,
+        &forms::INPUT_OWN,
+        &validation::INPUT_ATTRIBUTES,
+    ],
     operations: &forms::INPUT_OPERATIONS,
     ..Interface::new("HTMLInputElement", &INPUT_OBJECT)
 };
@@ -785,7 +794,8 @@ reflect!(html_input for HTML_INPUT_ELEMENT {
 element!(HTML_BUTTON_ELEMENT = "HTMLButtonElement": HTML_ELEMENT, mixins [
     &html_button::ATTRIBUTES,
     &forms::BUTTON_OWN,
-]);
+    &validation::BUTTON_ATTRIBUTES,
+], operations &forms::BUTTON_OPERATIONS);
 reflect!(html_button for HTML_BUTTON_ELEMENT {
     "disabled" = "disabled": Boolean,
     "formAction" = "formaction": FormAction,
@@ -802,7 +812,11 @@ static SELECT_OBJECT: Builtin = interface_object("HTMLSelectElement", 0, illegal
 /// `HTMLSelectElement` mit Optionen und Indizes ([`forms`]).
 pub(crate) static HTML_SELECT_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &[&html_select::ATTRIBUTES, &forms::SELECT_OWN],
+    mixin_attributes: &[
+        &html_select::ATTRIBUTES,
+        &forms::SELECT_OWN,
+        &validation::SELECT_ATTRIBUTES,
+    ],
     operations: &forms::SELECT_OPERATIONS,
     indexed: Some(&forms::SELECT_INDEXED),
     ..Interface::new("HTMLSelectElement", &SELECT_OBJECT)
@@ -832,7 +846,11 @@ static TEXT_AREA_OBJECT: Builtin = interface_object("HTMLTextAreaElement", 0, il
 /// `HTMLTextAreaElement` mit Wert und Auswahl ([`forms`]).
 pub(crate) static HTML_TEXT_AREA_ELEMENT: Interface = Interface {
     parent: Some(&HTML_ELEMENT),
-    mixin_attributes: &[&html_textarea::ATTRIBUTES, &forms::TEXT_AREA_OWN],
+    mixin_attributes: &[
+        &html_textarea::ATTRIBUTES,
+        &forms::TEXT_AREA_OWN,
+        &validation::TEXT_AREA_ATTRIBUTES,
+    ],
     operations: &forms::TEXT_AREA_OPERATIONS,
     ..Interface::new("HTMLTextAreaElement", &TEXT_AREA_OBJECT)
 };
@@ -853,14 +871,16 @@ element!(HTML_OUTPUT_ELEMENT = "HTMLOutputElement": HTML_ELEMENT, mixins [
     &html_output::ATTRIBUTES,
     &token_list::OUTPUT_TOKEN_LISTS,
     &forms::OUTPUT_OWN,
-]);
+    &validation::OUTPUT_ATTRIBUTES,
+], operations &forms::OUTPUT_OPERATIONS);
 reflect!(html_output for HTML_OUTPUT_ELEMENT { "name" = "name": Str });
 element!(HTML_PROGRESS_ELEMENT = "HTMLProgressElement": HTML_ELEMENT, mixins [&forms::PROGRESS_OWN]);
 element!(HTML_METER_ELEMENT = "HTMLMeterElement": HTML_ELEMENT, mixins [&forms::METER_OWN]);
 element!(HTML_FIELD_SET_ELEMENT = "HTMLFieldSetElement": HTML_ELEMENT, mixins [
     &html_fieldset::ATTRIBUTES,
     &forms::FIELD_SET_OWN,
-]);
+    &validation::FIELD_SET_ATTRIBUTES,
+], operations &forms::FIELD_SET_OPERATIONS);
 reflect!(html_fieldset for HTML_FIELD_SET_ELEMENT {
     "disabled" = "disabled": Boolean,
     "name" = "name": Str,

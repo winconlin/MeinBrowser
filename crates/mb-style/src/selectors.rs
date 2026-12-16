@@ -273,6 +273,15 @@ enum PseudoClass {
     Enabled,
     Disabled,
     Checked,
+    /// `:valid` und `:invalid` (HTML, Abschnitt 4.16.3)
+    Valid,
+    Invalid,
+    /// `:in-range` und `:out-of-range`
+    InRange,
+    OutOfRange,
+    /// `:required` und `:optional`
+    Required,
+    Optional,
     /// `:heading`: `h1` bis `h6`
     Heading,
     /// `:heading(⟨integer⟩#)`: Überschriften mit einer dieser Stufen
@@ -1034,6 +1043,12 @@ impl<'n> Parser<'n> {
             "enabled" => PseudoClass::Enabled,
             "disabled" => PseudoClass::Disabled,
             "checked" => PseudoClass::Checked,
+            "valid" => PseudoClass::Valid,
+            "invalid" => PseudoClass::Invalid,
+            "in-range" => PseudoClass::InRange,
+            "out-of-range" => PseudoClass::OutOfRange,
+            "required" => PseudoClass::Required,
+            "optional" => PseudoClass::Optional,
             "heading" => PseudoClass::Heading,
             "popover-open" => PseudoClass::PopoverOpen,
             "modal" => PseudoClass::Modal,

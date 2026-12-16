@@ -34,6 +34,7 @@ mod interaction;
 mod node_api;
 mod serialize;
 pub mod token_list;
+pub mod validity;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use directionality::Direction;
@@ -334,6 +335,11 @@ pub struct Document {
     past_names: BTreeMap<NodeId, BTreeMap<DomString, forms::PastName>>,
     past_name_clock: u64,
     past_name_index: BTreeMap<NodeId, BTreeMap<NodeId, BTreeSet<DomString>>>,
+    /// Die eigenen Meldungen aus `setCustomValidity()`, nur die nicht
+    /// leeren ([`Document::custom_validity`]).
+    custom_validity: BTreeMap<NodeId, DomString>,
+    /// Der Abgleich mit `pattern` ([`Document::set_pattern_matcher`]).
+    pattern_matcher: Option<validity::PatternMatcher>,
 }
 
 impl Default for Document {
@@ -379,6 +385,8 @@ impl Document {
             past_names: BTreeMap::new(),
             past_name_clock: 0,
             past_name_index: BTreeMap::new(),
+            custom_validity: BTreeMap::new(),
+            pattern_matcher: None,
         };
         document.push_document(documents::DocumentData::new(
             true,

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::DomString;
 
+use crate::input::InputKind;
 use crate::node_api::{Tally, UNITS_PER_NODE};
 use crate::{Document, ElementFilter, NodeId, NodeKind};
 
@@ -90,6 +91,51 @@ impl Document {
         match self.html_name(node) {
             Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => true,
             Some("input") => !self.is_input_of_type(node, "hidden"),
+            _ => false,
+        }
+    }
+
+    /// Was ein `button` ist: `submit` (*submit button*), `reset` oder
+    /// `button`. Ohne gültiges Attribut `type` (Zustand *Auto*) ist es eine
+    /// Schaltfläche zum Absenden, außer es hat `command` oder `commandfor`
+    /// oder steht direkt in einem `select`. Das ist auch der Getter von
+    /// `type`.
+    pub fn button_type(&self, button: NodeId) -> &'static str {
+        let Some(data) = self.element(button) else {
+            return "button";
+        };
+        if let Some(value) = data.attribute("type") {
+            let value = value.to_ascii_lowercase();
+            for keyword in ["submit", "reset", "button"] {
+                if value == *keyword {
+                    return keyword;
+                }
+            }
+        }
+        let in_select = self
+            .parent(button)
+            .and_then(|parent| self.element(parent))
+            .is_some_and(|parent| parent.is_html("select"));
+        if data.attribute("command").is_some()
+            || data.attribute("commandfor").is_some()
+            || in_select
+        {
+            "button"
+        } else {
+            "submit"
+        }
+    }
+
+    /// Ob `element` eine Schaltfläche zum Absenden ist (*submit button*):
+    /// ein `button` vom Typ `submit` oder ein `input` in den Zuständen
+    /// *Submit Button* und *Image Button*.
+    pub fn is_submit_button(&self, element: NodeId) -> bool {
+        match self.html_name(element) {
+            Some("button") => self.button_type(element) == "submit",
+            Some("input") => matches!(
+                self.input_kind(element),
+                Some(InputKind::Submit | InputKind::Image)
+            ),
             _ => false,
         }
     }

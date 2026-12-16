@@ -58,6 +58,7 @@ pub(crate) mod selectors;
 pub(crate) mod token_list;
 pub(crate) mod ui_events;
 pub(crate) mod url;
+pub(crate) mod validation;
 pub(crate) mod window;
 
 use mb_base::DomString;

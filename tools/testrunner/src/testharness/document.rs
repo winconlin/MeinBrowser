@@ -48,7 +48,7 @@ const MAX_ROUNDS: usize = 100_000;
 /// WPT: ein Verzeichnis mit `/` am Ende samt allen Unterverzeichnissen,
 /// sonst die Dateien eines Verzeichnisses, deren Namen so beginnen (die
 /// Tests für spiegelnde Attribute, `html/dom/reflection-*.html`).
-pub const DOCUMENT_AREAS: [&str; 17] = [
+pub const DOCUMENT_AREAS: [&str; 18] = [
     "FileAPI/blob/",
     "FileAPI/file/",
     "dom/events/",
@@ -60,6 +60,7 @@ pub const DOCUMENT_AREAS: [&str; 17] = [
     "html/semantics/embedded-content/the-iframe-element/",
     "html/semantics/forms/",
     "html/semantics/scripting-1/",
+    "html/semantics/selectors/pseudo-classes/",
     "html/webappapis/dynamic-markup-insertion/",
     "html/webappapis/scripting/",
     "html/webappapis/timers/",

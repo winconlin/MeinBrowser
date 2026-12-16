@@ -300,7 +300,7 @@ nennt.
 
 ### Auswahl
 
-Siebzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
+Achtzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
 `FileAPI/file/` (seit Schritt 20d-2b), `dom/events/`, `dom/nodes/`,
 `domparsing/` (seit Schritt 20a), `encoding/` (seit Schritt 21b),
 `html/browsers/` (seit Schritt 20c;
@@ -310,7 +310,8 @@ davor seit 20b nur
 `html/dom/reflection-*.html`, ohne Unterverzeichnisse),
 `html/semantics/embedded-content/the-iframe-element/` (seit Schritt 20c),
 `html/semantics/forms/` (seit Schritt 19d),
-`html/semantics/scripting-1/`, `html/webappapis/dynamic-markup-insertion/`
+`html/semantics/scripting-1/`, `html/semantics/selectors/pseudo-classes/`
+(seit Schritt 21c), `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
 `html/webappapis/timers/`, `url/` (seit Schritt 21a),
 `webidl/ecmascript-binding/` und `xhr/formdata/` (seit Schritt 20d-2b).
@@ -321,8 +322,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.976 Dateien. Die
-Testdaten enthalten die siebzehn Bereiche und die 46 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 3.008 Dateien. Die
+Testdaten enthalten die achtzehn Bereiche und die 47 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -380,35 +381,56 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 15.12.2026
+### Stand am 16.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
-| `dom/nodes` | 360 | 339 | 9.543 von 11.283 | 84,5 % |
+| `dom/nodes` | 360 | 339 | 9.548 von 11.283 | 84,6 % |
 | `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
-| `encoding` | 152 | 148 | 1.139.305 von 1.139.864 | 99,9 % |
+| `encoding` | 152 | 149 | 1.139.305 von 1.139.864 | 99,9 % |
 | `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 504 | 477 | 2.330 von 5.014 | 46,4 % |
+| `html/semantics/forms` | 504 | 477 | 3.326 von 5.014 | 66,3 % |
 | `html/semantics/scripting-1` | 493 | 406 | 1.543 von 2.842 | 54,2 % |
+| `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 142 | 186 von 333 | 55,8 % |
 | `html/webappapis/scripting` | 112 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
 | `url` | 32 | 30 | 478 von 563 | 84,9 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 2.976 | 2.536 | 1.216.918 von 1.227.476 | 99,1 % |
+| **alle** | 3.008 | 2.567 | 1.217.967 von 1.227.570 | 99,2 % |
 
-Seit 21b gibt es `TextEncoder` und `TextDecoder`, und der Bereich
-`encoding` kommt dazu (siehe unten). Er bringt rund dreizehnmal so viele
+Seit 21c prüfen Formulare ihre Elemente (`validity`, `checkValidity()`,
+`setCustomValidity()`, die Prüfung vor dem Absenden), und `mb-style` kennt
+`:valid`, `:invalid`, `:in-range`, `:out-of-range`, `:required` und
+`:optional`. In `html/semantics/forms` bestehen 996 Untertests mehr,
+in `constraints/` 917 von 921 statt einem; die übrigen vier brauchen
+Eingaben des Nutzers. Dazu kommen fünf in `dom/nodes`
+(`Element-closest.html` mit `:invalid`, `getElementById-namespaced-id.html`
+mit der Gültigkeit eines Elements mit `form`), und
+`euckr-encode-form-errors-han.html` endet jetzt mit Harness OK statt
+ERROR: Sie nutzt nichts aus 21c, lief aber bisher an die Grenze des
+Heaps (siehe unten). Der neue Bereich `html/semantics/selectors/pseudo-classes`
+braucht danach vor allem `getComputedStyle`, `:dir`, `:default`,
+`:indeterminate`, `:read-only`, `:focus`, `:autofill` und testdriver.
+Ohne `encoding` und die Reflexionstests bestehen 17.741 von 26.404
+Untertests (67,2 %); in
+den siebzehn Bereichen von vorher sind es 1.217.919 von 1.227.476
+insgesamt, Harness OK in 2.537 Dateien, und ohne die beiden 17.693 von
+26.310 (67,2 %).
+
+Nach 21b, mit `TextEncoder` und `TextDecoder`, kam der Bereich
+`encoding` dazu (siehe unten). Er bringt rund dreizehnmal so viele
 Untertests mit wie alle übrigen Bereiche zusammen, fast alle aus den 104
 Dateien `legacy-mb-*`; die Zeile **alle** sagt also noch weniger als
-vorher. Ohne `encoding` und die Reflexionstests bestehen 16.692 von
-26.310 Untertests (63,4 %); in den sechzehn Bereichen von vorher sind es
+vorher. Ohne `encoding` und die Reflexionstests bestanden 16.692 von
+26.310 Untertests (63,4 %), insgesamt 1.216.918 von 1.227.476, Harness OK
+in 2.536 Dateien; in den sechzehn Bereichen von davor waren es
 77.613 von 87.612 insgesamt, Harness OK in 2.388 Dateien wie vorher. Die
 zehn Untertests mehr sind die von `Blob-array-buffer.any.js`,
 `Blob-bytes.any.js` und `Blob-text.any.js`, die ihre Bytes mit
@@ -883,9 +905,10 @@ in Links und bestehen 1.127.746 von 1.127.747 Untertests. Es fehlt nur
 `iso2022jp-encode-form-errors-stateful.html`, das eine `data:`-URL in
 einem Frame und `escape` braucht, das der Engine fehlt (Annex B).
 `euckr-encode-form-errors-han.html` besteht alle 23.097 Untertests und
-endet trotzdem mit ERROR, weil der Heap voll ist: Der Läufer kennt keine
+endete nach 21b trotzdem mit ERROR, weil der Heap voll war: Der Läufer kennt keine
 `<meta name="variant">`, also laufen alle 24 Teile der Datei in einer
-Seite. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
+Seite. Seit 21c reicht der Heap, ohne dass sich an der Datei etwas
+ändert; sie bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
 die Tests von `TextDecoder` und `TextEncoder` selbst bis auf diese: 72
 brauchen `SharedArrayBuffer`, den die Seiten nicht haben, weil sie nicht
 *cross-origin isolated* sind (die geteilten Puffer prüfen dafür die
