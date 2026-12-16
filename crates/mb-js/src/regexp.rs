@@ -4,7 +4,8 @@
 //! [`parse`] liest ein Muster zu seinen Flags zu einem Baum; der Parser für
 //! Scripts prüft damit die Literale. Aus dem Baum übersetzt [`compile`] ein
 //! Programm ([`program`]), das [`matcher`] gegen eine Eingabe abgleicht;
-//! [`cache`] hält die Programme eines Agents.
+//! [`cache`] hält die Programme eines Agents. [`PatternAttribute`] gleicht
+//! ohne Agent ab, für das Attribut `pattern` in HTML.
 //!
 //! - Ohne `u` und `v` sind die Zeichen eines Musters Codeeinheiten, mit
 //!   ihnen Codepunkte: Ersatzpaare werden zusammengefasst, einzelne Surrogate
@@ -36,11 +37,13 @@ pub(crate) mod charset;
 mod class;
 pub(crate) mod compile;
 pub(crate) mod matcher;
+mod pattern_attribute;
 pub(crate) mod program;
 mod property;
 #[cfg(test)]
 mod tests;
 
+pub use pattern_attribute::{Interrupted, PatternAttribute};
 pub use property::Property;
 
 /// Ein Knoten in [`Pattern`].

@@ -15,6 +15,7 @@
 mod bindings;
 mod files;
 mod page;
+mod pattern;
 mod script;
 
 #[cfg(test)]

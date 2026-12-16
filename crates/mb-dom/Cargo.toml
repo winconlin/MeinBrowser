@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 mb-base = { path = "../mb-base" }
 mb-unicode = { path = "../mb-unicode" }
+mb-url = { path = "../mb-url" }
 
 [lints]
 workspace = true

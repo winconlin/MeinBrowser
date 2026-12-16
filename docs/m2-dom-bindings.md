@@ -11,7 +11,8 @@ Die Bindings stehen in `crates/mb-web/src/bindings/` (`event_target.rs`,
 `ui_events.rs`, `markup.rs`, `activation.rs`, `focus.rs` und
 `location.rs`, seit 19d `forms.rs`, seit 20a `dom_implementation.rs`
 und `dom_parsing.rs`, seit 20c `iframe.rs`, seit 20c-3 `messaging.rs`,
-seit 20d-2b `file_api.rs` und `form_data.rs`),
+seit 20d-2b `file_api.rs` und `form_data.rs`, seit 21c
+`validation.rs`),
 die Algorithmen des DOM
 Standard, die es im Kern noch nicht gab, in `crates/mb-dom/src/node_api.rs`
 und `crates/mb-dom/src/attributes.rs`, seit 19b auch
@@ -19,7 +20,8 @@ und `crates/mb-dom/src/attributes.rs`, seit 19b auch
 seit 19c `crates/mb-dom/src/serialize.rs` und
 `crates/mb-dom/src/interaction.rs`, seit 19d `crates/mb-dom/src/forms.rs`
 (Formularbesitzer) und `crates/mb-dom/src/input.rs` (Werte und Auswahl
-im Text), seit 20a `crates/mb-dom/src/documents.rs` (mehrere Dokumente)
+im Text), seit 20a `crates/mb-dom/src/documents.rs` (mehrere Dokumente),
+seit 21c `crates/mb-dom/src/validity.rs` (Prüfung von Formularen)
 und die *XML serialization* in `crates/mb-xml/src/serialize.rs`.
 Skripte, die ein Skript einfügt, führt `crates/mb-web/src/script/inserted.rs`
 aus.
@@ -57,13 +59,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
-| `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf Gültigkeit, `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)) |
+| `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)); seit 21c `willValidate`, `validity`, `validationMessage`, `checkValidity()`, `reportValidity()` und `setCustomValidity()` ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)), seit 20d-1 `history` |
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
 | `Blob`, `File`, `FormData`, `FormDataEvent` | seit 20d-2b alle Mitglieder außer `Blob.stream()` ([FormData, Blob und File](#formdata-blob-und-file-20d-2b)) |
 | `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
 | `TextEncoder`, `TextDecoder` | seit 21b alle Mitglieder ([TextEncoder und TextDecoder](#textencoder-und-textdecoder-21b)) |
+| `ValidityState` | seit 21c alle Mitglieder ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
 
 ## Wrapper
 
@@ -1167,6 +1170,71 @@ Standard (`bindings/encoding.rs`) auf den Kodierungen aus `mb-encoding`.
 - Abweichungen: `TextDecoderStream` und `TextEncoderStream` fehlen, denn
   es gibt noch keine Streams.
 
+## Prüfung von Formularen (21c)
+
+Seit 21c prüfen Formulare ihre Elemente (*constraint validation*). Die
+Regeln stehen in `crates/mb-dom/src/validity.rs`, die Bindings in
+`bindings/validation.rs`, den Abgleich mit `pattern` macht
+`crates/mb-web/src/pattern.rs` über die regulären Ausdrücke von mb-js.
+
+- **Wer geprüft wird.** `willValidate` ist wahr für `button` vom Typ
+  `submit`, `input`, `select` und `textarea`, außer `input` in den
+  Zuständen *Hidden*, *Reset* und *Button*, Elemente mit `readonly`
+  (bei `input` in jedem Zustand, wie die WPT-Tests es wollen),
+  abgeschaltete Elemente und Elemente in einer `datalist`. `fieldset`,
+  `output` und `object` werden nie geprüft, haben aber alle Mitglieder.
+- **Die Zustände.** `validity` ist je Element immer derselbe
+  `ValidityState` und liest bei jedem Zugriff neu. `valueMissing`
+  (Text und Zahlen nur, wenn das Element änderbar ist; Checkboxen,
+  Radiogruppen mit einem `required`, `file` mit `required` immer, denn
+  es gibt keine gewählten Dateien; `select` ohne Wahl oder nur mit der
+  *placeholder label option*; `textarea`), `typeMismatch` (`email` nach
+  dem Ausdruck aus HTML, mit `multiple` je Adresse; `url`, wenn sich der
+  Wert ohne Basis nicht als URL lesen lässt), `patternMismatch` (das
+  Muster als `^(?:…)$` mit dem Flag `v`; ein ungültiges Muster gilt
+  nicht; bei `email multiple` je Adresse), `rangeUnderflow` und
+  `rangeOverflow` (mit dem umgekehrten Bereich bei `time`),
+  `stepMismatch` (Schrittbasis aus `min`, sonst `value`, sonst der
+  Vorgabe des Typs) und `customError`. `tooLong`, `tooShort` und
+  `badInput` sind immer falsch, denn sie verlangen Eingaben des Nutzers.
+  Die Umwandlung von Datum, Monat, Woche, Zeit und lokaler Zeit in Zahlen
+  (*convert a string to a number*) steht in `mb_dom::input`.
+- **Meldungen.** `setCustomValidity()` setzt die eigene Meldung, eine
+  leere löscht sie; ihr Platz zählt gegen den Speicher des Dokuments.
+  `validationMessage` ist leer, wenn das Element nicht geprüft wird oder
+  gültig ist, sonst die eigene Meldung oder ein deutscher Satz zum ersten
+  Zustand.
+- **Prüfen.** `checkValidity()` und `reportValidity()` feuern an einem
+  ungültigen Element `invalid` (absagbar, ohne Aufsteigen) und geben
+  *false*; an `form` feuern sie es an jedem ungültigen Element, das das
+  Formular besitzt, in Baumreihenfolge (*statically validate the
+  constraints*). `reportValidity()` zeigt nichts und fokussiert nichts,
+  denn eine Oberfläche für Formulare gibt es noch nicht.
+- **Vor dem Absenden.** `requestSubmit()`, Schaltflächen und das
+  implizite Absenden prüfen das Formular vor `submit`, außer `novalidate`
+  am Formular oder `formnovalidate` an der Schaltfläche schaltet das ab;
+  scheitert die Prüfung, kommt kein `submit`. `submit()` prüft nicht.
+- **Pseudoklassen.** `mb-style` kennt seit 21c `:valid` und `:invalid`
+  (auch an `form` und `fieldset` nach ihren Elementen), `:in-range` und
+  `:out-of-range` (geprüfte Elemente mit `min` oder `max`, `range`
+  immer) und `:required` und `:optional` (bei `input` nur in den
+  Zuständen, für die `required` gilt). Sie gelten in Selektoren der
+  Skripte und in den Stilen der Seite.
+- **Muster.** Ein Abgleich mit `pattern` darf eine Million Befehle der
+  Maschine brauchen; dauert er länger, etwa weil das Muster ohne Ende
+  zurückverfolgt, passt der Wert nicht, wie in den Browsern. Übersetzen
+  und Abgleich zahlen aus dem Budget des Aufrufers, auch beim Abgleich
+  der Selektoren.
+- **Grenzen.** Die Wege durch den Baum (Vorfahren, die Elemente eines
+  Formulars, die Optionen eines `select`) zählen wie die anderen Wege
+  in Knoten.
+- Abweichungen: Ein Radio ohne Namen fehlt nie, wie in den WPT-Tests und
+  den Browsern. Bei *Date*, *Month* und *Week* rundet `step` auf ganze
+  Einheiten (mindestens 1), bei `range` ist das Maximum nie kleiner als
+  das Minimum, beides wie in Chrome und Firefox. Die *placeholder label
+  option* darf wie im anpassbaren `select` in einem anderen Element
+  stehen, nur nicht in einer `optgroup` (whatwg/html#12892).
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1396,10 +1464,7 @@ Später oder auf anderen Spuren:
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
-- Aus 19d: die
-  Gültigkeit (`validity`, `willValidate`,
-  `checkValidity()`, `reportValidity()`, `setCustomValidity()`,
-  `:invalid`) und die Prüfung vor dem Absenden, `valueAsNumber`,
+- Aus 19d: `valueAsNumber`,
   `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list`,
   `showPicker()`, Farben nach CSS an `input type=color` (bisher nur
   `#rrggbb` und `#rgb`), der Setter für Indizes an `select` und
@@ -1422,8 +1487,7 @@ Später oder auf anderen Spuren:
   innerhalb der Seite, `unload` beim Entfernen eines `iframe`,
   `visibilitychange` und die Navigation API
 - Aus 20d-2a: der
-  Körper von POST beim Laden (Fetch, M3), `method=dialog`, die Prüfung der
-  Gültigkeit vor dem Absenden und `wrap=hard`
+  Körper von POST beim Laden (Fetch, M3), `method=dialog` und `wrap=hard`
 - Aus 20d-2b: `Blob.stream()` (Streams), `FileReader`, Blob-URLs,
   Blob und File in `structuredClone` und `postMessage`, die Auswahl von
   Dateien
@@ -1431,6 +1495,11 @@ Später oder auf anderen Spuren:
   scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
   `revokeObjectURL`
 - Aus 21b: `TextDecoderStream` und `TextEncoderStream` (Streams)
+- Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
+  `:read-only`, `:read-write`, `:default`, `:indeterminate` und
+  `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei
+  `reportValidity()` und vor dem Absenden, `tooLong`, `tooShort` und
+  `badInput` (Eingaben des Nutzers), Custom Elements in Formularen
 
 ## Prüfung
 
@@ -1580,7 +1649,14 @@ Später oder auf anderen Spuren:
   mit einzelnen Surrogaten, `encodeInto()` in zu kleine, abgelöste und
   verschobene Sichten, `TextDecoder` mit Labels, Namen und allen Fehlern
   der Argumente, `fatal`, Byte-Order-Marks mit und ohne `ignoreBOM` und
-  das Dekodieren in Stücken, auch Byte für Byte.
+  das Dekodieren in Stücken, auch Byte für Byte. Seit 21c
+  (`dom_tests/validation.rs`) jeder Zustand von `ValidityState` an den
+  passenden Elementen samt umgekehrtem Bereich, Radiogruppe und
+  *placeholder label option*, wer geprüft wird, Meldungen und
+  `setCustomValidity()`, `invalid` an Elementen und Formularen in
+  Baumreihenfolge, die Prüfung vor dem Absenden mit `novalidate` und
+  `formnovalidate`, die sechs Pseudoklassen und ein Muster, das ohne Ende
+  zurückverfolgt.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -1597,8 +1673,10 @@ Später oder auf anderen Spuren:
   `cargo test -p mb-dom interaction` Zahlen nach HTML, `checked` gegen
   das Attribut, die Gruppen der Radios und was fokussierbar ist, seit
   19d auch die Regel der Radiogruppe; `cargo test -p mb-dom input`
-  prüft Zahlen, die Bereinigung je Typ und Typwechsel, `cargo test -p
-  mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
+  prüft Zahlen, die Bereinigung je Typ und Typwechsel, seit 21c auch die
+  Umwandlung von Datum und Zeit in Zahlen, `cargo test -p mb-dom
+  validity` seit 21c E-Mail-Adressen und den Rest bei Schritten,
+  `cargo test -p mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
   zugleich kommen. `cargo test -p mb-dom documents` prüft seit 20a das
   Dokument neuer Knoten, das Übernehmen samt Attributen, Template-Inhalte
   in ihrem trägen Dokument, auch tief verschachtelte, die Kopie eines

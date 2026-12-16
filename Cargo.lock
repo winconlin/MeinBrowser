@@ -54,6 +54,7 @@ version = "0.0.0"
 dependencies = [
  "mb-base",
  "mb-unicode",
+ "mb-url",
 ]
 
 [[package]]

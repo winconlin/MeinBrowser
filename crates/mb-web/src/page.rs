@@ -292,6 +292,8 @@ impl Page {
                 None,
             )
         };
+        // Nach einem Lauf mit Skripten ist der Abgleich schon gesetzt.
+        crate::pattern::install(&mut shared.borrow_mut());
         shared.borrow_mut().perform_microtask_checkpoint();
         let document = shared.borrow();
         let root = document.root();
@@ -667,6 +669,7 @@ fn parse_with_scripts(
     loop {
         let encoding = parser.encoding();
         let document = Rc::new(RefCell::new(Document::new()));
+        crate::pattern::install(&mut document.borrow_mut());
         let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget, &document, url, encoding);
         loop {
             let pause = parser.resume(&mut document.borrow_mut());
