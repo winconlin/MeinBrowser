@@ -394,7 +394,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 504 | 477 | 3.326 von 5.014 | 66,3 % |
+| `html/semantics/forms` | 504 | 478 | 3.326 von 5.016 | 66,3 % |
 | `html/semantics/scripting-1` | 493 | 406 | 1.543 von 2.842 | 54,2 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 142 | 186 von 333 | 55,8 % |
@@ -403,7 +403,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `url` | 32 | 30 | 478 von 563 | 84,9 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.008 | 2.567 | 1.217.967 von 1.227.570 | 99,2 % |
+| **alle** | 3.008 | 2.568 | 1.217.967 von 1.227.572 | 99,2 % |
 
 Seit 21c prüfen Formulare ihre Elemente (`validity`, `checkValidity()`,
 `setCustomValidity()`, die Prüfung vor dem Absenden), und `mb-style` kennt
@@ -418,11 +418,14 @@ ERROR: Sie nutzt nichts aus 21c, lief aber bisher an die Grenze des
 Heaps (siehe unten). Der neue Bereich `html/semantics/selectors/pseudo-classes`
 braucht danach vor allem `getComputedStyle`, `:dir`, `:default`,
 `:indeterminate`, `:read-only`, `:focus`, `:autofill` und testdriver.
-Ohne `encoding` und die Reflexionstests bestehen 17.741 von 26.404
+Ohne `encoding` und die Reflexionstests bestehen 17.741 von 26.406
 Untertests (67,2 %); in
-den siebzehn Bereichen von vorher sind es 1.217.919 von 1.227.476
-insgesamt, Harness OK in 2.537 Dateien, und ohne die beiden 17.693 von
-26.310 (67,2 %).
+den siebzehn Bereichen von vorher sind es 1.217.919 von 1.227.478
+insgesamt, Harness OK in 2.538 Dateien, und ohne die beiden 17.693 von
+26.312 (67,2 %). Die zwei Untertests und die Datei mit Harness OK mehr
+in den Formularen bringt `/css/support/parsing-testcommon.js`, das jetzt
+in den Testdaten liegt; `select-picker-popover-open-invalid.tentative.html`
+lädt es wie `autofill.html`.
 
 Nach 21b, mit `TextEncoder` und `TextDecoder`, kam der Bereich
 `encoding` dazu (siehe unten). Er bringt rund dreizehnmal so viele

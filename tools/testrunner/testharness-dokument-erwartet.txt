@@ -6,7 +6,7 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3008 Dateien, Harness OK in 2567; bestanden 1217967 von 1227570 Untertests
+# 3008 Dateien, Harness OK in 2568; bestanden 1217967 von 1227572 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # dom/events	178	137	561	789
@@ -16,7 +16,7 @@
 # html/browsers	659	487	719	2070
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
-# html/semantics/forms	504	477	3326	5014
+# html/semantics/forms	504	478	3326	5016
 # html/semantics/scripting-1	493	406	1543	2842
 # html/semantics/selectors/pseudo-classes	32	30	48	94
 # html/webappapis/dynamic-markup-insertion	155	142	186	333
@@ -2035,7 +2035,7 @@ html/semantics/forms/the-select-element/customizable-select/select-picker-hover-
 html/semantics/forms/the-select-element/customizable-select/select-picker-interactive-element-focus.optional.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-picker-option-animation-reopens.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-picker-option-hover-while-dragging.optional.html	OK	0	2
-html/semantics/forms/the-select-element/customizable-select/select-picker-popover-open-invalid.tentative.html	ERROR	0	0
+html/semantics/forms/the-select-element/customizable-select/select-picker-popover-open-invalid.tentative.html	OK	0	2
 html/semantics/forms/the-select-element/customizable-select/select-picker-pseudo-box-type.html	OK	0	3
 html/semantics/forms/the-select-element/customizable-select/select-picker-starting-style.html	OK	0	1
 html/semantics/forms/the-select-element/customizable-select/select-pseudo-light-dismiss-invalidation.html	OK	0	1
