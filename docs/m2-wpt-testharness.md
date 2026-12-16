@@ -288,8 +288,10 @@ nicht besteht. `--pruefen` vergleicht mit
 `tools/testrunner/testharness-dokument-erwartet.txt` und schreibt bei einer
 Abweichung die neue Fassung nach `target/testrunner/`; `--bericht` hängt
 die Tabelle an eine Datei an. Die CI prüft so jeden Pull Request
-(`ci.yml`, nur unter Linux, denn ohne Schriften und mit der virtuellen
-Uhr ist das Ergebnis überall gleich), und der Job `testharness-dokument`
+(`ci.yml`, im Job `testharness-im-dokument` nur unter Linux, denn ohne
+Schriften und mit der virtuellen Uhr ist das Ergebnis überall gleich; bis
+21a war das ein Schritt des Linux-Jobs, seit 21b ist es ein eigener Job
+daneben, weil `encoding/` lange dauert), und der Job `testharness-dokument`
 in `wpt.yml` misst jede Nacht und schreibt die Tabelle in die
 Zusammenfassung. Im Debug-Build dauerte der ganze Lauf zu lange für
 `cargo test`; dort prüfen kleine Seiten den Läufer selbst, und ein Test
@@ -298,9 +300,10 @@ nennt.
 
 ### Auswahl
 
-Sechzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
+Siebzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
 `FileAPI/file/` (seit Schritt 20d-2b), `dom/events/`, `dom/nodes/`,
-`domparsing/` (seit Schritt 20a), `html/browsers/` (seit Schritt 20c;
+`domparsing/` (seit Schritt 20a), `encoding/` (seit Schritt 21b),
+`html/browsers/` (seit Schritt 20c;
 davor seit 20b nur
 `html/browsers/the-window-object/named-access-on-the-window-object/`),
 `html/dom/reflection-` (seit Schritt 19a; nur die Dateien
@@ -318,8 +321,8 @@ wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
 Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
 (`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
 Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.824 Dateien. Die
-Testdaten enthalten die sechzehn Bereiche und die 42 Dateien außerhalb, die
+ihnen führt `mb-web` noch keine Skripte aus. Das sind 2.976 Dateien. Die
+Testdaten enthalten die siebzehn Bereiche und die 46 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -381,11 +384,12 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
-| `FileAPI/blob` | 14 | 13 | 260 von 295 | 88,1 % |
+| `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
 | `dom/nodes` | 360 | 339 | 9.543 von 11.283 | 84,5 % |
 | `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
+| `encoding` | 152 | 148 | 1.139.305 von 1.139.864 | 99,9 % |
 | `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
@@ -397,11 +401,23 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `url` | 32 | 30 | 478 von 563 | 84,9 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 2.824 | 2.388 | 77.603 von 87.612 | 88,5 % |
+| **alle** | 2.976 | 2.536 | 1.216.918 von 1.227.476 | 99,1 % |
 
-Seit 21a gibt es `URL` und `URLSearchParams` (siehe unten). Ohne die
-Reflexionstests bestehen 16.682 von 26.310 Untertests (63,4 %); in den
-fünfzehn Bereichen von vorher sind es 77.125 von 87.049 insgesamt,
+Seit 21b gibt es `TextEncoder` und `TextDecoder`, und der Bereich
+`encoding` kommt dazu (siehe unten). Er bringt rund dreizehnmal so viele
+Untertests mit wie alle übrigen Bereiche zusammen, fast alle aus den 104
+Dateien `legacy-mb-*`; die Zeile **alle** sagt also noch weniger als
+vorher. Ohne `encoding` und die Reflexionstests bestehen 16.692 von
+26.310 Untertests (63,4 %); in den sechzehn Bereichen von vorher sind es
+77.613 von 87.612 insgesamt, Harness OK in 2.388 Dateien wie vorher. Die
+zehn Untertests mehr sind die von `Blob-array-buffer.any.js`,
+`Blob-bytes.any.js` und `Blob-text.any.js`, die ihre Bytes mit
+`TextEncoder` bauen.
+
+Nach 21a, mit `URL` und `URLSearchParams`, bestanden in den sechzehn
+Bereichen 77.603 von 87.612 Untertests, Harness OK in 2.388 Dateien, und
+ohne die Reflexionstests 16.682 von 26.310 (63,4 %); in den
+fünfzehn Bereichen von davor waren es 77.125 von 87.049 insgesamt,
 Harness OK in 2.358 Dateien, und ohne die Reflexionstests 16.204 von
 25.747 (62,9 %). Nach 20d-2b, mit `FormData`, `Blob` und `File`, waren es
 76.918 von 86.859 insgesamt in fünfzehn Bereichen, Harness OK in 2.308
@@ -453,7 +469,10 @@ eine weniger ist, liegt an Dateien zum Absenden, die auf eine Navigation
 warten, die `submit()` noch nicht macht.
 
 Der Release-Build brauchte am 9.12.2026 für alle 2.745 Dateien gut zwei Minuten
-auf einer Maschine mit vier Kernen. Von den Dateien ist die Harness in
+auf einer Maschine mit vier Kernen. Seit 21b braucht `encoding/` allein
+knapp fünf Minuten, fast alles in den Dateien `legacy-mb-*` mit bis zu
+23.000 Untertests je Datei; die Harness braucht je Untertest knapp eine
+Millisekunde, eine Seite mit 16.000 leeren Untertests zwölf Sekunden. Von den Dateien ist die Harness in
 508 TIMEOUT und in 303 ERROR. Die meisten Dateien mit TIMEOUT warten auf
 Dateien in Frames oder auf Navigation, brauchen Programme des Servers
 (`*.py`) oder testdriver.js für Eingaben. Die
@@ -852,6 +871,35 @@ Frames anderer Herkunft, auf Ersetzungen des Servers wie `{{GET[code]}}`
 in `replace-before-load/resources/code-injector.html` oder auf Skripte des
 Servers.
 
+Mit `TextEncoder` und `TextDecoder` (21b,
+[m2-dom-bindings.md](m2-dom-bindings.md#textencoder-und-textdecoder-21b))
+kommt der Bereich `encoding` dazu: Harness OK in 148 von 152 Dateien,
+1.139.305 von 1.139.864 Untertests. Die 104 Dateien unter
+`legacy-mb-japanese/`, `legacy-mb-korean/`, `legacy-mb-schinese/` und
+`legacy-mb-tchinese/` brauchen die beiden Schnittstellen nicht: Sie
+prüfen jedes Zeichen der Kodierungen von `mb-encoding` über Dokumente mit
+`<meta charset>` in Frames, Formulare mit `accept-charset` und Adressen
+in Links und bestehen 1.127.746 von 1.127.747 Untertests. Es fehlt nur
+`iso2022jp-encode-form-errors-stateful.html`, das eine `data:`-URL in
+einem Frame und `escape` braucht, das der Engine fehlt (Annex B).
+`euckr-encode-form-errors-han.html` besteht alle 23.097 Untertests und
+endet trotzdem mit ERROR, weil der Heap voll ist: Der Läufer kennt keine
+`<meta name="variant">`, also laufen alle 24 Teile der Datei in einer
+Seite. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
+die Tests von `TextDecoder` und `TextEncoder` selbst bis auf diese: 72
+brauchen `SharedArrayBuffer`, den die Seiten nicht haben, weil sie nicht
+*cross-origin isolated* sind (die geteilten Puffer prüfen dafür die
+Tests der Laufzeit in `mb-js`), und einer `MessageChannel` zum Ablösen
+eines Puffers. Sonst fehlen `XMLHttpRequest` (194 Untertests in
+`single-byte-decoder.any.js`, das jede Kodierung auch über XHR
+dekodiert, `unsupported-encodings.any.js` und
+`replacement-encodings.any.js`), Programme des Servers (168 in `single-byte-decoder-iframe.window.js`,
+drei in `json-document-utf8.html`), XML-Dokumente in Frames (acht in
+`utf-32.html` und `utf-32-from-win1252.html`, Schritt 21d), Streams (die
+13 Dateien unter `streams/` mit 111 Untertests) und `fetch` für
+`idlharness.any.js`. `sniffing.html` scheitert, weil ein Dokument ohne
+Kodierung als UTF-8 gelesen wird statt als windows-1252.
+
 ## Befunde
 
 - **Fehler der Engine haben keine Meldung.** Ein TypeError aus `null.x`
@@ -895,6 +943,8 @@ Im Dokument:
   die Zeitgrenze oder scheitern.
 - Keine Programme des Servers (`*.py`), keine Ersetzungen (`.sub.`), kein
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
+- Kein `SharedArrayBuffer`, denn die Seiten sind nicht *cross-origin
+  isolated*; kein `XMLHttpRequest` und keine Streams.
 - Keine XML-Dokumente.
 - testdriver.js ist da, aber ohne Treiber für Eingaben.
 

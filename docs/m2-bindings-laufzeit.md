@@ -25,7 +25,7 @@ Quellstand wie beim [Parser](m2-webidl-parser.md).
 | `idl` | `platform/idl.rs` | Umwandlungen nach Abschnitt 3.2 |
 | `DOM_EXCEPTION` | `platform/dom_exception.rs` | DOMException als gewöhnliche Schnittstelle der Laufzeit |
 | `PairGetter`, Iteratoren | `platform.rs`, `platform/pair_iterator.rs` | `iterable<K, V>` mit seinen Iteratoren (seit 20d-2b) |
-| Puffer und Promises | `platform/buffer_source.rs` | `BufferSource` annehmen, `ArrayBuffer` und `Uint8Array` anlegen, Promises als Ergebnis (seit 20d-2b) |
+| Puffer und Promises | `platform/buffer_source.rs` | `BufferSource` annehmen, `ArrayBuffer` und `Uint8Array` anlegen, Promises als Ergebnis (seit 20d-2b); `AllowSharedBufferSource` und `[AllowShared] Uint8Array` (seit 21b) |
 
 Eine Schnittstelle ist eine `static`-Tabelle wie die eingebauten Funktionen
 (`Builtin`). Der Agent nummeriert sie beim ersten Gebrauch nach ihrer
@@ -201,7 +201,8 @@ Umwandlung. Unions wandelt bisher jedes Binding selbst nach Abschnitt
 3.2.24 um (etwa `(boolean or ImportNodeOptions)` in `importNode`).
 Puffertypen und `Promise<T>` als Ergebnis gibt es seit 20d-2b
 ([Paar-Iteratoren und Bytes](#paar-iteratoren-und-bytes-seit-20d-2b));
-seit 21a auch `record<K, V>`. Enumerationen prüft jedes Binding selbst
+seit 21a auch `record<K, V>`, seit 21b `AllowSharedBufferSource` und
+`[AllowShared] Uint8Array`. Enumerationen prüft jedes Binding selbst
 (etwa `endings` an `Blob`). Sie kommen in die Laufzeit, wenn das nächste
 Binding sie braucht.
 
@@ -283,6 +284,16 @@ Daraus macht die Laufzeit (`platform/pair_iterator.rs`):
   nein; ein `ArrayBuffer`, der wachsen kann, und Sichten auf ihn oder auf
   geteilten Speicher geben einen TypeError, denn ohne [AllowResizable]
   und [AllowShared] sind sie verboten.
+- `is_allow_shared_buffer_source` tut dasselbe für
+  `AllowSharedBufferSource` (seit 21b): `SharedArrayBuffer` und Sichten
+  auf ihn gelten dort auch, ein Puffer, der wachsen kann, wirft weiter.
+- `uint8_array_length` und `write_uint8_array` sind für ein Argument vom
+  Typ `[AllowShared] Uint8Array` (seit 21b): Das Erste gibt die Länge
+  eines `Uint8Array` über beiden Arten von Puffer, *None* für jeden
+  anderen Wert, 0 für einen abgelösten Puffer oder eine Sicht außerhalb
+  ihres Puffers und einen TypeError für einen Puffer, der wachsen kann;
+  das Zweite schreibt Bytes ab dem Anfang der Sicht, aber
+  nur, wenn alle hineinpassen, und bezahlt sie wie `ArrayBuffer`.
 - `buffer_source_bytes` kopiert die Bytes (*get a copy of the bytes held
   by the buffer source*), `array_buffer_bytes` einen Bereich eines
   `ArrayBuffer`, den nur der Host kennt. Beide bezahlen die Arbeit wie
@@ -504,7 +515,9 @@ Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
   seit 20d-2b Paar-Iteratoren mit Deskriptoren, Marken, `forEach`,
   Änderungen während der Iteration und Iteratoren, die eine Sammlung
   überleben, und die Puffer mit allen Arten von Sichten, abgelösten,
-  wachsenden und geteilten Puffern und Promises.
+  wachsenden und geteilten Puffern und Promises, seit 21b auch
+  `AllowSharedBufferSource` und das Schreiben in ein `Uint8Array` über
+  geteiltem Speicher, das nur ganz oder gar nicht geschieht.
 - `cargo test -p mb-js structured_clone` prüft seit 20c-3 das Klonen
   zwischen zwei Realms mit einer Sammlung bei jeder Anlage im Heap: einen
   Graphen mit allen Arten von Werten und einem Kreis, Sammlungen zwischen

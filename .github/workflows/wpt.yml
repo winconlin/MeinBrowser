@@ -3,7 +3,7 @@ name: WPT nachts
 # Schritt 14b (docs/m2-wpt-testharness.md, Abschnitt „Nächtlicher Lauf“):
 # alle Dateien *.any.js der WPT laufen in der Shell von tools/testrunner,
 # jede als eigene Variante. Seit Schritt 17e misst ein zweiter Job jede
-# Nacht die Tests im Dokument aus sechs Bereichen der WPT (Abschnitt „Im
+# Nacht die Tests im Dokument aus den Bereichen der WPT (Abschnitt „Im
 # Dokument“); dieselbe Prüfung läuft in ci.yml für jeden Pull Request. Die Tabelle je Bereich kommt in die
 # Zusammenfassung des Laufs; weicht eine Datei von
 # tools/testrunner/testharness-alle-erwartet.txt ab, scheitert der Lauf.
@@ -95,7 +95,7 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
 
-      # Die Testdaten für jeden Pull Request enthalten die sechs Bereiche
+      # Die Testdaten für jeden Pull Request enthalten die Bereiche
       # schon; mehr braucht dieser Lauf nicht.
       - name: Externe Testdaten holen
         run: cargo run --locked -p testdata

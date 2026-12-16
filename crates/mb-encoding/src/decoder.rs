@@ -87,6 +87,28 @@ impl Decoder {
         self.encoding
     }
 
+    /// Der Zustand zwischen zwei Stücken als Bytes, etwa um ihn außerhalb
+    /// von Rust aufzubewahren, bis das nächste Stück kommt (`TextDecoder`
+    /// mit `stream`). [`Decoder::from_state`] stellt daraus denselben
+    /// Dekodierer her.
+    pub fn state(&self) -> Vec<u8> {
+        let mut bytes = self.state.to_bytes();
+        bytes.extend_from_slice(&self.restored);
+        bytes
+    }
+
+    /// Ein Dekodierer für `encoding` in dem Zustand, den [`Decoder::state`]
+    /// beschrieb; `None`, wenn die Bytes keinen Zustand beschreiben, den ein
+    /// Dekodierer dieser Kodierung haben kann.
+    pub fn from_state(encoding: Encoding, state: &[u8]) -> Option<Decoder> {
+        let (state, restored) = State::from_bytes(encoding, state)?;
+        Some(Decoder {
+            encoding,
+            state,
+            restored: restored.to_vec(),
+        })
+    }
+
     /// Dekodiert ein Stück im Modus „replacement“: Fehler werden zu U+FFFD.
     /// Mit `last` endet die Eingabe nach diesem Stück.
     pub fn decode(&mut self, input: &[u8], last: bool, output: &mut String) {
@@ -150,7 +172,7 @@ fn push(output: &mut String, code_point: u32) -> Result<(), ()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Iso2022JpState {
     Ascii,
     Roman,
@@ -159,6 +181,31 @@ enum Iso2022JpState {
     TrailingByte,
     EscapeStart,
     Escape,
+}
+
+impl Iso2022JpState {
+    /// Alle Zustände in der Reihenfolge ihrer Nummern für
+    /// [`Decoder::state`].
+    const ALL: [Iso2022JpState; 7] = [
+        Iso2022JpState::Ascii,
+        Iso2022JpState::Roman,
+        Iso2022JpState::Katakana,
+        Iso2022JpState::LeadingByte,
+        Iso2022JpState::TrailingByte,
+        Iso2022JpState::EscapeStart,
+        Iso2022JpState::Escape,
+    ];
+
+    fn number(self) -> u8 {
+        let position = Self::ALL.iter().position(|state| *state == self);
+        position
+            .and_then(|index| u8::try_from(index).ok())
+            .unwrap_or(0)
+    }
+
+    fn from_number(number: u8) -> Option<Iso2022JpState> {
+        Self::ALL.get(usize::from(number)).copied()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -251,6 +298,189 @@ impl State {
                 },
             },
         }
+    }
+
+    /// Die Felder als Bytes für [`Decoder::state`].
+    fn to_bytes(&self) -> Vec<u8> {
+        match *self {
+            State::Utf8 {
+                code_point,
+                bytes_seen,
+                bytes_needed,
+                lower_boundary,
+                upper_boundary,
+            } => {
+                let mut bytes = code_point.to_be_bytes().to_vec();
+                bytes.extend([bytes_seen, bytes_needed, lower_boundary, upper_boundary]);
+                bytes
+            }
+            State::Utf16 {
+                leading_byte,
+                leading_surrogate,
+                ..
+            } => {
+                let [high, low] = leading_surrogate.unwrap_or(0).to_be_bytes();
+                vec![
+                    u8::from(leading_byte.is_some()),
+                    leading_byte.unwrap_or(0),
+                    u8::from(leading_surrogate.is_some()),
+                    high,
+                    low,
+                ]
+            }
+            State::SingleByte(_) | State::XUserDefined => Vec::new(),
+            State::Gb18030 {
+                first,
+                second,
+                third,
+            } => vec![first, second, third],
+            State::Big5 { leading } | State::ShiftJis { leading } | State::EucKr { leading } => {
+                vec![leading]
+            }
+            State::EucJp { jis0212, leading } => vec![u8::from(jis0212), leading],
+            State::Iso2022Jp {
+                state,
+                output_state,
+                leading,
+                output,
+            } => vec![
+                state.number(),
+                output_state.number(),
+                leading,
+                u8::from(output),
+            ],
+            State::Replacement { error_returned } => vec![u8::from(error_returned)],
+        }
+    }
+
+    /// Der Zustand eines Dekodierers für `encoding` aus den ersten Bytes von
+    /// `bytes` ([`State::to_bytes`]) und der Rest. Felder, die nur
+    /// bestimmte Werte haben können, prüft es, denn die Handler rechnen mit
+    /// ihnen, etwa mit einem führenden Byte ab 0x81.
+    fn from_bytes(encoding: Encoding, bytes: &[u8]) -> Option<(State, &[u8])> {
+        fn flag(byte: u8) -> Option<bool> {
+            match byte {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }
+        }
+        /// Ein führendes Byte: 0 oder eines aus `range`.
+        fn lead(byte: u8, range: std::ops::RangeInclusive<u8>) -> Option<u8> {
+            (byte == 0 || range.contains(&byte)).then_some(byte)
+        }
+        let mut state = State::new(encoding);
+        let rest = match &mut state {
+            State::Utf8 {
+                code_point,
+                bytes_seen,
+                bytes_needed,
+                lower_boundary,
+                upper_boundary,
+            } => {
+                let (&[a, b, c, d, seen, needed, lower, upper], rest) =
+                    bytes.split_first_chunk::<8>()?;
+                let value = u32::from_be_bytes([a, b, c, d]);
+                let valid = value <= 0x10_FFFF
+                    && needed <= 3
+                    && (seen < needed || seen == 0)
+                    && (0x80..=upper).contains(&lower)
+                    && upper <= 0xBF;
+                if !valid {
+                    return None;
+                }
+                (*code_point, *bytes_seen, *bytes_needed) = (value, seen, needed);
+                (*lower_boundary, *upper_boundary) = (lower, upper);
+                rest
+            }
+            State::Utf16 {
+                leading_byte,
+                leading_surrogate,
+                ..
+            } => {
+                let (&[has_byte, byte, has_surrogate, high, low], rest) =
+                    bytes.split_first_chunk::<5>()?;
+                let surrogate = u16::from_be_bytes([high, low]);
+                *leading_byte = flag(has_byte)?.then_some(byte);
+                *leading_surrogate = flag(has_surrogate)?.then_some(surrogate);
+                if leading_surrogate.is_some_and(|unit| !(0xD800..=0xDBFF).contains(&unit)) {
+                    return None;
+                }
+                rest
+            }
+            State::SingleByte(_) | State::XUserDefined => bytes,
+            State::Gb18030 {
+                first,
+                second,
+                third,
+            } => {
+                let (&[one, two, three], rest) = bytes.split_first_chunk::<3>()?;
+                *first = lead(one, 0x81..=0xFE)?;
+                *second = lead(two, 0x30..=0x39)?;
+                *third = lead(three, 0x81..=0xFE)?;
+                if (two != 0 && one == 0) || (three != 0 && two == 0) {
+                    return None;
+                }
+                rest
+            }
+            State::Big5 { leading } | State::EucKr { leading } => {
+                let (&byte, rest) = bytes.split_first()?;
+                *leading = lead(byte, 0x81..=0xFE)?;
+                rest
+            }
+            State::ShiftJis { leading } => {
+                let (&byte, rest) = bytes.split_first()?;
+                if !matches!(byte, 0 | 0x81..=0x9F | 0xE0..=0xFC) {
+                    return None;
+                }
+                *leading = byte;
+                rest
+            }
+            State::EucJp { jis0212, leading } => {
+                let (&[is_jis0212, byte], rest) = bytes.split_first_chunk::<2>()?;
+                *jis0212 = flag(is_jis0212)?;
+                let valid = if *jis0212 {
+                    (0xA1..=0xFE).contains(&byte)
+                } else {
+                    matches!(byte, 0 | 0x8E | 0x8F | 0xA1..=0xFE)
+                };
+                if !valid {
+                    return None;
+                }
+                *leading = byte;
+                rest
+            }
+            State::Iso2022Jp {
+                state,
+                output_state,
+                leading,
+                output,
+            } => {
+                use Iso2022JpState as S;
+                let (&[current, before, byte, flag_byte], rest) = bytes.split_first_chunk::<4>()?;
+                *state = Iso2022JpState::from_number(current)?;
+                *output_state = Iso2022JpState::from_number(before)?;
+                *output = flag(flag_byte)?;
+                // Nur im Zustand für das zweite Byte rechnet der Handler mit
+                // dem führenden; sonst bleibt dort auch ein altes stehen.
+                let valid_leading = *state != S::TrailingByte || (0x21..=0x7E).contains(&byte);
+                let valid_output = matches!(
+                    *output_state,
+                    S::Ascii | S::Roman | S::Katakana | S::LeadingByte
+                );
+                if !valid_leading || !valid_output {
+                    return None;
+                }
+                *leading = byte;
+                rest
+            }
+            State::Replacement { error_returned } => {
+                let (&byte, rest) = bytes.split_first()?;
+                *error_returned = flag(byte)?;
+                rest
+            }
+        };
+        Some((state, rest))
     }
 
     fn handle(&mut self, queue: &mut Queue<'_>, item: Item) -> Step {
@@ -1000,6 +1230,88 @@ mod tests {
             decoder.decode(&[], true, &mut output);
             assert_eq!(output, whole, "{}", encoding.name());
         }
+    }
+
+    #[test]
+    fn saved_states_continue_where_they_stopped() {
+        // Dieselbe Art Bytes wie oben, kürzer: nach jedem Byte geht der
+        // Zustand durch `state` und `from_state`, wie bei einem `TextDecoder`,
+        // der ihn zwischen zwei Aufrufen im Heap hält.
+        let mut seed: u32 = 0x8765_4321;
+        let bytes: Vec<u8> = (0..4_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let [value, kind, ..] = seed.to_be_bytes();
+                match kind % 8 {
+                    0 => 0x1B,
+                    1 => b"$(BJI@".get(usize::from(value % 6)).copied().unwrap_or(0),
+                    2 => value % 0x80,
+                    3 => 0x30 + value % 10,
+                    _ => value,
+                }
+            })
+            .collect();
+        for encoding in Encoding::ALL {
+            let whole = decode(encoding, &bytes);
+            let mut state = Decoder::new(encoding).state();
+            let mut output = String::new();
+            for byte in &bytes {
+                let mut decoder = Decoder::from_state(encoding, &state).expect("Zustand");
+                decoder.decode(std::slice::from_ref(byte), false, &mut output);
+                state = decoder.state();
+                let again = Decoder::from_state(encoding, &state).expect("Zustand");
+                assert_eq!(again.state(), state, "{}", encoding.name());
+            }
+            let mut decoder = Decoder::from_state(encoding, &state).expect("Zustand");
+            decoder.decode(&[], true, &mut output);
+            assert_eq!(output, whole, "{}", encoding.name());
+        }
+        // Im Modus „fatal“ bleibt nach einem Fehler, was die Spezifikation
+        // zurücklegt, im Zustand: hier das Byte nach dem abgebrochenen
+        // Zeichen.
+        let mut decoder = Decoder::new(Encoding::Utf8);
+        let mut output = String::new();
+        assert!(
+            decoder
+                .decode_or_fail(b"\xC3A", false, &mut output)
+                .is_err()
+        );
+        let mut decoder = Decoder::from_state(Encoding::Utf8, &decoder.state()).expect("Zustand");
+        assert_eq!(decoder.decode_or_fail(b"", true, &mut output), Ok(()));
+        assert_eq!(output, "A");
+    }
+
+    #[test]
+    fn impossible_states_are_rejected() {
+        let rejected: [(Encoding, &[u8]); 14] = [
+            (Encoding::Utf8, &[0, 0, 0]),
+            (Encoding::Utf8, &[0, 0, 0, 0, 0, 4, 0x80, 0xBF]),
+            (Encoding::Utf8, &[0, 0, 0, 0, 2, 2, 0x80, 0xBF]),
+            (Encoding::Utf8, &[0, 0, 0, 0, 0, 1, 0x7F, 0xBF]),
+            (Encoding::Utf8, &[0, 0x11, 0, 0, 0, 3, 0x80, 0xBF]),
+            (Encoding::Utf16Le, &[0, 0, 1, 0xDC, 0x00]),
+            (Encoding::Utf16Be, &[2, 0, 0, 0, 0]),
+            (Encoding::Gb18030, &[0x20, 0, 0]),
+            (Encoding::Gbk, &[0, 0x30, 0]),
+            (Encoding::Big5, &[0x80]),
+            (Encoding::ShiftJis, &[0xA0]),
+            (Encoding::EucJp, &[1, 0x8E]),
+            (Encoding::Iso2022Jp, &[4, 0, 0, 0]),
+            (Encoding::Iso2022Jp, &[0, 4, 0, 0]),
+        ];
+        for (encoding, state) in rejected {
+            assert!(
+                Decoder::from_state(encoding, state).is_none(),
+                "{} {state:02X?}",
+                encoding.name()
+            );
+        }
+        // Was nach den Feldern kommt, sind zurückgelegte Bytes.
+        let decoder = Decoder::from_state(Encoding::EucKr, &[0xB0, 0xA1]).expect("Zustand");
+        let mut output = String::new();
+        decoder.clone().decode(b"", true, &mut output);
+        assert_eq!(output, "가");
+        assert_eq!(decoder.state(), [0xB0, 0xA1]);
     }
 
     #[test]

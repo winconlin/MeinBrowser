@@ -8,8 +8,10 @@
 //! `BufferSource` ist `ArrayBufferView or ArrayBuffer` ohne [AllowShared]
 //! und ohne [AllowResizable]: Ein `SharedArrayBuffer` gehört nicht dazu,
 //! eine Sicht auf einen und jeder veränderliche `ArrayBuffer` werfen bei der
-//! Umwandlung einen TypeError (Abschnitte 3.2.26 und 3.2.27). Die Bytes
-//! liest ein Binding erst, wenn sein Algorithmus sie braucht, wie die
+//! Umwandlung einen TypeError (Abschnitte 3.2.26 und 3.2.27).
+//! `AllowSharedBufferSource` nimmt dazu `SharedArrayBuffer` und Sichten auf
+//! sie, `[AllowShared] Uint8Array` ein Uint8Array über beiden Arten. Die
+//! Bytes liest ein Binding erst, wenn sein Algorithmus sie braucht, wie die
 //! Spezifikationen es verlangen; ein abgelöster Puffer gibt dann keine.
 
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
@@ -49,6 +51,87 @@ pub fn is_buffer_source(agent: &mut Agent, scope: &Scope, value: Local<'_>) -> C
     Ok(true)
 }
 
+/// Ob `value` für einen Typ, der `AllowSharedBufferSource` enthält, als
+/// Puffer gilt (`ArrayBuffer`, `SharedArrayBuffer` und Sichten auf beide,
+/// mit [AllowShared], ohne [AllowResizable]): `false` für Werte ohne
+/// Puffer, ein TypeError für einen veränderlichen Puffer und eine Sicht auf
+/// einen. Die Bytes liest danach [`buffer_source_bytes`].
+pub fn is_allow_shared_buffer_source(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<bool> {
+    let buffer = if buffer::has_array_buffer_data(agent, value) {
+        agent.heap().local(scope, agent.heap().get(value))
+    } else {
+        match view_parts(agent, scope, value) {
+            Some((buffer, _, _)) => buffer,
+            None => return Ok(false),
+        }
+    };
+    if buffer::max_byte_length(agent, buffer).is_some() {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    Ok(true)
+}
+
+/// Für ein Argument vom Typ `[AllowShared] Uint8Array` (Abschnitt
+/// 3.2.27): wie viele Bytes die Sicht `value` fasst, 0, wenn ihr Puffer
+/// abgelöst ist oder sie außerhalb von ihm liegt; `None`, wenn `value` kein
+/// Uint8Array ist. Ein TypeError für eine Sicht auf einen veränderlichen
+/// Puffer, denn [AllowResizable] fehlt.
+pub fn uint8_array_length(
+    agent: &mut Agent,
+    scope: &Scope,
+    value: Local<'_>,
+) -> Completion<Option<usize>> {
+    let Some(record) = typed_array_record_of(agent, value) else {
+        return Ok(None);
+    };
+    if record.kind != ElementType::Uint8 {
+        return Ok(None);
+    }
+    let buffer = viewed_buffer(agent, scope, value);
+    if buffer::max_byte_length(agent, buffer).is_some() {
+        return Err(agent.throw_error(ErrorKind::TypeError));
+    }
+    let length = record.length_in_bounds().unwrap_or(0);
+    Ok(Some(usize::try_from(length).unwrap_or(0)))
+}
+
+/// Schreibt `bytes` an den Anfang des Uint8Array `array`, für das
+/// [`uint8_array_length`] mindestens ihre Länge sagte; nichts, wenn sie
+/// nicht mehr hineinpassen. Das Schreiben bezahlt die Arbeitsquote wie jede
+/// Kopie von Bytes in mb-js.
+pub fn write_uint8_array(
+    agent: &mut Agent,
+    scope: &Scope,
+    array: Local<'_>,
+    bytes: &[u8],
+) -> Completion<()> {
+    let Some(record) = typed_array_record_of(agent, array) else {
+        return Ok(());
+    };
+    let fits = record.length_in_bounds().and_then(|length| {
+        u64::try_from(bytes.len())
+            .ok()
+            .map(|needed| needed <= length)
+    });
+    let Ok(offset) = usize::try_from(record.byte_offset) else {
+        return Ok(());
+    };
+    if fits != Some(true) || record.kind != ElementType::Uint8 {
+        return Ok(());
+    }
+    buffer::pay(agent, bytes.len())?;
+    let buffer = viewed_buffer(agent, scope, array);
+    let heap = agent.heap();
+    if let Kind::Object(object) = heap.get(buffer).kind() {
+        buffer::write_block(heap, object, offset, bytes);
+    }
+    Ok(())
+}
+
 /// [[ViewedArrayBuffer]], [[ByteOffset]] und die Länge in Bytes einer
 /// Sicht (DataView oder TypedArray); die Länge ist 0, wenn die Sicht
 /// außerhalb ihres Puffers liegt. `None` für andere Werte.
@@ -78,7 +161,8 @@ fn view_parts<'s>(
 }
 
 /// *get a copy of the bytes held by the buffer source* (Abschnitt
-/// 3.2.26.3) für einen Wert, für den [`is_buffer_source`] `true` sagte:
+/// 3.2.26.3) für einen Wert, für den [`is_buffer_source`] oder
+/// [`is_allow_shared_buffer_source`] `true` sagte:
 /// die Bytes der Sicht oder des ganzen `ArrayBuffer`, keine, wenn er
 /// inzwischen abgelöst ist oder kein Puffer. Die Kopie bezahlt die
 /// Arbeitsquote wie jede Kopie von Bytes in mb-js.

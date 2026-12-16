@@ -57,6 +57,7 @@ use crate::bindings::dom_parsing::{DOM_PARSER, XML_SERIALIZER};
 use crate::bindings::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
+use crate::bindings::encoding::{TEXT_DECODER, TEXT_ENCODER};
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
 use crate::bindings::file_api::{BLOB, FILE};
@@ -1619,6 +1620,8 @@ impl Host for WindowHost {
             &FORM_DATA,
             &URL,
             &URL_SEARCH_PARAMS,
+            &TEXT_DECODER,
+            &TEXT_ENCODER,
             &LOCATION,
             &HISTORY,
             &NODE,

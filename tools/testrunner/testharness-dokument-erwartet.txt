@@ -6,12 +6,13 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 2824 Dateien, Harness OK in 2388; bestanden 77603 von 87612 Untertests
-# FileAPI/blob	14	13	260	295
+# 2976 Dateien, Harness OK in 2536; bestanden 1216918 von 1227476 Untertests
+# FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # dom/events	178	137	561	789
 # dom/nodes	360	339	9543	11283
 # domparsing	84	68	386	2048
+# encoding	152	148	1139305	1139864
 # html/browsers	659	487	719	2070
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
@@ -24,8 +25,8 @@
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
 FileAPI/blob/Blob-array-buffer-data-isolation.html	OK	0	5
-FileAPI/blob/Blob-array-buffer.any.js	OK	1	5
-FileAPI/blob/Blob-bytes.any.js	OK	1	5
+FileAPI/blob/Blob-array-buffer.any.js	OK	5	5
+FileAPI/blob/Blob-bytes.any.js	OK	5	5
 FileAPI/blob/Blob-constructor-detached-buffer.any.js	OK	0	4
 FileAPI/blob/Blob-constructor-dom.window.js	OK	4	4
 FileAPI/blob/Blob-constructor-endings.any.js	OK	11	11
@@ -35,7 +36,7 @@ FileAPI/blob/Blob-newobject.any.js	OK	3	4
 FileAPI/blob/Blob-slice-overflow.any.js	OK	4	4
 FileAPI/blob/Blob-slice.any.js	OK	150	150
 FileAPI/blob/Blob-stream.any.js	OK	0	6
-FileAPI/blob/Blob-text.any.js	OK	14	16
+FileAPI/blob/Blob-text.any.js	OK	16	16
 FileAPI/blob/Blob-textStream.any.js	OK	0	8
 FileAPI/file/File-constructor-endings.any.js	OK	11	11
 FileAPI/file/File-constructor-endings.html	ERROR	0	0
@@ -674,6 +675,158 @@ domparsing/tentative/unclosed-script-already-started.html	OK	1	4
 domparsing/unsafe-and-trusted-types-external-scripts-async.html	ERROR	0	0
 domparsing/xml-parse-serialize-roundtrip.html	OK	2	2
 domparsing/xmldomparser.html	OK	1	1
+encoding/api-basics.any.js	OK	6	6
+encoding/api-invalid-label.any.js	OK	3421	3421
+encoding/api-replacement-encodings.any.js	OK	6	6
+encoding/api-surrogates-utf8.any.js	OK	6	6
+encoding/big5-encoder.html	OK	13	13
+encoding/bom-handling.html	OK	1	1
+encoding/encodeInto.any.js	OK	56	111
+encoding/idlharness.any.js	ERROR	0	0
+encoding/iso-2022-jp-decoder.any.js	OK	38	38
+encoding/iso-2022-jp-encoder.html	OK	12	12
+encoding/json-document-utf8.html	OK	1	4
+encoding/legacy-mb-japanese/euc-jp/eucjp-decode-cseucpkdfmtjapanese.html	OK	13459	13459
+encoding/legacy-mb-japanese/euc-jp/eucjp-decode-errors.html	OK	11	11
+encoding/legacy-mb-japanese/euc-jp/eucjp-decode-x-euc-jp.html	OK	13459	13459
+encoding/legacy-mb-japanese/euc-jp/eucjp-decode.html	OK	13459	13459
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form-cseucpkdfmtjapanese.html	OK	7392	7392
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form-errors-misc.html	OK	3431	3431
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form-x-euc-jp.html	OK	7392	7392
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-form.html	OK	7392	7392
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-href-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-href-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-href-errors-misc.html	OK	3431	3431
+encoding/legacy-mb-japanese/euc-jp/eucjp-encode-href.html	OK	7392	7392
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-decode-csiso2022jp.html	OK	7329	7329
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-decode-errors.html	OK	8	8
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-decode.html	OK	7329	7329
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-csiso2022jp.html	OK	7329	7329
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-errors-misc.html	OK	3431	3431
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form-errors-stateful.html	OK	0	1
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-form.html	OK	7392	7392
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-href-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-href-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-href-errors-misc.html	OK	3431	3431
+encoding/legacy-mb-japanese/iso-2022-jp/iso2022jp-encode-href.html	OK	7392	7392
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-csshiftjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-errors.html	OK	10	10
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-ms932.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-ms_kanji.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-shift-jis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-sjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-windows-31j.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode-x-sjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-decode.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-csshiftjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-errors-misc.html	OK	3430	3430
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-ms932.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-ms_kanji.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-shift-jis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-sjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-windows-31j.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form-x-sjis.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-form.html	OK	7393	7393
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-href-errors-han.html	OK	21269	21269
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-href-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-href-errors-misc.html	OK	3430	3430
+encoding/legacy-mb-japanese/shift_jis/sjis-encode-href.html	OK	7393	7393
+encoding/legacy-mb-korean/euc-kr/euckr-decode-cseuckr.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-csksc56011987.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-errors.html	OK	8	8
+encoding/legacy-mb-korean/euc-kr/euckr-decode-iso-ir-149.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-korean.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-ks_c_5601-1987.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-ks_c_5601-1989.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-ksc5601.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-ksc_5601.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode-windows-949.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-decode.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-cseuckr.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-csksc56011987.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-errors-han.html	ERROR	23097	23097
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-errors-misc.html	OK	3119	3119
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-iso-ir-149.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-korean.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-ks_c_5601-1987.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-ks_c_5601-1989.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-ksc5601.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-ksc_5601.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form-windows-949.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-form.html	OK	17048	17048
+encoding/legacy-mb-korean/euc-kr/euckr-encode-href-errors-han.html	OK	23097	23097
+encoding/legacy-mb-korean/euc-kr/euckr-encode-href-errors-misc.html	OK	3119	3119
+encoding/legacy-mb-korean/euc-kr/euckr-encode-href.html	OK	17048	17048
+encoding/legacy-mb-schinese/gb18030/gb18030-decoder.any.js	OK	275	275
+encoding/legacy-mb-schinese/gb18030/gb18030-encoder.html	OK	254	254
+encoding/legacy-mb-schinese/gbk/gbk-decoder.any.js	OK	82	82
+encoding/legacy-mb-schinese/gbk/gbk-encoder.html	OK	49	49
+encoding/legacy-mb-tchinese/big5/big5-decode-big5-hkscs.html	OK	14651	14651
+encoding/legacy-mb-tchinese/big5/big5-decode-cn-big5.html	OK	14651	14651
+encoding/legacy-mb-tchinese/big5/big5-decode-csbig5.html	OK	14651	14651
+encoding/legacy-mb-tchinese/big5/big5-decode-errors.html	OK	8	8
+encoding/legacy-mb-tchinese/big5/big5-decode-extra.html	OK	2472	2472
+encoding/legacy-mb-tchinese/big5/big5-decode-x-x-big5.html	OK	14651	14651
+encoding/legacy-mb-tchinese/big5/big5-decode.html	OK	14651	14651
+encoding/legacy-mb-tchinese/big5/big5-enc-ascii.html	OK	123	123
+encoding/legacy-mb-tchinese/big5/big5-encode-form-big5-hkscs.html	OK	14362	14362
+encoding/legacy-mb-tchinese/big5/big5-encode-form-cn-big5.html	OK	14362	14362
+encoding/legacy-mb-tchinese/big5/big5-encode-form-csbig5.html	OK	14362	14362
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-extBa.html	OK	21140	21140
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-extBb.html	OK	21291	21291
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-han.html	OK	14409	14409
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-misc.html	OK	3436	3436
+encoding/legacy-mb-tchinese/big5/big5-encode-form-errors-pua.html	OK	6399	6399
+encoding/legacy-mb-tchinese/big5/big5-encode-form-x-x-big5.html	OK	14362	14362
+encoding/legacy-mb-tchinese/big5/big5-encode-form.html	OK	14362	14362
+encoding/legacy-mb-tchinese/big5/big5-encode-href-errors-han.html	OK	14409	14409
+encoding/legacy-mb-tchinese/big5/big5-encode-href-errors-hangul.html	OK	11183	11183
+encoding/legacy-mb-tchinese/big5/big5-encode-href-errors-misc.html	OK	3436	3436
+encoding/legacy-mb-tchinese/big5/big5-encode-href.html	OK	14362	14362
+encoding/remove-only-one-bom.html	OK	3	3
+encoding/replacement-encodings.any.js	OK	0	12
+encoding/sharedarraybuffer.https.html	OK	0	1
+encoding/single-byte-decoder-iframe.window.js	OK	0	168
+encoding/single-byte-decoder.any.js	OK	168	336
+encoding/sniffing.html	OK	0	1
+encoding/streams/backpressure.any.js	OK	0	4
+encoding/streams/decode-attributes.any.js	OK	0	28
+encoding/streams/decode-bad-chunks.any.js	OK	0	5
+encoding/streams/decode-ignore-bom.any.js	OK	0	12
+encoding/streams/decode-incomplete-input.any.js	OK	0	2
+encoding/streams/decode-non-utf8.any.js	OK	0	13
+encoding/streams/decode-split-character.any.js	OK	0	11
+encoding/streams/decode-utf8.any.js	ERROR	0	5
+encoding/streams/encode-bad-chunks.any.js	OK	0	6
+encoding/streams/encode-utf8.any.js	OK	0	19
+encoding/streams/invalid-realm.window.js	OK	0	4
+encoding/streams/readable-writable-properties.any.js	OK	0	2
+encoding/streams/realms.window.js	ERROR	0	0
+encoding/textdecoder-arguments.any.js	OK	4	4
+encoding/textdecoder-byte-order-marks.any.js	OK	3	3
+encoding/textdecoder-copy.any.js	OK	1	2
+encoding/textdecoder-eof.any.js	OK	2	2
+encoding/textdecoder-fatal-single-byte.any.js	OK	7168	7168
+encoding/textdecoder-fatal-streaming.any.js	OK	2	2
+encoding/textdecoder-fatal.any.js	OK	36	36
+encoding/textdecoder-ignorebom.any.js	OK	4	4
+encoding/textdecoder-labels.any.js	OK	222	222
+encoding/textdecoder-mistakes.any.js	OK	108	108
+encoding/textdecoder-streaming.any.js	OK	16	32
+encoding/textdecoder-utf16-surrogates.any.js	OK	10	10
+encoding/textencoder-constructor-non-utf.any.js	OK	79	79
+encoding/textencoder-utf16-surrogates.any.js	OK	7	7
+encoding/unsupported-encodings.any.js	OK	0	14
+encoding/unsupported-labels.window.js	OK	158	158
+encoding/utf-32-from-win1252.html	OK	4	8
+encoding/utf-32.html	OK	4	8
 html/browsers/browsing-the-web/back-forward-cache/broadcastchannel/broadcastchannel.window.js	OK	0	1
 html/browsers/browsing-the-web/back-forward-cache/broadcastchannel/dedicatedworker.tentative.window.js	OK	0	1
 html/browsers/browsing-the-web/back-forward-cache/broadcastchannel/evict-on-message.tentative.window.js	OK	0	1
