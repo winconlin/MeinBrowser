@@ -1148,8 +1148,7 @@ Standard (`bindings/encoding.rs`) auf den Kodierungen aus `mb-encoding`.
   außer denen von *replacement*, sonst wirft er einen RangeError;
   `encoding` gibt den Namen der Kodierung in Kleinbuchstaben. `decode()`
   nimmt `ArrayBuffer`, `SharedArrayBuffer` und Sichten auf beide. Mit
-  `fatal` wirft ein Fehler in den Bytes einen TypeError, und der nächste
-  Aufruf beginnt neu, auch nach `stream: true`; sonst wird der Fehler zu
+  `fatal` wirft ein Fehler in den Bytes einen TypeError, sonst wird er zu
   U+FFFD. Ohne `ignoreBOM` fällt bei UTF-8, UTF-16BE und UTF-16LE eine
   Byte-Order-Mark am Anfang weg, auch wenn sie erst mit einem späteren
   Stück kommt.

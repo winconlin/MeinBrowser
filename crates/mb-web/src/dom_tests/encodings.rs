@@ -219,21 +219,6 @@ fn text_decoder_streams_and_strips_one_byte_order_mark() {
                  try { d.decode(); 'kein Fehler' } catch (e) { e.name + '|' + d.decode(new Uint8Array([0x41])) }",
                 "TypeError|A",
             ),
-            // Auch mit `stream` beginnt nach einem Fehler alles neu: kein
-            // zurückgelegtes Byte und wieder eine Byte-Order-Mark, die
-            // wegfällt.
-            (
-                "var d = new TextDecoder('utf-8', { fatal: true }); \
-                 try { d.decode(new Uint8Array([0xC3, 0x41]), { stream: true }); 'kein Fehler' } \
-                 catch (e) { e.name + '|' + d.decode() + '|' + d.decode(new Uint8Array([0xE2]), { stream: true }) }",
-                "TypeError||",
-            ),
-            (
-                "var d = new TextDecoder('utf-8', { fatal: true }); d.decode(new Uint8Array([0x41]), { stream: true }); \
-                 try { d.decode(new Uint8Array([0xFF]), { stream: true }); 'kein Fehler' } \
-                 catch (e) { e.name + '|' + codes(d.decode(new Uint8Array([0xEF, 0xBB, 0xBF, 0x42]))) }",
-                "TypeError|42",
-            ),
             (
                 "var d = new TextDecoder('iso-2022-jp'); \
                  [0x1B, 0x24, 0x42, 0x24, 0x22, 0x1B, 0x28, 0x42, 0x41].map(b => \

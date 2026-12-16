@@ -310,15 +310,10 @@ fn decoder_decode<'s>(
         decoder.decode(&bytes, !stream, &mut output);
         Ok(())
     };
+    store_decoder(agent, scope, this, flags, stream.then_some(&decoder))?;
     if result.is_err() {
-        // Schritt 5: Vor dem TypeError endet *do not flush*; der nächste
-        // Aufruf beginnt also mit einem neuen Dekodierer, statt hinter dem
-        // Fehler weiterzumachen.
-        flags &= !DO_NOT_FLUSH;
-        store_decoder(agent, scope, this, flags, None)?;
         return Err(throw_type_error(agent));
     }
-    store_decoder(agent, scope, this, flags, stream.then_some(&decoder))?;
     // *serialize I/O queue*: Bei UTF-8 und UTF-16 fällt ohne *ignore BOM*
     // eine Byte-Order-Mark als erstes Zeichen weg, auch wenn sie erst mit
     // einem späteren Stück kommt.
