@@ -654,6 +654,9 @@ Seit 20a-2 (`bindings/dom_parsing.rs`, *XML serialization* in
   Schnittstelle `Document`, nicht `XMLDocument`, wie die WPT es erwarten.
 - **`XMLSerializer.serializeToString()`** gibt die *XML serialization*
   ohne *require well-formed*; ein `Attr` gibt die leere Zeichenkette.
+  Seit 21d stehen beide Bezeichner eines Doctype immer in `"`, auch wenn
+  `"` darin vorkommt, wie im Standard, in Chrome und in
+  `xml-serialization.xhtml` (vorher `'`, wie Firefox).
 - **Markup in XML-Dokumenten.** Die Getter von `innerHTML` und
   `outerHTML` serialisieren dort als XML mit *require well-formed*; was
   kein wohlgeformtes XML ergäbe, wirft `InvalidStateError`. Die Setter
@@ -1279,6 +1282,47 @@ Date-Objekte baut und liest das Binding über `create_date` und
   (`input-step-float.html`). Eine Zeit läuft auch beim Schreiten über
   Mitternacht herum; die WPT-Tests prüfen das nicht.
 
+## XML-Dokumente (21d)
+
+Seit 21d liest der XML-Parser Dateien mit einer XML-Endung als Seite und
+in Frames (*page load processing model for XML files*); vorher wurde
+eine solche Datei in einem Frame ein HTML-Dokument. Bis M3 MIME-Typen
+bringt, entscheidet die Endung (`page::xml_content_type`), wie beim
+Server der WPT. Der Parser (`mb_xml::DocumentParser`) liest in
+Abschnitten und hält an Skripten und Frames an wie der HTML-Parser
+([m2-ereignisschleife.md](m2-ereignisschleife.md#skripte-im-dokument)).
+
+- **Das Dokument.** `.xml` wird `application/xml`, `.xhtml` und `.xht`
+  `application/xhtml+xml`, `.svg` `image/svg+xml`. Es hat *type* „xml“,
+  den Modus „no-quirks“ (`compatMode` ist `CSS1Compat`) und die
+  Schnittstelle `Document`, nicht `XMLDocument`, wie es der Standard für
+  geladene Dokumente sagt (*create and initialize a Document object*).
+  In XHTML legt `createElement` HTML-Elemente an, sonst Elemente ohne
+  Namensraum. Die Kodierung kommt aus BOM und XML-Deklaration, sonst
+  UTF-8; `characterSet` nennt sie.
+- **Skripte.** Ein HTML-`script` läuft, wenn der Parser sein End-Tag
+  gelesen hat oder es als `<script/>` dastand, nach einem
+  Microtask-Checkpoint, mit denselben Regeln wie in HTML: eingebettet
+  sofort, extern ohne `defer` und `async` vor dem weiteren Parsen, sonst
+  später. `document.write()`, `writeln()` und `open()` werfen dort
+  `InvalidStateError` (schon seit 17f). Ein `script` von SVG läuft noch
+  nicht.
+- **Fehler.** Nach dem ersten fatalen Fehler, auch einem Text, der sich
+  nicht dekodieren lässt, endet das Parsen. Skripte bis dahin sind
+  gelaufen; dann ersetzt ein Element `parsererror` im Namensraum von
+  Mozilla mit der Meldung alle Kinder des Dokuments, wie in Firefox und
+  wie bei `DOMParser` (`dom_parsing::show_parse_error`), und *the end*
+  kommt wie nach dem Dateiende, mit `DOMContentLoaded` und `load`. Chrome
+  ließe den Baum stehen und fügte die Meldung ein. So bestehen auch die
+  vier XML-Fälle in `encoding/utf-32.html` und
+  `utf-32-from-win1252.html`, die ein Wurzelelement erwarten.
+- **Grenzen.** Die Knoten des Parsers zählen gegen dieselbe Grenze wie
+  beim HTML-Parser ([`PARSER_BYTES`](#schutz-vor-seiten)); darüber endet
+  das Lesen mit einem fatalen Fehler. Entitäten dürfen dann auch nur so
+  viel Text einsetzen, wie in die Grenze passt. Was Skripte zwischen zwei
+  Abschnitten anlegen, zählt nicht dazu. Nehmen Skripte offene Elemente
+  aus dem Baum, baut der Parser in ihnen weiter, wie die Browser.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1495,7 +1539,7 @@ Später oder auf anderen Spuren:
 - was die HTML-Elemente über ihre Attribute hinaus tun (siehe
   [Spiegelnde Attribute](#spiegelnde-attribute-19a)), Shadow Trees (also
   ändert `composed` noch nichts) und Custom Elements
-- Skripte in XML-Dokumenten und das `script` von SVG
+- das `script` von SVG und `<?xml-stylesheet?>`
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
 - Die Seite zeichnet nach einer Änderung am Baum noch nicht neu
@@ -1518,8 +1562,7 @@ Später oder auf anderen Spuren:
   Fensters, ein Speicher, der Dokumente und Knoten wieder freigibt,
   Trusted Types in `parseFromString`, `createContextualFragment` (Ranges,
   Codex), `setHTMLUnsafe()`, `parseHTMLUnsafe()` und die anderen neuen
-  Methoden für Markup, und Seiten aus `.xhtml`-Dateien, die der
-  WPT-Läufer noch nicht lädt
+  Methoden für Markup
 - Aus 20b: die benannten Eigenschaften von `Document`
   (`document.formName`, [LegacyOverrideBuiltIns])
 - Aus 20c: Frames anderer Herkunft (M3); ein Speicher, der Realms
@@ -1703,7 +1746,13 @@ Später oder auf anderen Spuren:
   und `valueAsDate` je Typ in beide Richtungen mit ihren Fehlern, die
   *dirty value flag*, Unterklassen von `Date`, und `stepUp()` und
   `stepDown()` mit Ausrichtung, Grenzen, leeren Werten, dezimalem Runden
-  und Datum, Monat, Woche und Zeit über die Grenze von Jahr und Tag.
+  und Datum, Monat, Woche und Zeit über die Grenze von Jahr und Tag. Seit
+  21d (`dom_tests/xml_documents.rs`) Frames aus `.xhtml`, `.xml`, `.svg`
+  und `.html` mit Typ, Modus, Kodierung und Namensraum, die Reihenfolge
+  der Skripte in XHTML (eingebettet, extern, `defer`, `async`,
+  `<script/>`, ein `iframe` davor) mit `document.write()` und `open()`,
+  eine Seite aus `.xhtml` und ein Frame, dessen XML mittendrin endet und
+  danach `parsererror` zeigt.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -1751,6 +1800,12 @@ Später oder auf anderen Spuren:
   Attributen und ihre Position.
 - `cargo test -p mb-dom html` prüft dazu die Merkmale von `script` und
   welche Skripte das Dokument zum Vorbereiten meldet, `cargo test -p
-  mb-xml`, dass der XML-Parser seine Skripte markiert.
+  mb-xml`, dass der XML-Parser seine Skripte markiert, und seit 21d den
+  Parser in Abschnitten: Pausen nach HTML-`script` (nicht nach denen von
+  SVG oder anderen Namensräumen), ein `script` als Wurzelelement,
+  Skripte, die zwischen zwei Abschnitten das Wurzelelement ersetzen,
+  Pausen nach einem `iframe`, ein Dokumentknoten in einem anderen
+  Dokument, derselbe Baum wie am Stück, Text, der sich nicht dekodieren
+  lässt, und die Grenze für Speicher und Entitäten.
 - `cargo test -p mb-js platform` prüft Indizes und Namen in der Laufzeit,
   seit 19b auch benannte Setter und Löscher, mit Testschnittstellen ([m2-bindings-laufzeit.md](m2-bindings-laufzeit.md)).

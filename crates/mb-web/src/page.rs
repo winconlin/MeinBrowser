@@ -2,8 +2,11 @@
 //!
 //! - Was die Seite lädt, holt eine Funktion des Aufrufers ([`Fetch`]); für
 //!   lokale Dateien gibt es [`crate::read_file_within`]. Netzwerk, Fetch und
-//!   MIME-Typen kommen mit M3. Bis dahin entscheidet die Endung: `.xht`,
-//!   `.xhtml` und `.xml` liest der XML-Parser, alles andere der HTML-Parser.
+//!   MIME-Typen kommen mit M3. Bis dahin entscheidet die Endung
+//!   ([`xml_content_type`]): `.xml`, `.xht`, `.xhtml` und `.svg` liest der
+//!   XML-Parser, alles andere der HTML-Parser. Mit Skripten hält der
+//!   XML-Parser an jedem HTML-`script` an wie der HTML-Parser; SVG-`script`
+//!   laufen noch nicht.
 //! - Alles, was die Seite lädt und dekodiert, bezahlt sie aus
 //!   [`PAGE_BYTES`]: Dokument, Stylesheets, Bilddateien und die Pixel der
 //!   Bilder. Ein Bild wird nur dekodiert, wenn das Budget auch für die
@@ -45,7 +48,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use mb_base::{Budget, Exhausted};
-use mb_dom::{Change, Document, NodeId, NodeKind, QuirksMode};
+use mb_dom::{Change, ContentType, Document, NodeId, NodeKind, QuirksMode};
 use mb_encoding::Encoding;
 use mb_html::encoding::Confidence;
 use mb_html::{DocumentParser, Options, Pause, ScriptingMode, parse_bytes};
@@ -59,6 +62,7 @@ use mb_style::{
 };
 use mb_url::Url;
 
+use crate::bindings::dom_parsing::show_parse_error;
 use crate::bindings::event_handlers;
 use crate::script::element::{self, Prepared};
 use crate::script::{DocumentReadiness, HostDocument, LoadFile, ScriptReport, Scripting, Scripts};
@@ -267,17 +271,26 @@ impl Page {
         let fetch: SharedFetch = Arc::from(fetch);
         let budget = Arc::new(Bytes(AtomicU64::new(bytes)));
         let bytes = budget.fetch(&fetch, &url)?;
-        let pathname = url.pathname().to_ascii_lowercase();
-        let xml = [".xht", ".xhtml", ".xml"]
-            .iter()
-            .any(|extension| pathname.ends_with(extension));
-        let (shared, encoding, scripts) = if xml {
-            let parsed = mb_xml::parse(&bytes, &mb_xml::Options::default());
-            (
-                Rc::new(RefCell::new(parsed.document)),
-                parsed.encoding.unwrap_or(Encoding::Utf8),
-                None,
-            )
+        let xml = xml_content_type(&url);
+        let (shared, encoding, scripts) = if let Some(content_type) = xml {
+            match scripting {
+                Some(scripting) => {
+                    parse_xml_with_scripts(&bytes, &url, &fetch, &budget, scripting, content_type)
+                }
+                None => {
+                    let mut parsed = mb_xml::parse(&bytes, &mb_xml::Options::default());
+                    let root = parsed.document.root();
+                    parsed.document.set_content_type(root, content_type);
+                    if let Some(error) = parsed.error {
+                        show_parse_error(&mut parsed.document, root, &error);
+                    }
+                    (
+                        Rc::new(RefCell::new(parsed.document)),
+                        parsed.encoding.unwrap_or(Encoding::Utf8),
+                        None,
+                    )
+                }
+            }
         } else if let Some(scripting) = scripting {
             parse_with_scripts(&bytes, &url, &fetch, &budget, scripting)
         } else {
@@ -720,6 +733,71 @@ fn parse_with_scripts(
     }
 }
 
+/// Parst ein XML-Dokument mit Skripten wie [`parse_with_scripts`]: Der
+/// XML-Parser hält an jedem HTML-`script` an (HTML, „Parsing XML
+/// documents“, *XML scripting support enabled*) und an jedem `iframe`.
+/// `document.write()` wirft in einem XML-Dokument, also leiht die Seite den
+/// Parser nicht aus, und neu zu parsen gibt es nichts: Die Kodierung steht
+/// vor dem ersten Element fest. Nach einem fatalen Fehler zeigt das
+/// Dokument nur noch `parsererror` ([`show_parse_error`]).
+fn parse_xml_with_scripts(
+    bytes: &[u8],
+    url: &Url,
+    fetch: &SharedFetch,
+    budget: &Arc<Bytes>,
+    scripting: Scripting,
+    content_type: ContentType,
+) -> (Rc<RefCell<Document>>, Encoding, Option<Scripts>) {
+    let mut parser = mb_xml::DocumentParser::new(bytes, &mb_xml::Options::default());
+    parser.pause_at_scripts();
+    parser.pause_at_connections();
+    parser.limit_bytes(scripting.parser_bytes);
+    let encoding = parser.encoding().unwrap_or(Encoding::Utf8);
+    let document = Rc::new(RefCell::new(Document::new()));
+    {
+        let mut document = document.borrow_mut();
+        let root = document.root();
+        document.set_html_document(root, false);
+        document.set_content_type(root, content_type);
+        crate::pattern::install(&mut document);
+    }
+    let mut scripts = ScriptsOnDemand::new(scripting, fetch, budget, &document, url, encoding);
+    loop {
+        let pause = parser.resume(&mut document.borrow_mut());
+        match pause {
+            mb_xml::Pause::Script(node) => {
+                // *when the element's end tag is subsequently parsed*: erst
+                // die Mikroaufgaben, dann das Skript.
+                document.borrow_mut().perform_microtask_checkpoint();
+                prepare_reported_scripts(&mut scripts, &document);
+                let base = scripts.base();
+                let prepared = {
+                    let mut document = document.borrow_mut();
+                    let scripting = document.node_document(node) == Some(document.root());
+                    element::prepare(&mut document, node, &base, scripting)
+                };
+                if prepared == Prepared::Skip {
+                    continue;
+                }
+                let Some(running) = scripts.get() else {
+                    continue;
+                };
+                let top = running.top();
+                running.run_parser_script_steps(&top, node, prepared, &base);
+            }
+            mb_xml::Pause::Connected => prepare_reported_scripts(&mut scripts, &document),
+            mb_xml::Pause::Finished => {
+                if let Some(error) = parser.error() {
+                    let mut document = document.borrow_mut();
+                    let root = document.root();
+                    show_parse_error(&mut document, root, &error);
+                }
+                return finish_document(scripts, document, encoding);
+            }
+        }
+    }
+}
+
 /// Nach dem Dateiende: die letzten Mikroaufgaben des Dokuments, die
 /// gemeldeten `script`, und *the end*, soweit es gleich geschieht.
 fn finish_document(
@@ -761,6 +839,24 @@ fn prepare_reported_scripts(scripts: &mut ScriptsOnDemand, document: &RefCell<Do
             drop(document.take_post_connection());
             drop(document.take_removed_frames());
         }
+    }
+}
+
+/// Der Typ eines geholten Dokuments, bis M3 MIME-Typen bringt: nach der
+/// Endung des Pfads einer der XML-Typen, sonst keiner, und das Dokument ist
+/// HTML. Die Endungen sind die, für die der Server der WPT diese Typen
+/// schickt.
+pub(crate) fn xml_content_type(url: &Url) -> Option<ContentType> {
+    let pathname = url.pathname().to_ascii_lowercase();
+    let has = |extension: &str| pathname.ends_with(extension);
+    if has(".xml") {
+        Some(ContentType::ApplicationXml)
+    } else if has(".xhtml") || has(".xht") {
+        Some(ContentType::ApplicationXhtmlXml)
+    } else if has(".svg") {
+        Some(ContentType::ImageSvgXml)
+    } else {
+        None
     }
 }
 

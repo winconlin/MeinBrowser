@@ -362,6 +362,24 @@ impl Scripts {
     ) -> Option<DocumentParser> {
         parser.enter_script();
         window.parser.borrow_mut().lend(parser);
+        self.run_parser_script_steps(window, element, prepared, base);
+        window.parser.borrow_mut().take()
+    }
+
+    /// Die Schritte von [`Scripts::run_parser_script`] ohne geliehenen
+    /// Parser, so wie ein Skript des XML-Parsers läuft (HTML, „Parsing XML
+    /// documents“): `element` ist vorbereitet; ein eingebettetes klassisches
+    /// Skript läuft gleich, ein externes ohne `async` und `defer` wird das
+    /// *pending parsing-blocking script* und läuft danach. In einem
+    /// XML-Dokument wirft `document.write()`, also braucht niemand den
+    /// Parser.
+    pub(crate) fn run_parser_script_steps(
+        &mut self,
+        window: &Rc<WindowState>,
+        element: NodeId,
+        prepared: Prepared,
+        base: &Url,
+    ) {
         match prepared {
             Prepared::Inline(source) => self.execute_script(element, Some(&source), None),
             prepared => {
@@ -389,7 +407,6 @@ impl Scripts {
             );
             with_parser(window, DocumentParser::leave_script);
         }
-        window.parser.borrow_mut().take()
     }
 
     /// *the end*, soweit es nach dem Dateiende sofort geschieht: Das

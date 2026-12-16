@@ -6,6 +6,12 @@
 //! gerade liest. Jedes Stück Markup liegt ganz in einem Rahmen; die
 //! Lesefunktionen sehen nur den obersten und melden an seinem Ende kein
 //! Zeichen mehr.
+//!
+//! Das Dokument liest der Parser in Abschnitten ([`Phase`]): Prolog,
+//! Inhalt des Wurzelelements, Misc danach. Im Inhalt kann er nach jedem
+//! Stück Markup anhalten ([`Step`]), etwa nach dem Ende eines `script`,
+//! und später an derselben Stelle weiterlesen; alles, was er dafür
+//! braucht, steht in den Rahmen und im Stapel offener Elemente.
 
 mod dtd;
 
@@ -59,12 +65,36 @@ fn expansion_budget(length: usize) -> usize {
     length.saturating_mul(100).saturating_add(8 << 20)
 }
 
+/// Wo im Dokument der Parser steht (`document ::= prolog element Misc*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Prolog,
+    /// Im Wurzelelement, bis zu seinem Endtag.
+    Content,
+    /// Nach dem Wurzelelement.
+    Epilog,
+    /// Am Ende des Dokuments oder nach einem fatalen Fehler.
+    Done,
+}
+
+/// Warum [`Parser::resume`] zurückkehrt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Ein HTML-`script` ist zu Ende gelesen (Endtag oder `<script/>`).
+    Script(NodeId),
+    /// Das Dokument meldet Schritte nach dem Einfügen oder Entfernen
+    /// ([`Document::has_post_connection`], [`Document::has_removed_frames`]).
+    Connected,
+    /// Das Dokument ist zu Ende gelesen oder ein fataler Fehler kam.
+    Done,
+}
+
 pub(crate) struct Parser {
     frames: Vec<Frame>,
     namespaces: bool,
-    document: Document,
+    pub(crate) document: Document,
     /// Der Dokumentknoten, in den der Parser baut.
-    document_node: NodeId,
+    pub(crate) document_node: NodeId,
     dtd: Dtd,
     standalone: bool,
     open: Vec<Open>,
@@ -73,6 +103,26 @@ pub(crate) struct Parser {
     /// hinweg wird so ein Knoten.
     text: String,
     budget: usize,
+    /// Das Budget zu Beginn, für die Zahl der eingesetzten Zeichen.
+    initial_budget: usize,
+    phase: Phase,
+    /// Wo das erste unzulässige Zeichen stand; dort endet der Text.
+    illegal: Option<usize>,
+    /// Der fatale Fehler, mit dem das Lesen endete.
+    pub(crate) failure: Option<XmlError>,
+    /// Ob der Parser nach jedem HTML-`script` anhält ([`Step::Script`]).
+    pub(crate) pause_at_scripts: bool,
+    /// Ob der Parser anhält, wenn das Dokument Schritte nach dem Einfügen
+    /// meldet ([`Step::Connected`]).
+    pub(crate) pause_at_connections: bool,
+    /// Wie viele Bytes die Knoten ungefähr belegen dürfen, die der Parser
+    /// anlegt ([`mb_dom::TreeSize::bytes`]); darüber endet das Lesen mit
+    /// einem Fehler.
+    limit: u64,
+    /// Wie viele Bytes die Knoten belegen, die der Parser angelegt hat.
+    created: u64,
+    /// Ab dieser Nummer sind Knoten neu und noch nicht in `created`.
+    measured: usize,
 }
 
 /// Liest das Dokument `text` in den Dokumentknoten `document_node` des
@@ -80,67 +130,168 @@ pub(crate) struct Parser {
 /// dahin steht der Baum im Dokument. Dazu, wie viele Zeichen Entitäten
 /// eingesetzt haben.
 pub(crate) fn run(
-    mut document: Document,
+    document: Document,
     document_node: NodeId,
     text: &str,
     namespaces: bool,
 ) -> (Document, Option<XmlError>, usize) {
-    let previous = document.set_creation_document(document_node);
-    // Abschnitt 2.11: Zeilenenden werden zu U+000A.
-    let mut chars: Vec<char> = Vec::with_capacity(text.len());
-    let mut input = text.chars().peekable();
-    while let Some(c) = input.next() {
-        if c == '\r' {
-            input.next_if_eq(&'\n');
-            chars.push('\n');
-        } else {
-            chars.push(c);
-        }
-    }
-    // Abschnitt 2.2: Das erste Zeichen, das kein `Char` ist, beendet das
-    // Dokument mit einem Fehler. Bis dahin liest der Parser normal.
-    let illegal = chars.iter().position(|&c| !is_char(c));
-    if let Some(end) = illegal {
-        chars.truncate(end);
-    }
-    let budget = expansion_budget(chars.len());
-    let mut parser = Parser {
-        frames: vec![Frame {
-            text: chars.into(),
-            pos: 0,
-            entity: None,
-            depth: 0,
-        }],
-        namespaces,
-        document,
-        document_node,
-        dtd: Dtd::default(),
-        standalone: false,
-        open: Vec::new(),
-        scopes: Scopes::default(),
-        text: String::new(),
-        budget,
-    };
-    let result = parser.document_entity();
-    parser.flush_text();
-    let at_end = parser
-        .frames
-        .first()
-        .is_some_and(|frame| frame.pos >= frame.text.len());
-    let message = match result {
-        Ok(()) => illegal.map(|_| ILLEGAL_CHARACTER),
-        Err(_) if illegal.is_some() && at_end => Some(ILLEGAL_CHARACTER),
-        Err(Fatal(message)) => Some(message),
-    };
-    let error = message.map(|message| parser.error(message));
-    parser.document.set_creation_document(previous);
-    let expanded = budget.saturating_sub(parser.budget);
-    (parser.document, error, expanded)
+    let mut parser = Parser::new(document, document_node, text, namespaces);
+    while parser.resume() != Step::Done {}
+    let expanded = parser.expanded();
+    (parser.document, parser.failure, expanded)
 }
 
 const ILLEGAL_CHARACTER: &str = "unzulässiges Zeichen";
+const TOO_LARGE: &str = "das Dokument braucht zu viel Speicher";
 
 impl Parser {
+    /// Ein Parser für das Dokument `text`, der in den Dokumentknoten
+    /// `document_node` von `document` baut.
+    pub(crate) fn new(
+        document: Document,
+        document_node: NodeId,
+        text: &str,
+        namespaces: bool,
+    ) -> Parser {
+        // Abschnitt 2.11: Zeilenenden werden zu U+000A.
+        let mut chars: Vec<char> = Vec::with_capacity(text.len());
+        let mut input = text.chars().peekable();
+        while let Some(c) = input.next() {
+            if c == '\r' {
+                input.next_if_eq(&'\n');
+                chars.push('\n');
+            } else {
+                chars.push(c);
+            }
+        }
+        // Abschnitt 2.2: Das erste Zeichen, das kein `Char` ist, beendet das
+        // Dokument mit einem Fehler. Bis dahin liest der Parser normal.
+        let illegal = chars.iter().position(|&c| !is_char(c));
+        if let Some(end) = illegal {
+            chars.truncate(end);
+        }
+        let budget = expansion_budget(chars.len());
+        Parser {
+            frames: vec![Frame {
+                text: chars.into(),
+                pos: 0,
+                entity: None,
+                depth: 0,
+            }],
+            namespaces,
+            document,
+            document_node,
+            dtd: Dtd::default(),
+            standalone: false,
+            open: Vec::new(),
+            scopes: Scopes::default(),
+            text: String::new(),
+            budget,
+            initial_budget: budget,
+            phase: Phase::Prolog,
+            illegal,
+            failure: None,
+            pause_at_scripts: false,
+            pause_at_connections: false,
+            limit: u64::MAX,
+            created: 0,
+            measured: 0,
+        }
+    }
+
+    /// Setzt die Grenze für den Speicher der Knoten, die der Parser
+    /// anlegt. Entitäten dürfen dann auch nur so viel Text einsetzen, wie
+    /// in die Grenze passt; so wächst auch Text, der noch nicht im Baum
+    /// steht, nicht darüber hinaus.
+    pub(crate) fn limit_bytes(&mut self, bytes: u64) {
+        self.limit = bytes;
+        let units = usize::try_from(bytes / 2).unwrap_or(usize::MAX);
+        self.budget = self.budget.min(units);
+        self.initial_budget = self.budget;
+    }
+
+    /// Wie viele Zeichen Entitäten bisher eingesetzt haben.
+    pub(crate) fn expanded(&self) -> usize {
+        self.initial_budget.saturating_sub(self.budget)
+    }
+
+    /// Liest weiter bis zur nächsten Pause oder bis zum Ende. Neue Knoten
+    /// gehören zum Dokument des Dokumentknotens; was vor dem Aufruf ins
+    /// Dokument kam, etwa von Skripten, zählt nicht gegen die Grenze.
+    pub(crate) fn resume(&mut self) -> Step {
+        let previous = self.document.set_creation_document(self.document_node);
+        self.measured = self.document.len();
+        let step = self.resume_phases();
+        self.document.set_creation_document(previous);
+        step
+    }
+
+    fn resume_phases(&mut self) -> Step {
+        loop {
+            let result = match self.phase {
+                Phase::Prolog => self.prolog(),
+                Phase::Content => match self.content() {
+                    Ok(Some(step)) => return step,
+                    Ok(None) => Ok(()),
+                    Err(fatal) => Err(fatal),
+                },
+                Phase::Epilog => self.epilog(),
+                Phase::Done => return Step::Done,
+            };
+            if let Err(fatal) = result {
+                self.finish(Err(fatal));
+            } else if self.phase == Phase::Done {
+                self.finish(Ok(()));
+            }
+        }
+    }
+
+    /// Am Ende des Dokuments oder nach dem fatalen Fehler in `result`: Der
+    /// letzte Text kommt in den Baum, und der Fehler wird festgehalten.
+    fn finish(&mut self, result: Result<()>) {
+        self.phase = Phase::Done;
+        self.flush_text();
+        let at_end = self
+            .frames
+            .first()
+            .is_some_and(|frame| frame.pos >= frame.text.len());
+        let message = match result {
+            Ok(()) => self.illegal.map(|_| ILLEGAL_CHARACTER),
+            Err(_) if self.illegal.is_some() && at_end => Some(ILLEGAL_CHARACTER),
+            Err(Fatal(message)) => Some(message),
+        };
+        self.failure = message.map(|message| self.error(message));
+    }
+
+    /// Misst die Knoten, die seit der letzten Messung dazukamen, und sagt,
+    /// ob sie zusammen mehr belegen als die Grenze.
+    fn over_limit(&mut self) -> bool {
+        if self.limit == u64::MAX {
+            return false;
+        }
+        let len = self.document.len();
+        if len > self.measured {
+            let size = self.document.measure_created(self.measured);
+            self.measured = len;
+            self.created = self.created.saturating_add(size.bytes());
+        }
+        self.created > self.limit
+    }
+
+    /// Ob das Dokument Schritte nach dem Einfügen oder Entfernen meldet.
+    fn waiting_connections(&self) -> bool {
+        self.document.has_post_connection() || self.document.has_removed_frames()
+    }
+
+    /// Ob `node` ein HTML-`script` ist, nach dem der Parser anhält.
+    fn is_paused_script(&self, node: NodeId) -> bool {
+        self.pause_at_scripts
+            && self
+                .document
+                .element(node)
+                .is_some_and(|element| element.is_html("script"))
+    }
+
     // Lesen im obersten Rahmen
 
     fn peek(&self) -> Option<char> {
@@ -296,10 +447,16 @@ impl Parser {
         }
     }
 
+    /// Hängt `node` an den Knoten für neue Knoten. Ohne Skripte passt er
+    /// immer; haben Skripte den Baum verändert, kann das Anhängen an den
+    /// Dokumentknoten scheitern, und der Knoten fehlt dann.
     fn insert(&mut self, node: NodeId) {
         let parent = self.insertion_parent();
         let inserted = self.document.append(parent, node);
-        debug_assert!(inserted.is_ok(), "Knoten passt an seine Stelle");
+        debug_assert!(
+            inserted.is_ok() || self.pause_at_scripts || self.pause_at_connections,
+            "Knoten passt an seine Stelle"
+        );
     }
 
     fn flush_text(&mut self) {
@@ -314,8 +471,9 @@ impl Parser {
 
     // Dokument
 
-    /// `document ::= prolog element Misc*`
-    fn document_entity(&mut self) -> Result<()> {
+    /// `prolog` bis zum Beginn des Wurzelelements
+    /// (`document ::= prolog element Misc*`).
+    fn prolog(&mut self) -> Result<()> {
         if self.starts_with("<?xml") && self.peek_at(5).is_some_and(is_space) {
             self.xml_declaration()?;
         }
@@ -327,11 +485,17 @@ impl Parser {
         if self.peek() != Some('<') || !self.peek_at(1).is_some_and(is_name_start_char) {
             return Err(Fatal("Wurzelelement erwartet"));
         }
-        self.content()?;
+        self.phase = Phase::Content;
+        Ok(())
+    }
+
+    /// `Misc*` nach dem Wurzelelement bis zum Ende des Dokuments.
+    fn epilog(&mut self) -> Result<()> {
         self.misc()?;
         if self.peek().is_some() {
             return Err(Fatal("nach dem Wurzelelement darf nur noch Misc stehen"));
         }
+        self.phase = Phase::Done;
         Ok(())
     }
 
@@ -457,9 +621,18 @@ impl Parser {
 
     // Inhalt
 
-    /// Das Wurzelelement mit seinem Inhalt (`element` und `content`).
-    fn content(&mut self) -> Result<()> {
+    /// Das Wurzelelement mit seinem Inhalt (`element` und `content`). Nach
+    /// seinem Endtag geht es mit dem Epilog weiter. Hält der Parser vorher
+    /// an, gibt es den Grund zurück; der nächste Aufruf liest an derselben
+    /// Stelle weiter.
+    fn content(&mut self) -> Result<Option<Step>> {
         loop {
+            if self.over_limit() {
+                return Err(Fatal(TOO_LARGE));
+            }
+            // Was schon vor dem Markup wartete, hält den Parser nicht an;
+            // sonst käme er nicht voran.
+            let waiting = self.pause_at_connections && self.waiting_connections();
             let Some(c) = self.peek() else {
                 let depth = self.frames.last().map_or(0, |frame| frame.depth);
                 if self.frames.len() > 1 {
@@ -471,13 +644,9 @@ impl Parser {
                 }
                 return Err(Fatal("Dokument endet in einem Element"));
             };
+            let mut closed = None;
             match c {
-                '<' if self.starts_with("</") => {
-                    self.end_tag()?;
-                    if self.open.is_empty() {
-                        return Ok(());
-                    }
-                }
+                '<' if self.starts_with("</") => closed = Some(self.end_tag()?),
                 '<' if self.starts_with("<!--") => {
                     let data = self.comment()?;
                     self.flush_text();
@@ -494,14 +663,21 @@ impl Parser {
                     );
                     self.insert(node);
                 }
-                '<' => {
-                    self.start_tag()?;
-                    if self.open.is_empty() {
-                        return Ok(());
-                    }
-                }
+                '<' => closed = self.start_tag()?,
                 '&' => self.reference_in_content()?,
                 _ => self.character_data()?,
+            }
+            if closed.is_some() && self.open.is_empty() {
+                self.phase = Phase::Epilog;
+            }
+            if let Some(script) = closed.filter(|&node| self.is_paused_script(node)) {
+                return Ok(Some(Step::Script(script)));
+            }
+            if self.pause_at_connections && !waiting && self.waiting_connections() {
+                return Ok(Some(Step::Connected));
+            }
+            if self.phase == Phase::Epilog {
+                return Ok(None);
             }
         }
     }
@@ -590,8 +766,9 @@ impl Parser {
         Ok(())
     }
 
-    /// `STag` oder `EmptyElemTag`, ab `<`.
-    fn start_tag(&mut self) -> Result<()> {
+    /// `STag` oder `EmptyElemTag`, ab `<`. Bei `EmptyElemTag` gibt es das
+    /// Element zurück, das damit schon wieder zu Ende ist.
+    fn start_tag(&mut self) -> Result<Option<NodeId>> {
         self.advance(1);
         let name = self.name()?;
         let mut attributes: Vec<(String, String)> = Vec::new();
@@ -655,21 +832,23 @@ impl Parser {
             dom_attributes,
         );
         // Ein HTML-`script` bekommt *parser document* und verliert *force
-        // async*, wie beim HTML-Parser; ausführen tut es hier niemand.
+        // async*, wie beim HTML-Parser. Ausführen kann es nur der Aufrufer,
+        // wenn der Parser an Skripten anhält ([`Step::Script`]).
         self.document
             .set_script_flags(node, mb_dom::ScriptFlags::PARSER_INSERTED);
         self.flush_text();
         self.insert(node);
         if empty {
             self.scopes.truncate(scope);
+            Ok(Some(node))
         } else {
             self.open.push(Open { name, node, scope });
+            Ok(None)
         }
-        Ok(())
     }
 
-    /// `ETag`, ab `</`.
-    fn end_tag(&mut self) -> Result<()> {
+    /// `ETag`, ab `</`; gibt das Element zurück, das damit endet.
+    fn end_tag(&mut self) -> Result<NodeId> {
         self.advance(2);
         let name = self.name()?;
         self.skip_space();
@@ -683,10 +862,12 @@ impl Parser {
             return Err(Fatal("Endtag passt nicht zum Starttag"));
         }
         self.flush_text();
-        if let Some(open) = self.open.pop() {
-            self.scopes.truncate(open.scope);
-        }
-        Ok(())
+        let open = self
+            .open
+            .pop()
+            .ok_or(Fatal("Endtag passt nicht zum Starttag"))?;
+        self.scopes.truncate(open.scope);
+        Ok(open.node)
     }
 
     /// `AttValue`, normalisiert nach Abschnitt 3.3.3 bis auf das

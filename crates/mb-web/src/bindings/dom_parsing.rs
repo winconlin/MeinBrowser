@@ -202,27 +202,34 @@ fn parse_xml(
     spend_units(agent, parsed.expanded)?;
     charge_written_nodes(agent, host, 0)?;
     if let Some(error) = parsed.error {
-        let mut store = host.document.borrow_mut();
-        let removed = store.replace_all(None, document);
-        debug_assert!(removed.is_ok(), "ein Dokument verliert seine Kinder");
-        let namespace = store.intern_namespace(PARSERERROR_NAMESPACE);
-        let root = store.in_document(document, |store| {
-            let root = store.create_element_ns(
-                Some(namespace),
-                None,
-                DomString::from("parsererror"),
-                Vec::new(),
-            );
-            let message = store.create_text(DomString::from(error.to_string().as_str()));
-            let appended = store.append(root, message);
-            debug_assert!(appended.is_ok(), "ein Element nimmt Text");
-            root
-        });
-        let appended = store.append(document, root);
-        debug_assert!(appended.is_ok(), "ein leeres Dokument nimmt ein Element");
+        show_parse_error(&mut host.document.borrow_mut(), document, &error);
         return Ok(());
     }
     mark_scripts_started(agent, &mut host.document.borrow_mut(), document)
+}
+
+/// Ersetzt die Kinder des XML-Dokuments `document` nach dem fatalen Fehler
+/// `error` durch ein Element `parsererror` im Namensraum von Mozilla mit
+/// der Meldung als Text, wie Firefox; so auch bei einem geladenen
+/// XML-Dokument, nachdem sein Parser fertig ist.
+pub(crate) fn show_parse_error(store: &mut Document, document: NodeId, error: &mb_xml::XmlError) {
+    let removed = store.replace_all(None, document);
+    debug_assert!(removed.is_ok(), "ein Dokument verliert seine Kinder");
+    let namespace = store.intern_namespace(PARSERERROR_NAMESPACE);
+    let root = store.in_document(document, |store| {
+        let root = store.create_element_ns(
+            Some(namespace),
+            None,
+            DomString::from("parsererror"),
+            Vec::new(),
+        );
+        let message = store.create_text(DomString::from(error.to_string().as_str()));
+        let appended = store.append(root, message);
+        debug_assert!(appended.is_ok(), "ein Element nimmt Text");
+        root
+    });
+    let appended = store.append(document, root);
+    debug_assert!(appended.is_ok(), "ein leeres Dokument nimmt ein Element");
 }
 
 /// Setzt *already started* an jedem HTML-`script` unter `root` und

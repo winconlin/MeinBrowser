@@ -110,7 +110,8 @@ pub const DOCUMENT_EXPECTATIONS: &str = include_str!("../../testharness-dokument
 /// Wie eine Datei im Dokument läuft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// Eine Seite, die selbst testharness.js lädt.
+    /// Eine Seite, die selbst testharness.js lädt: HTML oder XHTML
+    /// (`*.xhtml`, `*.xht`), das der XML-Parser liest.
     Html,
     /// `*.any.js` in der Seite `*.any.html`.
     Any,
@@ -124,7 +125,10 @@ fn kind(path: &str) -> Option<Kind> {
         Some(Kind::Any)
     } else if path.ends_with(".window.js") {
         Some(Kind::Window)
-    } else if path.ends_with(".html") || path.ends_with(".htm") {
+    } else if [".html", ".htm", ".xhtml", ".xht"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+    {
         Some(Kind::Html)
     } else {
         None

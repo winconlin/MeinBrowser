@@ -316,13 +316,14 @@ davor seit 20b nur
 `html/webappapis/timers/`, `url/` (seit Schritt 21a),
 `webidl/ecmascript-binding/` und `xhr/formdata/` (seit Schritt 20d-2b).
 Darin zählt
-wie im Manifest der WPT jede Seite `*.html` und `*.htm`, die
-`/resources/testharness.js` lädt, jede Datei `*.any.js` mit `window` in
-`global=` und jede Datei `*.window.js`; nicht dabei sind Dateien in
-Verzeichnissen `resources`, `support` und `tools` und Tests von Hand
-(`-manual`). Vorerst fehlen auch Dateien mit `.sub.` im Namen, die der
-Server der WPT umschreibt, und XML-Dokumente (`*.xhtml`, `*.svg`), denn in
-ihnen führt `mb-web` noch keine Skripte aus. Das sind 3.008 Dateien. Die
+wie im Manifest der WPT jede Seite `*.html` und `*.htm`, seit 21d auch
+`*.xhtml` und `*.xht`, die `/resources/testharness.js` lädt, jede Datei
+`*.any.js` mit `window` in `global=` und jede Datei `*.window.js`; nicht
+dabei sind Dateien in Verzeichnissen `resources`, `support` und `tools`
+und Tests von Hand (`-manual`). Vorerst fehlen auch Dateien mit `.sub.`
+im Namen, die der Server der WPT umschreibt, und Seiten aus SVG
+(`*.svg`), denn deren `script` führt `mb-web` noch nicht aus. Das sind
+3.067 Dateien. Die
 Testdaten enthalten die achtzehn Bereiche und die 47 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
@@ -388,22 +389,43 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
-| `dom/nodes` | 360 | 339 | 9.548 von 11.283 | 84,6 % |
-| `domparsing` | 84 | 68 | 386 von 2.048 | 18,8 % |
-| `encoding` | 152 | 149 | 1.139.305 von 1.139.864 | 99,9 % |
-| `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
+| `dom/nodes` | 390 | 367 | 10.150 von 11.368 | 89,2 % |
+| `domparsing` | 90 | 74 | 443 von 2.110 | 20,9 % |
+| `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
+| `html/browsers` | 660 | 488 | 719 von 2.071 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 504 | 480 | 3.562 von 5.022 | 70,9 % |
-| `html/semantics/scripting-1` | 493 | 406 | 1.543 von 2.842 | 54,2 % |
+| `html/semantics/forms` | 508 | 484 | 3.566 von 5.026 | 70,9 % |
+| `html/semantics/scripting-1` | 504 | 417 | 1.945 von 3.308 | 58,7 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
-| `html/webappapis/dynamic-markup-insertion` | 155 | 142 | 186 von 333 | 55,8 % |
-| `html/webappapis/scripting` | 112 | 83 | 198 von 307 | 64,4 % |
+| `html/webappapis/dynamic-markup-insertion` | 159 | 146 | 195 von 337 | 57,8 % |
+| `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `url` | 32 | 30 | 478 von 563 | 84,9 % |
+| `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.008 | 2.570 | 1.218.203 von 1.227.578 | 99,2 % |
+| **alle** | 3.067 | 2.626 | 1.219.285 von 1.228.202 | 99,2 % |
+
+Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
+`.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum
+die 59 Seiten `*.xhtml` und `*.xht` der Bereiche auf; 56 enden mit
+Harness OK und bestehen 550 von 624 Untertests. Was dort scheitert,
+scheitert auch in den HTML-Fassungen derselben Tests (die Sprachen in
+`script-type-and-language-js-xhtml.xhtml`, Stylesheets, die Skripte
+aufhalten, `createContextualFragment`, `fetch`, `MutationObserver`,
+`requestAnimationFrame`, `window.open`) oder braucht `<?xml-stylesheet?>`
+oder eine `data:`-URL in einem Frame. In älteren Dateien bestehen 532
+Untertests mehr, weil Frames aus `.xml`, `.xhtml` und `.svg` jetzt
+XML-Dokumente sind: `Document-createElementNS.html` alle 596 (vorher
+206), `Document-createElement.html` alle 147 (vorher 49),
+`Document-createElement-namespace.html` alle 51 (vorher 21), dazu
+`contenttype_xml.html`, die beiden `bailout-*-xml.window.js` und die vier
+XML-Fälle in `utf-32.html` und `utf-32-from-win1252.html`, die nach dem
+Fehler im Text ein Wurzelelement (`parsererror`) erwarten.
+`xml-serialization.xhtml` verlangt Doctypes mit `"` um jeden
+Bezeichner, wie der Standard und Chrome; der Serialisierer setzte bis
+dahin `'`, wenn `"` darin stand. Ohne `encoding` und die
+Reflexionstests bestehen 19.051 von 27.036 Untertests (70,5 %).
 
 Seit 21c-2 hat `input` die Mitglieder `valueAsNumber`, `valueAsDate`,
 `stepUp()` und `stepDown()`. Die 17 Dateien zu ihnen unter
@@ -933,7 +955,7 @@ scheiterte auch eine winzige (hier die Flags eines regulären Ausdrucks).
 Seit 21c-2 sammelt die Prüfung erst voll, bevor sie scheitert, wie jede
 Anforderung im Heap; ein Test in `mb-js`
 (`strings_fit_after_dead_cells_are_collected`) prüft das. Die Datei
-bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
+bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.567 von 12.117 Untertests,
 die Tests von `TextDecoder` und `TextEncoder` selbst bis auf diese: 72
 brauchen `SharedArrayBuffer`, den die Seiten nicht haben, weil sie nicht
 *cross-origin isolated* sind (die geteilten Puffer prüfen dafür die
@@ -942,8 +964,7 @@ eines Puffers. Sonst fehlen `XMLHttpRequest` (194 Untertests in
 `single-byte-decoder.any.js`, das jede Kodierung auch über XHR
 dekodiert, `unsupported-encodings.any.js` und
 `replacement-encodings.any.js`), Programme des Servers (168 in `single-byte-decoder-iframe.window.js`,
-drei in `json-document-utf8.html`), XML-Dokumente in Frames (acht in
-`utf-32.html` und `utf-32-from-win1252.html`, Schritt 21d), Streams (die
+drei in `json-document-utf8.html`), Streams (die
 13 Dateien unter `streams/` mit 111 Untertests) und `fetch` für
 `idlharness.any.js`. `sniffing.html` scheitert, weil ein Dokument ohne
 Kodierung als UTF-8 gelesen wird statt als windows-1252.
@@ -993,12 +1014,13 @@ Im Dokument:
   `?pipe=`, kein HTTPS: Dateien mit `.https.` laufen über `http`.
 - Kein `SharedArrayBuffer`, denn die Seiten sind nicht *cross-origin
   isolated*; kein `XMLHttpRequest` und keine Streams.
-- Keine XML-Dokumente.
+- Keine Seiten aus SVG (`*.svg`), weil das `script` von SVG noch nicht
+  läuft.
 - testdriver.js ist da, aber ohne Treiber für Eingaben.
 
 ## Anschluss
 
 Für beide Läufer wären `variant=`, die Ersetzungen des Servers und für die
 Shell Dateien für Module als Modul die nächsten Schritte, im Dokument dazu
-`fetch`, die Rückkehr im Verlauf und Skripte in XML-Dokumenten, wenn
-`mb-web` sie kann.
+`fetch`, die Rückkehr im Verlauf und Seiten aus SVG, wenn `mb-web`
+sie kann.
