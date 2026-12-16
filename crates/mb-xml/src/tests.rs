@@ -635,3 +635,34 @@ fn byte_limit_ends_the_document() {
     );
     assert!(parse(bomb.as_bytes(), &Options::default()).error.is_none());
 }
+
+#[test]
+fn byte_limit_counts_the_nodes_before_pauses_and_after_the_root() {
+    let spaces = " ".repeat(100_000);
+    let comments = "<!--x-->".repeat(10_000);
+    let documents = [
+        // Der Text kommt erst mit dem Endtag des Wurzelelements in den Baum.
+        format!("<r>{spaces}</r>"),
+        // Der Text des Skripts kommt direkt vor der Pause in den Baum.
+        format!("<html xmlns='{XHTML}'><script>{spaces}</script></html>"),
+        // Knoten im Epilog.
+        format!("<r/>{comments}"),
+    ];
+    for text in &documents {
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        parser.pause_at_scripts();
+        parser.limit_bytes(2000);
+        let mut document = Document::new();
+        assert_eq!(parser.resume(&mut document), Pause::Finished, "{text:.40}");
+        assert_eq!(
+            parser.error().map(|error| error.message),
+            Some("das Dokument braucht zu viel Speicher"),
+            "{text:.40}"
+        );
+        let mut parser = DocumentParser::new(text.as_bytes(), &Options::default());
+        parser.pause_at_scripts();
+        let mut document = Document::new();
+        while parser.resume(&mut document) != Pause::Finished {}
+        assert!(parser.error().is_none(), "{text:.40}");
+    }
+}

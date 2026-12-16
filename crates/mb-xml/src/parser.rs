@@ -238,6 +238,9 @@ impl Parser {
                 Phase::Epilog => self.epilog(),
                 Phase::Done => return Step::Done,
             };
+            // Auch die Knoten aus Prolog und Epilog zählen, und die letzten
+            // vor dem Endtag des Wurzelelements.
+            let result = result.and_then(|()| self.check_limit());
             if let Err(fatal) = result {
                 self.finish(Err(fatal));
             } else if self.phase == Phase::Done {
@@ -276,6 +279,16 @@ impl Parser {
             self.created = self.created.saturating_add(size.bytes());
         }
         self.created > self.limit
+    }
+
+    /// Endet mit einem Fehler, wenn die Knoten mehr belegen als die Grenze
+    /// ([`Parser::over_limit`]).
+    fn check_limit(&mut self) -> Result<()> {
+        if self.over_limit() {
+            Err(Fatal(TOO_LARGE))
+        } else {
+            Ok(())
+        }
     }
 
     /// Ob das Dokument Schritte nach dem Einfügen oder Entfernen meldet.
@@ -627,9 +640,6 @@ impl Parser {
     /// Stelle weiter.
     fn content(&mut self) -> Result<Option<Step>> {
         loop {
-            if self.over_limit() {
-                return Err(Fatal(TOO_LARGE));
-            }
             // Was schon vor dem Markup wartete, hält den Parser nicht an;
             // sonst käme er nicht voran.
             let waiting = self.pause_at_connections && self.waiting_connections();
@@ -667,6 +677,9 @@ impl Parser {
                 '&' => self.reference_in_content()?,
                 _ => self.character_data()?,
             }
+            // Vor jeder Pause: Danach zählt `resume` neu, und was bis dahin
+            // dazukam, liefe an der Grenze vorbei.
+            self.check_limit()?;
             if closed.is_some() && self.open.is_empty() {
                 self.phase = Phase::Epilog;
             }
