@@ -6,7 +6,7 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3008 Dateien, Harness OK in 2568; bestanden 1217967 von 1227572 Untertests
+# 3008 Dateien, Harness OK in 2570; bestanden 1218203 von 1227578 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # dom/events	178	137	561	789
@@ -16,7 +16,7 @@
 # html/browsers	659	487	719	2070
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
-# html/semantics/forms	504	478	3326	5016
+# html/semantics/forms	504	480	3562	5022
 # html/semantics/scripting-1	493	406	1543	2842
 # html/semantics/selectors/pseudo-classes	32	30	48	94
 # html/webappapis/dynamic-markup-insertion	155	142	186	333
@@ -1824,10 +1824,10 @@ html/semantics/forms/the-input-element/color.window.js	ERROR	0	0
 html/semantics/forms/the-input-element/date-readonly-keyboard.html	OK	0	1
 html/semantics/forms/the-input-element/date.html	OK	6	6
 html/semantics/forms/the-input-element/datetime-local-trailing-zeros.html	OK	1	1
-html/semantics/forms/the-input-element/datetime-local-valueasdate.html	OK	0	1
+html/semantics/forms/the-input-element/datetime-local-valueasdate.html	OK	1	1
 html/semantics/forms/the-input-element/datetime-local.html	OK	17	17
-html/semantics/forms/the-input-element/datetime-weekmonth.html	OK	10	14
-html/semantics/forms/the-input-element/datetime.html	OK	15	21
+html/semantics/forms/the-input-element/datetime-weekmonth.html	OK	14	14
+html/semantics/forms/the-input-element/datetime.html	OK	21	21
 html/semantics/forms/the-input-element/default-type.html	OK	72	72
 html/semantics/forms/the-input-element/defaultValue-clobbering.html	OK	0	2
 html/semantics/forms/the-input-element/email-set-value.html	OK	0	1
@@ -1837,7 +1837,7 @@ html/semantics/forms/the-input-element/files.html	OK	0	24
 html/semantics/forms/the-input-element/focus-dynamic-type-change-on-blur.html	OK	0	81
 html/semantics/forms/the-input-element/focus-dynamic-type-change.html	ERROR	0	40
 html/semantics/forms/the-input-element/hidden-charset-case-sensitive.html	OK	1	1
-html/semantics/forms/the-input-element/hidden.html	OK	3	9
+html/semantics/forms/the-input-element/hidden.html	OK	7	9
 html/semantics/forms/the-input-element/image-click-form-data.html	OK	1	1
 html/semantics/forms/the-input-element/image-width-height.html	TIMEOUT	0	32
 html/semantics/forms/the-input-element/input-checkvalidity.html	OK	1	1
@@ -1845,14 +1845,14 @@ html/semantics/forms/the-input-element/input-disabled-fieldset-dynamic.html	OK	0
 html/semantics/forms/the-input-element/input-height.html	OK	1	1
 html/semantics/forms/the-input-element/input-labels.html	OK	1	1
 html/semantics/forms/the-input-element/input-list.html	OK	0	6
-html/semantics/forms/the-input-element/input-seconds-leading-zeroes.html	OK	4	12
+html/semantics/forms/the-input-element/input-seconds-leading-zeroes.html	OK	12	12
 html/semantics/forms/the-input-element/input-setcustomvalidity.html	OK	1	1
-html/semantics/forms/the-input-element/input-step-float.html	OK	0	1
-html/semantics/forms/the-input-element/input-step-realignment.html	OK	0	1
-html/semantics/forms/the-input-element/input-stepdown-02.html	OK	0	6
-html/semantics/forms/the-input-element/input-stepdown-weekmonth.html	OK	0	2
-html/semantics/forms/the-input-element/input-stepdown.html	ERROR	0	0
-html/semantics/forms/the-input-element/input-stepup.html	OK	0	53
+html/semantics/forms/the-input-element/input-step-float.html	OK	1	1
+html/semantics/forms/the-input-element/input-step-realignment.html	OK	1	1
+html/semantics/forms/the-input-element/input-stepdown-02.html	OK	6	6
+html/semantics/forms/the-input-element/input-stepdown-weekmonth.html	OK	2	2
+html/semantics/forms/the-input-element/input-stepdown.html	OK	5	5
+html/semantics/forms/the-input-element/input-stepup.html	OK	53	53
 html/semantics/forms/the-input-element/input-submit-remove-jssubmit.html	OK	1	1
 html/semantics/forms/the-input-element/input-type-button.html	OK	4	5
 html/semantics/forms/the-input-element/input-type-change-submit.html	TIMEOUT	0	20
@@ -1864,23 +1864,23 @@ html/semantics/forms/the-input-element/input-validationmessage.html	OK	1	1
 html/semantics/forms/the-input-element/input-validity.html	OK	1	1
 html/semantics/forms/the-input-element/input-value-dirty-flag.html	OK	5	5
 html/semantics/forms/the-input-element/input-value-invalidstateerr.html	OK	1	1
-html/semantics/forms/the-input-element/input-valueasdate-invalidstateerr.html	OK	0	1
-html/semantics/forms/the-input-element/input-valueasdate-null.html	OK	0	4
-html/semantics/forms/the-input-element/input-valueasdate-stepping.html	OK	0	4
-html/semantics/forms/the-input-element/input-valueasdate-typeerror.html	OK	0	4
-html/semantics/forms/the-input-element/input-valueasdate.html	OK	4	30
-html/semantics/forms/the-input-element/input-valueasnumber-invalidstateerr.html	TIMEOUT	0	0
-html/semantics/forms/the-input-element/input-valueasnumber-nan.html	OK	0	1
-html/semantics/forms/the-input-element/input-valueasnumber-stepping.html	OK	0	7
-html/semantics/forms/the-input-element/input-valueasnumber-typeerror.html	OK	0	4
-html/semantics/forms/the-input-element/input-valueasnumber.html	OK	7	64
+html/semantics/forms/the-input-element/input-valueasdate-invalidstateerr.html	OK	1	1
+html/semantics/forms/the-input-element/input-valueasdate-null.html	OK	4	4
+html/semantics/forms/the-input-element/input-valueasdate-stepping.html	OK	4	4
+html/semantics/forms/the-input-element/input-valueasdate-typeerror.html	OK	4	4
+html/semantics/forms/the-input-element/input-valueasdate.html	OK	30	30
+html/semantics/forms/the-input-element/input-valueasnumber-invalidstateerr.html	OK	1	1
+html/semantics/forms/the-input-element/input-valueasnumber-nan.html	OK	1	1
+html/semantics/forms/the-input-element/input-valueasnumber-stepping.html	OK	7	7
+html/semantics/forms/the-input-element/input-valueasnumber-typeerror.html	OK	4	4
+html/semantics/forms/the-input-element/input-valueasnumber.html	OK	64	64
 html/semantics/forms/the-input-element/input-whitespace.html	OK	0	1
 html/semantics/forms/the-input-element/input-width.html	OK	1	1
 html/semantics/forms/the-input-element/input-willvalidate.html	OK	1	1
 html/semantics/forms/the-input-element/maxlength-number.html	OK	0	1
 html/semantics/forms/the-input-element/maxlength.html	OK	5	5
 html/semantics/forms/the-input-element/minlength.html	OK	5	5
-html/semantics/forms/the-input-element/month.html	OK	14	15
+html/semantics/forms/the-input-element/month.html	OK	15	15
 html/semantics/forms/the-input-element/number-constraint-validation.html	OK	2	5
 html/semantics/forms/the-input-element/number-disabled.html	OK	1	1
 html/semantics/forms/the-input-element/number-invalid-scientific-key-events.html	OK	0	4
@@ -1907,7 +1907,7 @@ html/semantics/forms/the-input-element/radio-multiple-selected.html	OK	1	1
 html/semantics/forms/the-input-element/radio.html	OK	12	12
 html/semantics/forms/the-input-element/range-2.html	OK	5	5
 html/semantics/forms/the-input-element/range-restore-oninput-onchange-event.https.html	OK	0	2
-html/semantics/forms/the-input-element/range.html	OK	20	25
+html/semantics/forms/the-input-element/range.html	OK	24	25
 html/semantics/forms/the-input-element/required_attribute.html	OK	1	1
 html/semantics/forms/the-input-element/reset.html	OK	6	6
 html/semantics/forms/the-input-element/search_input.html	OK	2	2
@@ -1919,11 +1919,11 @@ html/semantics/forms/the-input-element/show-picker-disabled-readonly.html	OK	0	4
 html/semantics/forms/the-input-element/show-picker-does-not-focus.html	OK	0	22
 html/semantics/forms/the-input-element/show-picker-user-gesture.html	OK	0	63
 html/semantics/forms/the-input-element/telephone.html	OK	13	13
-html/semantics/forms/the-input-element/text.html	OK	6	18
+html/semantics/forms/the-input-element/text.html	OK	14	18
 html/semantics/forms/the-input-element/time-2.html	OK	17	17
 html/semantics/forms/the-input-element/time-datalist-crash.html	OK	1	1
 html/semantics/forms/the-input-element/time-focus-dynamic-value-change.html	OK	0	1
-html/semantics/forms/the-input-element/time.html	OK	9	32
+html/semantics/forms/the-input-element/time.html	OK	32	32
 html/semantics/forms/the-input-element/type-change-file-to-text-crash.html	OK	1	1
 html/semantics/forms/the-input-element/type-change-in-keypress-listener.html	OK	0	1
 html/semantics/forms/the-input-element/type-change-state-weekmonth.html	OK	82	82

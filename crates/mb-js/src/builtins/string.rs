@@ -217,14 +217,16 @@ pub(super) fn new_string<'s>(
 /// Ob eine Zeichenkette mit `length` Codeeinheiten entstehen darf: über
 /// 2³² − 1 ein RangeError wie bei der Verkettung, über dem Speicherbudget
 /// [`OutOfMemory`]. Gerechnet wird wie in [`append`] mit zwei Bytes je
-/// Codeeinheit, so viel braucht der Puffer in Rust.
+/// Codeeinheit, so viel braucht der Puffer in Rust; tote Zellen zählen
+/// nicht mit (die Prüfung sammelt dafür voll, bevor sie scheitert).
 fn check_length(agent: &mut Agent, length: usize) -> Completion<()> {
     if u32::try_from(length).is_err() {
         return Err(agent.throw_error(ErrorKind::RangeError));
     }
-    let heap = agent.heap();
-    let bytes = length.saturating_mul(2).saturating_add(heap.used_bytes());
-    if bytes > heap.limit() {
+    if !agent
+        .heap_mut()
+        .fits_after_collection(length.saturating_mul(2))
+    {
         return Err(OutOfMemory.into());
     }
     Ok(())

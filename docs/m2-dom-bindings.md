@@ -59,7 +59,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
 | `HTMLCollection` | `length`, `item`, `namedItem`, Indizes und Namen (nicht aufzählbar), @@iterator |
-| `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf `valueAsNumber`, `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)); seit 21c `willValidate`, `validity`, `validationMessage`, `checkValidity()`, `reportValidity()` und `setCustomValidity()` ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
+| `HTMLFormElement`, `HTMLInputElement`, `HTMLButtonElement`, `HTMLSelectElement`, `HTMLOptionElement`, `HTMLTextAreaElement`, `HTMLOutputElement`, `HTMLFieldSetElement`, `HTMLLegendElement`, `HTMLLabelElement`, `HTMLObjectElement`, `HTMLProgressElement`, `HTMLMeterElement` | seit 19d die Mitglieder mit eigenem Verhalten bis auf `files`, `list` und `showPicker()`; der Konstruktor `Option` ([Formulare](#formulare-19d)); seit 21c `willValidate`, `validity`, `validationMessage`, `checkValidity()`, `reportValidity()` und `setCustomValidity()` ([Prüfung von Formularen](#prüfung-von-formularen-21c)); seit 21c-2 `valueAsNumber`, `valueAsDate`, `stepUp()` und `stepDown()` ([Zahlen und Daten an `input`](#zahlen-und-daten-an-input-21c-2)) |
 | `HTMLFormControlsCollection`, `RadioNodeList`, `HTMLOptionsCollection`, `SubmitEvent` | seit 19d alle Mitglieder bis auf den Setter für Indizes an `HTMLOptionsCollection` |
 | `Window` | dazu `EventTarget` als Elternschnittstelle und `document` mit [LegacyUnforgeable], seit 19c `event` und `location`, seit 20a `HTMLDocument` als anderer Name für `Document` ([LegacyWindowAlias]), seit 20b die benannten Elemente ([Benannte Elemente am `window`](#benannte-elemente-am-window-20b)), seit 20c `frames`, `length`, `top`, `parent` und `frameElement` ([Fenster und Frames](#fenster-und-frames-20c)), seit 20d-1 `history` |
 | `HTMLIFrameElement` | seit 20c `contentDocument`, `contentWindow` und `getSVGDocument()` |
@@ -1235,6 +1235,50 @@ Regeln stehen in `crates/mb-dom/src/validity.rs`, die Bindings in
   option* darf wie im anpassbaren `select` in einem anderen Element
   stehen, nur nicht in einer `optgroup` (whatwg/html#12892).
 
+## Zahlen und Daten an `input` (21c-2)
+
+Seit 21c-2 hat `input` die Mitglieder `valueAsNumber`, `valueAsDate`,
+`stepUp()` und `stepDown()`. Die Umwandlungen je Typ (*convert a number
+to a string*, *convert a string to a Date object*, *convert a Date object
+to a string*) stehen in `crates/mb-dom/src/input.rs`, das Schreiten in
+`crates/mb-dom/src/validity.rs`, die Bindings in `bindings/forms.rs`.
+Date-Objekte baut und liest das Binding über `create_date` und
+`date_value` aus `mb_js::platform`.
+
+- **`valueAsNumber`** gilt für *Date*, *Month*, *Week*, *Time*, *Local
+  Date and Time*, *Number* und *Range*: Datum, Woche und lokale Zeit in
+  Millisekunden seit 1970, Monate seit Januar 1970, Zeiten in
+  Millisekunden seit Mitternacht. Sonst und bei einem Wert ohne Zahl ist
+  es NaN. Der Setter wirft für ±∞ einen TypeError, noch bevor er den
+  Zustand ansieht, sonst einen InvalidStateError, wenn es nicht gilt;
+  NaN und Zahlen ohne gültigen Text (vor dem Jahr 1, jenseits der Zeiten
+  eines Date-Objekts) leeren den Wert. Eine Zeit läuft über den Tag
+  hinaus herum (−1 Stunde ist `23:00`), wie die WPT-Tests es wollen.
+- **`valueAsDate`** gilt für *Date*, *Month*, *Week* und *Time*, nicht
+  für *Local Date and Time*. Der Getter gibt jedes Mal ein neues
+  Date-Objekt oder *null*. Der Setter nimmt *null*, `undefined` und
+  Date-Objekte, auch aus Unterklassen; andere Werte sind ein TypeError,
+  ein Zustand ohne `valueAsDate` ein InvalidStateError, und eine
+  ungültige Zeit leert den Wert.
+- **`stepUp(n)` und `stepDown(n)`** werfen einen InvalidStateError, wenn
+  es keinen erlaubten Schritt gibt (andere Typen, `step=any`). Ein
+  umgekehrter Bereich und ein Bereich ohne Wert auf einem Schritt lassen
+  den Wert, wie er ist. Ein Wert neben den Schritten geht zum nächsten
+  Schritt in der Richtung, sonst um `n` Schritte; danach hält ihn das
+  Minimum oder Maximum, jeweils auf einem Schritt. Ein leerer Wert zählt
+  als 0. Die Setter und das Schreiten setzen den Wert wie `value` (mit
+  *dirty value flag*, ohne Ereignisse).
+- **Grenzen.** Getter, Setter und das Schreiten zahlen die Länge des
+  Werts aus dem Budget des Aufrufers; die Umwandlungen arbeiten in fester
+  Zeit, das Runden höchstens mit 340 Nachkommastellen.
+- Abweichungen: Nach `stepDown()` auf einem leeren Wert bleibt der Wert
+  auf dem Minimum, auch wenn er so größer wird; das verlangt
+  `input-stepdown-02.html` wie Chrome, der Standard bricht ab. Das
+  Ergebnis rundet dezimal auf die Stellen von Basis, Schritt und
+  altem Wert, damit 1,2 minus 3 × 0,1 `0.9` ergibt
+  (`input-step-float.html`). Eine Zeit läuft auch beim Schreiten über
+  Mitternacht herum; die WPT-Tests prüfen das nicht.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1464,8 +1508,7 @@ Später oder auf anderen Spuren:
   `Tab`, `autofocus`, `focus()` an SVG- und MathML-Elementen;
   `hasFocus()` ist immer wahr, denn das Fenster hat immer den
   Systemfokus
-- Aus 19d: `valueAsNumber`,
-  `valueAsDate`, `stepUp()`, `stepDown()`, `files`, `list`,
+- Aus 19d: `files`, `list`,
   `showPicker()`, Farben nach CSS an `input type=color` (bisher nur
   `#rrggbb` und `#rgb`), der Setter für Indizes an `select` und
   `HTMLOptionsCollection`, die Wiederherstellung von Formularen und die
@@ -1656,7 +1699,11 @@ Später oder auf anderen Spuren:
   `setCustomValidity()`, `invalid` an Elementen und Formularen in
   Baumreihenfolge, die Prüfung vor dem Absenden mit `novalidate` und
   `formnovalidate`, die sechs Pseudoklassen und ein Muster, das ohne Ende
-  zurückverfolgt.
+  zurückverfolgt. Seit 21c-2 (`dom_tests/value_as.rs`) `valueAsNumber`
+  und `valueAsDate` je Typ in beide Richtungen mit ihren Fehlern, die
+  *dirty value flag*, Unterklassen von `Date`, und `stepUp()` und
+  `stepDown()` mit Ausrichtung, Grenzen, leeren Werten, dezimalem Runden
+  und Datum, Monat, Woche und Zeit über die Grenze von Jahr und Tag.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen
@@ -1674,8 +1721,11 @@ Später oder auf anderen Spuren:
   das Attribut, die Gruppen der Radios und was fokussierbar ist, seit
   19d auch die Regel der Radiogruppe; `cargo test -p mb-dom input`
   prüft Zahlen, die Bereinigung je Typ und Typwechsel, seit 21c auch die
-  Umwandlung von Datum und Zeit in Zahlen, `cargo test -p mb-dom
-  validity` seit 21c E-Mail-Adressen und den Rest bei Schritten,
+  Umwandlung von Datum und Zeit in Zahlen, seit 21c-2 die Umwandlung von
+  Zahlen und Date-Objekten in Text bis an das Jahr 1 und das Ende der
+  Zeiten eines Date-Objekts, `cargo test -p mb-dom
+  validity` seit 21c E-Mail-Adressen und den Rest bei Schritten, seit
+  21c-2 das Zählen der Schritte und die Nachkommastellen beim Runden,
   `cargo test -p mb-dom html` den Setter von `selected`, `optgroup` und Optionen, die
   zugleich kommen. `cargo test -p mb-dom documents` prüft seit 20a das
   Dokument neuer Knoten, das Übernehmen samt Attributen, Template-Inhalte

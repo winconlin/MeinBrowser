@@ -394,7 +394,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/browsers` | 659 | 487 | 719 von 2.070 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 504 | 478 | 3.326 von 5.016 | 66,3 % |
+| `html/semantics/forms` | 504 | 480 | 3.562 von 5.022 | 70,9 % |
 | `html/semantics/scripting-1` | 493 | 406 | 1.543 von 2.842 | 54,2 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
 | `html/webappapis/dynamic-markup-insertion` | 155 | 142 | 186 von 333 | 55,8 % |
@@ -403,7 +403,21 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `url` | 32 | 30 | 478 von 563 | 84,9 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.008 | 2.568 | 1.217.967 von 1.227.572 | 99,2 % |
+| **alle** | 3.008 | 2.570 | 1.218.203 von 1.227.578 | 99,2 % |
+
+Seit 21c-2 hat `input` die Mitglieder `valueAsNumber`, `valueAsDate`,
+`stepUp()` und `stepDown()`. Die 17 Dateien zu ihnen unter
+`the-input-element/` bestehen ganz (189 Untertests), auch
+`input-stepdown.html`, das vorher mit ERROR endete, und
+`input-valueasnumber-invalidstateerr.html`, das in die Zeitgrenze lief.
+Acht weitere Dateien dort nutzen die Mitglieder ebenfalls und bestehen
+jetzt mehr Untertests (`time.html` alle 32, `text.html` 14 von 18,
+`range.html` 24 von 25 und andere); in `html/semantics/forms` sind es 236
+Untertests und zwei Dateien mit Harness OK mehr. Ohne `encoding` und die
+Reflexionstests bestehen 17.977 von 26.412 Untertests (68,1 %).
+Mit dem ersten Stand von 21c-2 endete
+`euckr-encode-form-errors-han.html` wieder mit ERROR; die Ursache war
+ein Fehler in mb-js, den 21c-2 mit behebt (siehe unten).
 
 Seit 21c prüfen Formulare ihre Elemente (`validity`, `checkValidity()`,
 `setCustomValidity()`, die Prüfung vor dem Absenden), und `mb-style` kennt
@@ -908,10 +922,18 @@ in Links und bestehen 1.127.746 von 1.127.747 Untertests. Es fehlt nur
 `iso2022jp-encode-form-errors-stateful.html`, das eine `data:`-URL in
 einem Frame und `escape` braucht, das der Engine fehlt (Annex B).
 `euckr-encode-form-errors-han.html` besteht alle 23.097 Untertests und
-endete nach 21b trotzdem mit ERROR, weil der Heap voll war: Der Läufer kennt keine
+endete nach 21b trotzdem mit ERROR, weil der Heap voll schien: Der Läufer kennt keine
 `<meta name="variant">`, also laufen alle 24 Teile der Datei in einer
-Seite. Seit 21c reicht der Heap, ohne dass sich an der Datei etwas
-ändert; sie bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
+Seite, mit 59 Realms zu je rund 400 KB; nach dem letzten sind rund 57
+der 64 MiB belegt. Nach 21c bestand sie, mit dem ersten Stand von 21c-2 wieder
+nicht. Die Ursache fand sich in 21c-2: Ob eine neue Zeichenkette ins
+Budget passt, prüfte mb-js gegen alle belegten Zellen, auch tote seit der
+letzten vollen Sammlung, und je nachdem, wann diese zuletzt lief,
+scheiterte auch eine winzige (hier die Flags eines regulären Ausdrucks).
+Seit 21c-2 sammelt die Prüfung erst voll, bevor sie scheitert, wie jede
+Anforderung im Heap; ein Test in `mb-js`
+(`strings_fit_after_dead_cells_are_collected`) prüft das. Die Datei
+bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.559 von 12.117 Untertests,
 die Tests von `TextDecoder` und `TextEncoder` selbst bis auf diese: 72
 brauchen `SharedArrayBuffer`, den die Seiten nicht haben, weil sie nicht
 *cross-origin isolated* sind (die geteilten Puffer prüfen dafür die

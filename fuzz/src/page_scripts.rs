@@ -409,5 +409,19 @@ mod tests {
              i:m,i:e,i:p,i:n,i:w,i:t,i:s,i:,false,9,true,\
              i:m,i:e,i:p,i:n,i:w,i:t,i:s,i:,submit,false,6"
         );
+
+        // Zahlen und Daten an `input`: `valueAsNumber` und `valueAsDate`
+        // je Typ, Schritte mit dezimalem Runden und über die Grenze des
+        // Jahres, Zahlen am Rand der Zeiten eines Date-Objekts und die
+        // Fehler (Schritt 21c-2).
+        let mut page = seed("value-as");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "1.2,1798675200000,683,2026-12-28T00:00:00.000Z,,\
+             0.9,2027-01-01,2028-01,2027-W01,00:00,\
+             10:54:10.944,275760-09-13T00:00,,2020-02,\
+             InvalidStateError,TypeError,TypeError"
+        );
     }
 }

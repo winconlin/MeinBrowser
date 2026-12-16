@@ -672,6 +672,19 @@ impl Heap {
         self.options.limit
     }
 
+    /// Ob `bytes` weitere Bytes neben den Zellen ins Speicherbudget passen.
+    /// Wie vor einer Anforderung wird erst voll gesammelt, bevor die Antwort
+    /// nein ist, denn bis dahin zählen auch tote Zellen mit. Die Sammlung
+    /// verschiebt Zellen, also nur rufen, wo auch angefordert werden dürfte.
+    pub(crate) fn fits_after_collection(&mut self, bytes: usize) -> bool {
+        let fits = |heap: &Heap| heap.used.saturating_add(bytes) <= heap.options.limit;
+        if fits(self) {
+            return true;
+        }
+        self.collect();
+        fits(self)
+    }
+
     /// Wie oft bisher gesammelt wurde, jung oder voll.
     pub fn collections(&self) -> u64 {
         self.collections

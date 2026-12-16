@@ -863,6 +863,21 @@ def main():
           "document.getElementById('go').click(); f.noValidate = true; f.requestSubmit();"
           "m.setCustomValidity(''); m.value = 'x'; m.readOnly = true;"
           "log.push(m.willValidate, document.querySelectorAll(':in-range, :out-of-range, :required').length);</script>")
+    write("page-scripts", "value-as", "<!doctype html><meta charset=utf-8><body><script>var log = [];</script>"
+          "<input id=n type=number min=0 max=10 step=0.1 value=1.2><input id=d type=date value=2026-12-31>"
+          "<input id=m type=month value=2026-12><input id=w type=week value=2026-W53>"
+          "<input id=t type=time value=00:30><input id=l type=datetime-local value=2026-12-16T12:00><input id=x>"
+          "<script>var $ = function (id) { return document.getElementById(id); };"
+          "log.push($('n').valueAsNumber, $('d').valueAsNumber, $('m').valueAsNumber,"
+          " $('w').valueAsDate.toISOString(), $('l').valueAsDate);"
+          "$('n').stepDown(3); $('d').stepUp(); $('m').stepUp(13); $('w').stepUp(); $('t').stepDown(30);"
+          "log.push($('n').value, $('d').value, $('m').value, $('w').value, $('t').value);"
+          "$('t').valueAsNumber = 2.7343337071894478e26; $('l').valueAsNumber = 8.64e15;"
+          "$('d').valueAsDate = new Date(-62135596800001); log.push($('t').value, $('l').value, $('d').value);"
+          "$('m').valueAsDate = new Date(Date.UTC(2020, 1, 29)); log.push($('m').value);"
+          "try { $('x').stepUp(); } catch (e) { log.push(e.name); }"
+          "try { $('n').valueAsNumber = -Infinity; } catch (e) { log.push(e.name); }"
+          "try { $('d').valueAsDate = {}; } catch (e) { log.push(e.name); }</script>")
 
     for target in ("sha384", "sha512"):
         for name, length, width in (

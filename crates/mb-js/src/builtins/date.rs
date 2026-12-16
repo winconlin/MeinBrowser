@@ -152,9 +152,8 @@ fn this_time_value(agent: &mut Agent, value: Local<'_>) -> Completion<f64> {
     found.ok_or_else(|| agent.throw_error(ErrorKind::TypeError))
 }
 
-/// Setzt [[DateValue]] eines Date-Objekts.
 /// Ein neues Date-Objekt mit `prototype` und [[DateValue]] `value`.
-pub(super) fn date_create<'s>(
+pub(crate) fn date_create<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     prototype: Local<'_>,

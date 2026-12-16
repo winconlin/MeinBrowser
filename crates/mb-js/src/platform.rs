@@ -1122,6 +1122,29 @@ pub fn throw_type_error(agent: &mut Agent) -> Abrupt {
     agent.throw_error(ErrorKind::TypeError)
 }
 
+/// Ein neues Date-Objekt mit %Date.prototype% aus dem Realm `realm` und
+/// der Zeit `time` in Millisekunden seit 1970 (UTC) nach TimeClip, für
+/// Attribute wie `valueAsDate`.
+pub fn create_date<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    time: f64,
+) -> Completion<Local<'s>> {
+    let prototype = agent.intrinsic(scope, realm, Intrinsic::DatePrototype);
+    crate::builtins::date_create(agent, scope, prototype, crate::date::time_clip(time))
+}
+
+/// [[DateValue]] von `value`, wenn es ein Date-Objekt ist; NaN steht für
+/// eine ungültige Zeit.
+pub fn date_value(agent: &Agent, value: Local<'_>) -> Option<f64> {
+    let heap = agent.heap();
+    match heap.get(value).kind() {
+        Kind::Object(object) => heap.date_value(object),
+        _ => None,
+    }
+}
+
 /// Übersetzt den Rumpf eines Ereignishandlers aus einem Inhaltsattribut
 /// wie `onclick="…"` zu einer Funktion im Realm `realm` (HTML, *getting
 /// the current value of the event handler*): `function NAME(PARAMETER) {`
