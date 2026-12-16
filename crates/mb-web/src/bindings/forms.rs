@@ -22,6 +22,10 @@
 //!   readonly attribute HTMLFormElement? form;
 //!   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
 //!   readonly attribute NodeList? labels;
+//!   attribute object? valueAsDate;
+//!   attribute unrestricted double valueAsNumber;
+//!   undefined stepUp(optional long n = 1);
+//!   undefined stepDown(optional long n = 1);
 //!   undefined select();
 //!   attribute unsigned long? selectionStart;
 //!   attribute unsigned long? selectionEnd;
@@ -114,7 +118,11 @@
 use std::rc::Rc;
 
 use mb_base::DomString;
-use mb_dom::input::{InputKind, RangeTextError, SelectMode, SelectionDirection, ValueMode};
+use mb_dom::input::{
+    InputKind, RangeTextError, SelectMode, SelectionDirection, ValueMode, date_to_string,
+    number_to_string, string_to_date, string_to_number,
+};
+use mb_dom::validity::Step;
 use mb_dom::{
     Attribute as DomAttribute, Document, DomError, ElementFilter, FormNamed, Namespace, NodeId,
 };
@@ -123,8 +131,8 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::idl::{self, Integer};
 use mb_js::platform::{
-    Attribute, Indexed, Named, implements, require_new_target, throw_dom_exception,
-    throw_type_error,
+    Attribute, Indexed, Named, create_date, date_value, implements, require_new_target,
+    throw_dom_exception, throw_type_error,
 };
 
 use super::attributes::{attribute_value, set_attribute_value};
@@ -727,6 +735,8 @@ fn get_label_form<'s>(
 attributes!(INPUT_OWN:
     "form" => get_input_form,
     "value" => get_input_value / set_input_value,
+    "valueAsDate" => get_input_value_as_date / set_input_value_as_date,
+    "valueAsNumber" => get_input_value_as_number / set_input_value_as_number,
     "labels" => get_input_labels,
     "selectionStart" => get_input_selection_start / set_input_selection_start,
     "selectionEnd" => get_input_selection_end / set_input_selection_end,
@@ -734,7 +744,9 @@ attributes!(INPUT_OWN:
 );
 
 /// Die Operationen von `HTMLInputElement`.
-pub(crate) static INPUT_OPERATIONS: [Builtin; 6] = [
+pub(crate) static INPUT_OPERATIONS: [Builtin; 8] = [
+    entry("stepUp", 0, input_step_up),
+    entry("stepDown", 0, input_step_down),
     entry("checkValidity", 0, validation::input_check),
     entry("reportValidity", 0, validation::input_check),
     entry("setCustomValidity", 1, validation::input_custom),
@@ -786,12 +798,7 @@ fn set_input_value<'s>(
     require_arguments(agent, call, 1)?;
     let value = to_dom_string_null_empty(agent, scope, call.arguments[0])?;
     match value_mode(&host, input) {
-        ValueMode::Value => {
-            spend_units(agent, value.len())?;
-            let old = input_value_len(&host, input);
-            host.document.borrow_mut().set_input_value(input, value);
-            charge_data_change(&host, old, input_value_len(&host, input))?;
-        }
+        ValueMode::Value => store_input_value(agent, &host, input, value)?,
         ValueMode::Default | ValueMode::DefaultOn => {
             set_attribute_value(agent, scope, &host, input, "value", value)?;
         }
@@ -811,6 +818,185 @@ fn input_value_len(host: &WindowHost, input: NodeId) -> usize {
         .borrow()
         .input_value(input)
         .map_or(0, DomString::len)
+}
+
+/// Setzt den Wert eines `input` im Modus *value* wie der Setter von
+/// `value`: mit Bereinigung, *dirty value flag* und Auswahl am Ende.
+fn store_input_value(
+    agent: &mut Agent,
+    host: &WindowHost,
+    input: NodeId,
+    value: DomString,
+) -> Completion<()> {
+    spend_units(agent, value.len())?;
+    let old = input_value_len(host, input);
+    host.document.borrow_mut().set_input_value(input, value);
+    charge_data_change(host, old, input_value_len(host, input))
+}
+
+/// Der Zustand eines `input` und, nach Bezahlen des Lesens, sein Wert
+/// umgewandelt mit `convert`, wenn `applies` für den Zustand gilt.
+fn converted_value(
+    agent: &mut Agent,
+    host: &WindowHost,
+    input: NodeId,
+    applies: fn(InputKind) -> bool,
+    convert: fn(InputKind, &DomString) -> Option<f64>,
+) -> Completion<(InputKind, Option<f64>)> {
+    let kind = host
+        .document
+        .borrow()
+        .input_kind(input)
+        .unwrap_or(InputKind::Text);
+    if !applies(kind) {
+        return Ok((kind, None));
+    }
+    spend_units(agent, input_value_len(host, input))?;
+    let converted = host
+        .document
+        .borrow()
+        .input_value(input)
+        .and_then(|value| convert(kind, value));
+    Ok((kind, converted))
+}
+
+/// `valueAsDate`: ein neues Date-Objekt aus dem Wert, wenn es für den
+/// Zustand gilt und sich der Wert umwandeln lässt, sonst *null*.
+fn get_input_value_as_date<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, input) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    match converted_value(
+        agent,
+        &host,
+        input,
+        InputKind::has_date_value,
+        string_to_date,
+    )? {
+        (_, Some(time)) => create_date(agent, scope, call.realm, time),
+        (_, None) => Ok(null(agent, scope)),
+    }
+}
+
+/// Setter von `valueAsDate` (`object?`): ein InvalidStateError, wenn es
+/// nicht gilt, ein TypeError für ein Objekt, das kein Date ist; *null*
+/// und eine ungültige Zeit leeren den Wert.
+fn set_input_value_as_date<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, input) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let date = if idl::is_nullish(agent, call.arguments[0]) {
+        None
+    } else {
+        Some(idl::to_object_value(agent, scope, call.arguments[0])?)
+    };
+    let kind = host
+        .document
+        .borrow()
+        .input_kind(input)
+        .unwrap_or(InputKind::Text);
+    if !kind.has_date_value() {
+        return Err(throw_invalid_state(agent, scope, call));
+    }
+    let value = match date {
+        None => DomString::default(),
+        Some(date) => match date_value(agent, date) {
+            Some(time) => date_to_string(kind, time).unwrap_or_default(),
+            None => return Err(throw_type_error(agent)),
+        },
+    };
+    store_input_value(agent, &host, input, value)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+/// `valueAsNumber`: der Wert als Zahl, NaN, wenn es nicht gilt oder sich
+/// der Wert nicht umwandeln lässt.
+fn get_input_value_as_number<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, input) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    let (_, converted) = converted_value(
+        agent,
+        &host,
+        input,
+        InputKind::has_number_value,
+        string_to_number,
+    )?;
+    Ok(number(agent, scope, converted.unwrap_or(f64::NAN)))
+}
+
+/// Setter von `valueAsNumber`: erst ein TypeError für ±∞, dann ein
+/// InvalidStateError, wenn es nicht gilt; NaN leert den Wert, eine Zahl
+/// ohne gültigen Text auch.
+fn set_input_value_as_number<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, input) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    require_arguments(agent, call, 1)?;
+    let new = idl::to_unrestricted_double(agent, scope, call.arguments[0])?;
+    if new.is_infinite() {
+        return Err(throw_type_error(agent));
+    }
+    let kind = host
+        .document
+        .borrow()
+        .input_kind(input)
+        .unwrap_or(InputKind::Text);
+    if !kind.has_number_value() {
+        return Err(throw_invalid_state(agent, scope, call));
+    }
+    let value = number_to_string(kind, new).unwrap_or_default();
+    store_input_value(agent, &host, input, value)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+/// `stepUp(n)` und `stepDown(n)`: `n` ist ein `long` mit der Vorgabe 1.
+fn input_step<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    down: bool,
+) -> Completion<Local<'s>> {
+    let (host, input) = this_node(agent, scope, call, &HTML_INPUT_ELEMENT)?;
+    let count = match call.arguments.first() {
+        Some(&count) if !is_undefined(agent, count) => {
+            idl::to_long(agent, scope, count, Integer::Wrap)?
+        }
+        _ => 1,
+    };
+    spend_units(agent, input_value_len(&host, input))?;
+    let step = host.document.borrow().step_value(input, count, down);
+    match step {
+        Step::Invalid => return Err(throw_invalid_state(agent, scope, call)),
+        Step::Unchanged => {}
+        Step::Value(value) => store_input_value(agent, &host, input, value)?,
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+fn input_step_up<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    input_step(agent, scope, call, false)
+}
+
+fn input_step_down<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    input_step(agent, scope, call, true)
 }
 
 // Die Auswahl im Text an `input` und `textarea`

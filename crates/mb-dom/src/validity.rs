@@ -27,6 +27,14 @@
 //!   einer Toleranz von einem 2²⁴-tel des Schritts, wie Chrome. Über
 //!   2⁵³ Schritte hinaus gibt es keine Abweichung mehr.
 //!
+//! - `stepUp()` und `stepDown()` ([`Document::step_value`]) folgen den
+//!   Schritten aus HTML mit zwei Abweichungen: War der Wert leer, gilt die
+//!   letzte Prüfung gegen den alten Wert nicht, so dass `stepDown()` ein
+//!   leeres Feld auf das Minimum setzt (WPT `input-stepdown-02`, Chrome).
+//!   Und das Ergebnis rundet auf so viele Nachkommastellen, wie Wert,
+//!   Schritt und Basis zusammen haben, so wie die Browser dezimal rechnen
+//!   (aus `1.2` minus `0.3` wird `0.9`, nicht `0.8999999999999999`).
+//!
 //! Die Arbeit zählt wie die anderen Wege durch den Baum in Knoten über
 //! `work`; sagt es nein, gibt es kein Ergebnis.
 
@@ -34,7 +42,7 @@
 
 use mb_base::DomString;
 
-use crate::input::{InputKind, parse_float, string_to_number};
+use crate::input::{InputKind, float_to_string, number_to_string, parse_float, string_to_number};
 use crate::node_api::{Tally, UNITS_PER_NODE};
 use crate::{Document, NodeId};
 
@@ -102,6 +110,48 @@ pub type PatternMatcher = fn(
     values: &[DomString],
     work: &mut dyn FnMut(usize) -> bool,
 ) -> Option<PatternMatch>;
+
+/// Was `stepUp()` oder `stepDown()` mit einem `input` tun.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Die Methoden gelten nicht, oder es gibt keinen erlaubten Schritt
+    /// (`step="any"`): ein `InvalidStateError`.
+    Invalid,
+    /// Der Wert bleibt, wie er ist.
+    Unchanged,
+    /// Der neue Wert als Text; er geht wie über den Setter von `value`.
+    Value(DomString),
+}
+
+/// Wie viele Nachkommastellen `number` in kürzester Schreibweise hat.
+fn float_decimals(number: f64) -> usize {
+    let text = float_to_string(number);
+    let (mantissa, exponent) = match text.split_once('e') {
+        Some((mantissa, exponent)) => (
+            mantissa,
+            exponent.trim_start_matches('+').parse::<i64>().unwrap_or(0),
+        ),
+        None => (text.as_str(), 0),
+    };
+    let fraction = mantissa
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len());
+    let fraction = i64::try_from(fraction).unwrap_or(i64::MAX);
+    usize::try_from(fraction.saturating_sub(exponent).max(0)).unwrap_or(usize::MAX)
+}
+
+/// Wie oft `step` ab der Basis in `distance` steckt: genau, wenn es ein
+/// ganzes Vielfaches ist, sonst auf- oder abgerundet.
+fn step_count(distance: f64, step: f64, up: bool) -> f64 {
+    let steps = distance / step;
+    if !has_step_mismatch(distance, step) {
+        steps.round()
+    } else if up {
+        steps.ceil()
+    } else {
+        steps.floor()
+    }
+}
 
 /// Die Zustände von `input`, für die `required` gilt.
 fn applies_required(kind: InputKind) -> bool {
@@ -561,16 +611,89 @@ impl Document {
                 }
             }
             if let Some(step) = self.allowed_step(input, kind) {
-                let base = self
-                    .number_attribute(input, kind, "min")
-                    .or_else(|| self.number_attribute(input, kind, "value"))
-                    .unwrap_or(default_base);
+                let base = self.step_base(input, kind, default_base);
                 if has_step_mismatch(number - base, step) {
                     validity.insert(Validity::STEP_MISMATCH);
                 }
             }
         }
         Some(())
+    }
+
+    /// *step base*: `min`, sonst das Attribut `value`, sonst die Vorgabe
+    /// des Zustands.
+    fn step_base(&self, input: NodeId, kind: InputKind, default_base: f64) -> f64 {
+        self.number_attribute(input, kind, "min")
+            .or_else(|| self.number_attribute(input, kind, "value"))
+            .unwrap_or(default_base)
+    }
+
+    /// `stepUp(count)` oder, mit `down`, `stepDown(count)` an `input`
+    /// (HTML, Abschnitt 4.10.5.4): der neue Wert, wenn sich etwas ändert.
+    /// Ein Wert, der nicht auf einem Schritt liegt, rückt nur auf den
+    /// nächsten in der Richtung; sonst geht er `count` Schritte. Danach
+    /// begrenzen ihn Minimum und Maximum auf Schritte dazwischen.
+    pub fn step_value(&self, input: NodeId, count: i32, down: bool) -> Step {
+        let Some(kind) = self
+            .input_kind(input)
+            .filter(|kind| kind.has_number_value())
+        else {
+            return Step::Invalid;
+        };
+        let (Some((_, _, default_base, _)), Some(step)) =
+            (step_parameters(kind), self.allowed_step(input, kind))
+        else {
+            return Step::Invalid;
+        };
+        let (minimum, maximum) = self.range_limits(input, kind);
+        let base = self.step_base(input, kind, default_base);
+        if let (Some(minimum), Some(maximum)) = (minimum, maximum) {
+            // Kein Bereich oder kein Schritt darin.
+            let lowest = base + step_count(minimum - base, step, true) * step;
+            if minimum > maximum || lowest > maximum {
+                return Step::Unchanged;
+            }
+        }
+        let current = self
+            .input_value(input)
+            .and_then(|value| string_to_number(kind, value));
+        let before = current.unwrap_or(0.0);
+        let mut decimals = float_decimals(base).max(float_decimals(step));
+        let mut value = if has_step_mismatch(before - base, step) {
+            let mut steps = step_count(before - base, step, !down);
+            // Streng in die Richtung, auch wenn das Runden anders sagt.
+            if down && base + steps * step >= before {
+                steps -= 1.0;
+            } else if !down && base + steps * step <= before {
+                steps += 1.0;
+            }
+            base + steps * step
+        } else {
+            decimals = decimals.max(float_decimals(before));
+            let delta = step * f64::from(count);
+            if down { before - delta } else { before + delta }
+        };
+        if let Some(minimum) = minimum
+            && value < minimum
+        {
+            value = base + step_count(minimum - base, step, true) * step;
+        }
+        if let Some(maximum) = maximum
+            && value > maximum
+        {
+            value = base + step_count(maximum - base, step, false) * step;
+        }
+        if current.is_some() && ((down && value > before) || (!down && value < before)) {
+            return Step::Unchanged;
+        }
+        // Dezimal gerundet; bei sehr vielen Stellen gibt es nichts zu runden.
+        if decimals <= 340 {
+            value = format!("{value:.decimals$}").parse().unwrap_or(value);
+        }
+        match number_to_string(kind, value) {
+            Some(text) => Step::Value(text),
+            None => Step::Unchanged,
+        }
     }
 
     /// Das Attribut `name` von `input` als Zahl nach dem Zustand `kind`.
@@ -710,6 +833,23 @@ mod tests {
         assert!(!is_valid_email(&units(&long)));
         let longest = format!("a@{}", "b".repeat(63));
         assert!(is_valid_email(&units(&longest)));
+    }
+
+    #[test]
+    fn stepping_counts_and_rounds_decimally() {
+        assert_eq!(float_decimals(1.0), 0);
+        assert_eq!(float_decimals(0.1), 1);
+        assert_eq!(float_decimals(-12.345), 3);
+        assert_eq!(float_decimals(1.5e-7), 8);
+        assert_eq!(float_decimals(1e21), 0);
+        assert_eq!(float_decimals(5e-324), 324);
+        // Genau ein Vielfaches trotz binärer Brüche: gerundet.
+        assert_eq!(step_count(0.3, 0.1, true), 3.0);
+        assert_eq!(step_count(0.3, 0.1, false), 3.0);
+        assert_eq!(step_count(4.0, 3.0, true), 2.0);
+        assert_eq!(step_count(4.0, 3.0, false), 1.0);
+        assert_eq!(step_count(-4.0, 3.0, true), -1.0);
+        assert_eq!(step_count(-4.0, 3.0, false), -2.0);
     }
 
     #[test]

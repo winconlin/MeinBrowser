@@ -3017,6 +3017,30 @@ fn json_releases_finished_containers() {
     assert_eq!(run(&mut agent, realm, source), "40");
 }
 
+/// Ob eine neue Zeichenkette ins Speicherbudget passt, entscheiden die
+/// erreichbaren Zellen: Bevor die Antwort nein ist, wird voll gesammelt
+/// wie bei jeder Anforderung. Hier überleben die Zeichenketten eine junge
+/// Sammlung und werden erst danach tot; ohne volle Sammlung zählten sie
+/// gegen das Budget, bis keine weitere mehr passte.
+#[test]
+fn strings_fit_after_dead_cells_are_collected() {
+    let mut agent = Agent::with_options(Options {
+        limit: 4 * 1024 * 1024,
+        verify: true,
+        ..Options::default()
+    })
+    .expect("Speicher");
+    let realm = agent.create_realm().expect("Speicher");
+    let source = "var keep = []; \
+                  for (var i = 0; i < 40; i++) { \
+                    keep.push('ab'.repeat(150000)); \
+                    if (keep.length > 2) keep.shift(); \
+                    keep.push(/x/g.flags); keep.pop(); \
+                  } \
+                  keep.length + ':' + keep[1].length";
+    assert_eq!(run(&mut agent, realm, source), "\"2:300000\"");
+}
+
 #[test]
 fn json_raw_values() {
     check(&[

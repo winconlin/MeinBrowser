@@ -208,6 +208,24 @@ impl InputKind {
             )
     }
 
+    /// Ob `valueAsDate` gilt: Datum, Monat, Woche und Zeit.
+    pub fn has_date_value(self) -> bool {
+        matches!(
+            self,
+            InputKind::Date | InputKind::Month | InputKind::Week | InputKind::Time
+        )
+    }
+
+    /// Ob `valueAsNumber`, `stepUp()` und `stepDown()` gelten: die
+    /// Zustände mit `valueAsDate`, dazu lokale Zeit, Zahl und Bereich.
+    pub fn has_number_value(self) -> bool {
+        self.has_date_value()
+            || matches!(
+                self,
+                InputKind::DateTimeLocal | InputKind::Number | InputKind::Range
+            )
+    }
+
     /// Ob das Element im Zustand Text hat, den man auswählen kann; nur dann
     /// tut `select()` etwas.
     fn has_selectable_text(self) -> bool {
@@ -747,6 +765,191 @@ pub fn string_to_number(kind: InputKind, value: &DomString) -> Option<f64> {
         InputKind::Number | InputKind::Range => parse_float(value),
         _ => None,
     }
+}
+
+// Umwandlung in Text
+
+/// Die größte Zeit eines Date-Objekts im Betrag (TimeClip), in
+/// Millisekunden; spätere und frühere Zeiten haben keinen Text.
+const MAX_TIME: f64 = 8.64e15;
+
+/// Jahr, Monat und Tag zu den Tagen seit dem 1. Januar 1970 (Howard
+/// Hinnant, „civil_from_days“), die Umkehrung von [`days_from_civil`].
+fn civil_from_days(days: i64) -> (i64, u64, u64) {
+    let days = days.saturating_add(719_468);
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era = day_of_era
+        .saturating_sub(day_of_era / 1460)
+        .saturating_add(day_of_era / 36_524)
+        .saturating_sub(day_of_era / 146_096)
+        / 365;
+    let day_of_year = day_of_era.saturating_sub(
+        year_of_era
+            .saturating_mul(365)
+            .saturating_add(year_of_era / 4)
+            .saturating_sub(year_of_era / 100),
+    );
+    // Monate ab März wie in `days_from_civil`.
+    let month_from_march = day_of_year.saturating_mul(5).saturating_add(2) / 153;
+    let day = day_of_year
+        .saturating_sub(month_from_march.saturating_mul(153).saturating_add(2) / 5)
+        .saturating_add(1);
+    let month = if month_from_march < 10 {
+        month_from_march.saturating_add(3)
+    } else {
+        month_from_march.saturating_sub(9)
+    };
+    let year = year_of_era
+        .saturating_add(era.saturating_mul(400))
+        .saturating_add(i64::from(month <= 2));
+    (
+        year,
+        u64::try_from(month).unwrap_or(1),
+        u64::try_from(day).unwrap_or(1),
+    )
+}
+
+/// Die ganzen Tage seit 1970 und die Millisekunden im Tag zur Zeit
+/// `time`, wenn ein Date-Objekt sie halten kann.
+fn split_time(time: f64) -> Option<(i64, u64)> {
+    if !time.is_finite() || time.abs() > MAX_TIME {
+        return None;
+    }
+    // Ganz und im Betrag unter 2⁵³: verlustfrei als ganze Zahl.
+    let time = time.floor() as i64;
+    let day = i64::try_from(DAY).ok()?;
+    Some((
+        time.div_euclid(day),
+        u64::try_from(time.rem_euclid(day)).ok()?,
+    ))
+}
+
+/// Ein *valid date string*; `None` vor dem Jahr 1.
+fn date_text(year: i64, month: u64, day: u64) -> Option<String> {
+    (year >= 1).then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// Ein *valid time string* in kürzester Form: ohne Sekunden, wenn sie
+/// null sind, und ohne Nullen am Ende des Bruchteils.
+fn time_text(milliseconds: u64) -> String {
+    let hour = milliseconds / 3_600_000;
+    let minute = milliseconds / 60_000 % 60;
+    let second = milliseconds / 1000 % 60;
+    let fraction = milliseconds % 1000;
+    let mut text = format!("{hour:02}:{minute:02}");
+    if second != 0 || fraction != 0 {
+        text.push_str(&format!(":{second:02}"));
+        if fraction != 0 {
+            let digits = format!("{fraction:03}");
+            text.push('.');
+            text.push_str(digits.trim_end_matches('0'));
+        }
+    }
+    text
+}
+
+/// Ein *valid week string* für die Woche, die den Tag `days` (seit 1970)
+/// enthält: Die Woche beginnt am Montag, Woche 1 enthält den ersten
+/// Donnerstag des Jahres.
+fn week_text(days: i64) -> Option<String> {
+    // Der 1. Januar 1970 war ein Donnerstag (0 = Montag).
+    let weekday = days.saturating_add(3).rem_euclid(7);
+    let thursday = days.saturating_sub(weekday).saturating_add(3);
+    let (year, _, _) = civil_from_days(thursday);
+    let first = days_from_civil(u64::try_from(year).ok()?, 1, 1);
+    let ordinal = i128::from(thursday).saturating_sub(first);
+    let week = ordinal / 7 + 1;
+    (year >= 1).then(|| format!("{year:04}-W{week:02}"))
+}
+
+/// *convert a number to a string* des Zustands `kind` (HTML, Abschnitt
+/// 4.10.5.1): der Text, den `valueAsNumber` und `stepUp()` setzen.
+/// Datum, Woche und lokale Zeit nehmen Millisekunden seit 1970, Monat die
+/// Monate seit Januar 1970, Zeit die Millisekunden seit Mitternacht, die
+/// über einen Tag hinaus umlaufen (wie in den Browsern). `None`, wenn es
+/// keinen gültigen Text gibt: vor dem Jahr 1, jenseits der Zeiten eines
+/// Date-Objekts und für Zustände ohne Umwandlung.
+pub fn number_to_string(kind: InputKind, number: f64) -> Option<DomString> {
+    if !number.is_finite() {
+        return None;
+    }
+    let text = match kind {
+        InputKind::Date => {
+            let (days, _) = split_time(number)?;
+            let (year, month, day) = civil_from_days(days);
+            date_text(year, month, day)?
+        }
+        InputKind::Month => {
+            // Monate seit 1970 bis zum Ende der Zeiten eines Date-Objekts.
+            if number.abs() > 3_300_000.0 {
+                return None;
+            }
+            let months = number.floor() as i64;
+            let year = months.div_euclid(12).saturating_add(1970);
+            let month = u64::try_from(months.rem_euclid(12)).ok()?.saturating_add(1);
+            let first = days_from_civil(u64::try_from(year).ok()?, month, 1);
+            if to_f64(first.saturating_mul(DAY)) > MAX_TIME {
+                return None;
+            }
+            (year >= 1).then(|| format!("{year:04}-{month:02}"))?
+        }
+        InputKind::Week => week_text(split_time(number)?.0)?,
+        InputKind::Time => {
+            let milliseconds = number.floor().rem_euclid(to_f64(DAY));
+            time_text(milliseconds as u64)
+        }
+        InputKind::DateTimeLocal => {
+            let (days, milliseconds) = split_time(number)?;
+            let (year, month, day) = civil_from_days(days);
+            let mut text = date_text(year, month, day)?;
+            text.push('T');
+            text.push_str(&time_text(milliseconds));
+            text
+        }
+        InputKind::Number | InputKind::Range => float_to_string(number),
+        _ => return None,
+    };
+    Some(DomString::from(text.as_str()))
+}
+
+/// *convert a string to a Date object* des Zustands `kind`: die Zeit des
+/// Date-Objekts in Millisekunden seit 1970 (UTC), bei Monaten der Beginn
+/// des ersten Tages, bei Zeiten der 1. Januar 1970. `None` für einen
+/// Fehler, für Zeiten, die ein Date-Objekt nicht halten kann, und für
+/// Zustände ohne `valueAsDate`.
+pub fn string_to_date(kind: InputKind, value: &DomString) -> Option<f64> {
+    let time = match kind {
+        InputKind::Date | InputKind::Week | InputKind::Time => string_to_number(kind, value)?,
+        InputKind::Month => {
+            let units: Vec<u16> = value.code_units().collect();
+            let (year, month, end) = parse_month_component(&units, 0)?;
+            if end != units.len() {
+                return None;
+            }
+            to_f64(days_from_civil(year, month, 1).saturating_mul(DAY))
+        }
+        _ => return None,
+    };
+    (time.abs() <= MAX_TIME).then_some(time)
+}
+
+/// *convert a Date object to a string* des Zustands `kind` für die Zeit
+/// `time` eines Date-Objekts: das Datum, der Monat, die Woche oder die
+/// Uhrzeit in UTC. `None` für eine ungültige Zeit, vor dem Jahr 1 und für
+/// Zustände ohne `valueAsDate`.
+pub fn date_to_string(kind: InputKind, time: f64) -> Option<DomString> {
+    let (days, milliseconds) = split_time(time)?;
+    let text = match kind {
+        InputKind::Date | InputKind::Week => return number_to_string(kind, time),
+        InputKind::Month => {
+            let (year, month, _) = civil_from_days(days);
+            (year >= 1).then(|| format!("{year:04}-{month:02}"))?
+        }
+        InputKind::Time => time_text(milliseconds),
+        _ => return None,
+    };
+    Some(DomString::from(text.as_str()))
 }
 
 /// Ob `units` eine Hexadezimalfarbe ist; gibt sie als `#rrggbb` klein.
@@ -1393,6 +1596,99 @@ mod tests {
             .map(|&(name, value)| Attribute::new(string(name), string(value)))
             .collect();
         sanitize(kind, &string(value), &attributes).to_string_lossy()
+    }
+
+    fn number_text(kind: InputKind, number: f64) -> Option<String> {
+        number_to_string(kind, number).map(|text| text.to_string_lossy())
+    }
+
+    #[test]
+    fn numbers_become_text_by_state() {
+        use InputKind::{Date, DateTimeLocal, Month, Number, Range, Text, Time, Week};
+        for (kind, number, text) in [
+            (Date, 0.0, Some("1970-01-01")),
+            (Date, -1.0, Some("1969-12-31")),
+            (Date, 951_782_400_000.0, Some("2000-02-29")),
+            // Der erste und der letzte Tag mit Text: das Jahr 1 und das
+            // Ende der Zeiten eines Date-Objekts.
+            (Date, -62_135_596_800_000.0, Some("0001-01-01")),
+            (Date, -62_135_596_800_001.0, None),
+            (Date, 8.64e15, Some("275760-09-13")),
+            (Date, 8.64e15 + 1.0, None),
+            (Month, 0.0, Some("1970-01")),
+            (Month, -1.5, Some("1969-11")),
+            (Month, 12.0 * 2026.0, Some("3996-01")),
+            (Month, -12.0 * 1970.0, None),
+            (Month, 3_285_488.0, Some("275760-09")),
+            (Month, 3_285_489.0, None),
+            (Week, 0.0, Some("1970-W01")),
+            (Week, -4.0 * 86_400_000.0, Some("1969-W52")),
+            // Der 31. Dezember 2026 liegt in Woche 53, der 1. Januar 2027
+            // noch in derselben.
+            (Week, 1_798_675_200_000.0, Some("2026-W53")),
+            (Week, 1_798_761_600_000.0, Some("2026-W53")),
+            (Week, 1_799_020_800_000.0, Some("2027-W01")),
+            (Time, 0.0, Some("00:00")),
+            (Time, 1000.0, Some("00:00:01")),
+            (Time, 1_234.5, Some("00:00:01.234")),
+            (Time, 45_296_780.0, Some("12:34:56.78")),
+            (Time, -3_600_000.0, Some("23:00")),
+            (Time, 2.734_333_707_189_448e26, Some("10:54:10.944")),
+            (DateTimeLocal, 0.0, Some("1970-01-01T00:00")),
+            (DateTimeLocal, 90_061_001.0, Some("1970-01-02T01:01:01.001")),
+            (DateTimeLocal, 1e20, None),
+            (Number, 0.1 + 0.2, Some("0.30000000000000004")),
+            (Number, 1e21, Some("1e+21")),
+            (Range, -0.0, Some("0")),
+            (Number, f64::NAN, None),
+            (Date, f64::INFINITY, None),
+            (Text, 1.0, None),
+        ] {
+            assert_eq!(
+                number_text(kind, number).as_deref(),
+                text,
+                "{kind:?} {number}"
+            );
+        }
+    }
+
+    #[test]
+    fn dates_convert_both_ways() {
+        use InputKind::{Date, DateTimeLocal, Month, Number, Time, Week};
+        assert_eq!(
+            string_to_date(Date, &string("2000-02-29")),
+            Some(951_782_400_000.0)
+        );
+        assert_eq!(
+            string_to_date(Month, &string("1970-03")),
+            Some(5_097_600_000.0)
+        );
+        assert_eq!(
+            string_to_date(Week, &string("1970-W02")),
+            Some(345_600_000.0)
+        );
+        assert_eq!(
+            string_to_date(Time, &string("01:02:03.5")),
+            Some(3_723_500.0)
+        );
+        assert_eq!(string_to_date(Month, &string("1970-03-01")), None);
+        assert_eq!(string_to_date(Date, &string("275760-09-14")), None);
+        assert_eq!(
+            string_to_date(DateTimeLocal, &string("1970-01-01T00:00")),
+            None
+        );
+        assert_eq!(string_to_date(Number, &string("1")), None);
+        let text = |kind, time| date_to_string(kind, time).map(|text| text.to_string_lossy());
+        assert_eq!(text(Date, 951_782_400_000.0).as_deref(), Some("2000-02-29"));
+        assert_eq!(
+            text(Month, 5_097_600_000.0 - 1.0).as_deref(),
+            Some("1970-02")
+        );
+        assert_eq!(text(Week, 1_797_379_200_000.0).as_deref(), Some("2026-W51"));
+        // Nur die Uhrzeit des Tages zählt, auch vor 1970.
+        assert_eq!(text(Time, -1.0).as_deref(), Some("23:59:59.999"));
+        assert_eq!(text(Time, f64::NAN), None);
+        assert_eq!(text(DateTimeLocal, 0.0), None);
     }
 
     #[test]
