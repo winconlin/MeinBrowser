@@ -445,13 +445,17 @@ impl Document {
     /// bei `assign()`, sonst bliebe ein Knoten, der erst nach `assign()`
     /// in den Host kommt, ohne Slot. Ohne Slot unter den neuen Knoten
     /// ändert *assign slottables for a tree* nichts (siehe oben), sonst
-    /// läuft es einmal für den ganzen Baum.
+    /// läuft es einmal für den ganzen Baum. Ohne Knoten (ein leeres
+    /// Fragment) ändert sich nichts, wie *insert* Schritt 3.
     pub(crate) fn slots_after_insertion(
         &mut self,
         parent: NodeId,
         nodes: &[NodeId],
         brings_slots: bool,
     ) {
+        if nodes.is_empty() {
+            return;
+        }
         if let Some(shadow) = self.shadow_root(parent)
             && nodes.iter().any(|&node| self.is_slottable(node))
         {
@@ -717,6 +721,10 @@ mod tests {
         let fallback = text(&mut document, "f");
         document.append(slot, fallback).expect("einfügen");
         assert_eq!(document.take_signal_slots(), [slot]);
+        // Ein leeres Fragment ändert nichts.
+        let empty = document.create_fragment();
+        document.append(slot, empty).expect("einfügen");
+        assert!(document.take_signal_slots().is_empty());
         let child = element(&mut document, "span");
         document.append(host, child).expect("einfügen");
         assert_eq!(document.take_signal_slots(), [slot]);
