@@ -86,15 +86,32 @@ fn read_focus_options(agent: &mut Agent, scope: &Scope, options: Local<'_>) -> C
 }
 
 /// `blur()`: Ist das Element fokussiert, geht der Fokus an den Viewport
-/// (*unfocusing steps*).
+/// (*unfocusing steps*). Ein Shadow Host mit `delegatesFocus` gibt dabei
+/// den Fokus ab, den ein Element in seinem Shadow Tree hat.
 pub(crate) fn blur<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &HTML_ELEMENT)?;
-    if current_focus(agent, &host)? == Some(node) {
-        focus_update(agent, scope, &host, Some(node), None)?;
+    let Some(focused) = current_focus(agent, &host)? else {
+        return Ok(idl::undefined(agent, scope));
+    };
+    // Die Vorfahren von `focused` hat `current_focus` schon gezählt.
+    let old = {
+        let document = host.document.borrow();
+        match document.shadow_root(node) {
+            Some(shadow)
+                if document.delegates_focus(node)
+                    && document.is_shadow_including_inclusive_ancestor(shadow, focused) =>
+            {
+                focused
+            }
+            _ => node,
+        }
+    };
+    if old == focused {
+        focus_update(agent, scope, &host, Some(focused), None)?;
     }
     Ok(idl::undefined(agent, scope))
 }

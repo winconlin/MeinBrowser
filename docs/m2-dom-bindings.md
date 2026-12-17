@@ -1381,7 +1381,8 @@ mit dem Layout in M4.
   mit `delegatesFocus` ist selbst nie fokussierbar und gibt den Fokus an
   seinen *focus delegate*: das erste Element mit `autofocus`, sonst das
   erste fokussierbare oder weitergebende in seinem Shadow Tree; liegt
-  der Fokus schon darin, bleibt er. Die Suche geht ohne Rekursion über
+  der Fokus schon darin, bleibt er; `blur()` am Host nimmt ihn aus dem
+  Shadow Tree (*unfocusing steps*). Die Suche geht ohne Rekursion über
   einen Stapel und merkt sich das Ergebnis je Host. `activeElement` an
   Dokument und Shadow Root ist das fokussierte Element, *retarget* gegen
   den eigenen Baum, oder *null*, wenn es nicht darin liegt. Bis zu den

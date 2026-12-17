@@ -404,21 +404,21 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/webappapis/dynamic-markup-insertion` | 159 | 146 | 195 von 337 | 57,8 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 260 | 805 von 9.651 | 8,3 % |
+| `shadow-dom` | 298 | 260 | 806 von 9.651 | 8,3 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.021 | 1.220.134 von 1.241.071 | 98,3 % |
+| **alle** | 3.559 | 3.021 | 1.220.135 von 1.241.071 | 98,3 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
 nimmt darum `shadow-dom/` und `custom-elements/` auf, dazu drei Dateien
-außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 805 von 9.651
+außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 806 von 9.651
 Untertests, Harness OK in 260 von 298 Dateien; vor 22a waren es 143 von
 9.548 und 246. Fast alles, was dort fehlt, liegt in `declarative/`
 (`getHTML()` allein mit 6.908 Untertests, dazu deklarative Shadow Roots
 im Parser, beides 22b) und in `reference-target/` (ein Vorschlag,
-`tentative`); ohne diese beiden Verzeichnisse bestehen 688 von 1.195
+`tentative`); ohne diese beiden Verzeichnisse bestehen 689 von 1.195
 (57,6 %). Danach fehlen vor allem Slots und `slotchange` (22b), Custom
 Elements (22c), testdriver, das Layout (`offsetParent`,
 `caretPositionFromPoint`) und `:focus`. `custom-elements/` braucht
@@ -429,7 +429,9 @@ Datei weniger; drei Dateien enden mit Harness OK statt ERROR, darunter
 `Node-isConnected-shadow-dom.html`, `rootNode.html`,
 `post-connection-steps-shadow-tree.html`, `event-global.html`
 (`window.event` in Shadow Trees) und `form-attribute-form-owner.html`
-(das Attribut `form` im Shadow Tree). `cross-origin-objects.html` endete
+(das Attribut `form` im Shadow Tree). Seit der Korrektur nach 22a besteht
+auch `blur-on-shadow-host-delegatesFocus.html` ganz (`blur()` am Host mit
+`delegatesFocus`). `cross-origin-objects.html` endete
 schon vorher mit vollem Heap: Jeder ihrer Testblöcke lädt alle sieben
 Frames neu, mit den Unterframes 22 Realms, und Realms alter Fenster gibt
 der Speicher noch nicht frei (siehe unten bei
@@ -438,7 +440,7 @@ Realm etwas größer, und der Heap ist einen Block früher voll: 30 statt 33
 Untertests laufen, bestanden sind weiter 4. Mit dem ersten Stand von 22a
 endete auch `euckr-encode-form-errors-han.html` wieder mit ERROR; die
 Ursache lag in mb-js, und 22a behebt sie (siehe unten). Ohne `encoding`
-und die Reflexionstests bestehen 19.900 von 39.905 Untertests (49,9 %);
+und die Reflexionstests bestehen 19.901 von 39.905 Untertests (49,9 %);
 in den achtzehn Bereichen von vorher sind es 19.076 von 27.043 (70,5 %),
 mit beiden 1.219.310 von 1.228.209, Harness OK in 2.629 Dateien.
 

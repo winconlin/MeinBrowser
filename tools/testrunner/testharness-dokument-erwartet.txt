@@ -6,7 +6,7 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3021; bestanden 1220134 von 1241071 Untertests
+# 3559 Dateien, Harness OK in 3021; bestanden 1220135 von 1241071 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # custom-elements	194	132	19	3211
@@ -23,7 +23,7 @@
 # html/webappapis/dynamic-markup-insertion	159	146	195	337
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	260	805	9651
+# shadow-dom	298	260	806	9651
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -3351,7 +3351,7 @@ shadow-dom/focus-navigation/tentative/focus-scroller-layout-update.html	OK	0	1
 shadow-dom/focus-within-shadow.html	OK	0	1
 shadow-dom/focus/DocumentOrShadowRoot-activeElement.html	OK	6	6
 shadow-dom/focus/ShadowRoot-delegatesFocus.html	OK	3	3
-shadow-dom/focus/blur-on-shadow-host-delegatesFocus.html	OK	1	2
+shadow-dom/focus/blur-on-shadow-host-delegatesFocus.html	OK	2	2
 shadow-dom/focus/click-focus-delegatesFocus-click.html	OK	2	6
 shadow-dom/focus/click-focus-delegatesFocus-tabindex-varies.html	OK	0	1
 shadow-dom/focus/click-focus-delegatesFocus-tabindex-zero.html	OK	0	1
