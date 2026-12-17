@@ -119,6 +119,7 @@ static TEXT_OPERATIONS: [Builtin; 1] = [entry("splitText", 1, split_text)];
 pub(crate) static TEXT: Interface = Interface {
     parent: Some(&CHARACTER_DATA),
     attributes: &TEXT_ATTRIBUTES,
+    mixin_attributes: &[&super::slots::TEXT_SLOTTABLE],
     operations: &TEXT_OPERATIONS,
     ..Interface::new("Text", &TEXT_OBJECT)
 };

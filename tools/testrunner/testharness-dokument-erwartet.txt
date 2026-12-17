@@ -6,12 +6,12 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3021; bestanden 1220135 von 1241071 Untertests
+# 3559 Dateien, Harness OK in 3023; bestanden 1220318 von 1241071 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
 # custom-elements	194	132	19	3211
 # dom/events	178	139	573	797
-# dom/nodes	390	368	10160	11370
+# dom/nodes	390	368	10161	11370
 # domparsing	90	74	443	2110
 # encoding	152	149	1139313	1139864
 # html/browsers	660	488	719	2068
@@ -23,7 +23,7 @@
 # html/webappapis/dynamic-markup-insertion	159	146	195	337
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	260	806	9651
+# shadow-dom	298	262	988	9651
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -800,7 +800,7 @@ dom/nodes/moveBefore/stylesheet-cascade-order.html	TIMEOUT	0	1
 dom/nodes/moveBefore/stylesheet-no-refetch.html	TIMEOUT	0	1
 dom/nodes/moveBefore/throws-exception.html	OK	0	1
 dom/nodes/name-validation.html	OK	5	5
-dom/nodes/namespaced-attribute-mutations.html	OK	11	24
+dom/nodes/namespaced-attribute-mutations.html	OK	12	24
 dom/nodes/node-creation-realm.html	OK	12	13
 dom/nodes/node-realm-adoption-after-frame-removal.html	OK	3	3
 dom/nodes/node-realm-mixed-across-adoption.html	OK	3	4
@@ -3200,20 +3200,20 @@ shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html	ERROR	0	0
 shadow-dom/Element-interface-attachShadow-custom-element.html	ERROR	0	0
 shadow-dom/Element-interface-attachShadow.html	OK	6	6
 shadow-dom/Element-interface-shadowRoot-attribute.html	OK	3	3
-shadow-dom/Extensions-to-Event-Interface.html	OK	12	16
-shadow-dom/HTMLSlotElement-interface.html	OK	2	18
+shadow-dom/Extensions-to-Event-Interface.html	OK	16	16
+shadow-dom/HTMLSlotElement-interface.html	OK	18	18
 shadow-dom/HighlightRegistry-highlightsFromPoint.html	OK	0	4
 shadow-dom/MouseEvent-prototype-offsetX-offsetY.html	OK	0	3
 shadow-dom/Node-prototype-cloneNode.html	OK	4	4
 shadow-dom/Range-prototype-insertNode.html	OK	0	1
 shadow-dom/ShadowRoot-interface.html	OK	10	12
-shadow-dom/Slottable-mixin.html	OK	0	4
+shadow-dom/Slottable-mixin.html	OK	4	4
 shadow-dom/accesskey.tentative.html	OK	0	2
-shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html	OK	0	1
+shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html	OK	1	1
 shadow-dom/attach-shadow-non-html-namespace.html	OK	304	304
 shadow-dom/attachShadow-with-ShadowRoot.html	OK	0	2
 shadow-dom/build-deep-detached-shadow-then-append-text.html	OK	1	1
-shadow-dom/capturing-and-bubbling-event-listeners-across-shadow-trees.html	OK	3	5
+shadow-dom/capturing-and-bubbling-event-listeners-across-shadow-trees.html	OK	5	5
 shadow-dom/declarative/declarative-after-attachshadow.html	ERROR	0	0
 shadow-dom/declarative/declarative-parser-interaction.html	OK	1	1
 shadow-dom/declarative/declarative-shadow-dom-attachment.html	OK	0	654
@@ -3273,16 +3273,16 @@ shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadopteds
 shadow-dom/dragenter-related-target.html	ERROR	0	1
 shadow-dom/dragleave-related-target.html	ERROR	0	1
 shadow-dom/event-composed-path-after-dom-mutation.html	OK	2	2
-shadow-dom/event-composed-path-with-related-target.html	OK	10	13
-shadow-dom/event-composed-path.html	OK	7	11
+shadow-dom/event-composed-path-with-related-target.html	OK	13	13
+shadow-dom/event-composed-path.html	OK	11	11
 shadow-dom/event-composed.html	OK	9	9
 shadow-dom/event-dispatch-order.tentative.html	OK	1	1
 shadow-dom/event-inside-shadow-tree.html	OK	12	12
-shadow-dom/event-inside-slotted-node.html	OK	0	20
+shadow-dom/event-inside-slotted-node.html	OK	20	20
 shadow-dom/event-post-dispatch-listenerless.html	OK	3	3
 shadow-dom/event-post-dispatch-no-listeners.html	OK	5	5
 shadow-dom/event-post-dispatch.html	OK	16	16
-shadow-dom/event-with-related-target.html	OK	6	18
+shadow-dom/event-with-related-target.html	OK	18	18
 shadow-dom/execcommand-insertList-in-shadow.html	OK	0	1
 shadow-dom/focus-navigation/delegatesFocus-highlight-sibling.html	ERROR	0	0
 shadow-dom/focus-navigation/focus-navigation-slot-fallback-default-tabindex.html	OK	0	1
@@ -3391,16 +3391,16 @@ shadow-dom/getElementById-dynamic-001.html	OK	1	1
 shadow-dom/getElementById-dynamic-002.html	OK	1	1
 shadow-dom/historical.html	OK	5	5
 shadow-dom/host-with-namespace.xhtml	OK	2	2
-shadow-dom/imperative-slot-api-cross-shadow-root.html	OK	0	2
-shadow-dom/imperative-slot-api-disconnected.html	OK	0	1
-shadow-dom/imperative-slot-api-slotchange.html	OK	2	13
-shadow-dom/imperative-slot-api.html	OK	2	16
+shadow-dom/imperative-slot-api-cross-shadow-root.html	OK	1	2
+shadow-dom/imperative-slot-api-disconnected.html	OK	1	1
+shadow-dom/imperative-slot-api-slotchange.html	OK	13	13
+shadow-dom/imperative-slot-api.html	OK	16	16
 shadow-dom/imperative-slot-fallback-clear.html	OK	0	2
 shadow-dom/imperative-slot-initial-fallback.html	OK	0	2
 shadow-dom/innerHTML-setter.xhtml	ERROR	0	0
 shadow-dom/input-element-list.html	OK	0	2
 shadow-dom/input-type-radio.html	OK	1	1
-shadow-dom/inserting-fragment-under-shadow-host.html	ERROR	0	1
+shadow-dom/inserting-fragment-under-shadow-host.html	OK	1	1
 shadow-dom/leaktests/get-elements.html	OK	5	5
 shadow-dom/leaktests/html-collection.html	OK	8	9
 shadow-dom/leaktests/selection.html	ERROR	0	1
@@ -3426,14 +3426,14 @@ shadow-dom/reference-target/tentative/shadowrootreferencetarget-idl-reflection.h
 shadow-dom/scroll-restore-shadow.html	OK	0	1
 shadow-dom/scroll-to-the-fragment-in-shadow-tree.html	ERROR	0	10
 shadow-dom/shadow-root-clonable.html	OK	3	6
-shadow-dom/slot-reconciliation-at-node-removal.html	OK	0	1
+shadow-dom/slot-reconciliation-at-node-removal.html	OK	1	1
 shadow-dom/slotchange-customelements.html	ERROR	0	0
-shadow-dom/slotchange-event.html	ERROR	0	29
-shadow-dom/slotchange.html	TIMEOUT	0	17
-shadow-dom/slots-fallback-in-document.html	OK	0	2
-shadow-dom/slots-fallback.html	OK	0	13
-shadow-dom/slots-outside-shadow-dom.html	OK	0	1
-shadow-dom/slots.html	OK	0	26
+shadow-dom/slotchange-event.html	ERROR	28	29
+shadow-dom/slotchange.html	OK	17	17
+shadow-dom/slots-fallback-in-document.html	OK	2	2
+shadow-dom/slots-fallback.html	OK	13	13
+shadow-dom/slots-outside-shadow-dom.html	OK	1	1
+shadow-dom/slots.html	OK	26	26
 shadow-dom/touch-event-retargeting-leak.html	OK	0	1
 shadow-dom/untriaged/elements-and-dom-objects/extensions-to-element-interface/attributes/test-006.html	OK	1	1
 shadow-dom/untriaged/elements-and-dom-objects/extensions-to-element-interface/methods/test-001.html	OK	1	1

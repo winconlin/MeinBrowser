@@ -45,8 +45,9 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `DOMParser`, `XMLSerializer` | seit 20a alle Mitglieder ([DOMParser und XMLSerializer](#domparser-und-xmlserializer-20a)) |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `ShadowRoot` | seit 22a `mode`, `delegatesFocus`, `slotAssignment`, `clonable`, `serializable`, `host`, `innerHTML`, `activeElement`; `attachShadow()` und `shadowRoot` an `Element` ([Shadow Trees](#shadow-trees-22a)) |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode`, seit 22a `attachShadow()` und `shadowRoot` |
+| `ShadowRoot` | seit 22a `mode`, `delegatesFocus`, `slotAssignment`, `clonable`, `serializable`, `host`, `innerHTML`, `activeElement`; `attachShadow()` und `shadowRoot` an `Element` ([Shadow Trees](#shadow-trees-22a)); seit 22b `onslotchange` |
+| `HTMLSlotElement` | seit 19a `name`, seit 22b `assignedNodes`, `assignedElements` und `assign` ([Slots](#slots-22b)) |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode`, seit 22a `attachShadow()` und `shadowRoot`, seit 22b `assignedSlot` |
 | `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex`, seit 19b `dataset`, seit 19c `click`, `focus` und `blur` |
 | 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); seit 19b `relList` an `a`, `area`, `form` und `link`, `sizes` an `link`, `blocking` an `link`, `script` und `style`, `sandbox` an `iframe` und `htmlFor` an `output`; seit 19c `checked` und `indeterminate` an `input` |
 | `Attr`, `NamedNodeMap` | seit 19b alle Mitglieder ([Attr, DOMTokenList und dataset](#attr-domtokenlist-und-dataset-19b)) |
@@ -55,7 +56,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `HTMLBodyElement`, `HTMLFrameSetElement` | seit 18a die Handler aus WindowEventHandlers, seit 19a die veralteten Attribute |
 | `Window`, `Document`, `HTMLElement` | seit 18a die Handler aus GlobalEventHandlers, am Fenster auch WindowEventHandlers, am Dokument `onreadystatechange` und `onvisibilitychange` ([Ereignishandler](#ereignishandler-18a)) |
 | `CharacterData` | `data`, `length`, `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
-| `Text` | Konstruktor, `splitText`, `wholeText` |
+| `Text` | Konstruktor, `splitText`, `wholeText`, seit 22b `assignedSlot` |
 | `Comment` | Konstruktor |
 | `CDATASection`, `ProcessingInstruction` | `target` bei `ProcessingInstruction` |
 | `NodeList` | `length`, `item`, Indizes, `iterable<Node>`; lebend oder fest |
@@ -102,7 +103,8 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   Objekt mit `handleEvent`. `isTrusted` ist nur für Ereignisse des
   Browsers wahr. Seit 22a geht der Pfad von einem Shadow Root zu seinem
   Host, wenn das Ereignis *composed* ist, mit *retarget* für Ziel und
-  `relatedTarget` ([Shadow Trees](#shadow-trees-22a)).
+  `relatedTarget` ([Shadow Trees](#shadow-trees-22a)), seit 22b von einem
+  zugeordneten Knoten zuerst zu seinem Slot ([Slots](#slots-22b)).
 - Ereignisse, die der Browser feuert:
 
   | Ereignis | Ziel | Wann |
@@ -1385,14 +1387,67 @@ mit dem Layout in M4.
   Shadow Tree (*unfocusing steps*). Die Suche geht ohne Rekursion über
   einen Stapel und merkt sich das Ergebnis je Host. `activeElement` an
   Dokument und Shadow Root ist das fokussierte Element, *retarget* gegen
-  den eigenen Baum, oder *null*, wenn es nicht darin liegt. Bis zu den
-  Slots (22b) gelten die Kinder eines Host als gerendert.
+  den eigenen Baum, oder *null*, wenn es nicht darin liegt. Seit 22b
+  zählt der flache Baum ([Slots](#slots-22b)).
 - **Selektoren.** `:host` und `:host(⟨compound-selector⟩)` (CSS Scoping)
   treffen den Host aus seinem Shadow Tree heraus, als Elternknoten des
   Shadow Root und ohne Merkmale: `shadowRoot.querySelector(':host > p')`
   findet ein `p` direkt im Shadow Root, `div > p` nicht. Als Subjekt
   trifft `:host` noch nie, denn Stile je Shadow Tree kommen mit M4.
   `:host-context()` gibt es nicht, wie in Firefox und Safari.
+
+## Slots (22b)
+
+Seit 22b ordnen Slots die Kinder ihres Host zu (DOM Standard, Abschnitte
+4.2.2.1 bis 4.2.2.5; HTML, Abschnitt 4.12.4). Die Zuordnung steht in
+`crates/mb-dom/src/slots.rs`, die Bindings in `bindings/slots.rs`.
+
+- **Zuordnung.** Ein Slot ist ein HTML-`slot`, ein Slottable ein Element
+  oder Textknoten. Je Slot merkt sich das Dokument seine *assigned
+  nodes*, je Slottable seinen *assigned slot*, und hält beides bei jedem
+  Einfügen, Entfernen und bei `slot` und `name` aktuell. Statt Slot für
+  Slot rechnet es einen Baum in einem Durchlauf: Jedes Kind des Host
+  gehört zum ersten Slot seines Namens. Einfügen ordnet nur neu zu, wenn
+  es ein Kind eines Host oder einen Slot bringt; ein entferntes Kind
+  verlässt nur seinen Slot, und sein Eintrag gilt nicht mehr, bis die
+  Liste neu entsteht oder zur Hälfte aus solchen Einträgen besteht. So
+  kostet das Leeren eines Host mit vielen Kindern nicht das Quadrat ihrer
+  Zahl. Verliert ein Slot ein Kind, ist es danach nicht mehr *assigned*,
+  wie in den Browsern; der Standard ließe den alten Slot stehen. Was die
+  Zuordnung besucht, bezahlt das Skript nach der Änderung; der Parser
+  zählt es zu seiner Arbeitsgrenze.
+- **`assign()`.** Mit `slotAssignment: "manual"` zählen Namen nicht,
+  sondern die Knoten aus `assign()`, jeder in höchstens einem Slot. Ein
+  Knoten, der erst danach in den Host kommt, wird zugeordnet, wie in den
+  Browsern und den Web Platform Tests; der Standard tut das beim
+  Einfügen nur für Namen. Verliert ein anderer Slot dabei Knoten, ordnet
+  `assign()` auch ihn neu zu, wie Browser und Web Platform Tests; der
+  Standard ließe ihn stehen, wenn er in einem anderen Baum liegt. Die
+  Zuordnung bleibt, wenn Knoten oder Slot den Baum oder das Dokument
+  wechseln, und gilt wieder, wenn beide zurück sind.
+- **Lesen.** `assignedNodes()` und `assignedElements()` geben die
+  *assigned nodes*, mit `flatten` die *flattened slottables*: Slots
+  darunter durch ihre eigenen Knoten ersetzt, ohne Knoten ihr
+  Ersatzinhalt, ohne Rekursion. `assignedSlot` ist *find a slot* mit
+  *open*, in einem geschlossenen Shadow Tree also *null*.
+- **`slotchange`.** Ändern sich die Knoten eines Slots oder der
+  Ersatzinhalt eines Slots ohne Knoten, merkt sich das Dokument den Slot
+  (*signal a slot change*), und die Mikroaufgabe der Mutation Observer
+  kommt in die Warteschlange, wenn sie noch nicht ansteht. Sie feuert
+  `slotchange` mit `bubbles` an jedem gemeldeten Slot, einmal je Slot und
+  in der Reihenfolge der Meldung. Mutation Observer selbst gibt es noch
+  nicht; die Mikroaufgabe steht als *undefined* in der Warteschlange des
+  Agents, einem Wert, den `queueMicrotask` nie einreiht.
+- **Ereignisse.** Ein zugeordneter Knoten hat seinen Slot als
+  Elternziel (*get the parent*). Der Pfad geht also durch den Shadow
+  Tree des Host, ohne Ziel und `relatedTarget` zu ändern; liegt der Slot
+  in einem geschlossenen Baum, verbirgt `composedPath()` ihn vor
+  Listenern außerhalb (*slot-in-closed-tree*). Jeder Sprung zu einem
+  Slot bezahlt die Einträge, die der Pfad von dort haben kann.
+- **Fokus.** Ohne Layout heißt gerendert: im flachen Baum. Ein Kind eines
+  Host ohne Slot und der Ersatzinhalt eines Slots mit Knoten sind nicht
+  fokussierbar, und `hidden` und `inert` wirken über die Vorfahren im
+  flachen Baum, also auch über den Slot.
 
 ## Selektoren
 
@@ -1652,9 +1707,9 @@ Später oder auf anderen Spuren:
   scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
   `revokeObjectURL`
 - Aus 21b: `TextDecoderStream` und `TextEncoderStream` (Streams)
-- Aus 22a (zum Teil in 22b bis 22e): Slots und `slotchange`,
-  deklarative Shadow Roots im Parser, `getHTML()`, `setHTMLUnsafe()`,
-  `onslotchange`, `customElementRegistry`, Stile je Shadow Tree und das
+- Aus 22a (zum Teil in 22b bis 22e): deklarative Shadow Roots im
+  Parser, `getHTML()`, `setHTMLUnsafe()`, `customElementRegistry`, Stile
+  je Shadow Tree und das
   Zeichnen (M4), `adoptedStyleSheets`, `:host-context()`, Fokus in
   Frames, `elementFromPoint()` und die anderen Teile von
   DocumentOrShadowRoot, die Layout brauchen

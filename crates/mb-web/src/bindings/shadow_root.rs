@@ -10,6 +10,7 @@
 //!   readonly attribute boolean clonable;
 //!   readonly attribute boolean serializable;
 //!   readonly attribute Element host;
+//!   attribute EventHandler onslotchange; // siehe `event_handlers.rs`
 //! };
 //! enum ShadowRootMode { "open", "closed" };
 //! enum SlotAssignmentMode { "manual", "named" };
@@ -31,11 +32,11 @@
 //! };
 //! ```
 //!
-//! Den Baum hält `mb-dom` (`shadow.rs`). `innerHTML` steht in `markup.rs`.
-//! Es fehlen `onslotchange` und Slots (22b), `getHTML()` und
-//! `setHTMLUnsafe()` (22b), Custom Elements (22c) und eigene Registries
-//! (22e): Ein Wert für `customElementRegistry` außer *null* wirft einen
-//! TypeError, denn ein `CustomElementRegistry` gibt es noch nicht.
+//! Den Baum hält `mb-dom` (`shadow.rs`). `innerHTML` steht in `markup.rs`,
+//! Slots in `slots.rs`. Es fehlen `getHTML()` und `setHTMLUnsafe()`
+//! (22b), Custom Elements (22c) und eigene Registries (22e): Ein Wert für
+//! `customElementRegistry` außer *null* wirft einen TypeError, denn ein
+//! `CustomElementRegistry` gibt es noch nicht.
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +48,7 @@ use mb_js::platform::{Attribute, Interface, idl, illegal_constructor, throw_type
 
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::element::ELEMENT;
+use super::event_handlers;
 use super::focus;
 use super::markup;
 use super::node::{this_node, wrap_option};
@@ -82,6 +84,7 @@ static ATTRIBUTES: [Attribute; 8] = [
 pub(crate) static SHADOW_ROOT: Interface = Interface {
     parent: Some(&DOCUMENT_FRAGMENT),
     attributes: &ATTRIBUTES,
+    mixin_attributes: &[&event_handlers::SHADOW_ROOT_OWN],
     ..Interface::new("ShadowRoot", &OBJECT)
 };
 

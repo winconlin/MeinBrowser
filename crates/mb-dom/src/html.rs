@@ -669,6 +669,10 @@ impl Document {
         is_present: bool,
     ) {
         let toggled = was_present != is_present;
+        // `slot` an einem Slottable und `name` an einem Slot ordnen neu zu.
+        if *local_name == *"slot" || *local_name == *"name" {
+            self.slot_attribute_changed(element, local_name);
+        }
         // Ein Attribut `form` setzt den Formularbesitzer eines *listed*
         // Elements neu; der folgt dann aus dem Baum (`forms.rs`).
         if *local_name == *"form" && self.is_listed(element) {

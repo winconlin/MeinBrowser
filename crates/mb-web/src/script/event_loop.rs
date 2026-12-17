@@ -672,6 +672,31 @@ impl Scripts {
         }
     }
 
+    /// Slots, die ohne Skript gemeldet wurden, etwa beim Parsen in einen
+    /// Host: Die Mikroaufgabe für `slotchange` kommt jetzt in die
+    /// Warteschlange. Skripte reihen sie gleich nach ihrer Änderung ein
+    /// und bezahlen die Zuordnung dabei; was jetzt noch gezählt ist, hat
+    /// der Parser mit seiner Arbeitsgrenze bezahlt.
+    fn queue_unscripted_slot_changes(&mut self) {
+        let first = {
+            let mut document = self.host.document.borrow_mut();
+            document.take_slot_work();
+            document.queue_mutation_observer_microtask()
+        };
+        let Some(slot) = first else {
+            return;
+        };
+        let realm = self.host.node_realm(slot);
+        let queued = self.agent.scope(|agent, scope| {
+            let undefined = agent.heap().local(scope, Value::UNDEFINED);
+            agent.enqueue_host_job(scope, realm, undefined)
+        });
+        if let Err(abrupt) = queued {
+            drop(self.host.document.borrow_mut().take_signal_slots());
+            self.abrupt(abrupt);
+        }
+    }
+
     /// *perform a microtask checkpoint*: die Jobs des Agents, bis keine
     /// mehr warten, aus der Quote der Task. Eine Ausnahme aus einer
     /// Mikroaufgabe wird gemeldet, dann geht es weiter; ist die Quote
@@ -681,6 +706,7 @@ impl Scripts {
     /// abgelehnt, kommt eine Task, die sie meldet, wenn sie bis dahin
     /// keinen Handler haben.
     fn checkpoint(&mut self) {
+        self.queue_unscripted_slot_changes();
         // Ist die Quote schon verbraucht, warten die Jobs auf die nächste
         // Task, und der Bericht steht schon da.
         while !self.stopped && self.budget.exhausted().is_none() {

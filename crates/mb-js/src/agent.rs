@@ -183,6 +183,9 @@ pub struct Agent {
     exception: Option<Pending>,
     /// Wie viele Läufe des Interpreters gerade ineinander laufen.
     runs: usize,
+    /// Ob [`Agent::run_jobs`] gerade die Warteschlange der Jobs abarbeitet
+    /// (HTML: *performing a microtask checkpoint*).
+    running_jobs: bool,
     /// Die Lage des Rust-Stapels beim äußersten Lauf.
     stack_start: usize,
     /// Der Realm des laufenden Ausführungskontexts (Abschnitt 9.4, „the
@@ -265,6 +268,7 @@ impl Agent {
             host: None,
             exception: None,
             runs: 0,
+            running_jobs: false,
             stack_start: 0,
             current_realm: None,
             script_realm: None,
@@ -569,25 +573,20 @@ impl Agent {
     ///
     /// Jobs laufen nur, wenn kein Script und kein anderer Job läuft
     /// (Abschnitt 9.5); ruft eine Funktion des Hosts dies aus JavaScript
-    /// auf, geschieht nichts.
+    /// auf, geschieht nichts. Ebenso, wenn ein Job des Hosts ohne Script
+    /// Listener aufruft und danach Jobs laufen lassen will: Die übrigen
+    /// laufen in der Schleife, die ihn rief, wie in HTML ein
+    /// Microtask-Checkpoint in einem anderen nichts tut.
     pub fn run_jobs(&mut self) -> Completion<()> {
-        if self.runs > 0 {
+        if self.runs > 0 || self.running_jobs {
             return Ok(());
         }
         self.with_default_execution_budget(|agent| {
             loop {
-                while !agent.jobs.is_empty() {
-                    agent.spend_execution_steps(1)?;
-                    let Some(job) = agent.jobs.pop_front() else {
-                        break;
-                    };
-                    agent.scope(|agent, scope| {
-                        let heap = agent.heap();
-                        let cell = heap.local(scope, heap.get_persistent(&job.cell));
-                        agent.heap_mut().release(job.cell);
-                        run_job(agent, scope, cell, job.realm)
-                    })?;
-                }
+                agent.running_jobs = true;
+                let drained = agent.drain_jobs();
+                agent.running_jobs = false;
+                drained?;
                 agent.heap.clear_kept_objects();
                 if !agent.heap.has_pending_cleanup() {
                     if agent.run_next_task()? {
@@ -604,6 +603,23 @@ impl Agent {
                 })?;
             }
         })
+    }
+
+    /// Arbeitet die Warteschlange der Jobs ab, bis sie leer ist.
+    fn drain_jobs(&mut self) -> Completion<()> {
+        while !self.jobs.is_empty() {
+            self.spend_execution_steps(1)?;
+            let Some(job) = self.jobs.pop_front() else {
+                break;
+            };
+            self.scope(|agent, scope| {
+                let heap = agent.heap();
+                let cell = heap.local(scope, heap.get_persistent(&job.cell));
+                agent.heap_mut().release(job.cell);
+                run_job(agent, scope, cell, job.realm)
+            })?;
+        }
+        Ok(())
     }
 
     // Läufe des Interpreters

@@ -1,7 +1,7 @@
 //! Ereignishandler (HTML, Abschnitt 8.1.8.1) als IDL-Attribute: `onclick`,
 //! `onload` und die übrigen aus den Mixins GlobalEventHandlers und
 //! WindowEventHandlers, dazu `onreadystatechange` und `onvisibilitychange`
-//! am Dokument:
+//! am Dokument und `onslotchange` am Shadow Root (DOM, Abschnitt 4.8):
 //!
 //! ```webidl
 //! [LegacyTreatNonObjectAsNull]
@@ -20,6 +20,7 @@
 //! Window includes WindowEventHandlers;
 //! HTMLBodyElement includes WindowEventHandlers;
 //! HTMLFrameSetElement includes WindowEventHandlers;
+//! partial interface ShadowRoot { attribute EventHandler onslotchange; };
 //! ```
 //!
 //! Die Namen stehen in der Reihenfolge von `html.idl` aus webref, die von
@@ -75,6 +76,7 @@ use super::event_target::{
     clear_handler, handler_value, listener_callback, set_handler, set_listener_callback,
 };
 use super::node::{node_of, wrap};
+use super::shadow_root::SHADOW_ROOT;
 use super::ui_events::{self, BEFORE_UNLOAD_EVENT};
 use super::window::WINDOW;
 use super::{
@@ -131,6 +133,13 @@ macro_rules! window_event_handlers {
     };
 }
 
+/// Ruft `$callback!` mit dem Handler von `ShadowRoot` auf.
+macro_rules! shadow_root_event_handlers {
+    ($callback:ident ! ( $($args:tt)* )) => {
+        $callback!($($args)* "onslotchange")
+    };
+}
+
 /// Ruft `$callback!` mit den Handlern aus `partial interface Document`
 /// auf.
 macro_rules! document_event_handlers {
@@ -183,6 +192,8 @@ pub(crate) const GLOBAL: [&str; 97] = global_event_handlers!(names!());
 pub(crate) const WINDOW_HANDLERS: [&str; 18] = window_event_handlers!(names!());
 /// Die Handler, die nur das Dokument hat.
 const DOCUMENT_HANDLERS: [&str; 2] = document_event_handlers!(names!());
+/// Der Handler von `ShadowRoot`.
+const SHADOW_ROOT_HANDLERS: [&str; 1] = shadow_root_event_handlers!(names!());
 
 /// *Window-reflecting body element event handler set*: Diese Handler aus
 /// GlobalEventHandlers gehören bei `body` und `frameset` dem Fenster.
@@ -196,6 +207,7 @@ const AT_DOCUMENT: u8 = 1;
 const AT_HTML_ELEMENT: u8 = 2;
 const AT_BODY: u8 = 3;
 const AT_FRAME_SET: u8 = 4;
+const AT_SHADOW_ROOT: u8 = 5;
 
 table!(
     global_event_handlers,
@@ -268,11 +280,22 @@ table!(
     FRAME_SET_WINDOW
 );
 
+table!(
+    shadow_root_event_handlers,
+    AT_SHADOW_ROOT,
+    SHADOW_ROOT_HANDLERS,
+    get_shadow_root,
+    set_shadow_root,
+    SHADOW_ROOT_GETTERS,
+    SHADOW_ROOT_SETTERS,
+    SHADOW_ROOT_OWN
+);
+
 /// Die Mixins von `Window`: GlobalEventHandlers und WindowEventHandlers.
 pub(crate) static WINDOW_MIXINS: [&[Attribute]; 2] = [&WINDOW_GLOBAL, &WINDOW_WINDOW];
-// Die Handler von `Document`, `HTMLElement`, `HTMLBodyElement` und
-// `HTMLFrameSetElement` stehen mit deren übrigen Attributen in
-// `document.rs` und `html_element.rs`.
+// Die Handler von `Document`, `HTMLElement`, `HTMLBodyElement`,
+// `HTMLFrameSetElement` und `ShadowRoot` stehen mit deren übrigen
+// Attributen in `document.rs`, `html_element.rs` und `shadow_root.rs`.
 
 /// Die Stelle von `name` in `names`; ein Name, den es nicht gibt, hält
 /// schon das Übersetzen an.
@@ -345,6 +368,22 @@ fn set_window<'s, const AT: u8, const INDEX: usize>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     set(agent, scope, call, AT, WINDOW_HANDLERS[INDEX])
+}
+
+fn get_shadow_root<'s, const AT: u8, const INDEX: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    get(agent, scope, call, AT, SHADOW_ROOT_HANDLERS[INDEX])
+}
+
+fn set_shadow_root<'s, const AT: u8, const INDEX: usize>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    set(agent, scope, call, AT, SHADOW_ROOT_HANDLERS[INDEX])
 }
 
 /// Die Handler des Dokuments; `onreadystatechange` hat
@@ -428,6 +467,7 @@ fn target<'s>(
     let this = match at {
         AT_WINDOW => return this_object(agent, scope, call, &WINDOW).map(Some),
         AT_DOCUMENT => return this_object(agent, scope, call, &DOCUMENT).map(Some),
+        AT_SHADOW_ROOT => return this_object(agent, scope, call, &SHADOW_ROOT).map(Some),
         AT_HTML_ELEMENT => this_object(agent, scope, call, &HTML_ELEMENT)?,
         AT_BODY => this_object(agent, scope, call, &HTML_BODY_ELEMENT)?,
         _ => this_object(agent, scope, call, &HTML_FRAME_SET_ELEMENT)?,

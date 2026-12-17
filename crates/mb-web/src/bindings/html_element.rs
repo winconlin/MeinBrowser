@@ -394,8 +394,10 @@ reflect!(element for ELEMENT {
     "slot" = "slot": Str,
 });
 
-/// Die spiegelnden Attribute von `Element`.
-pub(crate) static ELEMENT_MIXINS: [&[Attribute]; 1] = [&element::ATTRIBUTES];
+/// Die spiegelnden Attribute von `Element` und `assignedSlot` aus dem
+/// Mixin Slottable.
+pub(crate) static ELEMENT_MIXINS: [&[Attribute]; 2] =
+    [&element::ATTRIBUTES, &super::slots::ELEMENT_SLOTTABLE];
 
 element!(HTML_HTML_ELEMENT = "HTMLHtmlElement": HTML_ELEMENT, html_html { "version" = "version": Str });
 element!(HTML_HEAD_ELEMENT = "HTMLHeadElement": HTML_ELEMENT);
@@ -929,7 +931,9 @@ reflect!(html_template for HTML_TEMPLATE_ELEMENT {
 });
 /// Die spiegelnden Attribute von `HTMLTemplateElement`.
 pub(crate) static TEMPLATE_MIXINS: [&[Attribute]; 1] = [&html_template::ATTRIBUTES];
-element!(HTML_SLOT_ELEMENT = "HTMLSlotElement": HTML_ELEMENT, html_slot { "name" = "name": Str });
+element!(HTML_SLOT_ELEMENT = "HTMLSlotElement": HTML_ELEMENT, mixins [&html_slot::ATTRIBUTES],
+    operations &super::slots::SLOT_OPERATIONS);
+reflect!(html_slot for HTML_SLOT_ELEMENT { "name" = "name": Str });
 element!(HTML_CANVAS_ELEMENT = "HTMLCanvasElement": HTML_ELEMENT, html_canvas {
     "width" = "width": Unsigned(300),
     "height" = "height": Unsigned(150),

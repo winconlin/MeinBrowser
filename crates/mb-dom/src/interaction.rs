@@ -227,8 +227,11 @@ impl Document {
     /// *editing host* und SVG-`a` mit `href`. Der Aufrufer bezahlt den Weg
     /// zu den Vorfahren.
     ///
-    /// Kinder eines Shadow Host gelten bis zu den Slots (22b) als
-    /// gerendert.
+    /// Ohne Layout heißt gerendert: im flachen Baum (*flat tree*, CSS
+    /// Scoping). Ein Kind eines Shadow Host gehört nur dazu, wenn es einem
+    /// Slot zugeordnet ist, und hängt dann unter dem Slot; der Ersatzinhalt
+    /// eines Slots mit Knoten gehört nicht dazu. Die Vorfahren für `inert`
+    /// und `hidden` sind die im flachen Baum.
     pub fn is_focusable_area(&self, node: NodeId) -> bool {
         self.focusable_area_walk(node).0
     }
@@ -252,7 +255,23 @@ impl Document {
                 return (false, steps);
             }
             root = ancestor;
-            current = self.parent(ancestor).or_else(|| self.shadow_host(ancestor));
+            current = match self.parent(ancestor) {
+                // Ein Kind eines Host hängt unter seinem Slot, ohne Slot
+                // wird es nicht gerendert.
+                Some(parent) if self.shadow_root(parent).is_some() => {
+                    match self.assigned_slot(ancestor) {
+                        Some(slot) => Some(slot),
+                        None => return (false, steps),
+                    }
+                }
+                // Hat ein Slot Knoten, wird sein Ersatzinhalt nicht
+                // gerendert; Knoten hat nur ein Slot in einem Shadow Tree.
+                Some(parent) if self.has_assigned_nodes(parent) => {
+                    return (false, steps);
+                }
+                Some(parent) => Some(parent),
+                None => self.shadow_host(ancestor),
+            };
         }
         // Nur das Dokument der Seite hat einen Browsing-Kontext und wird
         // dargestellt; Elemente anderer Dokumente sind nie fokussierbar.
