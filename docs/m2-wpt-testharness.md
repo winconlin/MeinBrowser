@@ -384,7 +384,7 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 16.12.2026
+### Stand am 17.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
@@ -392,7 +392,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
 | `custom-elements` | 194 | 132 | 19 von 3.211 | 0,5 % |
 | `dom/events` | 178 | 139 | 573 von 797 | 71,8 % |
-| `dom/nodes` | 390 | 368 | 10.160 von 11.370 | 89,3 % |
+| `dom/nodes` | 390 | 368 | 10.161 von 11.370 | 89,3 % |
 | `domparsing` | 90 | 74 | 443 von 2.110 | 20,9 % |
 | `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
 | `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
@@ -404,24 +404,24 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/webappapis/dynamic-markup-insertion` | 159 | 146 | 195 von 337 | 57,8 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 260 | 806 von 9.651 | 8,3 % |
+| `shadow-dom` | 298 | 262 | 988 von 9.651 | 10,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.021 | 1.220.135 von 1.241.071 | 98,3 % |
+| **alle** | 3.559 | 3.023 | 1.220.318 von 1.241.071 | 98,3 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
 nimmt darum `shadow-dom/` und `custom-elements/` auf, dazu drei Dateien
-außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 806 von 9.651
-Untertests, Harness OK in 260 von 298 Dateien; vor 22a waren es 143 von
-9.548 und 246. Fast alles, was dort fehlt, liegt in `declarative/`
-(`getHTML()` allein mit 6.908 Untertests, dazu deklarative Shadow Roots
-im Parser, beides 22b) und in `reference-target/` (ein Vorschlag,
-`tentative`); ohne diese beiden Verzeichnisse bestehen 689 von 1.195
-(57,6 %). Danach fehlen vor allem Slots und `slotchange` (22b), Custom
-Elements (22c), testdriver, das Layout (`offsetParent`,
-`caretPositionFromPoint`) und `:focus`. `custom-elements/` braucht
+außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 988 von 9.651
+Untertests, Harness OK in 262 von 298 Dateien; vor 22a waren es 143 von
+9.548 und 246, nach 22a 806 und 260. Fast alles, was dort fehlt, liegt in
+`declarative/` (`getHTML()` allein mit 6.908 Untertests, dazu
+deklarative Shadow Roots im Parser, beides 22b) und in
+`reference-target/` (ein Vorschlag, `tentative`); ohne diese beiden
+Verzeichnisse bestehen 871 von 1.195 (72,8 %). Danach fehlen vor allem
+Custom Elements (22c), Mutation Observer, testdriver, das Layout
+(`offsetParent`, `caretPositionFromPoint`) und `:focus`. `custom-elements/` braucht
 `customElements` aus 22c und besteht vorerst 19 von 3.211 Untertests
 (vor 22a 16). In den übrigen Bereichen bestehen 25 Untertests mehr, keine
 Datei weniger; drei Dateien enden mit Harness OK statt ERROR, darunter
@@ -431,7 +431,21 @@ Datei weniger; drei Dateien enden mit Harness OK statt ERROR, darunter
 (`window.event` in Shadow Trees) und `form-attribute-form-owner.html`
 (das Attribut `form` im Shadow Tree). Seit der Korrektur nach 22a besteht
 auch `blur-on-shadow-host-delegatesFocus.html` ganz (`blur()` am Host mit
-`delegatesFocus`). `cross-origin-objects.html` endete
+`delegatesFocus`).
+
+Seit 22b ordnen Slots die Kinder eines Host zu, und `slotchange` feuert
+(siehe [m2-dom-bindings.md](m2-dom-bindings.md#slots-22b)). Damit
+bestehen 182 Untertests mehr in `shadow-dom/`, darunter `slots.html`,
+`slots-fallback.html`, `slotchange.html` (vorher TIMEOUT),
+`imperative-slot-api.html`, `imperative-slot-api-slotchange.html`,
+`HTMLSlotElement-interface.html`, `event-inside-slotted-node.html` und
+`event-with-related-target.html` ganz, dazu einer in `dom/nodes/`
+(`namespaced-attribute-mutations.html`: ein `slot` mit Namensraum ordnet
+nicht zu). In `slotchange-event.html` fehlt einer, denn er braucht
+`MutationObserver`. In `imperative-slot-api-cross-shadow-root.html`
+erwartet einer `slotchange` an einem Slot, der durch `assign()` einen
+Knoten eines anderen Host bekommt, also keine *assigned nodes*; das ist
+Chromium, nicht der Standard, und bleibt offen. `cross-origin-objects.html` endete
 schon vorher mit vollem Heap: Jeder ihrer Testblöcke lädt alle sieben
 Frames neu, mit den Unterframes 22 Realms, und Realms alter Fenster gibt
 der Speicher noch nicht frei (siehe unten bei
@@ -440,9 +454,9 @@ Realm etwas größer, und der Heap ist einen Block früher voll: 30 statt 33
 Untertests laufen, bestanden sind weiter 4. Mit dem ersten Stand von 22a
 endete auch `euckr-encode-form-errors-han.html` wieder mit ERROR; die
 Ursache lag in mb-js, und 22a behebt sie (siehe unten). Ohne `encoding`
-und die Reflexionstests bestehen 19.901 von 39.905 Untertests (49,9 %);
-in den achtzehn Bereichen von vorher sind es 19.076 von 27.043 (70,5 %),
-mit beiden 1.219.310 von 1.228.209, Harness OK in 2.629 Dateien.
+und die Reflexionstests bestehen 20.084 von 39.905 Untertests (50,3 %);
+in den achtzehn Bereichen von vor 22a sind es 19.077 von 27.043 (70,5 %),
+mit beiden 1.219.311 von 1.228.209, Harness OK in 2.629 Dateien.
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum

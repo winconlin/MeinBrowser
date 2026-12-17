@@ -435,6 +435,18 @@ mod tests {
             "h,8,h,a,d,false,p,true,40,,,body,NotSupportedError"
         );
 
+        // Slots: Zuordnung nach Namen mit Ersatzinhalt und verschachteltem
+        // Slot, `slot` und `name` ändern sich, `assign()`, der Pfad durch
+        // einen Slot und `slotchange` als Mikroaufgabe vor dem nächsten
+        // Skript; den Slot im geschlossenen Baum sieht der Listener nicht
+        // (Schritt 22b).
+        let mut page = seed("slots");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "2,0,true,2,2,8,0,c:d,c:s,next"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

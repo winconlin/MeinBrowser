@@ -35,6 +35,7 @@ mod interaction;
 mod node_api;
 mod serialize;
 mod shadow;
+mod slots;
 pub mod token_list;
 pub mod validity;
 
@@ -350,6 +351,20 @@ pub struct Document {
     custom_validity: BTreeMap<NodeId, DomString>,
     /// Der Abgleich mit `pattern` ([`Document::set_pattern_matcher`]).
     pattern_matcher: Option<validity::PatternMatcher>,
+    /// Je Slot mit Knoten seine *assigned nodes* und *manually assigned
+    /// nodes*, je Slottable sein *assigned slot* und seine *manual slot
+    /// assignment* (`slots.rs`).
+    slot_states: BTreeMap<NodeId, slots::SlotState>,
+    assigned_slots: BTreeMap<NodeId, NodeId>,
+    manual_slot_assignments: BTreeMap<NodeId, NodeId>,
+    /// Die gemeldeten Slots (*signal slots*,
+    /// [`Document::take_signal_slots`]) und ob die Mikroaufgabe dafür
+    /// ansteht (*mutation observer microtask queued*).
+    signal_slots: Vec<NodeId>,
+    mutation_observer_microtask_queued: bool,
+    /// Die Knoten, die die Slot-Zuordnung besucht hat
+    /// ([`Document::take_slot_work`]).
+    slot_work: Cell<u64>,
 }
 
 impl Default for Document {
@@ -397,6 +412,12 @@ impl Document {
             past_name_index: BTreeMap::new(),
             custom_validity: BTreeMap::new(),
             pattern_matcher: None,
+            slot_states: BTreeMap::new(),
+            assigned_slots: BTreeMap::new(),
+            manual_slot_assignments: BTreeMap::new(),
+            signal_slots: Vec::new(),
+            mutation_observer_microtask_queued: false,
+            slot_work: Cell::new(0),
         };
         document.push_document(documents::DocumentData::new(
             true,
@@ -902,6 +923,7 @@ impl Document {
             vec![node]
         };
         let document = self.document_of(parent);
+        let mut brings_slots = false;
         for &node in &nodes {
             // *adopt*: Hat der Knoten einen Elternknoten, wird er dort
             // entfernt; dann bekommt er das Dokument von `parent`.
@@ -921,12 +943,17 @@ impl Document {
                 if self.has_past_names(descendant) {
                     named.push(descendant);
                 }
+                brings_slots |= self.is_slot(descendant);
                 current = self.following_shadow_including(descendant, node);
             }
             for element in named {
                 self.recheck_past_names(element);
             }
         }
+        // Die Slot-Schritte (7.3 bis 7.5) für alle Knoten zusammen; sie
+        // ändern den Baum nicht. Ein Slot in einem Shadow Tree unter den
+        // Knoten zählt mit, dann rechnet die Zuordnung umsonst.
+        self.slots_after_insertion(parent, &nodes, brings_slots);
         self.children_changed_steps(parent);
         // Erst alle Knoten sammeln, dann die *post-connection steps*, denn
         // die dürfen den Baum ändern. Gesammelt werden nur Knoten, die
@@ -996,6 +1023,7 @@ impl Document {
             .has_parser_form_owners()
             .then(|| self.root_counted(parent));
         let mut named = Vec::new();
+        let mut held_slots = false;
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.visit(1);
@@ -1006,11 +1034,13 @@ impl Document {
             if self.has_past_names(descendant) {
                 named.push(descendant);
             }
+            held_slots |= self.is_slot(descendant);
             current = self.following_shadow_including(descendant, node);
         }
         for element in named {
             self.recheck_past_names(element);
         }
+        self.slots_after_removal(node, parent, held_slots);
         self.children_changed_steps(parent);
     }
 

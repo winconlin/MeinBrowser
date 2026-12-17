@@ -313,7 +313,10 @@ Laden eines Graphen), `script/import_map.rs` (HTML, Abschnitt 8.1.5) und
   Jobs und `queueMicrotask` stehen in derselben Warteschlange des Agents:
   `Agent::enqueue_host_job` stellt einen Wert dorthin, und der Host führt
   ihn mit `Host::run_job` aus. Bleiben Jobs übrig, weil die Quote
-  verbraucht war, gibt `run_tasks` ihnen eine eigene Task.
+  verbraucht war, gibt `run_tasks` ihnen eine eigene Task. Ein Checkpoint
+  in einem Checkpoint tut nichts (*performing a microtask checkpoint*):
+  Ruft ein Job des Hosts Listener auf, etwa für `slotchange` (seit 22b),
+  laufen die übrigen Jobs erst nach ihm, nicht nach jedem Listener.
 - Zeitgeber folgen den *timer initialization steps*: negative Zeiten
   zählen als 0, ab einer Verschachtelung über 5 wartet ein Zeitgeber
   mindestens 4 ms, auch wenn eine Mikroaufgabe aus seiner Task ihn stellt,

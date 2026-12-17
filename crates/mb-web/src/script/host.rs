@@ -1682,7 +1682,9 @@ impl Host for WindowHost {
 
     /// Eine Mikroaufgabe aus `queueMicrotask`: die Funktion ohne
     /// Argumente und mit *undefined* als `this` aufrufen. Wirft sie, meldet
-    /// die Ereignisschleife das (*invoke … with "report"*).
+    /// die Ereignisschleife das (*invoke … with "report"*). *undefined*
+    /// ist die Mikroaufgabe der Mutation Observer
+    /// ([`crate::bindings::slots::notify_mutation_observers`]).
     fn run_job(
         &self,
         agent: &mut Agent,
@@ -1690,6 +1692,9 @@ impl Host for WindowHost {
         _: RealmId,
         value: Local<'_>,
     ) -> Completion<()> {
+        if agent.heap().get(value).is_undefined() {
+            return crate::bindings::slots::notify_mutation_observers(agent, scope);
+        }
         if !is_callable(agent.heap(), agent.heap().get(value)) {
             return Ok(());
         }

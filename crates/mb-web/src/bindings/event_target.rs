@@ -559,7 +559,8 @@ fn dispatch_event<'s>(
 }
 
 /// *get the parent* eines Ziels (DOM, Abschnitt 2.7; HTML für `Document`):
-/// für einen Knoten sein Elternknoten; für einen Shadow Root sein Host,
+/// für einen Knoten sein Slot, wenn er einem zugeordnet ist (*assigned*),
+/// sonst sein Elternknoten; für einen Shadow Root sein Host,
 /// außer das Ereignis ist nicht *composed* und der Shadow Root ist die
 /// Wurzel des ersten Ziels (`first_root`); für ein Dokument mit
 /// Browsing-Kontext der `WindowProxy` seines Fensters, außer bei `load`;
@@ -578,11 +579,14 @@ fn get_the_parent<'s>(
     };
     let (parent, is_document) = {
         let document = host.document.borrow();
-        let parent = document.parent(node).or_else(|| {
-            document
-                .shadow_host(node)
-                .filter(|_| composed || first_root != Some(node))
-        });
+        let parent = document
+            .assigned_slot(node)
+            .or_else(|| document.parent(node))
+            .or_else(|| {
+                document
+                    .shadow_host(node)
+                    .filter(|_| composed || first_root != Some(node))
+            });
         (parent, document.kind(node) == Some(NodeKind::Document))
     };
     match parent {
@@ -745,8 +749,8 @@ pub(crate) fn relevant_realm(
     }
 }
 
-/// *dispatch* (DOM, Abschnitt 2.9) ohne Berührungsziele und Slots: den
-/// Pfad über Shadow Trees hinweg bauen, mit den Zielen und
+/// *dispatch* (DOM, Abschnitt 2.9) ohne Berührungsziele: den Pfad über
+/// Shadow Trees und Slots hinweg bauen, mit den Zielen und
 /// `relatedTarget` so, wie sie jeder Eintrag sieht (*retarget*), erst von
 /// außen nach innen (Capture), dann von innen nach außen (Bubble) die
 /// Listener aufrufen, zuletzt aufräumen. Ein `click` als `MouseEvent`
@@ -885,6 +889,9 @@ fn dispatch_steps(
         return Ok(());
     }
     let first_root = chain.last().copied();
+    // Schritt 6.8: Ein zugeordnetes Ziel geht zuerst zu seinem Slot.
+    let mut slottable =
+        target_node.filter(|&node| host.document.borrow().assigned_slot(node).is_some());
     let mut path = vec![path_entry(
         host,
         target,
@@ -906,6 +913,7 @@ fn dispatch_steps(
     let mut previous = target_node;
     let mut parent = get_the_parent(agent, scope, host, target, is_load, composed, first_root)?;
     while let Some((next, next_node)) = parent {
+        let mut slot_in_closed_tree = false;
         {
             let document = host.document.borrow();
             match next_node {
@@ -916,8 +924,12 @@ fn dispatch_steps(
                     chain.pop();
                     shared = shared.min(chain.len());
                 }
+                // Sonst ein Slot oder ein anderer Baum: Von hier kann der
+                // Pfad so lang werden wie die Vorfahren des Knotens, das
+                // bezahlt der Versand wie am Anfang.
                 Some(node) => {
-                    measure(agent, |work| document.measure_ancestors(node, work))?;
+                    let depth = measure(agent, |work| document.measure_ancestors(node, work))?;
+                    agent.spend_host_steps(u64::try_from(depth).unwrap_or(u64::MAX))?;
                     chain = tree_levels(&document, node)
                         .into_iter()
                         .map(|(root, _)| root)
@@ -931,6 +943,17 @@ fn dispatch_steps(
                     shared = 0;
                 }
             }
+            // Schritte 6.9.1 und 6.9.2: Der Eintrag nach einem
+            // zugeordneten Knoten ist sein Slot; liegt der in einem
+            // geschlossenen Baum, merkt sich das der Eintrag.
+            if slottable.take().is_some() {
+                slot_in_closed_tree = chain.last().is_some_and(|&root| {
+                    document
+                        .shadow_root_data(root)
+                        .is_some_and(|shadow| shadow.mode == ShadowRootMode::Closed)
+                });
+            }
+            slottable = next_node.filter(|&node| document.assigned_slot(node).is_some());
         }
         previous = next_node;
         let related = retarget_related(
@@ -953,7 +976,13 @@ fn dispatch_steps(
                 activation_target = behavior;
             }
             path.push(path_entry(
-                host, next, next_node, &chain, None, related, false,
+                host,
+                next,
+                next_node,
+                &chain,
+                None,
+                related,
+                slot_in_closed_tree,
             ));
         } else if related.is_some_and(|related| same_object(agent, related, next)) {
             break;
@@ -969,7 +998,7 @@ fn dispatch_steps(
                 &chain,
                 Some(next),
                 related,
-                false,
+                slot_in_closed_tree,
             ));
         }
         parent = get_the_parent(agent, scope, host, next, is_load, composed, first_root)?;

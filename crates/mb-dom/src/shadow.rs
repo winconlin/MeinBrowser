@@ -7,9 +7,10 @@
 //! seinen Inhalt. Er hat keinen Elternknoten, ist also die Wurzel seines
 //! Baums. Sein Dokument ist das des Hosts.
 //!
-//! Was noch fehlt: Slots (22b), Custom Elements (22c) und eigene
-//! Registries (22e), also auch die Teile von *attach a shadow root*, die
-//! nach einer Definition fragen.
+//! Slots stehen in `slots.rs`. Was noch fehlt: deklarative Shadow Roots
+//! im Parser (22b), Custom Elements (22c) und eigene Registries (22e),
+//! also auch die Teile von *attach a shadow root*, die nach einer
+//! Definition fragen.
 
 use std::collections::BTreeSet;
 

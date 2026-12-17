@@ -93,6 +93,7 @@ use super::event_handlers;
 use super::event_target::EVENT_TARGET;
 use super::html_element::html_interface;
 use super::shadow_root::SHADOW_ROOT;
+use super::slots;
 use super::{
     boolean, dom_string_value, entry, interface_object, measure, null, nullable_string, number,
     optional_boolean, require_arguments, spend_nodes, spend_units, str_value, throw_dom_error,
@@ -360,6 +361,12 @@ pub(crate) fn finish_mutation(
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
     if let Err(abrupt) = host.charge_growth() {
+        drop(host.document.borrow_mut().take_post_connection());
+        return Err(abrupt);
+    }
+    // Die Mikroaufgabe für `slotchange` kommt vor allem, was Skripte
+    // dabei einreihen.
+    if let Err(abrupt) = slots::queue_slot_changes(agent, scope, host) {
         drop(host.document.borrow_mut().take_post_connection());
         return Err(abrupt);
     }
