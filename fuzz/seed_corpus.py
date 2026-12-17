@@ -303,6 +303,10 @@ def main():
 
     write("html", "document", "<!doctype html><table><tr><td>x</table><template><p>y</template>")
     write("html", "text-modes", "<textarea>&amp;</textarea><script>'<&'</script><svg><title>x</title></svg>")
+    write("html", "declarative-shadow", "<!doctype html><div><template shadowrootmode=open><p>"
+          "<template shadowrootmode=closed shadowrootdelegatesfocus>x</template></p>"
+          "<template shadowrootmode=open>y</template></template><table><template shadowrootmode=open>"
+          "</template></table><slot></slot></div>")
     write("css", "stylesheet", "@layer a { div:nth-child(2n+1) { color: red; width: 10px } }")
     write("css", "selector", ":is(div, span) > a[href^='https:']:not(.hidden)")
     write("url", "absolute", "https://user:pass@example.test:443/a/../b?q=%FF#part")
@@ -910,6 +914,20 @@ def main():
           "m.firstChild.dispatchEvent(new Event('y', {bubbles: true}));"
           "h.replaceChildren(); log.push(d.assignedNodes().length);</script>"
           "<script>log.push('next');</script>")
+    write("page-scripts", "declarative-shadow", "<!doctype html><meta charset=utf-8><body><script>var log = [];</script>"
+          "<div id=h><template shadowrootmode=open shadowrootserializable shadowrootslotassignment=manual>"
+          "<slot></slot><p><template shadowrootmode=closed><i>x</i></template></p></template><b>l</b></div>"
+          "<script>var h = document.getElementById('h'); var sr = h.shadowRoot;"
+          "log.push(sr.slotAssignment, h.getHTML({serializableShadowRoots: true}), sr.getHTML());"
+          "sr.setHTMLUnsafe('<p><template shadowrootmode=open><script>log.push(7)<\\/script></template></p>"
+          "<script>log.push(8)', {runScripts: true}); log.push(sr.childNodes.length);"
+          "var d = document.createElement('div');"
+          "d.setHTMLUnsafe('<span><template shadowrootmode=open shadowrootclonable><u>s</u></template></span>');"
+          "log.push(d.firstChild.shadowRoot.textContent, d.cloneNode(true).firstChild.shadowRoot.innerHTML);"
+          "var doc = Document.parseHTMLUnsafe('<div><template shadowrootmode=open>p</template></div>');"
+          "log.push(doc.body.firstChild.shadowRoot.textContent,"
+          " doc.body.getHTML({shadowRoots: [doc.body.firstChild.shadowRoot]}));"
+          "try { d.firstChild.attachShadow({mode: 'closed'}); } catch (e) { log.push(e.name); }</script>")
     write("page-scripts", "xml-documents", b"<!doctype html><body><script>var log = [];</script>"
           b"<iframe src=1.xhtml onload=\"log.push('load', this.contentDocument.contentType)\"></iframe>"
           b"<iframe src=3.xml></iframe><iframe src=4.svg></iframe>"

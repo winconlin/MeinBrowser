@@ -390,36 +390,36 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 132 | 19 von 3.211 | 0,5 % |
+| `custom-elements` | 194 | 132 | 22 von 3.211 | 0,6 % |
 | `dom/events` | 178 | 139 | 573 von 797 | 71,8 % |
 | `dom/nodes` | 390 | 368 | 10.161 von 11.370 | 89,3 % |
-| `domparsing` | 90 | 74 | 443 von 2.110 | 20,9 % |
+| `domparsing` | 90 | 73 | 449 von 2.110 | 21,2 % |
 | `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
 | `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 508 | 484 | 3.569 von 5.026 | 71,0 % |
-| `html/semantics/scripting-1` | 504 | 417 | 1.945 von 3.308 | 58,7 % |
+| `html/semantics/forms` | 508 | 484 | 3.570 von 5.026 | 71,0 % |
+| `html/semantics/scripting-1` | 504 | 417 | 1.947 von 3.308 | 58,8 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
-| `html/webappapis/dynamic-markup-insertion` | 159 | 146 | 195 von 337 | 57,8 % |
+| `html/webappapis/dynamic-markup-insertion` | 159 | 147 | 263 von 350 | 75,1 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 262 | 988 von 9.651 | 10,2 % |
+| `shadow-dom` | 298 | 264 | 9.145 von 9.654 | 94,7 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.023 | 1.220.318 von 1.241.071 | 98,3 % |
+| **alle** | 3.559 | 3.025 | 1.228.555 von 1.241.087 | 98,9 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
 nimmt darum `shadow-dom/` und `custom-elements/` auf, dazu drei Dateien
-außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 988 von 9.651
-Untertests, Harness OK in 262 von 298 Dateien; vor 22a waren es 143 von
-9.548 und 246, nach 22a 806 und 260. Fast alles, was dort fehlt, liegt in
-`declarative/` (`getHTML()` allein mit 6.908 Untertests, dazu
-deklarative Shadow Roots im Parser, beides 22b) und in
-`reference-target/` (ein Vorschlag, `tentative`); ohne diese beiden
-Verzeichnisse bestehen 871 von 1.195 (72,8 %). Danach fehlen vor allem
+außerhalb, die ihre Seiten laden. Nach 22b-1 bestanden in `shadow-dom/`
+988 von 9.651 Untertests, Harness OK in 262 von 298 Dateien; vor 22a
+waren es 143 von 9.548 und 246, nach 22a 806 und 260. Fast alles, was
+dort fehlte, lag in `declarative/` (`getHTML()` allein mit 6.908
+Untertests, dazu deklarative Shadow Roots im Parser, beides 22b-2, siehe
+unten) und in `reference-target/` (ein Vorschlag, `tentative`); ohne
+diese beiden Verzeichnisse bestanden 871 von 1.195 (72,8 %). Danach fehlen vor allem
 Custom Elements (22c), Mutation Observer, testdriver, das Layout
 (`offsetParent`, `caretPositionFromPoint`) und `:focus`. `custom-elements/` braucht
 `customElements` aus 22c und besteht vorerst 19 von 3.211 Untertests
@@ -454,9 +454,51 @@ Realm etwas größer, und der Heap ist einen Block früher voll: 30 statt 33
 Untertests laufen, bestanden sind weiter 4. Mit dem ersten Stand von 22a
 endete auch `euckr-encode-form-errors-han.html` wieder mit ERROR; die
 Ursache lag in mb-js, und 22a behebt sie (siehe unten). Ohne `encoding`
-und die Reflexionstests bestehen 20.084 von 39.905 Untertests (50,3 %);
-in den achtzehn Bereichen von vor 22a sind es 19.077 von 27.043 (70,5 %),
-mit beiden 1.219.311 von 1.228.209, Harness OK in 2.629 Dateien.
+und die Reflexionstests bestehen nach 22b-2 28.321 von 39.921 Untertests
+(70,9 %); in den achtzehn Bereichen von vor 22a sind es 19.154 von
+27.056 (70,7 %), mit beiden 1.219.388 von 1.228.222, Harness OK in 2.629
+Dateien.
+
+Seit 22b-2 legt der Parser deklarative Shadow Roots an, und es gibt
+`getHTML()`, `setHTMLUnsafe()` (auch mit `runScripts`) und
+`Document.parseHTMLUnsafe()` (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#deklarative-shadow-roots-22b)).
+In `shadow-dom/` bestehen jetzt 9.145 von 9.654 Untertests, Harness OK
+in 264 Dateien. Ganz bestehen unter anderem `gethtml.html` (6.908),
+`declarative-shadow-dom-attachment.html` (654), die Dateien
+`declarative-shadow-dom-repeats*.html` und `*-serialization.html`,
+`shadow-root-clonable.html` und aus `reference-target/`
+`property-reflection-idl-setters.html` (195), denn die Spiegelung lässt
+sich jetzt an deklarativen Shadow Roots prüfen. In
+`html-unsafe-methods/` bestehen `setHTMLUnsafe.html`,
+`setHTMLUnsafe-xml.html`, `Element-setHTMLUnsafe-04.html` und alle
+`Document-parseHTMLUnsafe*.html` ganz, in
+`domparsing/tentative/unclosed-script-already-started.html` 3 von 4
+statt 1 (ein `script` ohne End-Tag gilt am Dateiende als gestartet).
+Was in `declarative/` fehlt, braucht andere Teile: `style` an Elementen
+aus CSSOM (fünf Fälle in `declarative-shadow-dom-basic.html`, die zwei
+mit `iframe` in `declarative-shadow-dom-opt-in.html`), dort außerdem
+`createContextualFragment`, `XMLHttpRequest` und `open()` und `write()`
+an Dokumenten ohne Fenster; `customElements` mit `attachInternals()`
+(22c) in `declarative-shadow-dom-slot-assignment.html`, `innerText` in
+`declarative-shadow-dom-write-to-iframe.html` und `adoptedStyleSheets`
+in `tentative/shadowrootadoptedstylesheets/`. In den übrigen Bereichen
+bestehen 80 Untertests mehr, die meisten in
+`dynamic-markup-insertion/` (68).
+
+Drei Dateien laufen jetzt weiter als vorher und enden dann nicht mehr
+mit Harness OK; in keiner besteht weniger. `setHTMLUnsafe-runScripts.html`
+besteht 20 von 28 statt 0, endet aber mit ERROR: Zwei Skripte rufen
+`getComputedStyle()`, das es für Skripte noch nicht gibt, und den
+ReferenceError wertet die Harness als Fehler; die übrigen Fälle brauchen
+den Sanitizer, `setHTML()` und `customElements`.
+`domparsing/html-unsafe-external-scripts-async.html` endet mit TIMEOUT
+statt OK bei 0 von 15: Das zweite Skript kommt aus einer `data:`-URL,
+die der Läufer nicht ausliefert, und der erste Fall wartet auf sein
+Laden; die übrigen Fälle brauchen `appendHTMLUnsafe()` und die Methoden
+für Nachbarn. `reference-target/tentative/event-path.html` endet mit
+TIMEOUT statt OK bei 0 von 12: Seine Hosts haben jetzt Shadow Roots, und
+ein Fall wartet auf `toggle` eines Popovers, das es noch nicht gibt.
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum

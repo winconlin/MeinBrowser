@@ -14,9 +14,10 @@
 //!
 //! Was ein Dokument über seinen Baum hinaus hat, steht in seinem Knoten
 //! ([`DocumentData`]): *type* („html“ oder „xml“), *mode*, *content type*,
-//! ob es ein `XMLDocument` ist, und das Dokument für den Inhalt seiner
-//! `template` (*associated inert template document*). URL und Kodierung
-//! führt mb-web.
+//! ob es ein `XMLDocument` ist, ob sein Parser deklarative Shadow Roots
+//! anlegt (*allow declarative shadow roots*), und das Dokument für den
+//! Inhalt seiner `template` (*associated inert template document*). URL
+//! und Kodierung führt mb-web.
 
 #![forbid(unsafe_code)]
 
@@ -68,6 +69,8 @@ pub(crate) struct DocumentData {
     pub(crate) content_type: ContentType,
     /// Ob es die Schnittstelle `XMLDocument` hat.
     pub(crate) xml_document: bool,
+    /// DOM: *allow declarative shadow roots*; anfangs falsch.
+    pub(crate) allow_declarative_shadow_roots: bool,
     /// HTML: *associated inert template document*, als Nummer im
     /// Speicher; entsteht erst, wenn ein `template` es braucht.
     pub(crate) inert_template_document: Option<u32>,
@@ -85,6 +88,7 @@ impl DocumentData {
             html,
             content_type,
             xml_document,
+            allow_declarative_shadow_roots: false,
             inert_template_document: None,
             inert: false,
             template_owner: None,
@@ -144,11 +148,13 @@ impl Document {
 
     /// Das erste Dokument eines neuen Browsing-Kontexts (HTML, *create a
     /// new browsing context and document*, *initial about:blank*): *type*
-    /// „html“, *content type* `text/html`, *mode* „quirks“, mit `html`,
-    /// `head` und `body`, aber ohne Doctype (*populate with html/head/body*).
+    /// „html“, *content type* `text/html`, *mode* „quirks“, *allow
+    /// declarative shadow roots* wahr, mit `html`, `head` und `body`, aber
+    /// ohne Doctype (*populate with html/head/body*).
     pub fn create_blank_document(&mut self) -> NodeId {
         let document = self.create_document(true, ContentType::TextHtml, false);
         self.set_quirks_mode(document, QuirksMode::Quirks);
+        self.set_allow_declarative_shadow_roots(document, true);
         self.in_document(document, |store| {
             let mut element = |name: &str| {
                 store.create_element(Some(Namespace::Html), DomString::from(name), Vec::new())
@@ -277,6 +283,23 @@ impl Document {
     pub fn set_content_type(&mut self, document: NodeId, content_type: ContentType) {
         if let Some(data) = self.document_data_mut(document) {
             data.content_type = content_type;
+        }
+    }
+
+    /// Ob das Dokument von `node` deklarative Shadow Roots erlaubt (DOM:
+    /// *allow declarative shadow roots*). Ein Parser, der in das Dokument
+    /// baut, legt sie dann an.
+    pub fn allows_declarative_shadow_roots(&self, node: NodeId) -> bool {
+        self.document_data(node)
+            .is_some_and(|data| data.allow_declarative_shadow_roots)
+    }
+
+    /// Setzt *allow declarative shadow roots* des Dokuments `document`:
+    /// wahr für Dokumente einer Navigation, das erste eines
+    /// Browsing-Kontexts und die von `parseHTMLUnsafe()`.
+    pub fn set_allow_declarative_shadow_roots(&mut self, document: NodeId, allow: bool) {
+        if let Some(data) = self.document_data_mut(document) {
+            data.allow_declarative_shadow_roots = allow;
         }
     }
 
@@ -586,6 +609,29 @@ mod tests {
         let imported = document.clone_node_into(html, true, other).unwrap();
         assert_eq!(document.node_document(imported), Some(other));
         assert_eq!(document.parent(imported), None);
+    }
+
+    #[test]
+    fn declarative_shadow_roots_are_allowed_where_pages_load() {
+        let mut document = Document::new();
+        let root = document.root();
+        // Das Dokument der Seite und das erste eines Browsing-Kontexts.
+        assert!(document.allows_declarative_shadow_roots(root));
+        let blank = document.create_blank_document();
+        assert!(document.allows_declarative_shadow_roots(blank));
+        // Neue Dokumente aus Skripten nicht, ihre Knoten fragen ihr Dokument.
+        let other = document.create_html_document(None);
+        assert!(!document.allows_declarative_shadow_roots(other));
+        let body = document.body(other).unwrap();
+        assert!(!document.allows_declarative_shadow_roots(body));
+        document.set_allow_declarative_shadow_roots(other, true);
+        assert!(document.allows_declarative_shadow_roots(body));
+        // Eine Kopie übernimmt die Einstellung.
+        let copy = document.clone_node(other, false).unwrap();
+        assert!(document.allows_declarative_shadow_roots(copy));
+        let xml = document.create_document(false, ContentType::ApplicationXml, false);
+        let copy = document.clone_node(xml, false).unwrap();
+        assert!(!document.allows_declarative_shadow_roots(copy));
     }
 
     #[test]

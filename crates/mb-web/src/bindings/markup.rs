@@ -4,9 +4,24 @@
 //!
 //! ```webidl
 //! partial interface Element {
+//!   [CEReactions] undefined setHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+//!   DOMString getHTML(optional GetHTMLOptions options = {});
 //!   [CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) innerHTML;
 //!   [CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) outerHTML;
 //!   [CEReactions] undefined insertAdjacentHTML(DOMString position, (TrustedHTML or DOMString) string);
+//! };
+//! partial interface ShadowRoot {
+//!   [CEReactions] undefined setHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+//!   DOMString getHTML(optional GetHTMLOptions options = {});
+//!   [CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) innerHTML;
+//! };
+//! dictionary SetHTMLUnsafeOptions {
+//!   (Sanitizer or SanitizerConfig or SanitizerPresets) sanitizer;
+//!   boolean runScripts = false;
+//! };
+//! dictionary GetHTMLOptions {
+//!   boolean serializableShadowRoots = false;
+//!   sequence<ShadowRoot> shadowRoots = [];
 //! };
 //! partial interface Element {
 //!   [CEReactions] Element? insertAdjacentElement(DOMString where, Element element); // legacy
@@ -20,7 +35,8 @@
 //! Setter parsen mit [`FragmentParser`] in Stücken und bezahlen nach jedem
 //! Stück, was entstanden ist, bevor das nächste beginnt. Skripte im
 //! geparsten Markup gelten als schon gestartet
-//! ([`ScriptingMode::Inert`]) und laufen nie.
+//! ([`ScriptingMode::Inert`]) und laufen nie, außer bei `setHTMLUnsafe()`
+//! mit `runScripts` (unten).
 //!
 //! In XML-Dokumenten (seit 20a) serialisieren die Getter als XML mit
 //! *require well-formed* ([`mb_xml::serialize`]); was nicht wohlgeformt
@@ -31,7 +47,18 @@
 //!
 //! `innerHTML` an einem `ShadowRoot` (seit 22a) serialisiert dessen Kinder
 //! und parst mit dem Host als Kontext. Ein Element serialisiert seinen
-//! Shadow Root hier nie mit; das tut erst `getHTML()` (22b).
+//! Shadow Root dabei nie mit.
+//!
+//! Seit 22b gibt es `getHTML()` und `setHTMLUnsafe()`, auch an
+//! `ShadowRoot`. `getHTML()` serialisiert immer als HTML, auch in
+//! XML-Dokumenten, und mit `serializableShadowRoots` und `shadowRoots`
+//! auch Shadow Roots ([`Document::serialize_children_with_shadows`]).
+//! `setHTMLUnsafe()` parst immer mit dem HTML-Parser, der dabei
+//! deklarative Shadow Roots anlegt. Von `SetHTMLUnsafeOptions` liest es
+//! nur `runScripts`; einen Sanitizer gibt es nicht, `sanitizer` bleibt
+//! ungelesen. Mit `runScripts` laufen die Skripte im Markup, sobald das
+//! Fragment eingefügt ist ([`ScriptingMode::Fragment`]), also sehen sie
+//! schon das ganze Markup; sonst laufen sie nie.
 
 #![forbid(unsafe_code)]
 
@@ -177,6 +204,66 @@ fn get_outer_html<'s>(
     dom_string_value(agent, scope, &markup)
 }
 
+/// `getHTML(options)` an einem Element: seine Kinder als HTML, auch in
+/// XML-Dokumenten, mit den Shadow Roots, die `options` verlangt.
+pub(crate) fn get_html<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    serialize_with_shadows(agent, scope, call, &host, node)
+}
+
+/// `getHTML(options)` an einem `ShadowRoot`: seine Kinder.
+pub(crate) fn get_shadow_html<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &SHADOW_ROOT)?;
+    serialize_with_shadows(agent, scope, call, &host, node)
+}
+
+/// Liest `GetHTMLOptions` aus dem ersten Argument, in lexikographischer
+/// Reihenfolge, und serialisiert dann die Kinder von `node` (*HTML
+/// fragment serialization algorithm* mit *serializableShadowRoots* und
+/// *shadowRoots*). Erst danach leiht es das Dokument, denn die Umwandlung
+/// führt Skript aus.
+fn serialize_with_shadows<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &WindowHost,
+    node: NodeId,
+) -> Completion<Local<'s>> {
+    let options = call.argument(agent, scope, 0);
+    let serializable =
+        match idl::dictionary_member(agent, scope, options, "serializableShadowRoots")? {
+            Some(value) => idl::to_boolean(agent, value),
+            None => false,
+        };
+    let mut shadow_roots: BTreeSet<NodeId> = BTreeSet::new();
+    if let Some(value) = idl::dictionary_member(agent, scope, options, "shadowRoots")? {
+        // Jedes Element kommt gleich in die Menge; die Folge selbst bleibt
+        // leer und belegt keinen Speicher.
+        idl::to_sequence(agent, scope, value, |agent, scope, item| {
+            if !implements(agent, item, &SHADOW_ROOT) {
+                return Err(throw_type_error(agent));
+            }
+            shadow_roots.insert(node_argument(agent, scope, item)?);
+            Ok(())
+        })?;
+    }
+    let markup = {
+        let document = host.document.borrow();
+        measure(agent, |work| {
+            document.serialize_children_with_shadows(node, true, serializable, &shadow_roots, work)
+        })?
+    };
+    dom_string_value(agent, scope, &markup)
+}
+
 /// Serialisiert in einem HTML-Dokument mit `html`, sonst mit `xml`, und
 /// bezahlt die Arbeit dabei. Skripte laufen, solange es diese Bindings
 /// gibt; der Text in `noscript` kommt also roh heraus.
@@ -223,12 +310,32 @@ fn parse_fragment(
     if !host.document.borrow().is_html_document(context) {
         return parse_xml_fragment(agent, scope, call, host, context, markup);
     }
+    parse_html_fragment(agent, host, context, markup, None)
+}
+
+/// *HTML fragment parsing algorithm* mit dem Element `context`, auch in
+/// XML-Dokumenten, in Stücken wie [`parse_fragment`]. Mit
+/// `Some(run_scripts)` parst es für `setHTMLUnsafe()`: Der Parser legt
+/// deklarative Shadow Roots an (*allowDeclarativeShadowRoots*), und mit
+/// `run_scripts` laufen die Skripte beim Einfügen.
+fn parse_html_fragment(
+    agent: &mut Agent,
+    host: &WindowHost,
+    context: NodeId,
+    markup: &DomString,
+    unsafe_parse: Option<bool>,
+) -> Completion<NodeId> {
     spend_units(agent, markup.len())?;
     // Was bis hier entstand, ist bezahlt; ab hier ist neu, was der Parser
     // anlegt.
     host.charge_growth()?;
+    let scripting = if unsafe_parse == Some(true) {
+        ScriptingMode::Fragment
+    } else {
+        ScriptingMode::Inert
+    };
     let options = Options {
-        scripting: ScriptingMode::Inert,
+        scripting,
         collect_errors: false,
     };
     let parser = {
@@ -237,6 +344,9 @@ fn parse_fragment(
     };
     // Der Kontext ist immer ein Element.
     let mut parser = parser.ok_or_else(|| throw_type_error(agent))?;
+    if unsafe_parse.is_some() {
+        parser.allow_declarative_shadow_roots();
+    }
     loop {
         let finished = parser.resume(&mut host.document.borrow_mut(), CHUNK);
         let grown = parser.take_growth();
@@ -440,6 +550,19 @@ fn set_inner_html<'s>(
         .borrow()
         .template_contents(node)
         .unwrap_or(node);
+    replace_all_with(agent, scope, call, &host, target, fragment)
+}
+
+/// *replace all* mit `fragment` in `target`: bezahlt die alten Kinder und
+/// prüft die Vorfahren, bezahlt das Fragment und schließt die Änderung ab.
+fn replace_all_with<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    target: NodeId,
+    fragment: NodeId,
+) -> Completion<Local<'s>> {
     {
         let document = host.document.borrow();
         // Die alten Kinder gehen, die Vorfahren werden geprüft.
@@ -450,7 +573,7 @@ fn set_inner_html<'s>(
         .document
         .borrow_mut()
         .replace_all(Some(fragment), target);
-    finish_mutation(agent, scope, &host)?;
+    finish_mutation(agent, scope, host)?;
     match result {
         Ok(()) => Ok(idl::undefined(agent, scope)),
         Err(_) => Err(throw_dom_error(
@@ -460,6 +583,58 @@ fn set_inner_html<'s>(
             DomError::HierarchyRequest,
         )),
     }
+}
+
+/// `setHTMLUnsafe(html, options)` an einem Element: Das Fragment aus dem
+/// HTML-Parser mit deklarativen Shadow Roots ersetzt alle Kinder, bei
+/// einem `template` die seines Inhalts (*target for HTML insertion*).
+pub(crate) fn set_html_unsafe<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    let (markup, run_scripts) = unsafe_markup_argument(agent, scope, call)?;
+    let target = host
+        .document
+        .borrow()
+        .template_contents(node)
+        .unwrap_or(node);
+    let fragment = parse_html_fragment(agent, &host, node, &markup, Some(run_scripts))?;
+    replace_all_with(agent, scope, call, &host, target, fragment)
+}
+
+/// `setHTMLUnsafe(html, options)` an einem `ShadowRoot`: wie am Element,
+/// mit dem Host als Kontext.
+pub(crate) fn set_shadow_html_unsafe<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &SHADOW_ROOT)?;
+    let (markup, run_scripts) = unsafe_markup_argument(agent, scope, call)?;
+    let context = host.document.borrow().shadow_host(node);
+    let context = context.ok_or_else(|| throw_type_error(agent))?;
+    let fragment = parse_html_fragment(agent, &host, context, &markup, Some(run_scripts))?;
+    replace_all_with(agent, scope, call, &host, node, fragment)
+}
+
+/// Die Argumente von `setHTMLUnsafe()`: das Markup als DOMString, dann
+/// `runScripts` aus `options` (siehe oben).
+fn unsafe_markup_argument(
+    agent: &mut Agent,
+    scope: &Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<(DomString, bool)> {
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let markup = to_dom_string(agent, scope, value)?;
+    let options = call.argument(agent, scope, 1);
+    let run_scripts = match idl::dictionary_member(agent, scope, options, "runScripts")? {
+        Some(value) => idl::to_boolean(agent, value),
+        None => false,
+    };
+    Ok((markup, run_scripts))
 }
 
 /// `innerHTML` an einem `ShadowRoot` schreiben: Der Host ist der Kontext,
@@ -476,22 +651,7 @@ fn set_shadow_inner_html<'s>(
     let context = host.document.borrow().shadow_host(node);
     let context = context.ok_or_else(|| throw_type_error(agent))?;
     let fragment = parse_fragment(agent, scope, call, &host, context, &markup)?;
-    {
-        let document = host.document.borrow();
-        charge_mutation(agent, &document, node, Some(node))?;
-        charge_mutation(agent, &document, fragment, None)?;
-    }
-    let result = host.document.borrow_mut().replace_all(Some(fragment), node);
-    finish_mutation(agent, scope, &host)?;
-    match result {
-        Ok(()) => Ok(idl::undefined(agent, scope)),
-        Err(_) => Err(throw_dom_error(
-            agent,
-            scope,
-            call.realm,
-            DomError::HierarchyRequest,
-        )),
-    }
+    replace_all_with(agent, scope, call, &host, node, fragment)
 }
 
 /// `outerHTML` schreiben: Ohne Elternknoten geschieht nichts, unter dem

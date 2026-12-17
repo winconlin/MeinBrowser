@@ -19,6 +19,10 @@
 //!   constructor();
 //!   DOMString serializeToString(Node root);
 //! };
+//!
+//! partial interface Document {
+//!   static Document parseHTMLUnsafe((TrustedHTML or DOMString) html, optional (ParseHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+//! };
 //! ```
 //!
 //! `parseFromString` legt ein neues Dokument im Speicher der Seite an, mit
@@ -34,6 +38,11 @@
 //! („none of this happens“). Das neue Dokument hat die Schnittstelle
 //! `Document`, nicht `XMLDocument`, wie die WPT es erwarten.
 //!
+//! `Document.parseHTMLUnsafe()` (seit 22b) parst wie `parseFromString`
+//! mit `text/html`, nur erlaubt das neue Dokument deklarative Shadow Roots
+//! und behält die URL `about:blank`. Von `options` liest es wie
+//! `setHTMLUnsafe()` keine Mitglieder (siehe `markup.rs`).
+//!
 //! Ohne Trusted Types ist `string` immer ein DOMString.
 
 #![forbid(unsafe_code)]
@@ -46,7 +55,7 @@ use mb_html::{DocumentParser, Options, ScriptingMode, Written};
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
-use mb_js::platform::{Interface, create_platform_object_for, this_object, throw_type_error};
+use mb_js::platform::{Interface, create_platform_object_for, idl, this_object, throw_type_error};
 use mb_xml::SerializeError;
 
 use super::node::{finish_mutation, node_argument, wrap_option};
@@ -139,6 +148,36 @@ fn parse_from_string<'s>(
     } else {
         parse_xml(agent, &host, document, &string)?;
     }
+    finish_mutation(agent, scope, &host)?;
+    wrap_option(agent, scope, &host, Some(document))
+}
+
+/// `Document.parseHTMLUnsafe(html, options)`: ein neues HTML-Dokument
+/// ohne Browsing-Kontext, das deklarative Shadow Roots erlaubt, mit dem
+/// Inhalt aus `html`.
+pub(crate) fn parse_html_unsafe<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    require_arguments(agent, call, 1)?;
+    let string = call.argument(agent, scope, 0);
+    let string = to_dom_string(agent, scope, string)?;
+    let options = call.argument(agent, scope, 1);
+    idl::dictionary(agent, options)?;
+    let host = window_host(agent)?;
+    spend_units(agent, string.len())?;
+    host.charge_growth()?;
+    let document = {
+        let mut store = host.document.borrow_mut();
+        let document = store.create_document(true, ContentType::TextHtml, false);
+        store.set_allow_declarative_shadow_roots(document, true);
+        document
+    };
+    // Der Realm kommt vom Fenster der Funktion; die URL bleibt
+    // `about:blank`.
+    host.set_document_realm(document, call.realm);
+    parse_html(agent, &host, document, &string)?;
     finish_mutation(agent, scope, &host)?;
     wrap_option(agent, scope, &host, Some(document))
 }

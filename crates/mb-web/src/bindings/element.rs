@@ -21,7 +21,8 @@
 //!   boolean webkitMatchesSelector(DOMString selectors); // legacy alias of .matches
 //!   Element? closest(DOMString selectors);
 //! };
-//! // innerHTML, outerHTML und die insertAdjacent…()-Methoden siehe `markup.rs`
+//! // setHTMLUnsafe(), getHTML(), innerHTML, outerHTML und die
+//! // insertAdjacent…()-Methoden siehe `markup.rs`
 //! // attachShadow() und shadowRoot siehe `shadow_root.rs`
 //! Element includes ParentNode; // siehe `parent_node.rs`
 //! Element includes NonDocumentTypeChildNode;
@@ -130,7 +131,7 @@ static ATTRIBUTES: [Attribute; 17] = [
     Attribute::readonly("shadowRoot", &shadow_root::SHADOW_ROOT_GETTER),
 ];
 
-static OPERATIONS: [Builtin; 35] = [
+static OPERATIONS: [Builtin; 37] = [
     entry("hasAttributes", 0, attributes::has_attributes),
     entry("getAttributeNames", 0, attributes::get_attribute_names),
     entry("getAttribute", 1, attributes::get_attribute),
@@ -196,6 +197,8 @@ static OPERATIONS: [Builtin; 35] = [
     entry("closest", 1, closest),
     entry("insertAdjacentElement", 2, markup::insert_adjacent_element),
     entry("insertAdjacentText", 2, markup::insert_adjacent_text),
+    entry("setHTMLUnsafe", 1, markup::set_html_unsafe),
+    entry("getHTML", 0, markup::get_html),
     entry("insertAdjacentHTML", 2, markup::insert_adjacent_html),
     entry("attachShadow", 1, shadow_root::attach_shadow),
 ];

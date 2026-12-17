@@ -6,6 +6,12 @@
 //! (SVG und MathML) stehen in `foreign.rs`, die gemeinsamen Algorithmen hier.
 //! Die Kommentare nennen die Abschnitte und Begriffe des Standards.
 //!
+//! Deklarative Shadow Roots (`<template shadowrootmode>`) legt ein Parser
+//! an, wenn das Dokument, in das er baut, es erlaubt
+//! ([`Document::allows_declarative_shadow_roots`]); beim Fragment-Parsing
+//! nur nach [`FragmentParser::allow_declarative_shadow_roots`], wie für
+//! `setHTMLUnsafe()`.
+//!
 //! Ein `script` bereitet der Aufrufer von [`DocumentParser`] vor, wenn der
 //! Parser an seinem Ende anhält. Für `document.write()` führt der Parser die
 //! Einfügestelle (*insertion point*) und die Verschachtelung der Skripte
@@ -36,9 +42,7 @@
 //!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
-//! - Der Sanitizer (*parser sanitizer configuration* bleibt null) und
-//!   deklarative Shadow Roots (*allow declarative shadow roots* bleibt
-//!   false).
+//! - Der Sanitizer (*parser sanitizer configuration* bleibt null).
 //! - Das Patchen von Inhalten (`<template for>`): Die *insertion target*
 //!   eines `template` bleibt null, und ein `template` mit `for` wird wie
 //!   beim Scheitern von *prepare content patching* normal eingefügt.
@@ -74,8 +78,11 @@ pub enum ScriptingMode {
     Disabled,
     /// Skripte gelten als schon gestartet (Standard beim Fragment-Parsing).
     Inert,
-    /// Skripte laufen sofort beim Einfügen (zum Beispiel
-    /// `createContextualFragment()`).
+    /// Skripte laufen, sobald das Fragment in ein Dokument kommt
+    /// (`setHTMLUnsafe()` mit `runScripts`): Sie haben keinen Parser und
+    /// ohne `async` *force async*, wie nach dem Vorbereiten am End-Tag
+    /// außerhalb eines Dokuments. Ein `script` ohne End-Tag gilt als
+    /// gestartet.
     Fragment,
 }
 
@@ -696,6 +703,13 @@ impl FragmentParser {
         })
     }
 
+    /// Der Parser legt deklarative Shadow Roots an (*allow declarative
+    /// shadow roots*), wie für `setHTMLUnsafe()`; `innerHTML` und
+    /// Verwandte tun das nicht. Vor dem ersten Durchlauf aufzurufen.
+    pub fn allow_declarative_shadow_roots(&mut self) {
+        self.builder.fragment_shadow_roots = true;
+    }
+
     /// Das `DocumentFragment` mit den Knoten, die bis jetzt entstanden
     /// sind.
     pub fn fragment(&self) -> NodeId {
@@ -1000,6 +1014,9 @@ struct TreeBuilder {
     form: Option<NodeId>,
     /// Das Kontextelement beim Fragment-Parsing.
     context: Option<NodeId>,
+    /// Beim Fragment-Parsing *allow declarative shadow roots*
+    /// ([`FragmentParser::allow_declarative_shadow_roots`]).
+    fragment_shadow_roots: bool,
     scripting: ScriptingMode,
     frameset_ok: bool,
     foster_parenting: bool,
@@ -1122,6 +1139,7 @@ impl TreeBuilder {
             head: None,
             form: None,
             context: None,
+            fragment_shadow_roots: false,
             scripting,
             frameset_ok: true,
             foster_parenting: false,
@@ -1162,6 +1180,19 @@ impl TreeBuilder {
             && !self.document.is_created_since(node, since)
         {
             self.grown = self.grown.saturating_add(units);
+        }
+    }
+
+    /// *allow declarative shadow roots* des Parsers: beim Fragment-Parsing
+    /// die Einstellung des Aufrufers, sonst die des Dokuments, in das er
+    /// baut. Der Standard kopiert sie beim Anlegen des Parsers aus dem
+    /// Dokument; sie ändert sich danach nicht.
+    fn allows_declarative_shadow_roots(&self) -> bool {
+        if self.context.is_some() {
+            self.fragment_shadow_roots
+        } else {
+            self.document
+                .allows_declarative_shadow_roots(self.document_node)
         }
     }
 

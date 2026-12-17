@@ -326,6 +326,15 @@ static CELL_SCOPE: Keywords = Keywords::plain(&[
 /// `shadowrootmode` an `template`
 static SHADOW_ROOT_MODE: Keywords = Keywords::plain(&[("open", "open"), ("closed", "closed")]);
 
+/// `shadowrootslotassignment` an `template`
+static SHADOW_ROOT_SLOT_ASSIGNMENT: Keywords = Keywords {
+    keywords: &[("named", "named"), ("manual", "manual")],
+    missing: Some("named"),
+    invalid: Some("named"),
+    empty: None,
+    nullable: false,
+};
+
 // Schnittstellen ohne eigenes Verhalten
 
 /// Eine Schnittstelle `$interface` mit dem Namen `$name`: ohne eigene
@@ -926,8 +935,9 @@ reflect!(html_script for HTML_SCRIPT_ELEMENT {
 reflect!(html_template for HTML_TEMPLATE_ELEMENT {
     "shadowRootMode" = "shadowrootmode": Enumerated(&SHADOW_ROOT_MODE),
     "shadowRootDelegatesFocus" = "shadowrootdelegatesfocus": Boolean,
-    "shadowRootClonable" = "shadowrootclonable": Boolean,
     "shadowRootSerializable" = "shadowrootserializable": Boolean,
+    "shadowRootSlotAssignment" = "shadowrootslotassignment": Enumerated(&SHADOW_ROOT_SLOT_ASSIGNMENT),
+    "shadowRootClonable" = "shadowrootclonable": Boolean,
 });
 /// Die spiegelnden Attribute von `HTMLTemplateElement`.
 pub(crate) static TEMPLATE_MIXINS: [&[Attribute]; 1] = [&html_template::ATTRIBUTES];

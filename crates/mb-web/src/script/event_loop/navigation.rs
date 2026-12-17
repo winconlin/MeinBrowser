@@ -52,7 +52,7 @@ use crate::script::element::{self, Prepared};
 use crate::script::frames::{
     NavigationTarget, REALM_STEPS, iframe_load_event_steps, matches_about_blank, retire_window,
 };
-use crate::script::host::{fire_load, fire_page_show, update_readiness};
+use crate::script::host::{WindowHost, fire_load, fire_page_show, update_readiness};
 use crate::script::navigate::{self, HistoryHandling};
 use crate::script::windows::{DocumentInfo, MAX_FRAMES, NewWindow, WindowState};
 use crate::script::{DocumentReadiness, ReportKind};
@@ -90,6 +90,16 @@ const OPTIONS: Options = Options {
 /// `about:srcdoc`, die URL jedes *iframe srcdoc document*.
 fn about_srcdoc() -> Url {
     Url::parse("about:srcdoc", None).expect("about:srcdoc ist eine gültige URL")
+}
+
+/// Ein neues Dokument für eine Navigation (*create and initialize a
+/// Document object*): *type* „html“, wenn `html`, und *allow declarative
+/// shadow roots* wahr.
+fn create_navigated_document(host: &WindowHost, html: bool, content_type: ContentType) -> NodeId {
+    let mut store = host.document.borrow_mut();
+    let document = store.create_document(html, content_type, false);
+    store.set_allow_declarative_shadow_roots(document, true);
+    document
 }
 
 impl Scripts {
@@ -293,11 +303,7 @@ impl Scripts {
             Input::Text(_) => None,
         };
         let content_type = xml.unwrap_or(ContentType::TextHtml);
-        let document =
-            self.host
-                .document
-                .borrow_mut()
-                .create_document(xml.is_none(), content_type, false);
+        let document = create_navigated_document(&self.host, xml.is_none(), content_type);
         let (parser, encoding) = match &input {
             Input::Bytes(bytes) if xml.is_some() => {
                 let mut parser = mb_xml::DocumentParser::new(bytes, &mb_xml::Options::default());
@@ -473,11 +479,8 @@ impl Scripts {
                         Confidence::Certain,
                         OPTIONS,
                     );
-                    let document = self.host.document.borrow_mut().create_document(
-                        true,
-                        ContentType::TextHtml,
-                        false,
-                    );
+                    let document =
+                        create_navigated_document(&self.host, true, ContentType::TextHtml);
                     self.prepare_parser(&mut parser, document, srcdoc);
                     let info = DocumentInfo {
                         url: window.url(),

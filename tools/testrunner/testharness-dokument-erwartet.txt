@@ -6,24 +6,24 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3023; bestanden 1220318 von 1241071 Untertests
+# 3559 Dateien, Harness OK in 3025; bestanden 1228555 von 1241087 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
-# custom-elements	194	132	19	3211
+# custom-elements	194	132	22	3211
 # dom/events	178	139	573	797
 # dom/nodes	390	368	10161	11370
-# domparsing	90	74	443	2110
+# domparsing	90	73	449	2110
 # encoding	152	149	1139313	1139864
 # html/browsers	660	488	719	2068
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
-# html/semantics/forms	508	484	3569	5026
-# html/semantics/scripting-1	504	417	1945	3308
+# html/semantics/forms	508	484	3570	5026
+# html/semantics/scripting-1	504	417	1947	3308
 # html/semantics/selectors/pseudo-classes	32	30	48	94
-# html/webappapis/dynamic-markup-insertion	159	146	195	337
+# html/webappapis/dynamic-markup-insertion	159	147	263	350
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	262	988	9651
+# shadow-dom	298	264	9145	9654
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -201,8 +201,8 @@ custom-elements/registries/Document-createElementNS.html	ERROR	0	0
 custom-elements/registries/Document-customElementRegistry.html	OK	3	4
 custom-elements/registries/Document-importNode-cross-document.window.js	OK	2	15
 custom-elements/registries/Document-importNode.html	ERROR	0	0
-custom-elements/registries/Element-customElementRegistry-exceptions.html	OK	0	3
-custom-elements/registries/Element-customElementRegistry.html	OK	1	11
+custom-elements/registries/Element-customElementRegistry-exceptions.html	OK	1	3
+custom-elements/registries/Element-customElementRegistry.html	OK	2	11
 custom-elements/registries/Element-innerHTML.html	ERROR	0	0
 custom-elements/registries/ShadowRoot-init-customElementRegistry.html	ERROR	0	0
 custom-elements/registries/ShadowRoot-init-declarative.html	OK	0	3
@@ -221,7 +221,7 @@ custom-elements/registries/per-document.html	OK	0	3
 custom-elements/registries/pseudo-class-defined.window.js	OK	0	3
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-in-xhtml.xhtml	ERROR	0	0
 custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html	OK	4	23
-custom-elements/registries/scoped-registry-append.html	OK	0	16
+custom-elements/registries/scoped-registry-append.html	OK	1	16
 custom-elements/registries/scoped-registry-define-upgrade-criteria.html	OK	0	14
 custom-elements/registries/scoped-registry-define-upgrade-order.html	OK	0	7
 custom-elements/registries/scoped-registry-effective-global-registry.html	ERROR	0	0
@@ -841,8 +841,8 @@ domparsing/createContextualFragment-external-scripts-async.html	OK	0	1
 domparsing/createContextualFragment-xhtml.xhtml	OK	0	4
 domparsing/createContextualFragment.html	OK	0	35
 domparsing/domparser-spurious-attributes.html	OK	2	2
-domparsing/html-insertion-methods-html-element.html	OK	0	26
-domparsing/html-unsafe-external-scripts-async.html	OK	0	15
+domparsing/html-insertion-methods-html-element.html	OK	1	26
+domparsing/html-unsafe-external-scripts-async.html	TIMEOUT	0	15
 domparsing/innerhtml-01.xhtml	OK	2	2
 domparsing/innerhtml-03.xhtml	OK	8	8
 domparsing/innerhtml-04.html	OK	1	1
@@ -859,12 +859,12 @@ domparsing/insert_adjacent_html.html	OK	31	31
 domparsing/outerhtml-01.html	OK	1	1
 domparsing/outerhtml-02.html	OK	5	5
 domparsing/outerhtml-03.html	OK	4	4
-domparsing/parsed-document-origin.window.js	OK	5	7
-domparsing/positional-html-into-script-safe.html	OK	0	91
+domparsing/parsed-document-origin.window.js	OK	6	7
+domparsing/positional-html-into-script-safe.html	OK	1	91
 domparsing/positional-methods-with-parser-options.html	ERROR	0	0
 domparsing/positional-methods-with-trusted-types-no-createParserOptions.html	ERROR	0	0
 domparsing/positional-methods-with-trusted-types.html	ERROR	0	0
-domparsing/positional-methods.html	OK	6	480
+domparsing/positional-methods.html	OK	7	480
 domparsing/positional-template-child.html	OK	0	6
 domparsing/stream-html-reentrancy.html	ERROR	0	0
 domparsing/style_attribute_html.html	OK	0	4
@@ -903,7 +903,7 @@ domparsing/tentative/stream-sanitizer-customized-builtins.html	ERROR	0	0
 domparsing/tentative/stream-sanitizer-img-ctor.html	OK	0	65
 domparsing/tentative/stream-sanitizer-resource-fetch.html	OK	0	18
 domparsing/tentative/stream-tokenizer-context.html	OK	0	45
-domparsing/tentative/unclosed-script-already-started.html	OK	1	4
+domparsing/tentative/unclosed-script-already-started.html	OK	3	4
 domparsing/unsafe-and-trusted-types-external-scripts-async.html	ERROR	0	0
 domparsing/xml-parse-serialize-roundtrip.html	OK	2	2
 domparsing/xml-serialization.xhtml	OK	17	17
@@ -2032,7 +2032,7 @@ html/semantics/forms/the-form-element/form-elements-matches.html	OK	2	2
 html/semantics/forms/the-form-element/form-elements-nameditem-01.html	OK	3	3
 html/semantics/forms/the-form-element/form-elements-nameditem-02.html	OK	1	1
 html/semantics/forms/the-form-element/form-elements-sameobject.html	OK	1	1
-html/semantics/forms/the-form-element/form-indexed-element-shadow.html	OK	0	1
+html/semantics/forms/the-form-element/form-indexed-element-shadow.html	OK	1	1
 html/semantics/forms/the-form-element/form-indexed-element.html	OK	2	2
 html/semantics/forms/the-form-element/form-indexed-property-names.html	OK	1	1
 html/semantics/forms/the-form-element/form-length.html	OK	1	1
@@ -2833,7 +2833,7 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-case-s
 html/semantics/scripting-1/the-template-element/template-for/template-for-empty-hash.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-foster-parenting.html	OK	0	6
 html/semantics/scripting-1/the-template-element/template-for/template-for-gradual-append.html	OK	0	1
-html/semantics/scripting-1/the-template-element/template-for/template-for-html-setters.html	OK	5	28
+html/semantics/scripting-1/the-template-element/template-for/template-for-html-setters.html	OK	6	28
 html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-ambiguous.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-outside.html	OK	1	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-within.html	OK	0	1
@@ -2868,7 +2868,7 @@ html/semantics/scripting-1/the-template-element/template-for/template-for-shadow
 html/semantics/scripting-1/the-template-element/template-for/template-for-shadow.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-style-in-head.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-style.html	OK	0	1
-html/semantics/scripting-1/the-template-element/template-for/template-for-superseded-by-shadowrootmode.html	OK	0	1
+html/semantics/scripting-1/the-template-element/template-for/template-for-superseded-by-shadowrootmode.html	OK	1	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-supersedes-invalid-shadowrootmode.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-title.html	OK	0	1
 html/semantics/scripting-1/the-template-element/template-for/template-for-unclosed-content.html	OK	0	10
@@ -2998,19 +2998,19 @@ html/webappapis/dynamic-markup-insertion/document-write/write-active-document.ht
 html/webappapis/dynamic-markup-insertion/document-writeln/document.writeln-01.xhtml	OK	1	1
 html/webappapis/dynamic-markup-insertion/document-writeln/document.writeln-02.html	OK	3	3
 html/webappapis/dynamic-markup-insertion/document-writeln/document.writeln-03.html	OK	1	1
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-encoding.html	OK	0	3
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-style-attribute.html	ERROR	0	0
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-base-pushstate.html	OK	0	6
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-base.html	OK	0	6
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-moretests.html	OK	1	5
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-pushstate.html	OK	0	6
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url.html	OK	0	6
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe.html	ERROR	0	0
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Element-setHTMLUnsafe-04.html	OK	0	1
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-encoding.html	OK	3	3
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-style-attribute.html	OK	0	4
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-base-pushstate.html	OK	6	6
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-base.html	OK	6	6
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-moretests.html	OK	5	5
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url-pushstate.html	OK	6	6
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url.html	OK	6	6
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe.html	OK	9	9
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Element-setHTMLUnsafe-04.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-CEReactions.html	ERROR	0	0
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html	OK	0	28
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-xml.html	OK	0	2
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe.html	OK	0	5
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html	ERROR	20	28
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-xml.html	OK	2	2
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe.html	OK	5	5
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/002.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/004.html	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/006.html	OK	1	1
@@ -3211,25 +3211,25 @@ shadow-dom/Slottable-mixin.html	OK	4	4
 shadow-dom/accesskey.tentative.html	OK	0	2
 shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html	OK	1	1
 shadow-dom/attach-shadow-non-html-namespace.html	OK	304	304
-shadow-dom/attachShadow-with-ShadowRoot.html	OK	0	2
+shadow-dom/attachShadow-with-ShadowRoot.html	OK	2	2
 shadow-dom/build-deep-detached-shadow-then-append-text.html	OK	1	1
 shadow-dom/capturing-and-bubbling-event-listeners-across-shadow-trees.html	OK	5	5
 shadow-dom/declarative/declarative-after-attachshadow.html	ERROR	0	0
 shadow-dom/declarative/declarative-parser-interaction.html	OK	1	1
-shadow-dom/declarative/declarative-shadow-dom-attachment.html	OK	0	654
+shadow-dom/declarative/declarative-shadow-dom-attachment.html	OK	654	654
 shadow-dom/declarative/declarative-shadow-dom-available-to-element-internals.html	ERROR	0	0
-shadow-dom/declarative/declarative-shadow-dom-basic.html	OK	8	22
-shadow-dom/declarative/declarative-shadow-dom-opt-in.html	OK	108	120
-shadow-dom/declarative/declarative-shadow-dom-repeats-2.html	OK	0	1
-shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html	OK	0	2
-shadow-dom/declarative/declarative-shadow-dom-repeats.html	OK	0	3
-shadow-dom/declarative/declarative-shadow-dom-serialization.html	OK	0	2
-shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html	OK	0	3
-shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html	OK	0	8
+shadow-dom/declarative/declarative-shadow-dom-basic.html	OK	17	22
+shadow-dom/declarative/declarative-shadow-dom-opt-in.html	OK	112	120
+shadow-dom/declarative/declarative-shadow-dom-repeats-2.html	OK	1	1
+shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html	OK	2	2
+shadow-dom/declarative/declarative-shadow-dom-repeats.html	OK	3	3
+shadow-dom/declarative/declarative-shadow-dom-serialization.html	OK	2	2
+shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html	OK	3	3
+shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html	OK	7	8
 shadow-dom/declarative/declarative-shadow-dom-write-to-iframe.html	OK	0	1
 shadow-dom/declarative/declarative-with-disabled-shadow.html	ERROR	0	0
 shadow-dom/declarative/gethtml-ordering.html	ERROR	0	0
-shadow-dom/declarative/gethtml.html	OK	0	6908
+shadow-dom/declarative/gethtml.html	OK	6908	6908
 shadow-dom/declarative/innerhtml-before-closing-tag.html	ERROR	0	0
 shadow-dom/declarative/innerhtml-on-ordinary-template.html	ERROR	0	0
 shadow-dom/declarative/move-template-before-closing-tag.html	ERROR	0	0
@@ -3249,7 +3249,7 @@ shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadopteds
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-ordering.html	OK	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch-shared.html	OK	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-async-fetch.html	OK	0	1
-shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-basic.html	ERROR	0	1
+shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-basic.html	OK	0	2
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-clonenode-async-fetch.html	OK	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-clonenode.html	OK	0	11
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-fetched-module.html	ERROR	0	0
@@ -3264,12 +3264,12 @@ shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadopteds
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-nested.html	TIMEOUT	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-ordering.html	TIMEOUT	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-modulepreload-shared.html	TIMEOUT	0	1
-shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-multiple.html	ERROR	0	1
+shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-multiple.html	OK	0	2
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-nested-async.html	OK	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-nested-sync.html	OK	0	1
 shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-placeholder-identity.html	OK	0	1
-shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-same-document.html	ERROR	0	0
-shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-serialization.html	OK	0	4
+shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-same-document.html	OK	0	1
+shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-serialization.html	OK	1	4
 shadow-dom/dragenter-related-target.html	ERROR	0	1
 shadow-dom/dragleave-related-target.html	ERROR	0	1
 shadow-dom/event-composed-path-after-dom-mutation.html	OK	2	2
@@ -3348,7 +3348,7 @@ shadow-dom/focus-navigation/tentative/focus-navigation-scroller-delegatesFocus.h
 shadow-dom/focus-navigation/tentative/focus-navigation-scroller-interactive-child.html	OK	0	1
 shadow-dom/focus-navigation/tentative/focus-navigation-scroller-tabindex.html	ERROR	1	1
 shadow-dom/focus-navigation/tentative/focus-scroller-layout-update.html	OK	0	1
-shadow-dom/focus-within-shadow.html	OK	0	1
+shadow-dom/focus-within-shadow.html	OK	1	1
 shadow-dom/focus/DocumentOrShadowRoot-activeElement.html	OK	6	6
 shadow-dom/focus/ShadowRoot-delegatesFocus.html	OK	3	3
 shadow-dom/focus/blur-on-shadow-host-delegatesFocus.html	OK	2	2
@@ -3410,7 +3410,7 @@ shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html	OK	0	3
 shadow-dom/reference-target/tentative/aria-labelledby.html	ERROR	0	0
 shadow-dom/reference-target/tentative/commandfor.html	OK	0	3
 shadow-dom/reference-target/tentative/dom-mutation.html	OK	0	15
-shadow-dom/reference-target/tentative/event-path.html	OK	0	12
+shadow-dom/reference-target/tentative/event-path.html	TIMEOUT	0	12
 shadow-dom/reference-target/tentative/form.html	ERROR	0	7
 shadow-dom/reference-target/tentative/gethtml-serialization.html	OK	0	3
 shadow-dom/reference-target/tentative/interestfor.tentative.html	OK	0	3
@@ -3418,14 +3418,14 @@ shadow-dom/reference-target/tentative/label-descendant.html	OK	0	22
 shadow-dom/reference-target/tentative/label-for.html	OK	0	12
 shadow-dom/reference-target/tentative/label-lifetime.html	OK	0	3
 shadow-dom/reference-target/tentative/popovertarget.html	OK	0	3
-shadow-dom/reference-target/tentative/property-reflection-idl-setters.html	OK	0	195
-shadow-dom/reference-target/tentative/property-reflection-imperative-setup.html	OK	0	195
-shadow-dom/reference-target/tentative/property-reflection.html	OK	0	196
+shadow-dom/reference-target/tentative/property-reflection-idl-setters.html	OK	195	195
+shadow-dom/reference-target/tentative/property-reflection-imperative-setup.html	OK	181	195
+shadow-dom/reference-target/tentative/property-reflection.html	OK	181	196
 shadow-dom/reference-target/tentative/reference-target-basics.html	OK	0	6
 shadow-dom/reference-target/tentative/shadowrootreferencetarget-idl-reflection.html	OK	0	5
 shadow-dom/scroll-restore-shadow.html	OK	0	1
 shadow-dom/scroll-to-the-fragment-in-shadow-tree.html	ERROR	0	10
-shadow-dom/shadow-root-clonable.html	OK	3	6
+shadow-dom/shadow-root-clonable.html	OK	6	6
 shadow-dom/slot-reconciliation-at-node-removal.html	OK	1	1
 shadow-dom/slotchange-customelements.html	ERROR	0	0
 shadow-dom/slotchange-event.html	ERROR	28	29

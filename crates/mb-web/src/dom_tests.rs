@@ -6,6 +6,7 @@
 
 mod attr_nodes;
 mod dataset;
+mod declarative_shadow;
 mod document_collections;
 mod documents;
 mod dom_parsing;

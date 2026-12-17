@@ -80,6 +80,9 @@
 //! partial interface Document { // SVG 2, Abschnitt 5.13
 //!   readonly attribute SVGSVGElement? rootElement;
 //! };
+//! partial interface Document { // siehe `dom_parsing.rs`
+//!   static Document parseHTMLUnsafe((TrustedHTML or DOMString) html, optional (ParseHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+//! };
 //! ```
 //!
 //! Die Sammlungen sind lebende `HTMLCollection` am Dokument
@@ -125,6 +128,7 @@ use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_erro
 
 use super::collections::{Members, collection};
 use super::dom_implementation::IMPLEMENTATION_GETTER;
+use super::dom_parsing;
 use super::event_handlers;
 use super::focus;
 use super::html_element;
@@ -277,6 +281,10 @@ static OPERATIONS: [Builtin; 27] = [
     entry("hasFocus", 0, focus::has_focus),
 ];
 
+/// `Document.parseHTMLUnsafe()` ([`dom_parsing::parse_html_unsafe`]).
+static STATIC_OPERATIONS: [Builtin; 1] =
+    [entry("parseHTMLUnsafe", 1, dom_parsing::parse_html_unsafe)];
+
 /// Die Schnittstelle `Document`.
 /// `dir` und die veralteten Farben ([`html_element::DOCUMENT_ATTRIBUTES`]),
 /// dann die Ereignishandler des Dokuments und aus GlobalEventHandlers.
@@ -291,6 +299,7 @@ pub(crate) static DOCUMENT: Interface = Interface {
     attributes: &ATTRIBUTES,
     mixin_attributes: &MIXINS,
     operations: &OPERATIONS,
+    static_operations: &STATIC_OPERATIONS,
     unscopables: &parent_node::PARENT_NODE_UNSCOPABLES,
     ..Interface::new("Document", &OBJECT)
 };

@@ -4,7 +4,10 @@
 //! Rust es erlaubt; Fälle mit Bedingung stehen vor den allgemeinen.
 
 use mb_base::DomString;
-use mb_dom::{self as dom, Namespace, NodeId, QuirksMode, ScriptFlags};
+use mb_dom::{
+    self as dom, Namespace, NodeId, QuirksMode, ScriptFlags, ShadowRoot, ShadowRootMode,
+    SlotAssignment,
+};
 
 use super::{
     Flow, Formatting, Location, Mode, PresentNames, Scope, ScriptingMode, TreeBuilder,
@@ -382,8 +385,9 @@ impl TreeBuilder {
                 "script" => {
                     // *parser document* und *force async*, bevor das
                     // Element eingefügt wird. Beim Fragment-Parsing ist es
-                    // schon gestartet; für `createContextualFragment()`
-                    // nimmt der Algorithmus danach beide Merkmale zurück.
+                    // schon gestartet, außer es läuft im Dokument des
+                    // Kontexts (*script target document*); dann hat es
+                    // keinen Parser, der es vorbereitet.
                     let element = self.create_element_for_token(&tag, Namespace::Html, false);
                     let flags = match self.scripting {
                         ScriptingMode::Normal | ScriptingMode::Disabled => {
@@ -430,19 +434,79 @@ impl TreeBuilder {
     }
 
     /// „A start tag whose tag name is "template"“ in „in head“. Ohne
-    /// deklarative Shadow Roots und ohne Patchen bleibt vom Fall „Keep“ nur
-    /// das Einfügen an der vorher bestimmten Stelle.
+    /// Sanitizer gilt immer „Keep“, und ohne Patchen kommt ein `template`
+    /// mit `for` wie jedes andere an die vorher bestimmte Stelle. Legt es
+    /// einen deklarativen Shadow Root an, kommt es nie in den Baum.
     fn template_start_tag(&mut self, tag: &Tag) {
         self.formatting_push(Formatting::Marker);
         self.frameset_ok = false;
         self.mode = Mode::InTemplate;
         self.template_modes.push(Mode::InTemplate);
+        // Der aktuelle Knoten, nicht der angepasste: Beim Fragment-Parsing
+        // hängt ein `template` ganz oben nie einen Shadow Root an das
+        // Kontextelement.
+        let host = self.current_node();
+        let host_is_root = host.is_some() && host == self.open.first().copied();
         let template = self.create_element_for_token(tag, Namespace::Html, false);
         let location = self.appropriate_place(None);
         self.push_open(template);
+        if let Some(host) = host
+            && !host_is_root
+            && self.attach_declarative_shadow_root(host, template)
+        {
+            return;
+        }
         if let Some(location) = location {
             self.insert_element_at(template, Some(location));
         }
+    }
+
+    /// Die Schritte für ein `template`, dessen `shadowrootmode` nicht im
+    /// Zustand *None* ist: Darf der Parser deklarative Shadow Roots
+    /// anlegen, ist `host` keiner Umleitung unterworfen und noch kein
+    /// Host, hängt er einen Shadow Root mit den Einstellungen aus den
+    /// Attributen an (*attach a shadow root*) und macht ihn zum Inhalt des
+    /// `template`. Gibt zurück, ob das geschah; sonst kommt das `template`
+    /// in den Baum, auch wenn *attach a shadow root* wirft.
+    fn attach_declarative_shadow_root(&mut self, host: NodeId, template: NodeId) -> bool {
+        let Some(element) = self.document.element(template) else {
+            return false;
+        };
+        let mode = match element.attribute("shadowrootmode") {
+            Some(value) if value.eq_ignore_ascii_case("open") => ShadowRootMode::Open,
+            Some(value) if value.eq_ignore_ascii_case("closed") => ShadowRootMode::Closed,
+            _ => return false,
+        };
+        let slot_assignment = if element
+            .attribute("shadowrootslotassignment")
+            .is_some_and(|value| value.eq_ignore_ascii_case("manual"))
+        {
+            SlotAssignment::Manual
+        } else {
+            SlotAssignment::Named
+        };
+        let init = ShadowRoot {
+            delegates_focus: element.attribute("shadowrootdelegatesfocus").is_some(),
+            serializable: element.attribute("shadowrootserializable").is_some(),
+            slot_assignment,
+            clonable: element.attribute("shadowrootclonable").is_some(),
+            ..ShadowRoot::new(mode)
+        };
+        if !self.allows_declarative_shadow_roots()
+            || self.redirects.contains_key(&host)
+            || self.document.is_shadow_host(host)
+        {
+            return false;
+        }
+        let Ok(shadow) = self.document.attach_shadow(host, init) else {
+            return false;
+        };
+        self.document.update_shadow_root(shadow, |shadow| {
+            shadow.available_to_element_internals = true;
+            shadow.declarative = true;
+        });
+        self.document.set_template_contents(template, shadow);
+        true
     }
 
     /// „An end tag whose tag name is "template"“ in „in head“.
@@ -1107,8 +1171,22 @@ impl TreeBuilder {
     pub(super) fn text(&mut self, token: Token) -> Flow {
         match token {
             Token::Character(c) => self.insert_character(c),
+            // Ein `script` ohne End-Tag gilt als gestartet und läuft nie;
+            // beim Fragment-Parsing verliert es seinen Parser.
             Token::Eof => {
                 self.parse_error();
+                if let Some(script) = self
+                    .current_node()
+                    .filter(|&node| self.is_html(node, "script"))
+                    && let Some(flags) = self.document.script_flags(script)
+                {
+                    let flags = ScriptFlags {
+                        already_started: true,
+                        parser_inserted: flags.parser_inserted && self.context.is_none(),
+                        ..flags
+                    };
+                    self.document.set_script_flags(script, flags);
+                }
                 self.pop();
                 self.mode = self.original_mode;
                 return Flow::Reprocess(Token::Eof);
@@ -1116,13 +1194,30 @@ impl TreeBuilder {
             // „An end tag whose tag name is "script"“: Der Aufrufer von
             // `DocumentParser` bereitet das Element vor (*prepare the script
             // element*). Ohne ihn sind `</script>` und jedes andere End-Tag
-            // gleich.
+            // gleich, außer mit [`ScriptingMode::Fragment`]: Dort ist das
+            // Element beim Vorbereiten nie im Dokument, also bekommt es nur
+            // *force async*, wenn es kein `async` hat.
             Token::EndTag(tag) => {
                 let script = self
                     .current_node()
                     .filter(|&node| tag.name == "script" && self.is_html(node, "script"));
                 self.pop();
                 self.mode = self.original_mode;
+                if self.scripting == ScriptingMode::Fragment
+                    && let Some(script) = script
+                    && let Some(flags) = self.document.script_flags(script)
+                {
+                    let force_async = self
+                        .document
+                        .element(script)
+                        .is_some_and(|element| element.attribute("async").is_none());
+                    let flags = ScriptFlags {
+                        parser_inserted: false,
+                        force_async,
+                        ..flags
+                    };
+                    self.document.set_script_flags(script, flags);
+                }
                 if self.pause_at_scripts {
                     self.paused = script;
                 }

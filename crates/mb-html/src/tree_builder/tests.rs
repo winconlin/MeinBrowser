@@ -18,7 +18,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
-use mb_dom::{ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind, QuirksMode};
+use mb_dom::{
+    ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind, QuirksMode, ScriptFlags,
+    ShadowRootMode, SlotAssignment,
+};
 
 use super::{
     DocumentParser, FragmentParser, Options, Pause, ScriptingMode, Written, parse_document,
@@ -1295,5 +1298,188 @@ fn iframe_srcdoc_documents_are_never_in_quirks_mode() {
             "{input} {srcdoc}"
         );
         assert_eq!(parser.take_errors().len(), errors, "{input} {srcdoc}");
+    }
+}
+
+/// Die Elementkinder von `node` mit ihrem lokalen Namen.
+fn element_names(document: &Document, node: NodeId) -> Vec<String> {
+    document
+        .children(node)
+        .filter_map(|child| document.element(child))
+        .map(|element| element.local_name.to_string_lossy())
+        .collect()
+}
+
+#[test]
+fn templates_with_shadowrootmode_attach_declarative_shadow_roots() {
+    let options = Options {
+        scripting: ScriptingMode::Disabled,
+        collect_errors: false,
+    };
+    let input = "<body><div id=h><template shadowrootmode=OPEN shadowrootdelegatesfocus \
+                 shadowrootserializable shadowrootslotassignment=Manual shadowrootclonable>\
+                 <slot></slot><p><template shadowrootmode=closed><i></i></template></p>\
+                 </template><span>x</span><template shadowrootmode=open><b></b></template>\
+                 <template shadowrootmode=invalid></template></div>";
+    let mut document = Document::new();
+    parse_document(&mut document, input.chars().map(CodePoint::from), options);
+    let body = document.body(document.root()).expect("body");
+    let host = document.first_child(body).expect("div");
+    // Das erste `template` ist der Shadow Root und steht nicht im Baum;
+    // das zweite findet schon einen Host, das dritte keinen Modus.
+    assert_eq!(
+        element_names(&document, host),
+        ["span", "template", "template"]
+    );
+    let shadow = document.shadow_root(host).expect("Shadow Root");
+    let data = *document.shadow_root_data(shadow).expect("Daten");
+    assert_eq!(data.mode, ShadowRootMode::Open);
+    assert!(data.delegates_focus && data.serializable && data.clonable);
+    assert!(data.declarative && data.available_to_element_internals);
+    assert_eq!(data.slot_assignment, SlotAssignment::Manual);
+    assert_eq!(element_names(&document, shadow), ["slot", "p"]);
+    // Verschachtelt im Shadow Tree.
+    let p = document.last_child(shadow).expect("p");
+    let inner = document.shadow_root(p).expect("innerer Shadow Root");
+    let inner_data = *document.shadow_root_data(inner).expect("Daten");
+    assert_eq!(inner_data.mode, ShadowRootMode::Closed);
+    assert!(!inner_data.serializable && !inner_data.clonable);
+    assert_eq!(element_names(&document, inner), ["i"]);
+    assert_eq!(document.children(p).count(), 0);
+    // Das zweite `template` behält seinen Inhalt.
+    let second = document.children(host).nth(1).expect("template");
+    let contents = document.template_contents(second).expect("Inhalt");
+    assert_eq!(element_names(&document, contents), ["b"]);
+    // Ein Dokument ohne *allow declarative shadow roots*, etwa vom
+    // `DOMParser`: lauter gewöhnliche `template`.
+    let mut document = Document::new();
+    let other = document.create_document(true, mb_dom::ContentType::TextHtml, false);
+    let mut parser = DocumentParser::script_created(options);
+    parser.build_into(other);
+    parser.write(input.chars().map(CodePoint::from));
+    parser.close();
+    assert_eq!(
+        parser.resume_to_end(&mut document, usize::MAX),
+        Written::Finished
+    );
+    let host = document
+        .first_child(document.body(other).expect("body"))
+        .expect("div");
+    assert_eq!(document.shadow_root(host), None);
+    assert_eq!(
+        element_names(&document, host),
+        ["template", "span", "template", "template"]
+    );
+}
+
+/// *already started*, *parser-inserted* und *force async* der `script`
+/// unter `parent`.
+fn script_flags(document: &Document, parent: NodeId) -> Vec<(bool, bool, bool)> {
+    document
+        .children(parent)
+        .filter_map(|child| document.script_flags(child))
+        .map(|flags: ScriptFlags| {
+            (
+                flags.already_started,
+                flags.parser_inserted,
+                flags.force_async,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn fragment_scripts_stay_unstarted_only_for_the_context_document() {
+    let input = "<script>a</script><script async>b</script><script>c";
+    // Gestartet, außer mit `runScripts`; dann ohne Parser und ohne `async`
+    // mit *force async*. Das letzte hat kein End-Tag und gilt immer als
+    // gestartet, ohne Parser.
+    let cases = [
+        (
+            ScriptingMode::Inert,
+            [
+                (true, true, false),
+                (true, true, false),
+                (true, false, false),
+            ],
+        ),
+        (
+            ScriptingMode::Fragment,
+            [
+                (false, false, true),
+                (false, false, false),
+                (true, false, false),
+            ],
+        ),
+    ];
+    for (scripting, expected) in cases {
+        let options = Options {
+            scripting,
+            collect_errors: false,
+        };
+        let mut document = Document::new();
+        let context = context_element(&mut document, "div");
+        let (fragment, _) = parse_fragment(
+            &mut document,
+            context,
+            input.chars().map(CodePoint::from),
+            options,
+        )
+        .expect("Kontextelement");
+        assert_eq!(script_flags(&document, fragment), expected, "{scripting:?}");
+    }
+    // Im Dokument behält ein `script` ohne End-Tag seinen Parser.
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    let mut document = Document::new();
+    parse_document(
+        &mut document,
+        "<head><script>x".chars().map(CodePoint::from),
+        options,
+    );
+    let head = document.head(document.root()).expect("head");
+    assert_eq!(script_flags(&document, head), [(true, true, false)]);
+}
+
+#[test]
+fn the_fragment_parser_attaches_shadow_roots_only_when_allowed() {
+    let options = Options {
+        scripting: ScriptingMode::Inert,
+        collect_errors: false,
+    };
+    let input = "<template shadowrootmode=open><b></b></template>\
+                 <div><template shadowrootmode=open><i></i></template></div>";
+    for allowed in [false, true] {
+        let mut document = Document::new();
+        let context = context_element(&mut document, "div");
+        let mut parser = FragmentParser::new(
+            &mut document,
+            context,
+            input.chars().map(CodePoint::from),
+            options,
+        )
+        .expect("Kontextelement");
+        if allowed {
+            parser.allow_declarative_shadow_roots();
+        }
+        assert!(parser.resume(&mut document, usize::MAX));
+        let fragment = parser.fragment();
+        // Ein `template` ganz oben hängt nie etwas an den Kontext.
+        assert_eq!(element_names(&document, fragment), ["template", "div"]);
+        assert_eq!(document.shadow_root(context), None);
+        let div = document.last_child(fragment).expect("div");
+        match document.shadow_root(div) {
+            Some(shadow) => {
+                assert!(allowed);
+                assert_eq!(element_names(&document, shadow), ["i"]);
+                assert_eq!(document.children(div).count(), 0);
+            }
+            None => {
+                assert!(!allowed);
+                assert_eq!(element_names(&document, div), ["template"]);
+            }
+        }
     }
 }
