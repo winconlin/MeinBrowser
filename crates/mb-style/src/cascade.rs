@@ -16,8 +16,8 @@
 //! [`Stylist`] auch für ein anderes Gerät gilt, sagt
 //! [`Stylist::is_valid_for`].
 //!
-//! Es fehlen die Ursprünge für Animationen und Übergänge, Shadow Trees
-//! (*context*) und `@scope`.
+//! Es fehlen die Ursprünge für Animationen und Übergänge, die Kaskade je
+//! Shadow Tree (*context*, M4) und `@scope`.
 //!
 //! `revert-layer` in einer Deklaration im Attribut `style` nimmt nur die
 //! Deklarationen im Attribut zurück, als bildeten sie eine eigene Ebene.

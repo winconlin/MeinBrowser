@@ -3041,6 +3041,32 @@ fn strings_fit_after_dead_cells_are_collected() {
     assert_eq!(run(&mut agent, realm, source), "\"2:300000\"");
 }
 
+/// Dasselbe für die Puffer in Rust, aus denen `join` und `toHex` ihre
+/// Zeichenketten bauen: Auch ihre Prüfung sammelt voll, bevor sie
+/// scheitert.
+#[test]
+fn join_and_to_hex_fit_after_dead_cells_are_collected() {
+    for build in ["[part, part].join('')", "bytes.toHex()"] {
+        let mut agent = Agent::with_options(Options {
+            limit: 4 * 1024 * 1024,
+            verify: true,
+            ..Options::default()
+        })
+        .expect("Speicher");
+        let realm = agent.create_realm().expect("Speicher");
+        let source = format!(
+            "var part = 'ab'.repeat(75000); var bytes = new Uint8Array(150000); var keep = []; \
+             for (var i = 0; i < 40; i++) {{ \
+               keep.push({build}); \
+               if (keep.length > 2) keep.shift(); \
+               keep.push(/x/g.flags); keep.pop(); \
+             }} \
+             keep.length + ':' + keep[1].length"
+        );
+        assert_eq!(run(&mut agent, realm, &source), "\"2:300000\"", "{build}");
+    }
+}
+
 #[test]
 fn json_raw_values() {
     check(&[

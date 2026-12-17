@@ -7,7 +7,9 @@
 //! `:where()`, `:not()`, `:has()`, die baumstrukturellen, `:any-link`,
 //! `:link`, `:visited`, `:target`, `:scope`, die Nutzeraktionen, `:lang()`,
 //! `:enabled`, `:disabled` und `:checked`, aus dem HTML Standard `:heading`,
-//! `:heading()`, `:popover-open`, `:modal` und `:autofill`, dazu die
+//! `:heading()`, `:popover-open`, `:modal` und `:autofill`, aus CSS Scoping
+//! `:host` und `:host()` (`:host-context()` nicht, wie in Firefox und
+//! Safari), dazu die
 //! Pseudoelemente `::before`, `::after`, `::marker`, `::first-line`,
 //! `::first-letter`, `::slotted()`, `::backdrop`, `::file-selector-button`
 //! sowie unbekannte `::-webkit-…` (Anhang B) und der Verschachtelungsselektor
@@ -290,6 +292,9 @@ enum PseudoClass {
     Modal,
     /// `:autofill` und `:-webkit-autofill`
     Autofill,
+    /// `:host` und `:host(⟨compound-selector⟩)` (CSS Scoping): der Host
+    /// eines Shadow Tree, gesehen aus dem Shadow Tree.
+    Host(Option<Compound>),
     /// `&` (CSS Nesting): in einer verschachtelten Stilregel die Elemente,
     /// die die Selektoren der Elternregel treffen, sonst wie `:scope`.
     Nesting(Option<Arc<SelectorList>>),
@@ -317,8 +322,7 @@ struct PseudoElementSelector {
 #[derive(Clone, Debug, PartialEq)]
 enum PseudoTarget {
     Element(PseudoElement),
-    /// `::slotted()`. Ohne Shadow Trees gibt es keine Slots, also passt es
-    /// auf nichts.
+    /// `::slotted()`. Bis zu den Slots (22b) passt es auf nichts.
     Slotted(Compound),
     /// Ein Pseudoelement, das es hier nie gibt: `::backdrop` ohne oberste
     /// Ebene (*top layer*), `::file-selector-button` ohne gezeichnete
@@ -1053,6 +1057,7 @@ impl<'n> Parser<'n> {
             "popover-open" => PseudoClass::PopoverOpen,
             "modal" => PseudoClass::Modal,
             "autofill" | "-webkit-autofill" => PseudoClass::Autofill,
+            "host" => PseudoClass::Host(None),
             _ => return None,
         };
         Some(class)
@@ -1086,6 +1091,16 @@ impl<'n> Parser<'n> {
             ..inner
         };
         match name.as_str() {
+            "host" => {
+                // ⟨compound-selector⟩ als Argument, wie bei `::slotted()`
+                let argument = trim(&values);
+                let mut inner = 0;
+                let (compound, _) = self.compound(argument, &mut inner, real)?;
+                if inner < argument.len() || compound.is_empty() {
+                    return None;
+                }
+                Some(PseudoClass::Host(Some(compound)))
+            }
             "has" if !rules.in_has => {
                 let has = Rules {
                     in_has: true,
@@ -1248,6 +1263,10 @@ impl Simple {
                 // Elternregel null.
                 PseudoClass::Nesting(Some(list)) => list.max_specificity(),
                 PseudoClass::Nesting(None) => Specificity::default(),
+                PseudoClass::Host(Some(argument)) => argument
+                    .iter()
+                    .map(Simple::specificity)
+                    .fold(Specificity::CLASS, Specificity::add),
                 _ => Specificity::CLASS,
             },
         }

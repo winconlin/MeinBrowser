@@ -571,15 +571,11 @@ pub(super) fn units_of(agent: &Agent, value: Local<'_>) -> Vec<u16> {
 }
 
 /// Hängt `units` an eine wachsende Zeichenkette an, solange sie ins
-/// Speicherbudget passt.
-pub(super) fn append(agent: &Agent, text: &mut Vec<u16>, units: &[u16]) -> Completion<()> {
-    let heap = agent.heap();
-    let bytes = text
-        .len()
-        .saturating_add(units.len())
-        .saturating_mul(2)
-        .saturating_add(heap.used_bytes());
-    if bytes > heap.limit() {
+/// Speicherbudget passt. Tote Zellen zählen nicht mit: Bevor die Prüfung
+/// scheitert, sammelt sie voll.
+pub(super) fn append(agent: &mut Agent, text: &mut Vec<u16>, units: &[u16]) -> Completion<()> {
+    let bytes = text.len().saturating_add(units.len()).saturating_mul(2);
+    if !agent.heap_mut().fits_after_collection(bytes) {
         return Err(OutOfMemory.into());
     }
     text.extend_from_slice(units);

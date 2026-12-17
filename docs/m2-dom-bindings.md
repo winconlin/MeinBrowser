@@ -39,13 +39,14 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `CustomEvent`, `UIEvent`, `FocusEvent`, `MouseEvent`, `WheelEvent`, `KeyboardEvent`, `CompositionEvent`, `TextEvent`, `HashChangeEvent`, `BeforeUnloadEvent` | seit 19c alle Mitglieder mit den alten `init…Event`, Konstruktoren außer bei `TextEvent` und `BeforeUnloadEvent` ([Markup, Ereignisse und Interaktion](#markup-ereignisse-und-interaktion-19c)) |
 | `Location` | seit 19c alle Mitglieder außer `ancestorOrigins`, seit 20d-1 mit Navigation ([Navigation](#navigation-20d-1)) |
 | `History`, `PageTransitionEvent` | seit 20d-1 alle Mitglieder; `go`, `back` und `forward` kehren nicht zurück ([Navigation](#navigation-20d-1)) |
-| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild`, seit 20a `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace` |
+| `Node` | Konstanten, `nodeType`, `nodeName`, `baseURI`, `isConnected`, `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`, `lastChild`, `previousSibling`, `nextSibling`, `nodeValue`, `textContent`, `getRootNode`, `hasChildNodes`, `normalize`, `cloneNode`, `isEqualNode`, `isSameNode`, `compareDocumentPosition`, `contains`, `insertBefore`, `appendChild`, `replaceChild`, `removeChild`, seit 20a `lookupPrefix`, `lookupNamespaceURI` und `isDefaultNamespace`; seit 22a `getRootNode({composed})` über Shadow Roots hinweg |
 | `Document` | seit 20a der Konstruktor und `implementation` ([Mehrere Dokumente](#mehrere-dokumente-20a)); seit 19a `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor`, `bgColor` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); `URL`, `documentURI`, `compatMode`, `characterSet`, `charset`, `inputEncoding`, `contentType`, `doctype`, `documentElement`, `readyState`, `title`, `body`, `head`, `currentScript`, `defaultView`, `getElementById`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, `createElement`, `createElementNS`, `createDocumentFragment`, `createTextNode`, `createCDATASection`, `createComment`, `createProcessingInstruction`, `importNode`, `adoptNode`, seit 20a `rootElement` aus SVG 2, seit 19c `createEvent`, `location`, `activeElement` und `hasFocus`, seit 19b `createAttribute`, `createAttributeNS`, `images`, `embeds`, `plugins`, `links`, `forms`, `scripts`, `anchors`, `applets` und `getElementsByName`, seit 17f `write`, `writeln`, `open` und `close` ([m2-ereignisschleife.md](m2-ereignisschleife.md#documentwrite-17f), [`open` und `close`](m2-ereignisschleife.md#documentopen-und-close-17f)), dazu aus `ParentNode` alles außer `moveBefore` |
 | `DOMImplementation`, `XMLDocument` | seit 20a alle Mitglieder |
 | `DOMParser`, `XMLSerializer` | seit 20a alle Mitglieder ([DOMParser und XMLSerializer](#domparser-und-xmlserializer-20a)) |
 | `DocumentType` | `name`, `publicId`, `systemId`, die Methoden aus `ChildNode` |
 | `DocumentFragment` | Konstruktor, `getElementById`, aus `ParentNode` alles außer `moveBefore` |
-| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode` |
+| `ShadowRoot` | seit 22a `mode`, `delegatesFocus`, `slotAssignment`, `clonable`, `serializable`, `host`, `innerHTML`, `activeElement`; `attachShadow()` und `shadowRoot` an `Element` ([Shadow Trees](#shadow-trees-22a)) |
+| `Element`, `HTMLElement` | `namespaceURI`, `prefix`, `localName`, `tagName`, `id`, `className`, seit 19a `slot`, seit 19c `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `insertAdjacentElement` und `insertAdjacentText`, seit 19b `classList`, `attributes`, `getAttributeNode`, `getAttributeNodeNS`, `setAttributeNode`, `setAttributeNodeNS`, `removeAttributeNode`, `hasAttributes`, `getAttributeNames`, `getAttribute`, `getAttributeNS`, `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`, `toggleAttribute`, `hasAttribute`, `hasAttributeNS`, `closest`, `matches`, `webkitMatchesSelector`, `getElementsByTagName`, `getElementsByTagNameNS`, `getElementsByClassName`, aus `ParentNode` alles außer `moveBefore`, `previousElementSibling`, `nextElementSibling`, die Methoden aus `ChildNode`, seit 22a `attachShadow()` und `shadowRoot` |
 | `HTMLElement` | seit 19a `title`, `lang`, `translate`, `dir`, `hidden`, `inert`, `accessKey`, `popover`, `enterKeyHint`, `inputMode`, `autofocus`, `tabIndex`, seit 19b `dataset`, seit 19c `click`, `focus` und `blur` |
 | 67 weitere Schnittstellen der HTML-Elemente | seit 19a von `HTMLAnchorElement` bis `HTMLVideoElement` mit ihren spiegelnden Attributen, dazu `text` an `a`, `title` und `script`, `async` und `HTMLScriptElement.supports()`, `href` an `base`, HTMLHyperlinkElementUtils an `a` und `area` ([Spiegelnde Attribute](#spiegelnde-attribute-19a)); seit 19b `relList` an `a`, `area`, `form` und `link`, `sizes` an `link`, `blocking` an `link`, `script` und `style`, `sandbox` an `iframe` und `htmlFor` an `output`; seit 19c `checked` und `indeterminate` an `input` |
 | `Attr`, `NamedNodeMap` | seit 19b alle Mitglieder ([Attr, DOMTokenList und dataset](#attr-domtokenlist-und-dataset-19b)) |
@@ -99,7 +100,9 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
   die Vorfahren zum Dokument und zum Fenster, außer bei `load`, dann
   Erfassen, Ziel und Aufsteigen. Ein Listener ist eine Funktion oder ein
   Objekt mit `handleEvent`. `isTrusted` ist nur für Ereignisse des
-  Browsers wahr.
+  Browsers wahr. Seit 22a geht der Pfad von einem Shadow Root zu seinem
+  Host, wenn das Ereignis *composed* ist, mit *retarget* für Ziel und
+  `relatedTarget` ([Shadow Trees](#shadow-trees-22a)).
 - Ereignisse, die der Browser feuert:
 
   | Ereignis | Ziel | Wann |
@@ -1323,6 +1326,73 @@ Abschnitten und hält an Skripten und Frames an wie der HTML-Parser
   Abschnitten anlegen, zählt nicht dazu. Nehmen Skripte offene Elemente
   aus dem Baum, baut der Parser in ihnen weiter, wie die Browser.
 
+## Shadow Trees (22a)
+
+Seit 22a gibt es Shadow Trees (DOM Standard, Abschnitte 4.2.2 und 4.8).
+Ein Shadow Root ist in mb-dom ein `DocumentFragment` mit Host und den
+Daten aus `ShadowRoot` (`crates/mb-dom/src/shadow.rs`); das Element
+verweist auf ihn wie ein `template` auf seinen Inhalt. Die Bindings
+stehen in `bindings/shadow_root.rs`. Gezeichnet werden Shadow Trees erst
+mit dem Layout in M4.
+
+- **Anlegen.** `attachShadow(init)` liest `ShadowRootInit` in
+  lexikographischer Reihenfolge; `mode` ist Pflicht, ein Wert für
+  `customElementRegistry` außer *null* wirft einen TypeError, bis es
+  Registries gibt (22c). Nur HTML-Elemente mit einem der 18 Namen aus dem
+  Standard (*valid shadow host name*) oder einem gültigen Namen für ein
+  Custom Element bekommen einen, und nur einmal; sonst
+  `NotSupportedError`. Ein deklarativer Shadow Root mit demselben Modus
+  verliert seine Kinder und wird zurückgegeben (der Parser legt solche
+  erst in 22b an). `shadowRoot` ist bei `closed` *null*.
+- **Bäume.** Ein Shadow Root hat keinen Elternknoten. *Connected*,
+  `getRootNode({composed: true})` und *retarget* gehen von ihm zu seinem
+  Host weiter. Einfügen, Entfernen, Übernehmen und Zählen gehen in
+  *shadow-including tree order* durch (`following_shadow_including`):
+  Skripte und Frames in einem Shadow Tree starten, wenn ihr Host ins
+  Dokument kommt, ein entfernter Host nimmt den Fokus aus seinem Shadow
+  Tree mit. `document.currentScript` bleibt für ein Skript in einem
+  Shadow Tree *null*. Suche, Sammlungen, `textContent` und `innerHTML`
+  des Host sehen den Shadow Tree nicht. `cloneNode()` und `importNode()`
+  kopieren einen Shadow Root mit `clonable` samt Inhalt, auch ohne
+  `deep`; einen Shadow Root selbst kopieren sie nicht
+  (`NotSupportedError`), `adoptNode()` wirft für ihn
+  `HierarchyRequestError`. Als Fragment gibt er beim Einfügen seine
+  Kinder ab, nur nicht in seinen eigenen Baum. Das Attribut `form` sucht
+  seine ID im Baum des Elements, also im Shadow Tree, wenn dessen Host im
+  Dokument liegt.
+- **Markup.** `innerHTML` am Shadow Root serialisiert seine Kinder und
+  parst mit dem Host als Kontext, in XML-Dokumenten als XML.
+- **Ereignisse.** Der Versand folgt dem ganzen Algorithmus aus DOM 2.9:
+  Ein Ereignis, das nicht *composed* ist, endet am Shadow Root des ersten
+  Ziels; sonst geht es zum Host. Ziel und `relatedTarget` werden für
+  jeden Eintrag des Pfads *retarget*, so dass draußen der Host als Ziel
+  erscheint; wird das `relatedTarget` zum Ziel selbst, läuft nichts, und
+  wird es zum Elternziel, endet der Pfad dort (darum erfährt ein Host
+  nichts von Fokuswechseln in seinem Shadow Tree). Liegen Ziel oder
+  `relatedTarget` am Ende noch in einem Shadow Tree, sind sie nach dem
+  Versand *null* (*clearTargets*). `composedPath()` verbirgt Knoten in
+  geschlossenen Shadow Trees vor Listenern außerhalb, und für Listener in
+  einem Shadow Tree bleibt `window.event` unverändert. Der Pfad entsteht
+  aus den Wurzeln über Ziel und `relatedTarget`, die einmal gesammelt
+  werden; er kostet so viele Schritte, wie er Einträge haben kann, und
+  wächst nicht mit dem Quadrat der Tiefe.
+- **Fokus.** Ein Element in einem Shadow Tree ist fokussierbar wie eins
+  im Dokument; `hidden` und `inert` wirken über Hosts hinweg. Ein Host
+  mit `delegatesFocus` ist selbst nie fokussierbar und gibt den Fokus an
+  seinen *focus delegate*: das erste Element mit `autofocus`, sonst das
+  erste fokussierbare oder weitergebende in seinem Shadow Tree; liegt
+  der Fokus schon darin, bleibt er. Die Suche geht ohne Rekursion über
+  einen Stapel und merkt sich das Ergebnis je Host. `activeElement` an
+  Dokument und Shadow Root ist das fokussierte Element, *retarget* gegen
+  den eigenen Baum, oder *null*, wenn es nicht darin liegt. Bis zu den
+  Slots (22b) gelten die Kinder eines Host als gerendert.
+- **Selektoren.** `:host` und `:host(⟨compound-selector⟩)` (CSS Scoping)
+  treffen den Host aus seinem Shadow Tree heraus, als Elternknoten des
+  Shadow Root und ohne Merkmale: `shadowRoot.querySelector(':host > p')`
+  findet ein `p` direkt im Shadow Root, `div > p` nicht. Als Subjekt
+  trifft `:host` noch nie, denn Stile je Shadow Tree kommen mit M4.
+  `:host-context()` gibt es nicht, wie in Firefox und Safari.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1537,8 +1607,8 @@ Später oder auf anderen Spuren:
   eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
 - was die HTML-Elemente über ihre Attribute hinaus tun (siehe
-  [Spiegelnde Attribute](#spiegelnde-attribute-19a)), Shadow Trees (also
-  ändert `composed` noch nichts) und Custom Elements
+  [Spiegelnde Attribute](#spiegelnde-attribute-19a)) und Custom Elements
+  (22c)
 - das `script` von SVG und `<?xml-stylesheet?>`
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
@@ -1581,6 +1651,12 @@ Später oder auf anderen Spuren:
   scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
   `revokeObjectURL`
 - Aus 21b: `TextDecoderStream` und `TextEncoderStream` (Streams)
+- Aus 22a (zum Teil in 22b bis 22e): Slots und `slotchange`,
+  deklarative Shadow Roots im Parser, `getHTML()`, `setHTMLUnsafe()`,
+  `onslotchange`, `customElementRegistry`, Stile je Shadow Tree und das
+  Zeichnen (M4), `adoptedStyleSheets`, `:host-context()`, Fokus in
+  Frames, `elementFromPoint()` und die anderen Teile von
+  DocumentOrShadowRoot, die Layout brauchen
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei
@@ -1752,7 +1828,19 @@ Später oder auf anderen Spuren:
   der Skripte in XHTML (eingebettet, extern, `defer`, `async`,
   `<script/>`, ein `iframe` davor) mit `document.write()` und `open()`,
   eine Seite aus `.xhtml` und ein Frame, dessen XML mittendrin endet und
-  danach `parsererror` zeigt.
+  danach `parsererror` zeigt. Seit 22a (`dom_tests/shadow_trees.rs`)
+  `attachShadow()` mit seinen Fehlern und der Reihenfolge von
+  `ShadowRootInit`, Knoten in Shadow Trees mit `isConnected`,
+  `getRootNode()`, `innerHTML`, Suche und `:host`, Kopien mit
+  `clonable`, Ereignisse mit *retarget*, `composedPath()` an offenen und
+  geschlossenen Shadow Roots, `relatedTarget`, `window.event`, Fokus mit
+  `activeElement` und `delegatesFocus`, Skripte und Frames in Shadow
+  Trees und die Kosten von 1500 verschachtelten Shadow Trees.
+  `cargo test -p mb-dom shadow` prüft die Regeln von *attach a shadow
+  root*, deklarative Shadow Roots, die Wege durch Shadow Trees,
+  *retarget*, Kopien, das Übernehmen, den *focus delegate* auch
+  verschachtelt und den Fokus beim Entfernen eines Host;
+  `cargo test -p mb-style selectors` `:host` und `:host()`.
 - `cargo test -p mb-dom node_api` prüft die Algorithmen: Namen von
   Elementen, Textinhalt, `head`, `body` und `title`, den Titel setzen,
   Einfügen, Ersetzen und Entfernen mit ihren Fehlern, das Zusammenfassen

@@ -424,11 +424,13 @@ fn string_of<'s>(agent: &mut Agent, scope: &'s Scope, text: &[u16]) -> Completio
 }
 
 /// Ob eine Ausgabe aus `count` Codeeinheiten in den freien Teil des Heaps
-/// passt.
-fn output_fits(agent: &Agent, count: usize) -> Completion<()> {
-    let heap = agent.heap();
-    let bytes = count.saturating_mul(2).saturating_add(heap.used_bytes());
-    if bytes > heap.limit() {
+/// passt. Tote Zellen zählen nicht mit: Bevor die Prüfung scheitert,
+/// sammelt sie voll.
+fn output_fits(agent: &mut Agent, count: usize) -> Completion<()> {
+    if !agent
+        .heap_mut()
+        .fits_after_collection(count.saturating_mul(2))
+    {
         return Err(OutOfMemory.into());
     }
     Ok(())

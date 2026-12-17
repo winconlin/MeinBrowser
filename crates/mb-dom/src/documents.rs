@@ -330,8 +330,10 @@ impl Document {
 
     /// Schritt 3 von *adopt* für einen Knoten ohne Elternknoten.
     ///
-    /// Ein Template-Inhalt ist kein Nachkomme und bekommt sein Dokument in
-    /// den *adopting steps* des Templates. Verschachtelte Inhalte kommen
+    /// Shadow Trees ziehen mit ihrem Host um (*shadow-including inclusive
+    /// descendants*). Ein Template-Inhalt ist kein Nachkomme und bekommt
+    /// sein Dokument in den *adopting steps* des Templates. Verschachtelte
+    /// Inhalte kommen
     /// auf eine Arbeitsliste statt in eine Rekursion, damit die Tiefe der
     /// Verschachtelung den Stapel nicht wachsen lässt.
     pub(crate) fn adopt_detached(&mut self, node: NodeId, document: NodeId) {
@@ -355,7 +357,7 @@ impl Document {
                 if let Some(contents) = self.template_contents(descendant) {
                     templates.push(contents);
                 }
-                current = self.following(descendant, root);
+                current = self.following_shadow_including(descendant, root);
             }
             if !templates.is_empty() {
                 let owner = self.template_contents_owner(document);

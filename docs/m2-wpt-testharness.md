@@ -300,8 +300,9 @@ nennt.
 
 ### Auswahl
 
-Achtzehn Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
-`FileAPI/file/` (seit Schritt 20d-2b), `dom/events/`, `dom/nodes/`,
+Zwanzig Bereiche (`DOCUMENT_AREAS`): `FileAPI/blob/` und
+`FileAPI/file/` (seit Schritt 20d-2b), `custom-elements/` (seit Schritt
+22a), `dom/events/`, `dom/nodes/`,
 `domparsing/` (seit Schritt 20a), `encoding/` (seit Schritt 21b),
 `html/browsers/` (seit Schritt 20c;
 davor seit 20b nur
@@ -313,7 +314,8 @@ davor seit 20b nur
 `html/semantics/scripting-1/`, `html/semantics/selectors/pseudo-classes/`
 (seit Schritt 21c), `html/webappapis/dynamic-markup-insertion/`
 (seit Schritt 17f), `html/webappapis/scripting/`,
-`html/webappapis/timers/`, `url/` (seit Schritt 21a),
+`html/webappapis/timers/`, `shadow-dom/` (seit Schritt 22a), `url/`
+(seit Schritt 21a),
 `webidl/ecmascript-binding/` und `xhr/formdata/` (seit Schritt 20d-2b).
 Darin zählt
 wie im Manifest der WPT jede Seite `*.html` und `*.htm`, seit 21d auch
@@ -323,8 +325,8 @@ dabei sind Dateien in Verzeichnissen `resources`, `support` und `tools`
 und Tests von Hand (`-manual`). Vorerst fehlen auch Dateien mit `.sub.`
 im Namen, die der Server der WPT umschreibt, und Seiten aus SVG
 (`*.svg`), denn deren `script` führt `mb-web` noch nicht aus. Das sind
-3.067 Dateien. Die
-Testdaten enthalten die achtzehn Bereiche und die 47 Dateien außerhalb, die
+3.559 Dateien. Die
+Testdaten enthalten die zwanzig Bereiche und die 50 Dateien außerhalb, die
 ihre Seiten laden (`tools/testdata/src/lib.rs`), darunter die elf
 `html/dom/elements-*.js` mit den Attributen, die die Reflexionstests
 prüfen.
@@ -388,23 +390,57 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `dom/events` | 178 | 137 | 561 von 789 | 71,1 % |
-| `dom/nodes` | 390 | 367 | 10.150 von 11.368 | 89,2 % |
+| `custom-elements` | 194 | 132 | 19 von 3.211 | 0,5 % |
+| `dom/events` | 178 | 139 | 573 von 797 | 71,8 % |
+| `dom/nodes` | 390 | 368 | 10.160 von 11.370 | 89,3 % |
 | `domparsing` | 90 | 74 | 443 von 2.110 | 20,9 % |
 | `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
-| `html/browsers` | 660 | 488 | 719 von 2.071 | 34,7 % |
+| `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
-| `html/semantics/forms` | 508 | 484 | 3.566 von 5.026 | 70,9 % |
+| `html/semantics/forms` | 508 | 484 | 3.569 von 5.026 | 71,0 % |
 | `html/semantics/scripting-1` | 504 | 417 | 1.945 von 3.308 | 58,7 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
 | `html/webappapis/dynamic-markup-insertion` | 159 | 146 | 195 von 337 | 57,8 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
+| `shadow-dom` | 298 | 260 | 805 von 9.651 | 8,3 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.067 | 2.626 | 1.219.285 von 1.228.202 | 99,2 % |
+| **alle** | 3.559 | 3.021 | 1.220.134 von 1.241.071 | 98,3 % |
+
+Seit 22a gibt es Shadow Trees (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
+nimmt darum `shadow-dom/` und `custom-elements/` auf, dazu drei Dateien
+außerhalb, die ihre Seiten laden. In `shadow-dom/` bestehen 805 von 9.651
+Untertests, Harness OK in 260 von 298 Dateien; vor 22a waren es 143 von
+9.548 und 246. Fast alles, was dort fehlt, liegt in `declarative/`
+(`getHTML()` allein mit 6.908 Untertests, dazu deklarative Shadow Roots
+im Parser, beides 22b) und in `reference-target/` (ein Vorschlag,
+`tentative`); ohne diese beiden Verzeichnisse bestehen 688 von 1.195
+(57,6 %). Danach fehlen vor allem Slots und `slotchange` (22b), Custom
+Elements (22c), testdriver, das Layout (`offsetParent`,
+`caretPositionFromPoint`) und `:focus`. `custom-elements/` braucht
+`customElements` aus 22c und besteht vorerst 19 von 3.211 Untertests
+(vor 22a 16). In den übrigen Bereichen bestehen 25 Untertests mehr, keine
+Datei weniger; drei Dateien enden mit Harness OK statt ERROR, darunter
+`shadow-relatedTarget.html`. Mehr bestehen unter anderem
+`Node-isConnected-shadow-dom.html`, `rootNode.html`,
+`post-connection-steps-shadow-tree.html`, `event-global.html`
+(`window.event` in Shadow Trees) und `form-attribute-form-owner.html`
+(das Attribut `form` im Shadow Tree). `cross-origin-objects.html` endete
+schon vorher mit vollem Heap: Jeder ihrer Testblöcke lädt alle sieben
+Frames neu, mit den Unterframes 22 Realms, und Realms alter Fenster gibt
+der Speicher noch nicht frei (siehe unten bei
+`location-protocol-setter-non-broken.html`). Mit `ShadowRoot` ist jeder
+Realm etwas größer, und der Heap ist einen Block früher voll: 30 statt 33
+Untertests laufen, bestanden sind weiter 4. Mit dem ersten Stand von 22a
+endete auch `euckr-encode-form-errors-han.html` wieder mit ERROR; die
+Ursache lag in mb-js, und 22a behebt sie (siehe unten). Ohne `encoding`
+und die Reflexionstests bestehen 19.900 von 39.905 Untertests (49,9 %);
+in den achtzehn Bereichen von vorher sind es 19.076 von 27.043 (70,5 %),
+mit beiden 1.219.310 von 1.228.209, Harness OK in 2.629 Dateien.
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum
@@ -533,7 +569,9 @@ Der Release-Build brauchte am 9.12.2026 für alle 2.745 Dateien gut zwei Minuten
 auf einer Maschine mit vier Kernen. Seit 21b braucht `encoding/` allein
 knapp fünf Minuten, fast alles in den Dateien `legacy-mb-*` mit bis zu
 23.000 Untertests je Datei; die Harness braucht je Untertest knapp eine
-Millisekunde, eine Seite mit 16.000 leeren Untertests zwölf Sekunden. Von den Dateien ist die Harness in
+Millisekunde, eine Seite mit 16.000 leeren Untertests zwölf Sekunden. Mit
+den beiden Bereichen aus 22a dauerte der ganze Lauf am 16.12.2026 gut
+sechs Minuten. Von den Dateien ist die Harness in
 508 TIMEOUT und in 303 ERROR. Die meisten Dateien mit TIMEOUT warten auf
 Dateien in Frames oder auf Navigation, brauchen Programme des Servers
 (`*.py`) oder testdriver.js für Eingaben. Die
@@ -954,7 +992,14 @@ letzten vollen Sammlung, und je nachdem, wann diese zuletzt lief,
 scheiterte auch eine winzige (hier die Flags eines regulären Ausdrucks).
 Seit 21c-2 sammelt die Prüfung erst voll, bevor sie scheitert, wie jede
 Anforderung im Heap; ein Test in `mb-js`
-(`strings_fit_after_dead_cells_are_collected`) prüft das. Die Datei
+(`strings_fit_after_dead_cells_are_collected`) prüft das. Mit dem ersten
+Stand von 22a, dessen Realms etwas größer sind, scheiterte sie wieder,
+diesmal in `join()`: Die Puffer in Rust, aus denen `Array.prototype.join`,
+`toBase64()` und `toHex()` ihre Zeichenketten bauen, prüften noch gegen
+alle belegten Zellen. Seit 22a sammeln auch sie erst voll
+(`join_and_to_hex_fit_after_dead_cells_are_collected`). So rechnen noch
+die Rahmen für den Speicher regulärer Ausdrücke und von
+BigInt-Rechnungen; das folgt in einem eigenen Schritt. Die Datei
 bleibt ein Kandidat für Varianten. In den übrigen 48 Dateien bestehen 11.567 von 12.117 Untertests,
 die Tests von `TextDecoder` und `TextEncoder` selbst bis auf diese: 72
 brauchen `SharedArrayBuffer`, den die Seiten nicht haben, weil sie nicht

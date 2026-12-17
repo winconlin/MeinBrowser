@@ -72,6 +72,7 @@
 
 use mb_js::agent::{Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
+use mb_js::compare::is_strictly_equal;
 use mb_js::heap::{Local, Scope};
 use mb_js::operations::create_array_from_list;
 use mb_js::platform::idl::{self, Integer};
@@ -98,7 +99,9 @@ pub(crate) const TYPE: usize = 1;
 pub(crate) const TARGET: usize = 2;
 pub(crate) const CURRENT_TARGET: usize = 3;
 const TIME_STAMP: usize = 4;
-/// Die Aufrufziele des Pfads während des Versands, sonst *undefined*.
+/// Der Pfad während des Versands, sonst *undefined*: eine Zelle mit
+/// [`PATH_STRIDE`] Feldern je Eintrag (DOM: *struct*), siehe
+/// [`PATH_INVOCATION_TARGET`] bis [`PATH_FLAGS`].
 pub(crate) const PATH: usize = 5;
 // `ErrorEvent`
 const MESSAGE: usize = 6;
@@ -112,6 +115,24 @@ const REASON: usize = 7;
 /// So viele Felder hat die Zelle; die ab 6 gehören den Unterklassen, auch
 /// denen in [`super::ui_events`].
 pub(crate) const FIELDS: usize = 21;
+
+// Die Felder eines Eintrags im Pfad.
+/// *invocation target*
+pub(crate) const PATH_INVOCATION_TARGET: usize = 0;
+/// *shadow-adjusted target*, sonst *null*.
+pub(crate) const PATH_ADJUSTED_TARGET: usize = 1;
+/// *relatedTarget*, sonst *null*.
+pub(crate) const PATH_RELATED_TARGET: usize = 2;
+/// Die Bits [`IN_SHADOW_TREE`], [`ROOT_OF_CLOSED_TREE`] und
+/// [`SLOT_IN_CLOSED_TREE`] als ganze Zahl.
+pub(crate) const PATH_FLAGS: usize = 3;
+pub(crate) const PATH_STRIDE: usize = 4;
+/// *invocation-target-in-shadow-tree*
+pub(crate) const IN_SHADOW_TREE: i32 = 1;
+/// *root-of-closed-tree*
+pub(crate) const ROOT_OF_CLOSED_TREE: i32 = 1 << 1;
+/// *slot-in-closed-tree*
+pub(crate) const SLOT_IN_CLOSED_TREE: i32 = 1 << 2;
 
 // Die Flags (DOM, Abschnitt 2.2), dazu `bubbles`, `cancelable` und
 // `isTrusted`.
@@ -669,8 +690,9 @@ fn get_time_stamp<'s>(
 
 // Operationen
 
-/// `composedPath()`: Ohne Shadow Trees sind das die Aufrufziele des Pfads
-/// in seiner Reihenfolge, außerhalb des Versands nichts.
+/// `composedPath()` (DOM, Abschnitt 2.2): die Aufrufziele des Pfads um das
+/// aktuelle Ziel herum, ohne die in geschlossenen Shadow Trees, in die das
+/// aktuelle Ziel nicht hineinsieht; außerhalb des Versands nichts.
 fn composed_path<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -678,11 +700,70 @@ fn composed_path<'s>(
 ) -> Completion<Local<'s>> {
     let record = this_record(agent, scope, call, &EVENT)?;
     let path = cell_get(agent, scope, record, PATH);
-    spend_nodes(agent, cell_len(agent, path))?;
-    let targets: Vec<Local<'_>> = (0..cell_len(agent, path))
-        .map(|index| cell_get(agent, scope, path, index))
-        .collect();
-    create_array_from_list(agent, scope, call.realm, &targets)
+    let size = cell_len(agent, path) / PATH_STRIDE;
+    spend_nodes(agent, size)?;
+    if size == 0 {
+        return create_array_from_list(agent, scope, call.realm, &[]);
+    }
+    let flags = |index: usize| cell_int(agent, path, index * PATH_STRIDE + PATH_FLAGS);
+    let invocation = |index: usize| {
+        cell_get(
+            agent,
+            scope,
+            path,
+            index * PATH_STRIDE + PATH_INVOCATION_TARGET,
+        )
+    };
+    let current_target = cell_get(agent, scope, record, CURRENT_TARGET);
+    // Schritte 7 bis 10: die Stelle des aktuellen Ziels und wie tief es in
+    // geschlossenen Bäumen steckt.
+    let mut current_index = 0;
+    let mut current_level: i64 = 0;
+    for index in (0..size).rev() {
+        if flags(index) & ROOT_OF_CLOSED_TREE != 0 {
+            current_level += 1;
+        }
+        let heap = agent.heap();
+        if is_strictly_equal(heap, heap.get(invocation(index)), heap.get(current_target)) {
+            current_index = index;
+            break;
+        }
+        if flags(index) & SLOT_IN_CLOSED_TREE != 0 {
+            current_level -= 1;
+        }
+    }
+    // Schritte 11 bis 13: nach innen.
+    let mut before = Vec::new();
+    let (mut level, mut max_level) = (current_level, current_level);
+    for index in (0..current_index).rev() {
+        if flags(index) & ROOT_OF_CLOSED_TREE != 0 {
+            level += 1;
+        }
+        if level <= max_level {
+            before.push(invocation(index));
+        }
+        if flags(index) & SLOT_IN_CLOSED_TREE != 0 {
+            level -= 1;
+            max_level = max_level.min(level);
+        }
+    }
+    before.reverse();
+    before.push(current_target);
+    // Schritte 14 bis 16: nach außen.
+    let (mut level, mut max_level) = (current_level, current_level);
+    for index in current_index.saturating_add(1)..size {
+        if flags(index) & SLOT_IN_CLOSED_TREE != 0 {
+            level += 1;
+        }
+        if level <= max_level {
+            before.push(invocation(index));
+        }
+        if flags(index) & ROOT_OF_CLOSED_TREE != 0 {
+            level -= 1;
+            max_level = max_level.min(level);
+        }
+    }
+    create_array_from_list(agent, scope, call.realm, &before)
 }
 
 fn stop_propagation<'s>(

@@ -47,7 +47,7 @@
 
 use std::rc::Rc;
 
-use mb_dom::NodeKind;
+use mb_dom::{Document, NodeId, NodeKind, ShadowRootMode};
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::compare::{is_strictly_equal, same_value};
@@ -65,7 +65,7 @@ use super::activation::{self, Activation};
 use super::event::{self, EVENT, Phase};
 use super::event_handlers;
 use super::node::{node_of, wrap};
-use super::ui_events::MOUSE_EVENT;
+use super::ui_events::{self, MOUSE_EVENT};
 use super::window::{CURRENT_EVENT, WINDOW};
 use super::{
     boolean, cell_get, cell_int, cell_len, cell_set, cell_set_int, entry, interface_object,
@@ -559,7 +559,9 @@ fn dispatch_event<'s>(
 }
 
 /// *get the parent* eines Ziels (DOM, Abschnitt 2.7; HTML für `Document`):
-/// für einen Knoten sein Elternknoten, für ein Dokument mit
+/// für einen Knoten sein Elternknoten; für einen Shadow Root sein Host,
+/// außer das Ereignis ist nicht *composed* und der Shadow Root ist die
+/// Wurzel des ersten Ziels (`first_root`); für ein Dokument mit
 /// Browsing-Kontext der `WindowProxy` seines Fensters, außer bei `load`;
 /// sonst nichts.
 fn get_the_parent<'s>(
@@ -568,26 +570,142 @@ fn get_the_parent<'s>(
     host: &WindowHost,
     target: Local<'_>,
     is_load: bool,
-) -> Completion<Option<Local<'s>>> {
+    composed: bool,
+    first_root: Option<NodeId>,
+) -> Completion<Option<(Local<'s>, Option<NodeId>)>> {
     let Some(node) = node_of(agent, scope, target) else {
         return Ok(None);
     };
     let (parent, is_document) = {
         let document = host.document.borrow();
-        (
-            document.parent(node),
-            document.kind(node) == Some(NodeKind::Document),
-        )
+        let parent = document.parent(node).or_else(|| {
+            document
+                .shadow_host(node)
+                .filter(|_| composed || first_root != Some(node))
+        });
+        (parent, document.kind(node) == Some(NodeKind::Document))
     };
     match parent {
-        Some(parent) => wrap(agent, scope, host, parent).map(Some),
+        Some(parent) => Ok(Some((wrap(agent, scope, host, parent)?, Some(parent)))),
         None if is_document && !is_load => {
             let window = host
                 .window_of_document(node)
                 .filter(|window| window.is_active());
-            Ok(window.map(|window| agent.global_this(scope, window.realm)))
+            Ok(window.map(|window| (agent.global_this(scope, window.realm), None)))
         }
         None => Ok(None),
+    }
+}
+
+/// Die Bäume über einem Knoten, von außen nach innen: zuerst die Wurzel
+/// seines Dokuments oder losgelösten Baums, zuletzt die seines eigenen
+/// Baums; zu jeder Wurzel der Knoten, wie ihn dieser Baum sieht (`node`,
+/// *retarget* bis dorthin). Eine Wurzel steht immer auf derselben Stufe;
+/// eine Wurzel ist also genau dann ein *shadow-including inclusive
+/// ancestor* eines anderen Knotens, wenn sie auf ihrer Stufe auch in
+/// dessen Liste steht. Der Weg kostet die Tiefe über alle Shadow Trees
+/// ([`mb_dom::Document::measure_ancestors`]).
+fn tree_levels(document: &Document, node: NodeId) -> Vec<(NodeId, NodeId)> {
+    let mut levels = Vec::new();
+    let mut current = node;
+    loop {
+        let root = document.root_of(current);
+        levels.push((root, current));
+        match document.shadow_host(root) {
+            Some(host) => current = host,
+            None => break,
+        }
+    }
+    levels.reverse();
+    levels
+}
+
+/// Wie viele Stufen zweier Listen aus [`tree_levels`] von außen her
+/// dieselbe Wurzel haben.
+fn shared_levels(related: &[(NodeId, NodeId)], chain: &[NodeId]) -> usize {
+    related
+        .iter()
+        .zip(chain)
+        .take_while(|((root, _), other)| root == *other)
+        .count()
+}
+
+/// *retarget* des `relatedTarget` (DOM, Abschnitt 4.8.1) gegen ein Ziel,
+/// mit dem die Liste `levels` des `relatedTarget` `shared` Stufen teilt:
+/// Der Knoten auf der innersten gemeinsamen Stufe, ohne gemeinsame Stufe
+/// (ein Fenster, ein anderer Baum) der auf der äußersten. Was kein Knoten
+/// ist, bleibt.
+fn retarget_related<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    original: Option<Local<'s>>,
+    levels: Option<&[(NodeId, NodeId)]>,
+    shared: usize,
+) -> Completion<Option<Local<'s>>> {
+    let (Some(original), Some(levels)) = (original, levels) else {
+        return Ok(original);
+    };
+    let last = levels.len().saturating_sub(1);
+    let index = shared.saturating_sub(1).min(last);
+    match levels.get(index) {
+        Some(&(_, node)) if index < last => wrap(agent, scope, host, node).map(Some),
+        _ => Ok(Some(original)),
+    }
+}
+
+/// Ob zwei Werte dasselbe Objekt sind.
+fn same_object(agent: &Agent, a: Local<'_>, b: Local<'_>) -> bool {
+    let heap = agent.heap();
+    is_strictly_equal(heap, heap.get(a), heap.get(b))
+}
+
+/// Ein Eintrag des Ereignispfads (DOM: *struct*, ohne die Berührungsziele,
+/// die es ohne `TouchEvent` nicht gibt).
+struct PathEntry<'s> {
+    invocation: Local<'s>,
+    adjusted: Option<Local<'s>>,
+    related: Option<Local<'s>>,
+    flags: i32,
+}
+
+/// *append to an event path*: Die Bits für Shadow Trees ergeben sich aus
+/// dem Aufrufziel und den Wurzeln über ihm (`chain`, siehe
+/// [`tree_levels`]).
+#[allow(clippy::too_many_arguments)]
+fn path_entry<'s>(
+    host: &WindowHost,
+    invocation: Local<'s>,
+    node: Option<NodeId>,
+    chain: &[NodeId],
+    adjusted: Option<Local<'s>>,
+    related: Option<Local<'s>>,
+    slot_in_closed_tree: bool,
+) -> PathEntry<'s> {
+    let mut flags = 0;
+    if let Some(node) = node {
+        let document = host.document.borrow();
+        if chain
+            .last()
+            .is_some_and(|&root| document.is_shadow_root(root))
+        {
+            flags |= event::IN_SHADOW_TREE;
+        }
+        if document
+            .shadow_root_data(node)
+            .is_some_and(|shadow| shadow.mode == ShadowRootMode::Closed)
+        {
+            flags |= event::ROOT_OF_CLOSED_TREE;
+        }
+    }
+    if slot_in_closed_tree {
+        flags |= event::SLOT_IN_CLOSED_TREE;
+    }
+    PathEntry {
+        invocation,
+        adjusted,
+        related,
+        flags,
     }
 }
 
@@ -627,13 +745,15 @@ pub(crate) fn relevant_realm(
     }
 }
 
-/// *dispatch* (DOM, Abschnitt 2.9) ohne Shadow Trees, `relatedTarget` und
-/// Berührungsziele: den Pfad bauen, erst von außen nach innen (Capture),
-/// dann von innen nach außen (Bubble) die Listener aufrufen, zuletzt
-/// aufräumen. Ein `click` als `MouseEvent` aktiviert dabei das Ziel oder
-/// einen Vorfahren ([`activation`]). Mit `legacy_target_override` ist
-/// `target` das Fenster und `event.target` sein Dokument (für `load`).
-/// Gibt zurück, ob das Ereignis nicht abgebrochen wurde.
+/// *dispatch* (DOM, Abschnitt 2.9) ohne Berührungsziele und Slots: den
+/// Pfad über Shadow Trees hinweg bauen, mit den Zielen und
+/// `relatedTarget` so, wie sie jeder Eintrag sieht (*retarget*), erst von
+/// außen nach innen (Capture), dann von innen nach außen (Bubble) die
+/// Listener aufrufen, zuletzt aufräumen. Ein `click` als `MouseEvent`
+/// aktiviert dabei das Ziel oder einen Vorfahren ([`activation`]). Mit
+/// `legacy_target_override` ist `target` das Fenster und `event.target`
+/// sein Dokument (für `load`). Gibt zurück, ob das Ereignis nicht
+/// abgebrochen wurde.
 pub(crate) fn dispatch(
     agent: &mut Agent,
     scope: &Scope,
@@ -646,6 +766,7 @@ pub(crate) fn dispatch(
     let record = event::record(agent, scope, event);
     event::update_flags(agent, record, event::DISPATCH, 0);
     let mut activated = None;
+    let mut clear_targets = false;
     let result = dispatch_steps(
         agent,
         scope,
@@ -655,8 +776,9 @@ pub(crate) fn dispatch(
         target,
         legacy_target_override,
         &mut activated,
+        &mut clear_targets,
     );
-    // Schritte 6 bis 9, auch wenn die Task abbricht.
+    // Schritte 7 bis 11, auch wenn die Task abbricht.
     event::set_phase(agent, record, Phase::None);
     let null = super::null(agent, scope);
     cell_set(agent, record, event::CURRENT_TARGET, null);
@@ -668,9 +790,13 @@ pub(crate) fn dispatch(
         0,
         event::DISPATCH | event::STOP_PROPAGATION | event::STOP_IMMEDIATE_PROPAGATION,
     );
+    if clear_targets {
+        cell_set(agent, record, event::TARGET, null);
+        ui_events::set_related_target(agent, event, record, null);
+    }
     result?;
     let canceled = event::flags(agent, record) & event::CANCELED != 0;
-    // Schritt 11: das Aktivierungsverhalten oder sein Rückgängigmachen.
+    // Schritt 12: das Aktivierungsverhalten oder sein Rückgängigmachen.
     if let Some(activated) = activated {
         activation::finish(agent, scope, host, &activated, canceled)?;
     }
@@ -687,6 +813,7 @@ fn dispatch_steps(
     target: Local<'_>,
     legacy_target_override: bool,
     activated: &mut Option<Activation>,
+    clear_targets: &mut bool,
 ) -> Completion<()> {
     let target_override = match window_id(agent, scope, target).and_then(|id| host.window(id)) {
         Some(window) if legacy_target_override => wrap(agent, scope, host, window.document())?,
@@ -704,54 +831,223 @@ fn dispatch_steps(
             .iter()
             .copied()
             .eq("load".encode_utf16());
-    if let Some(node) = node_of(agent, scope, target) {
-        let document = host.document.borrow();
-        measure(agent, |work| document.measure_ancestors(node, work))?;
+    let target_node = node_of(agent, scope, target);
+    if let Some(node) = target_node {
+        // Der Pfad ist höchstens so lang wie die Vorfahren über alle Shadow
+        // Trees, dazu Dokument und Fenster. Jeder Eintrag kostet einen
+        // Schritt (zwei Aufrufe mit Ziel, `relatedTarget` und der Liste der
+        // Listener), mehr als ein Knoten auf einem bloßen Weg nach oben.
+        let depth = {
+            let document = host.document.borrow();
+            measure(agent, |work| document.measure_ancestors(node, work))?
+        };
+        agent.spend_host_steps(u64::try_from(depth).unwrap_or(u64::MAX))?;
     }
-    let mut path = vec![target];
-    let mut parent = get_the_parent(agent, scope, host, target, is_load)?;
-    while let Some(next) = parent {
-        path.push(next);
-        parent = get_the_parent(agent, scope, host, next, is_load)?;
+    let flags = event::flags(agent, record);
+    let composed = flags & event::COMPOSED != 0;
+    let bubbles = flags & event::BUBBLES != 0;
+    // Schritte 4 bis 6. Wer zu welchem Baum gehört, folgt aus den Wurzeln
+    // über dem Ziel (`chain`) und über dem `relatedTarget`; beide Listen
+    // entstehen einmal, danach ändert ein Schritt sie nur am inneren Ende.
+    // So kostet der Pfad die Tiefe über alle Shadow Trees, nicht ihr
+    // Quadrat.
+    let mut chain: Vec<NodeId> = match target_node {
+        Some(node) => tree_levels(&host.document.borrow(), node)
+            .into_iter()
+            .map(|(root, _)| root)
+            .collect(),
+        None => Vec::new(),
+    };
+    let original_related = ui_events::related_target(agent, scope, event, record);
+    let related_levels = match original_related.and_then(|value| node_of(agent, scope, value)) {
+        Some(node) => {
+            let document = host.document.borrow();
+            measure(agent, |work| document.measure_ancestors(node, work))?;
+            Some(tree_levels(&document, node))
+        }
+        None => None,
+    };
+    let mut shared = related_levels
+        .as_deref()
+        .map_or(0, |levels| shared_levels(levels, &chain));
+    let related = retarget_related(
+        agent,
+        scope,
+        host,
+        original_related,
+        related_levels.as_deref(),
+        shared,
+    )?;
+    let target_is_related = related.is_some_and(|related| same_object(agent, related, target));
+    let target_is_original =
+        original_related.is_some_and(|original| same_object(agent, original, target));
+    if target_is_related && !target_is_original {
+        return Ok(());
     }
-    let cell = new_cell(agent, scope, path.len())?;
-    for (index, &item) in path.iter().enumerate() {
-        cell_set(agent, cell, index, item);
+    let first_root = chain.last().copied();
+    let mut path = vec![path_entry(
+        host,
+        target,
+        target_node,
+        &chain,
+        Some(target_override),
+        related,
+        false,
+    )];
+    let is_activation = is_activation_event(agent, event, event_type);
+    let mut activation_target = None;
+    if is_activation && let Some(node) = target_node {
+        activation_target = activation::behavior(&host.document.borrow(), node).map(|b| (node, b));
     }
-    cell_set(agent, record, event::PATH, cell);
-    // Schritte 5.3, 5.4 und 5.9.3.1: das Ziel der Aktivierung, dann sein
-    // *legacy-pre-activation behavior*.
-    if is_activation_event(agent, event, event_type) {
-        let bubbles = event::flags(agent, record) & event::BUBBLES != 0;
-        for (index, &item) in path.iter().enumerate() {
-            if index > 0 && !bubbles {
-                break;
-            }
-            let Some(node) = node_of(agent, scope, item) else {
-                continue;
-            };
-            let found = activation::behavior(&host.document.borrow(), node);
-            if let Some(found) = found {
-                *activated = Some(activation::pre_activation(agent, host, node, found)?);
-                break;
+    // Schritt 6.9: die Elternziele. `current` ist das Ziel, wie es der
+    // Baum des gerade angehängten Eintrags sieht; `current_level` ist die
+    // Stufe seiner Wurzel und die Wurzel selbst.
+    let mut current_level = chain.len().checked_sub(1).zip(first_root);
+    let mut previous = target_node;
+    let mut parent = get_the_parent(agent, scope, host, target, is_load, composed, first_root)?;
+    while let Some((next, next_node)) = parent {
+        {
+            let document = host.document.borrow();
+            match next_node {
+                // Ein Elternknoten liegt im selben Baum.
+                Some(node) if previous.and_then(|p| document.parent(p)) == Some(node) => {}
+                // Vom Shadow Root zum Host: eine Stufe weiter außen.
+                Some(node) if previous.and_then(|p| document.shadow_host(p)) == Some(node) => {
+                    chain.pop();
+                    shared = shared.min(chain.len());
+                }
+                Some(node) => {
+                    measure(agent, |work| document.measure_ancestors(node, work))?;
+                    chain = tree_levels(&document, node)
+                        .into_iter()
+                        .map(|(root, _)| root)
+                        .collect();
+                    shared = related_levels
+                        .as_deref()
+                        .map_or(0, |levels| shared_levels(levels, &chain));
+                }
+                None => {
+                    chain.clear();
+                    shared = 0;
+                }
             }
         }
+        previous = next_node;
+        let related = retarget_related(
+            agent,
+            scope,
+            host,
+            original_related,
+            related_levels.as_deref(),
+            shared,
+        )?;
+        let same_tree = match next_node {
+            Some(_) => current_level.is_some_and(|(level, root)| chain.get(level) == Some(&root)),
+            None => window_id(agent, scope, next).is_some(),
+        };
+        let behavior = next_node.filter(|_| is_activation).and_then(|node| {
+            activation::behavior(&host.document.borrow(), node).map(|found| (node, found))
+        });
+        if same_tree {
+            if is_activation && bubbles && activation_target.is_none() {
+                activation_target = behavior;
+            }
+            path.push(path_entry(
+                host, next, next_node, &chain, None, related, false,
+            ));
+        } else if related.is_some_and(|related| same_object(agent, related, next)) {
+            break;
+        } else {
+            current_level = chain.len().checked_sub(1).zip(chain.last().copied());
+            if is_activation && activation_target.is_none() {
+                activation_target = behavior;
+            }
+            path.push(path_entry(
+                host,
+                next,
+                next_node,
+                &chain,
+                Some(next),
+                related,
+                false,
+            ));
+        }
+        parent = get_the_parent(agent, scope, host, next, is_load, composed, first_root)?;
     }
-    // *invoke*, Schritt 1: Ohne Shadow Trees ist das Ziel immer das des
-    // ersten Eintrags.
-    cell_set(agent, record, event::TARGET, target_override);
-    for (index, &item) in path.iter().enumerate().rev() {
-        let phase = if index == 0 {
+    // Schritte 6.10 und 6.11: Liegen Ziel oder `relatedTarget` am Ende
+    // noch in einem Shadow Tree, sieht sie nach dem Versand niemand.
+    if let Some(last) = path.iter().rev().find(|entry| entry.adjusted.is_some()) {
+        let document = host.document.borrow();
+        let in_shadow = |value: Option<Local<'_>>| {
+            value
+                .and_then(|value| node_of(agent, scope, value))
+                .is_some_and(|node| document.is_shadow_root(document.root_of(node)))
+        };
+        *clear_targets = in_shadow(last.adjusted) || in_shadow(last.related);
+    }
+    let cell = new_cell(agent, scope, path.len().saturating_mul(event::PATH_STRIDE))?;
+    let null = super::null(agent, scope);
+    for (index, entry) in path.iter().enumerate() {
+        let base = index * event::PATH_STRIDE;
+        cell_set(
+            agent,
+            cell,
+            base + event::PATH_INVOCATION_TARGET,
+            entry.invocation,
+        );
+        cell_set(
+            agent,
+            cell,
+            base + event::PATH_ADJUSTED_TARGET,
+            entry.adjusted.unwrap_or(null),
+        );
+        cell_set(
+            agent,
+            cell,
+            base + event::PATH_RELATED_TARGET,
+            entry.related.unwrap_or(null),
+        );
+        cell_set_int(agent, cell, base + event::PATH_FLAGS, entry.flags);
+    }
+    cell_set(agent, record, event::PATH, cell);
+    // Schritt 6.12: das *legacy-pre-activation behavior*.
+    if let Some((node, found)) = activation_target {
+        *activated = Some(activation::pre_activation(agent, host, node, found)?);
+    }
+    // Ob es ein `relatedTarget` gibt, steht für den ganzen Versand fest.
+    let has_related = ui_events::has_related_target(agent, event);
+    // *invoke*, Schritt 1: das Ziel des letzten Eintrags bis hier, der
+    // eines hat.
+    let mut targets = Vec::with_capacity(path.len());
+    let mut last_target = target_override;
+    for entry in &path {
+        if let Some(adjusted) = entry.adjusted {
+            last_target = adjusted;
+        }
+        targets.push(last_target);
+    }
+    for (index, entry) in path.iter().enumerate().rev() {
+        let phase = if entry.adjusted.is_some() {
             Phase::AtTarget
         } else {
             Phase::Capturing
         };
         event::set_phase(agent, record, phase);
-        invoke(agent, scope, host, event, record, event_type, item, true)?;
+        invoke(
+            agent,
+            scope,
+            host,
+            event,
+            record,
+            event_type,
+            entry,
+            targets[index],
+            has_related,
+            true,
+        )?;
     }
-    let bubbles = event::flags(agent, record) & event::BUBBLES != 0;
-    for (index, &item) in path.iter().enumerate() {
-        let phase = if index == 0 {
+    for (index, entry) in path.iter().enumerate() {
+        let phase = if entry.adjusted.is_some() {
             Phase::AtTarget
         } else if bubbles {
             Phase::Bubbling
@@ -759,7 +1055,18 @@ fn dispatch_steps(
             continue;
         };
         event::set_phase(agent, record, phase);
-        invoke(agent, scope, host, event, record, event_type, item, false)?;
+        invoke(
+            agent,
+            scope,
+            host,
+            event,
+            record,
+            event_type,
+            entry,
+            targets[index],
+            has_related,
+            false,
+        )?;
     }
     Ok(())
 }
@@ -778,7 +1085,8 @@ fn is_activation_event(agent: &Agent, event: Local<'_>, event_type: Local<'_>) -
         .eq("click".encode_utf16())
 }
 
-/// *invoke* und *inner invoke* für einen Eintrag des Pfads.
+/// *invoke* und *inner invoke* für einen Eintrag des Pfads, mit `target`
+/// als Ziel, wie es der Eintrag sieht.
 #[allow(clippy::too_many_arguments)]
 fn invoke(
     agent: &mut Agent,
@@ -787,12 +1095,21 @@ fn invoke(
     event: Local<'_>,
     record: Local<'_>,
     event_type: Local<'_>,
-    current: Local<'_>,
+    entry: &PathEntry<'_>,
+    target: Local<'_>,
+    has_related: bool,
     capturing: bool,
 ) -> Completion<()> {
+    cell_set(agent, record, event::TARGET, target);
+    if has_related {
+        let related = entry.related.unwrap_or_else(|| super::null(agent, scope));
+        ui_events::store_related_target(agent, record, related);
+    }
     if event::flags(agent, record) & event::STOP_PROPAGATION != 0 {
         return Ok(());
     }
+    let current = entry.invocation;
+    let in_shadow_tree = entry.flags & event::IN_SHADOW_TREE != 0;
     cell_set(agent, record, event::CURRENT_TARGET, current);
     let list = listeners(agent, scope, current);
     let count = usize::try_from(cell_int(agent, list, 0)).unwrap_or(0);
@@ -815,15 +1132,16 @@ fn invoke(
             remove_listener(agent, scope, current, listener)?;
         }
         // *inner invoke*, Schritte 8 bis 10: Das Fenster des Listeners
-        // merkt sich das Ereignis für `window.event`. Der Realm eines
-        // Handlers ist der seines Ziels.
+        // merkt sich das Ereignis für `window.event`, außer der Listener
+        // hängt in einem Shadow Tree. Der Realm eines Handlers ist der
+        // seines Ziels.
         let realm = if flags & HANDLER != 0 {
             relevant_realm(agent, scope, host, current)
         } else {
             let callback = cell_get(agent, scope, listener, LISTENER_CALLBACK);
             function_realm(agent, callback, host.top().realm)
         };
-        let global = Some(agent.global_object(scope, realm));
+        let global = (!in_shadow_tree).then(|| agent.global_object(scope, realm));
         let previous_event = global.map(|global| slot(agent, scope, global, CURRENT_EVENT));
         if let Some(global) = global {
             set_slot(agent, global, CURRENT_EVENT, event);

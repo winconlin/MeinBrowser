@@ -20,6 +20,7 @@ mod interaction;
 mod markup;
 mod messaging;
 mod navigation;
+mod shadow_trees;
 mod submission;
 mod token_lists;
 mod ui_events;

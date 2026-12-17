@@ -425,6 +425,16 @@ mod tests {
              InvalidStateError,TypeError,TypeError"
         );
 
+        // Shadow Trees: Ereignisse über die Grenze, Fokus mit
+        // `delegatesFocus`, `:host`, Kopien mit `clonable` und ein Skript im
+        // Shadow Tree ohne `currentScript` (Schritt 22a).
+        let mut page = seed("shadow-trees");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "h,8,h,a,d,false,p,true,40,,,body,NotSupportedError"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

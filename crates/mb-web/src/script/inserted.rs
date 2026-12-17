@@ -195,7 +195,12 @@ pub(super) fn run_classic(
     source: &[u16],
 ) -> Completion<()> {
     let realm = window.realm;
-    let old = window.current_script.replace(Some(element));
+    // In einem Shadow Tree bleibt `currentScript` *null*.
+    let current = {
+        let document = host.document.borrow();
+        (!document.is_shadow_root(document.root_of(element))).then_some(element)
+    };
+    let old = window.current_script.replace(current);
     let result = agent.evaluate_script(scope, realm, source).map(|_| ());
     window.current_script.set(old);
     match result {

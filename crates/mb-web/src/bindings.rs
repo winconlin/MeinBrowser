@@ -55,6 +55,7 @@ pub(crate) mod pair_list;
 pub(crate) mod parent_node;
 pub(crate) mod reflect;
 pub(crate) mod selectors;
+pub(crate) mod shadow_root;
 pub(crate) mod token_list;
 pub(crate) mod ui_events;
 pub(crate) mod url;

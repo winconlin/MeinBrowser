@@ -27,8 +27,11 @@
 //! wäre, wirft *InvalidStateError*. Die Setter parsen mit dem *XML
 //! fragment parsing algorithm*: Das Markup kommt zwischen Start- und
 //! End-Tag des Kontexts mit allen Namensräumen, die dort gelten, in ein
-//! neues Dokument; ein Fehler wirft *SyntaxError*. Shadow Roots gibt es
-//! noch nicht, also auch nicht ihr `innerHTML`.
+//! neues Dokument; ein Fehler wirft *SyntaxError*.
+//!
+//! `innerHTML` an einem `ShadowRoot` (seit 22a) serialisiert dessen Kinder
+//! und parst mit dem Host als Kontext. Ein Element serialisiert seinen
+//! Shadow Root hier nie mit; das tut erst `getHTML()` (22b).
 
 #![forbid(unsafe_code)]
 
@@ -48,6 +51,7 @@ use mb_xml::SerializeError;
 use super::dom_parsing::serialize_well_formed;
 use super::element::ELEMENT;
 use super::node::{charge_mutation, finish_mutation, node_argument, this_node, wrap_option};
+use super::shadow_root::SHADOW_ROOT;
 use super::{
     dom_string_value, entry, measure, require_arguments, spend_nodes, spend_units, throw_dom_error,
     to_dom_string, to_dom_string_null_empty,
@@ -61,6 +65,10 @@ const CHUNK: usize = 4096;
 
 pub(crate) static INNER_HTML_GETTER: Builtin = entry("get innerHTML", 0, get_inner_html);
 pub(crate) static INNER_HTML_SETTER: Builtin = entry("set innerHTML", 1, set_inner_html);
+pub(crate) static SHADOW_INNER_HTML_GETTER: Builtin =
+    entry("get innerHTML", 0, get_shadow_inner_html);
+pub(crate) static SHADOW_INNER_HTML_SETTER: Builtin =
+    entry("set innerHTML", 1, set_shadow_inner_html);
 pub(crate) static OUTER_HTML_GETTER: Builtin = entry("get outerHTML", 0, get_outer_html);
 pub(crate) static OUTER_HTML_SETTER: Builtin = entry("set outerHTML", 1, set_outer_html);
 
@@ -118,6 +126,25 @@ fn get_inner_html<'s>(
     call: &BuiltinCall<'_, '_>,
 ) -> Completion<Local<'s>> {
     let (host, node) = this_node(agent, scope, call, &ELEMENT)?;
+    let markup = serialize(
+        agent,
+        scope,
+        call,
+        &host,
+        node,
+        |document, work| document.serialize_children(node, true, work),
+        |document, work| mb_xml::serialize_children(document, node, true, work),
+    )?;
+    dom_string_value(agent, scope, &markup)
+}
+
+/// `innerHTML` an einem `ShadowRoot` lesen: seine Kinder.
+fn get_shadow_inner_html<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &SHADOW_ROOT)?;
     let markup = serialize(
         agent,
         scope,
@@ -423,6 +450,38 @@ fn set_inner_html<'s>(
         .document
         .borrow_mut()
         .replace_all(Some(fragment), target);
+    finish_mutation(agent, scope, &host)?;
+    match result {
+        Ok(()) => Ok(idl::undefined(agent, scope)),
+        Err(_) => Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            DomError::HierarchyRequest,
+        )),
+    }
+}
+
+/// `innerHTML` an einem `ShadowRoot` schreiben: Der Host ist der Kontext,
+/// das Fragment ersetzt alle Kinder des Shadow Root.
+fn set_shadow_inner_html<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, node) = this_node(agent, scope, call, &SHADOW_ROOT)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let markup = to_dom_string_null_empty(agent, scope, value)?;
+    let context = host.document.borrow().shadow_host(node);
+    let context = context.ok_or_else(|| throw_type_error(agent))?;
+    let fragment = parse_fragment(agent, scope, call, &host, context, &markup)?;
+    {
+        let document = host.document.borrow();
+        charge_mutation(agent, &document, node, Some(node))?;
+        charge_mutation(agent, &document, fragment, None)?;
+    }
+    let result = host.document.borrow_mut().replace_all(Some(fragment), node);
     finish_mutation(agent, scope, &host)?;
     match result {
         Ok(()) => Ok(idl::undefined(agent, scope)),
