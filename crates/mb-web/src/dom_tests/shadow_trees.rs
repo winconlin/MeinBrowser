@@ -321,6 +321,14 @@ fn focus_inside_shadow_trees() {
             ),
             // Liegt der Fokus schon im Host, bleibt er.
             ("c.focus(); d.focus(); nm(dr.activeElement)", "c"),
+            // `blur()` am Host nimmt den Fokus aus seinem Shadow Tree, auch
+            // über `document.activeElement`; ohne `delegatesFocus` nicht.
+            (
+                "d.blur(); var first = nm(document.activeElement); d.focus(); \
+                 document.activeElement.blur(); var second = nm(document.activeElement); \
+                 a.focus(); h.blur(); [first, second, nm(document.activeElement)].join()",
+                "body,body,h",
+            ),
             (
                 "e.remove(); out.focus(); d.focus(); nm(dr.activeElement)",
                 "c",
