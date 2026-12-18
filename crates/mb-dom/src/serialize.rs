@@ -1,11 +1,18 @@
 //! *HTML fragment serialization algorithm* (HTML, Abschnitt 13.3) für
-//! `innerHTML` und `outerHTML` in HTML-Dokumenten. Shadow Roots kommen
-//! nicht mit (das tut erst `getHTML()`, 22b), `is`-Werte noch nicht; der Durchlauf kommt ohne Rekursion aus und zählt seine
-//! Arbeit wie [`Document::measure_tree`].
+//! `innerHTML` und `outerHTML` in HTML-Dokumenten und für `getHTML()`.
+//! Shadow Roots kommen nur mit `getHTML()` mit
+//! ([`Document::serialize_children_with_shadows`]), als `template` mit
+//! `shadowrootmode` vor den Kindern ihres Host; das Attribut
+//! `shadowrootcustomelementregistry` fehlt, bis es Registries gibt (22e),
+//! ebenso `is`-Werte (22c). Der Durchlauf kommt ohne Rekursion aus und
+//! zählt seine Arbeit wie [`Document::measure_tree`].
+
+use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
 use crate::node_api::Tally;
+use crate::shadow::{ShadowRootMode, SlotAssignment};
 use crate::{Attribute, Document, Namespace, NodeId, Payload};
 
 /// Elemente aus HTML, die *serializes as void* sind: ohne Inhalt und ohne
@@ -33,8 +40,18 @@ const UNITS_PER_STEP: usize = 16;
 enum Step {
     /// Einen Knoten ausgeben, bei einem Element sein Start-Tag.
     Node(NodeId),
+    /// Einen Shadow Root als `template` mit `shadowrootmode` ausgeben.
+    Shadow(NodeId),
     /// Das End-Tag eines Elements.
     End(DomString),
+}
+
+/// Welche Shadow Roots herauskommen: mit `serializable` die, die
+/// *serializable* sind, dazu die in `roots` (`getHTML()` mit
+/// `serializableShadowRoots` und `shadowRoots`).
+struct Shadows<'r> {
+    serializable: bool,
+    roots: &'r BTreeSet<NodeId>,
 }
 
 /// Die Ausgabe mit ihrer Zählung.
@@ -93,21 +110,45 @@ impl Document {
     /// Die Kinder von `node` als HTML (*HTML fragment serialization
     /// algorithm*), für `innerHTML`; bei einem `template` die seines
     /// Inhalts. `scripting` sagt, ob Skripte laufen; dann ist der Text in
-    /// `noscript` roh. `None`, wenn `work` absagt.
+    /// `noscript` roh. Shadow Roots kommen nicht mit. `None`, wenn `work`
+    /// absagt.
     pub fn serialize_children(
         &self,
         node: NodeId,
         scripting: bool,
         work: &mut dyn FnMut(usize) -> bool,
     ) -> Option<DomString> {
+        self.serialize_children_with_shadows(node, scripting, false, &BTreeSet::new(), work)
+    }
+
+    /// Wie [`Document::serialize_children`], für `getHTML()`: Ein Shadow
+    /// Root von `node` oder eines Elements darunter kommt als `template`
+    /// mit `shadowrootmode` vor die Kinder seines Host, wenn `serializable`
+    /// gilt und er *serializable* ist oder wenn er in `shadow_roots` steht
+    /// (*serializableShadowRoots* und *shadowRoots*).
+    pub fn serialize_children_with_shadows(
+        &self,
+        node: NodeId,
+        scripting: bool,
+        serializable: bool,
+        shadow_roots: &BTreeSet<NodeId>,
+        work: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<DomString> {
         let mut tally = Tally::new(work);
         if self.serializes_as_void(node) {
             return Some(DomString::new());
         }
+        let shadows = Shadows {
+            serializable,
+            roots: shadow_roots,
+        };
         let parent = self.template_contents(node).unwrap_or(node);
         let mut steps: Vec<Step> = Vec::new();
         self.push_children(parent, &mut steps, &mut tally)?;
-        self.serialize_steps(steps, scripting, &mut tally)
+        if let Some(shadow) = self.shadow_to_serialize(parent, &shadows) {
+            steps.push(Step::Shadow(shadow));
+        }
+        self.serialize_steps(steps, scripting, &shadows, &mut tally)
     }
 
     /// `node` selbst samt Inhalt als HTML, für `outerHTML`: wie
@@ -120,7 +161,21 @@ impl Document {
         work: &mut dyn FnMut(usize) -> bool,
     ) -> Option<DomString> {
         let mut tally = Tally::new(work);
-        self.serialize_steps(vec![Step::Node(node)], scripting, &mut tally)
+        let shadows = Shadows {
+            serializable: false,
+            roots: &BTreeSet::new(),
+        };
+        self.serialize_steps(vec![Step::Node(node)], scripting, &shadows, &mut tally)
+    }
+
+    /// Der Shadow Root von `host`, wenn er nach `shadows` herauskommt.
+    fn shadow_to_serialize(&self, host: NodeId, shadows: &Shadows<'_>) -> Option<NodeId> {
+        let shadow = self.shadow_root(host)?;
+        let serializable = self
+            .shadow_root_data(shadow)
+            .is_some_and(|data| data.serializable);
+        ((shadows.serializable && serializable) || shadows.roots.contains(&shadow))
+            .then_some(shadow)
     }
 
     /// Legt die Kinder von `parent` umgekehrt auf den Stapel, damit das
@@ -146,6 +201,7 @@ impl Document {
         &self,
         mut steps: Vec<Step>,
         scripting: bool,
+        shadows: &Shadows<'_>,
         tally: &mut Tally<'_>,
     ) -> Option<DomString> {
         let mut output = Output {
@@ -158,6 +214,13 @@ impl Document {
                     output.push_str("</")?;
                     output.push_dom_string(&tag_name)?;
                     output.push_str(">")?;
+                    continue;
+                }
+                Step::Shadow(shadow) => {
+                    output.tally.visit()?;
+                    self.push_shadow_start(&mut output, shadow)?;
+                    steps.push(Step::End(DomString::from("template")));
+                    self.push_children(shadow, &mut steps, output.tally)?;
                     continue;
                 }
                 Step::Node(node) => node,
@@ -193,6 +256,10 @@ impl Document {
                     steps.push(Step::End(tag_name));
                     let parent = self.template_contents(node).unwrap_or(node);
                     self.push_children(parent, &mut steps, output.tally)?;
+                    // Der Shadow Root kommt vor den Kindern heraus.
+                    if let Some(shadow) = self.shadow_to_serialize(node, shadows) {
+                        steps.push(Step::Shadow(shadow));
+                    }
                 }
                 Some(Payload::Text(data) | Payload::CdataSection(data)) => {
                     let raw = self
@@ -233,6 +300,31 @@ impl Document {
         }
         output.tally.flush()?;
         Some(output.text)
+    }
+
+    /// Das Start-Tag des `template` für den Shadow Root `shadow`, mit den
+    /// Attributen in der Reihenfolge des Standards.
+    fn push_shadow_start(&self, output: &mut Output<'_, '_>, shadow: NodeId) -> Option<()> {
+        let data = self.shadow_root_data(shadow)?;
+        output.push_str("<template shadowrootmode=\"")?;
+        output.push_str(match data.mode {
+            ShadowRootMode::Open => "open",
+            ShadowRootMode::Closed => "closed",
+        })?;
+        output.push_str("\"")?;
+        if data.delegates_focus {
+            output.push_str(" shadowrootdelegatesfocus=\"\"")?;
+        }
+        if data.serializable {
+            output.push_str(" shadowrootserializable=\"\"")?;
+        }
+        if data.slot_assignment == SlotAssignment::Manual {
+            output.push_str(" shadowrootslotassignment=\"manual\"")?;
+        }
+        if data.clonable {
+            output.push_str(" shadowrootclonable=\"\"")?;
+        }
+        output.push_str(">")
     }
 
     /// *serialized name* eines Attributs: ohne Namensraum der lokale Name,
@@ -360,6 +452,91 @@ mod tests {
             Some(string(
                 "<svg xlink:href=\"#a\" xmlns=\"urn:y\" xml:lang=\"de\" p:q=\"1\"><x:y></x:y></svg>"
             ))
+        );
+    }
+
+    #[test]
+    fn shadow_roots_serialize_as_templates_before_the_children() {
+        use crate::{ShadowRoot, ShadowRootMode, SlotAssignment};
+
+        let mut document = Document::new();
+        let element = |document: &mut Document, name: &str| {
+            document.create_element(Some(Namespace::Html), string(name), Vec::new())
+        };
+        let wrapper = element(&mut document, "div");
+        let host = element(&mut document, "div");
+        let light = element(&mut document, "span");
+        document.append(wrapper, host).expect("einfügen");
+        document.append(host, light).expect("einfügen");
+        let shadow = document
+            .attach_shadow(
+                host,
+                ShadowRoot {
+                    delegates_focus: true,
+                    serializable: true,
+                    slot_assignment: SlotAssignment::Manual,
+                    clonable: true,
+                    ..ShadowRoot::new(ShadowRootMode::Open)
+                },
+            )
+            .expect("Shadow Root");
+        let inner = element(&mut document, "p");
+        document.append(shadow, inner).expect("einfügen");
+        let text = document.create_text(string("<"));
+        document.append(shadow, text).expect("einfügen");
+        let closed = document
+            .attach_shadow(inner, ShadowRoot::new(ShadowRootMode::Closed))
+            .expect("Shadow Root");
+        let slot = element(&mut document, "slot");
+        document.append(closed, slot).expect("einfügen");
+
+        let none = BTreeSet::new();
+        let with = |document: &Document, node, serializable, roots: &BTreeSet<NodeId>| {
+            document.serialize_children_with_shadows(node, true, serializable, roots, &mut free)
+        };
+        // Ohne Wunsch wie `innerHTML`.
+        assert_eq!(
+            with(&document, wrapper, false, &none),
+            document.serialize_children(wrapper, true, &mut free)
+        );
+        assert_eq!(
+            with(&document, wrapper, false, &none),
+            Some(string("<div><span></span></div>"))
+        );
+        // Der Shadow Root des Host selbst und die darunter, die
+        // *serializable* sind; der geschlossene nur, wenn er genannt ist.
+        let open = "<template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" \
+                    shadowrootserializable=\"\" shadowrootslotassignment=\"manual\" \
+                    shadowrootclonable=\"\">";
+        assert_eq!(
+            with(&document, wrapper, true, &none),
+            Some(string(&format!(
+                "<div>{open}<p></p>&lt;</template><span></span></div>"
+            )))
+        );
+        assert_eq!(
+            with(&document, host, true, &none),
+            Some(string(&format!(
+                "{open}<p></p>&lt;</template><span></span>"
+            )))
+        );
+        let roots = BTreeSet::from([shadow, closed]);
+        assert_eq!(
+            with(&document, wrapper, false, &roots),
+            Some(string(&format!(
+                "<div>{open}<p><template shadowrootmode=\"closed\"><slot></slot></template>\
+                 </p>&lt;</template><span></span></div>"
+            )))
+        );
+        // Am Shadow Root selbst nur seine Kinder.
+        assert_eq!(
+            with(&document, shadow, true, &none),
+            Some(string("<p></p>&lt;"))
+        );
+        // `outerHTML` lässt Shadow Roots weg.
+        assert_eq!(
+            document.serialize_outer(host, true, &mut free),
+            Some(string("<div><span></span></div>"))
         );
     }
 

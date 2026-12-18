@@ -15,7 +15,9 @@
 //! enum ShadowRootMode { "open", "closed" };
 //! enum SlotAssignmentMode { "manual", "named" };
 //! ShadowRoot includes DocumentOrShadowRoot; // activeElement, siehe `focus.rs`
-//! partial interface ShadowRoot {
+//! partial interface ShadowRoot { // siehe `markup.rs`
+//!   [CEReactions] undefined setHTMLUnsafe((TrustedHTML or DOMString) html, optional (SetHTMLUnsafeOptions or TrustedHTMLParserOptions) options = {});
+//!   DOMString getHTML(optional GetHTMLOptions options = {});
 //!   [CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) innerHTML;
 //! };
 //! partial interface Element {
@@ -32,9 +34,10 @@
 //! };
 //! ```
 //!
-//! Den Baum hält `mb-dom` (`shadow.rs`). `innerHTML` steht in `markup.rs`,
-//! Slots in `slots.rs`. Es fehlen `getHTML()` und `setHTMLUnsafe()`
-//! (22b), Custom Elements (22c) und eigene Registries (22e): Ein Wert für
+//! Den Baum hält `mb-dom` (`shadow.rs`). `innerHTML`, `getHTML()` und
+//! `setHTMLUnsafe()` stehen in `markup.rs`, Slots in `slots.rs`;
+//! deklarative Shadow Roots legt der HTML-Parser an (seit 22b). Es fehlen
+//! Custom Elements (22c) und eigene Registries (22e): Ein Wert für
 //! `customElementRegistry` außer *null* wirft einen TypeError, denn ein
 //! `CustomElementRegistry` gibt es noch nicht.
 
@@ -80,11 +83,17 @@ static ATTRIBUTES: [Attribute; 8] = [
     ),
 ];
 
+static OPERATIONS: [Builtin; 2] = [
+    entry("setHTMLUnsafe", 1, markup::set_shadow_html_unsafe),
+    entry("getHTML", 0, markup::get_shadow_html),
+];
+
 /// Die Schnittstelle `ShadowRoot`.
 pub(crate) static SHADOW_ROOT: Interface = Interface {
     parent: Some(&DOCUMENT_FRAGMENT),
     attributes: &ATTRIBUTES,
     mixin_attributes: &[&event_handlers::SHADOW_ROOT_OWN],
+    operations: &OPERATIONS,
     ..Interface::new("ShadowRoot", &OBJECT)
 };
 

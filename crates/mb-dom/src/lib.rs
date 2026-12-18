@@ -375,6 +375,8 @@ impl Default for Document {
 
 impl Document {
     /// Ein leeres Dokument; sein Dokumentknoten ist [`Document::root`].
+    /// Wie jedes Dokument, das eine Seite lädt, erlaubt er deklarative
+    /// Shadow Roots ([`Document::allows_declarative_shadow_roots`]).
     pub fn new() -> Document {
         let mut document = Document {
             generation: Vec::new(),
@@ -419,11 +421,9 @@ impl Document {
             mutation_observer_microtask_queued: false,
             slot_work: Cell::new(0),
         };
-        document.push_document(documents::DocumentData::new(
-            true,
-            ContentType::TextHtml,
-            false,
-        ));
+        let mut data = documents::DocumentData::new(true, ContentType::TextHtml, false);
+        data.allow_declarative_shadow_roots = true;
+        document.push_document(data);
         document
     }
 
@@ -683,6 +683,19 @@ impl Document {
 
     pub fn template_contents(&self, node: NodeId) -> Option<NodeId> {
         self.element(node)?.template_contents
+    }
+
+    /// Setzt den *template contents* des `template` `node` auf `contents`.
+    /// Das tut nur der Parser, wenn ein `template` einen deklarativen
+    /// Shadow Root anlegt: Was danach im `template` steht, kommt in den
+    /// Shadow Root, und das `template` selbst kommt nie in den Baum.
+    pub fn set_template_contents(&mut self, node: NodeId, contents: NodeId) {
+        if let Some(Payload::Element(data)) =
+            self.slot(node).and_then(|slot| self.payload.get_mut(slot))
+            && data.template_contents.is_some()
+        {
+            data.template_contents = Some(contents);
+        }
     }
 
     /// Der *host* eines Fragments, beim Template-Inhalt das `template`.

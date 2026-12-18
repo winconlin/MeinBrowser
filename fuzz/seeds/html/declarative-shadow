@@ -1,0 +1,1 @@
+<!doctype html><div><template shadowrootmode=open><p><template shadowrootmode=closed shadowrootdelegatesfocus>x</template></p><template shadowrootmode=open>y</template></template><table><template shadowrootmode=open></template></table><slot></slot></div>

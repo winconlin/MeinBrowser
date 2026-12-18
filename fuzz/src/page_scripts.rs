@@ -447,6 +447,20 @@ mod tests {
             "2,0,true,2,2,8,0,c:d,c:s,next"
         );
 
+        // Deklarative Shadow Roots aus dem Parser, `getHTML()` mit
+        // `serializableShadowRoots` und `shadowRoots`, `setHTMLUnsafe()`
+        // mit `runScripts` und mit `clonable`, `Document.parseHTMLUnsafe()`
+        // und `attachShadow()` mit anderem Modus (Schritt 22b).
+        let mut page = seed("declarative-shadow");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "manual,<template shadowrootmode=\"open\" shadowrootserializable=\"\" \
+             shadowrootslotassignment=\"manual\"><slot></slot><p></p></template><b>l</b>,\
+             <slot></slot><p></p>,7,2,s,<u>s</u>,p,\
+             <div><template shadowrootmode=\"open\">p</template></div>,NotSupportedError"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

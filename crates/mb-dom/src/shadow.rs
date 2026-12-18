@@ -7,10 +7,13 @@
 //! seinen Inhalt. Er hat keinen Elternknoten, ist also die Wurzel seines
 //! Baums. Sein Dokument ist das des Hosts.
 //!
-//! Slots stehen in `slots.rs`. Was noch fehlt: deklarative Shadow Roots
-//! im Parser (22b), Custom Elements (22c) und eigene Registries (22e),
-//! also auch die Teile von *attach a shadow root*, die nach einer
-//! Definition fragen.
+//! Slots stehen in `slots.rs`. Deklarative Shadow Roots legt der
+//! HTML-Parser mit [`Document::attach_shadow`] an und macht sie zum Inhalt
+//! ihres `template` ([`Document::set_template_contents`]); ob er das darf,
+//! sagt das Dokument ([`Document::allows_declarative_shadow_roots`]). Was
+//! noch fehlt: Custom Elements (22c) und eigene Registries (22e), also
+//! auch die Teile von *attach a shadow root*, die nach einer Definition
+//! fragen.
 
 use std::collections::BTreeSet;
 
