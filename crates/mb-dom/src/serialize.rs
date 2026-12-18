@@ -242,6 +242,17 @@ impl Document {
                     };
                     output.push_str("<")?;
                     output.push_dom_string(&tag_name)?;
+                    // Ein *is value* ohne Attribut `is` kommt als Attribut
+                    // vor den anderen heraus.
+                    if let Some(is) = self.is_value(node)
+                        && !element.attributes.iter().any(|attribute| {
+                            attribute.namespace.is_none() && attribute.local_name == "is"
+                        })
+                    {
+                        output.push_str(" is=\"")?;
+                        output.push_escaped(is, true)?;
+                        output.push_str("\"")?;
+                    }
                     for attribute in &element.attributes {
                         output.push_str(" ")?;
                         self.push_attribute_name(&mut output, attribute)?;

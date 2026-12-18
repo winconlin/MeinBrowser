@@ -369,6 +369,23 @@ fn headings() {
 }
 
 #[test]
+fn defined() {
+    let mut document =
+        document("<p id=a></p><x-b id=b></x-b><p is=x-c id=c></p><svg><x-d id=d></x-d></svg>");
+    // Ohne Definition sind nur Custom Elements und Elemente mit `is` nicht
+    // *defined*; außerhalb von HTML ist jedes Element *defined*.
+    assert_eq!(select(&document, ":defined[id]"), ["a", "d"]);
+    assert_eq!(select(&document, ":not(:defined)"), ["b", "c"]);
+    let b = document
+        .children(document.root())
+        .find_map(|html| document.last_child(html))
+        .and_then(|body| document.children(body).nth(1))
+        .expect("x-b");
+    document.set_custom_element_state(b, mb_dom::CustomElementState::Custom);
+    assert_eq!(select(&document, ":defined[id]"), ["a", "b", "d"]);
+}
+
+#[test]
 fn nesting_selector() {
     let specificities = |list: &SelectorList| -> Vec<(u32, u32, u32)> {
         list.selectors()

@@ -326,8 +326,8 @@ Algorithmen in `mb-dom/src/attributes.rs` zusammen, die Bindings stehen in
   desselben Elements ergeben einen), eine neue Version des Baums, damit
   Sammlungen neu rechnen, und die *attribute change steps* aus HTML für
   Attribute ohne Namensraum (`option` mit `selected` und `disabled`,
-  `script` mit `async` und `src`). Mutation Records und Custom Elements
-  gibt es noch nicht.
+  `script` mit `async` und `src`). Mutation Records und die Rückrufe der
+  Custom Elements (22c-2) gibt es noch nicht.
 - `id` und `className` spiegeln `id` und `class` (*reflect*).
 - `toggleAttribute` mit `undefined` als `force` verhält sich wie ohne
   (WebIDL, fehlendes optionales Argument).
@@ -1340,7 +1340,7 @@ mit dem Layout in M4.
 - **Anlegen.** `attachShadow(init)` liest `ShadowRootInit` in
   lexikographischer Reihenfolge; `mode` ist Pflicht, ein Wert für
   `customElementRegistry` außer *null* wirft einen TypeError, bis es
-  Registries gibt (22c). Nur HTML-Elemente mit einem der 18 Namen aus dem
+  eigene Registries gibt (22e). Nur HTML-Elemente mit einem der 18 Namen aus dem
   Standard (*valid shadow host name*) oder einem gültigen Namen für ein
   Custom Element bekommen einen, und nur einmal; sonst
   `NotSupportedError`. Ein deklarativer Shadow Root mit demselben Modus
@@ -1505,6 +1505,73 @@ und `bindings/dom_parsing.rs`.
 - **`template`.** `shadowRootSlotAssignment` spiegelt
   `shadowrootslotassignment` mit `named` für fehlende und ungültige
   Werte; die Attribute stehen in der Reihenfolge der IDL.
+
+## Custom Elements (22c-1)
+
+Seit 22c-1 gibt es Custom Elements (HTML, Abschnitt 4.13):
+`customElements` am Fenster mit `define()`, `get()`, `getName()`,
+`whenDefined()` und `upgrade()`, die Konstruktoren der HTML-Elemente
+([HTMLConstructor]), *create an element* in `createElement()` und
+`createElementNS()`, das Upgrade und die Reaktionen mit [CEReactions].
+Den Zustand eines Elements (*custom element state*, *is value*, seine
+Definition) hält mb-dom (`crates/mb-dom/src/custom.rs`), alles mit Werten
+aus JavaScript der Host (`bindings/custom_elements.rs`).
+
+- **Registries.** Jedes Fenster hat eine, am Knoten seines Dokuments.
+  Die Registry eines Elements ist die seines Dokuments; Dokumente ohne
+  Fenster haben keine, ihre Elemente werden nie aufgewertet. Eigene
+  Registries kommen mit 22e. Gültige Namen prüft mb-dom nach dem
+  aktuellen Standard (*valid element local name*), also auch mit
+  Zeichen wie `×` oder U+3000, die *PCENChar* nicht erlaubte; dasselbe
+  gilt für die Schnittstelle `HTMLElement` unbekannter Namen.
+- **`define()`** prüft Konstruktor, Name, `extends` und ob gerade eine
+  Definition liest, und liest dann `prototype`, die Rückrufe,
+  `observedAttributes` (nur mit `attributeChangedCallback`),
+  `disabledFeatures` und `formAssociated` mit den vier Rückrufen für
+  Formulare, in der Reihenfolge des Standards. `connectedMoveCallback`
+  liest es wie die WPT erst, wenn es `moveBefore()` gibt. Danach reiht es
+  ein Upgrade für jedes passende Element im Dokument ein, auch in Shadow
+  Trees, und erfüllt das Versprechen aus `whenDefined()`.
+- **Konstruktoren.** `new` an einer Unterklasse eines HTML-Elements legt
+  ein Element an, wenn der Konstruktor für diese Schnittstelle definiert
+  ist, und gibt sonst einen TypeError. Während eines Upgrades gibt der
+  Konstruktor das Element zurück, das aufgewertet wird; ein zweiter
+  Aufruf für dasselbe Element gibt einen TypeError. `HTMLMediaElement` und `HTMLUnknownElement` bleiben
+  ohne Konstruktor.
+- **`createElement()`.** Ein autonomes Custom Element entsteht
+  synchron durch seinen Konstruktor, der ein leeres Element ohne Eltern
+  im richtigen Dokument mit dem richtigen Namen liefern muss, sonst gibt
+  es einen `NotSupportedError`. Wirft der Konstruktor oder eine dieser
+  Prüfungen, wird der Fehler gemeldet, und `createElement()` gibt ein
+  `HTMLUnknownElement` im Zustand *failed* zurück. Ein angepasstes
+  eingebautes Element (`is`) wird sofort aufgewertet.
+- **Upgrade.** Ein Element im Zustand *undefined* oder *uncustomized*
+  bekommt seine Definition, reiht `attributeChangedCallback` für jedes
+  beobachtete Attribut und `connectedCallback` ein, wenn es im Dokument
+  ist, und ruft den Konstruktor. Wirft er, bleibt das Element *failed*,
+  seine Reaktionen fallen weg, und der Fehler geht an das Fenster des
+  Konstruktors. *try to upgrade* beim Einfügen ins Dokument und für
+  Kopien merkt sich mb-dom; mb-web schlägt die Definition gleich danach
+  nach, bevor eingefügte Skripte laufen. Elemente des Parsers kommen an
+  seiner nächsten Pause dran (das synchrone Anlegen im Parser kommt mit
+  22c-2). `:defined` passt auf Elemente in den Zuständen *uncustomized*
+  und *custom*.
+- **Reaktionen.** Die Bindings, die Elemente einfügen, kopieren oder
+  anlegen (`appendChild()` und Verwandte, `cloneNode()`,
+  `importNode()`, die Methoden aus `ParentNode` und `ChildNode`,
+  `innerHTML`, `outerHTML`, `insertAdjacentHTML()`, `setHTMLUnsafe()`,
+  `document.open()`, `write()`, `writeln()` und `close()`), laufen mit
+  einer eigenen *element queue* und rufen ihre Reaktionen danach auf,
+  auch wenn sie warfen. Ohne solche Queue kommt ein Element in die
+  *backup element queue*, die eine Mikroaufgabe abarbeitet.
+- **`attachShadow()`** wirft `NotSupportedError`, wenn die Definition
+  des Elements `"shadow"` in `disabledFeatures` hat.
+- **Kosten.** Eine Definition zählt mit 256 Bytes und 2 Bytes je
+  Codeeinheit ihrer Namen und beobachteten Attribute gegen
+  `Scripting::dom_bytes`, ein wartendes Versprechen aus `whenDefined()`
+  ebenso. Die Suche nach einem Konstruktor bezahlt jede Definition wie
+  einen Knoten, `define()` und `upgrade()` den Weg durch den Baum, das
+  Upgrade die Argumente für `attributeChangedCallback` nach ihrer Länge.
 
 ## Selektoren
 
@@ -1720,8 +1787,7 @@ Später oder auf anderen Spuren:
   eines Attributs in Fehlerberichten
 - `window.open`, also `document.open()` mit drei Argumenten
 - was die HTML-Elemente über ihre Attribute hinaus tun (siehe
-  [Spiegelnde Attribute](#spiegelnde-attribute-19a)) und Custom Elements
-  (22c)
+  [Spiegelnde Attribute](#spiegelnde-attribute-19a))
 - das `script` von SVG und `<?xml-stylesheet?>`
 - Mikroaufgaben des Dokuments selbst (aus `mb-dom`) laufen erst im
   Checkpoint nach der Task, nicht nach jedem Listener
@@ -1764,7 +1830,7 @@ Später oder auf anderen Spuren:
   scheitern daran), `Request` und `Response`, `URL.createObjectURL` und
   `revokeObjectURL`
 - Aus 21b: `TextDecoderStream` und `TextEncoderStream` (Streams)
-- Aus 22a (zum Teil in 22c bis 22e): `customElementRegistry`, Stile
+- Aus 22a (zum Teil in 22e): `customElementRegistry`, Stile
   je Shadow Tree und das
   Zeichnen (M4), `adoptedStyleSheets`, `:host-context()`, Fokus in
   Frames, `elementFromPoint()` und die anderen Teile von
@@ -1774,6 +1840,12 @@ Später oder auf anderen Spuren:
   `prependHTMLUnsafe()`, die Methoden für Streams und für Nachbarn
   (`beforeHTML()` und Verwandte), `shadowrootcustomelementregistry`
   und das Patchen mit `<template for>`
+- Aus 22c-1 (zum Teil in 22c-2 bis 22e): die Rückrufe `connectedCallback`,
+  `disconnectedCallback`, `adoptedCallback` und `attributeChangedCallback`
+  außer beim Upgrade, `connectedMoveCallback` mit `moveBefore()`, das
+  synchrone Anlegen im HTML-Parser, `is` im XML-Parser, [CEReactions] an
+  den Bindings, die keine Elemente einfügen oder anlegen, eigene
+  Registries, `ElementInternals` und Custom Elements in Formularen
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei
@@ -1966,6 +2038,16 @@ Später oder auf anderen Spuren:
   mit und ohne `runScripts` und am Dateiende, `cargo test -p mb-dom serialize`
   die Shadow Roots in der Serialisierung und `cargo test -p mb-dom
   documents` die Erlaubnis je Dokument.
+  Seit 22c-1 (`dom_tests/custom_elements.rs`) `define()`, `get()`,
+  `getName()` und `whenDefined()` mit ihren Fehlern, die Reihenfolge, in
+  der `define()` liest, Konstruktoren der HTML-Elemente, `createElement()`
+  mit autonomen und angepassten Elementen und einem Konstruktor, der
+  wirft, Upgrades im Dokument, ein Upgrade, das sich selbst wieder
+  auslöst, gemeldete Fehler beim Upgrade und Upgrades von Kopien und von
+  Elementen des Parsers. `cargo test -p mb-dom custom` prüft Zustand,
+  Kandidaten und Upgrades in Shadow Trees, `cargo test -p mb-html
+  tree_builder` das Attribut `is` und `cargo test -p mb-style selectors`
+  `:defined`.
   `cargo test -p mb-dom shadow` prüft die Regeln von *attach a shadow
   root*, deklarative Shadow Roots, die Wege durch Shadow Trees,
   *retarget*, Kopien, das Übernehmen, den *focus delegate* auch

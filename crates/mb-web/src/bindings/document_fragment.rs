@@ -47,12 +47,20 @@ static OPERATIONS: [Builtin; 6] = [
         1,
         parent_node::get_element_by_id::<IN_FRAGMENT>,
     ),
-    entry("prepend", 0, parent_node::prepend::<IN_FRAGMENT>),
-    entry("append", 0, parent_node::append::<IN_FRAGMENT>),
+    entry(
+        "prepend",
+        0,
+        ce_reactions!(parent_node::prepend::<IN_FRAGMENT>),
+    ),
+    entry(
+        "append",
+        0,
+        ce_reactions!(parent_node::append::<IN_FRAGMENT>),
+    ),
     entry(
         "replaceChildren",
         0,
-        parent_node::replace_children::<IN_FRAGMENT>,
+        ce_reactions!(parent_node::replace_children::<IN_FRAGMENT>),
     ),
     entry(
         "querySelector",

@@ -4,8 +4,9 @@
 //! Jedes Element aus HTML bekommt die Schnittstelle, die der Index der
 //! Elemente nennt ([`html_interface`]): ein gültiger Name eines Custom
 //! Elements `HTMLElement`, jeder andere unbekannte Name
-//! `HTMLUnknownElement`. Die Konstruktoren am Fenster werfen einen
-//! TypeError, wie [HTMLConstructor] ohne Custom Elements.
+//! `HTMLUnknownElement`. Die Konstruktoren am Fenster sind
+//! [HTMLConstructor] ([`super::custom_elements::html_constructor`]),
+//! außer an `HTMLMediaElement` und `HTMLUnknownElement`, die keinen haben.
 //!
 //! Die spiegelnden Attribute stehen in Tabellen je Schnittstelle, in der
 //! Reihenfolge der IDL aus der Spezifikation. Attribute mit eigenem
@@ -337,9 +338,9 @@ static SHADOW_ROOT_SLOT_ASSIGNMENT: Keywords = Keywords {
 
 // Schnittstellen ohne eigenes Verhalten
 
-/// Eine Schnittstelle `$interface` mit dem Namen `$name`: ohne eigene
-/// Attribute, mit einer Tabelle spiegelnder Attribute im Modul `$module`
-/// oder mit Listen von Attributen (`mixins`).
+/// Eine Schnittstelle `$interface` mit dem Namen `$name` und
+/// [HTMLConstructor]: ohne eigene Attribute, mit einer Tabelle spiegelnder
+/// Attribute im Modul `$module` oder mit Listen von Attributen (`mixins`).
 macro_rules! element {
     ($interface:ident = $name:literal : $parent:ident, mixins [$($mixin:expr),* $(,)?]
         $(, operations $operations:expr)?) => {
@@ -348,7 +349,8 @@ macro_rules! element {
             mixin_attributes: &[$($mixin),*],
             $(operations: $operations,)?
             ..Interface::new($name, {
-                static OBJECT: Builtin = interface_object($name, 0, illegal_constructor);
+                static OBJECT: Builtin =
+                    interface_object($name, 0, html_constructor!($interface));
                 &OBJECT
             })
         };
@@ -488,7 +490,11 @@ element!(HTML_LI_ELEMENT = "HTMLLIElement": HTML_ELEMENT, html_li {
 });
 element!(HTML_D_LIST_ELEMENT = "HTMLDListElement": HTML_ELEMENT, html_dl { "compact" = "compact": Boolean });
 element!(HTML_DIV_ELEMENT = "HTMLDivElement": HTML_ELEMENT, html_div { "align" = "align": Str });
-static ANCHOR_OBJECT: Builtin = interface_object("HTMLAnchorElement", 0, illegal_constructor);
+static ANCHOR_OBJECT: Builtin = interface_object(
+    "HTMLAnchorElement",
+    0,
+    html_constructor!(HTML_ANCHOR_ELEMENT),
+);
 
 /// `HTMLAnchorElement` mit HTMLHyperlinkElementUtils, dessen `href` der
 /// *stringifier* ist (`toString()`).
@@ -555,7 +561,11 @@ element!(HTML_IMAGE_ELEMENT = "HTMLImageElement": HTML_ELEMENT, html_image {
     "longDesc" = "longdesc": UrlKind,
     "border" = "border": NullToEmpty,
 });
-static I_FRAME_OBJECT: Builtin = interface_object("HTMLIFrameElement", 0, illegal_constructor);
+static I_FRAME_OBJECT: Builtin = interface_object(
+    "HTMLIFrameElement",
+    0,
+    html_constructor!(HTML_I_FRAME_ELEMENT),
+);
 
 /// `HTMLIFrameElement` mit dem Zugang zu seinem Frame
 /// ([`super::iframe`]).
@@ -617,7 +627,7 @@ reflect!(html_object for HTML_OBJECT_ELEMENT {
     "useMap" = "usemap": Str,
     "border" = "border": NullToEmpty,
 });
-element!(HTML_MEDIA_ELEMENT = "HTMLMediaElement": HTML_ELEMENT, html_media {
+reflect!(html_media for HTML_MEDIA_ELEMENT {
     "src" = "src": UrlKind,
     "crossOrigin" = "crossorigin": Enumerated(&CORS),
     "preload" = "preload": Enumerated(&PRELOAD),
@@ -626,6 +636,14 @@ element!(HTML_MEDIA_ELEMENT = "HTMLMediaElement": HTML_ELEMENT, html_media {
     "controls" = "controls": Boolean,
     "defaultMuted" = "muted": Boolean,
 });
+static MEDIA_OBJECT: Builtin = interface_object("HTMLMediaElement", 0, illegal_constructor);
+
+/// `HTMLMediaElement` hat keinen Konstruktor, nur `audio` und `video`.
+pub(crate) static HTML_MEDIA_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    mixin_attributes: &[&html_media::ATTRIBUTES],
+    ..Interface::new("HTMLMediaElement", &MEDIA_OBJECT)
+};
 element!(HTML_VIDEO_ELEMENT = "HTMLVideoElement": HTML_MEDIA_ELEMENT, html_video {
     "width" = "width": Unsigned(0),
     "height" = "height": Unsigned(0),
@@ -641,7 +659,8 @@ element!(HTML_TRACK_ELEMENT = "HTMLTrackElement": HTML_ELEMENT, html_track {
     "default" = "default": Boolean,
 });
 element!(HTML_MAP_ELEMENT = "HTMLMapElement": HTML_ELEMENT, html_map { "name" = "name": Str });
-static AREA_OBJECT: Builtin = interface_object("HTMLAreaElement", 0, illegal_constructor);
+static AREA_OBJECT: Builtin =
+    interface_object("HTMLAreaElement", 0, html_constructor!(HTML_AREA_ELEMENT));
 
 /// `HTMLAreaElement` mit HTMLHyperlinkElementUtils.
 pub(crate) static HTML_AREA_ELEMENT: Interface = Interface {
@@ -714,7 +733,8 @@ element!(HTML_TABLE_CELL_ELEMENT = "HTMLTableCellElement": HTML_ELEMENT, html_ce
     "vAlign" = "valign": Str,
     "bgColor" = "bgcolor": NullToEmpty,
 });
-static FORM_OBJECT: Builtin = interface_object("HTMLFormElement", 0, illegal_constructor);
+static FORM_OBJECT: Builtin =
+    interface_object("HTMLFormElement", 0, html_constructor!(HTML_FORM_ELEMENT));
 
 /// `HTMLFormElement` mit `elements`, Indizes und Namen ([`forms`]).
 pub(crate) static HTML_FORM_ELEMENT: Interface = Interface {
@@ -758,7 +778,8 @@ static INPUT_OWN: [Attribute; 2] = [
         &INDETERMINATE_SETTER,
     ),
 ];
-static INPUT_OBJECT: Builtin = interface_object("HTMLInputElement", 0, illegal_constructor);
+static INPUT_OBJECT: Builtin =
+    interface_object("HTMLInputElement", 0, html_constructor!(HTML_INPUT_ELEMENT));
 
 /// `HTMLInputElement` mit Wert und Auswahl ([`forms`]).
 pub(crate) static HTML_INPUT_ELEMENT: Interface = Interface {
@@ -818,7 +839,11 @@ reflect!(html_button for HTML_BUTTON_ELEMENT {
     "value" = "value": Str,
     "popoverTargetAction" = "popovertargetaction": Enumerated(&POPOVER_TARGET_ACTION),
 });
-static SELECT_OBJECT: Builtin = interface_object("HTMLSelectElement", 0, illegal_constructor);
+static SELECT_OBJECT: Builtin = interface_object(
+    "HTMLSelectElement",
+    0,
+    html_constructor!(HTML_SELECT_ELEMENT),
+);
 
 /// `HTMLSelectElement` mit Optionen und Indizes ([`forms`]).
 pub(crate) static HTML_SELECT_ELEMENT: Interface = Interface {
@@ -852,7 +877,11 @@ reflect!(html_option for HTML_OPTION_ELEMENT {
     "disabled" = "disabled": Boolean,
     "defaultSelected" = "selected": Boolean,
 });
-static TEXT_AREA_OBJECT: Builtin = interface_object("HTMLTextAreaElement", 0, illegal_constructor);
+static TEXT_AREA_OBJECT: Builtin = interface_object(
+    "HTMLTextAreaElement",
+    0,
+    html_constructor!(HTML_TEXT_AREA_ELEMENT),
+);
 
 /// `HTMLTextAreaElement` mit Wert und Auswahl ([`forms`]).
 pub(crate) static HTML_TEXT_AREA_ELEMENT: Interface = Interface {
@@ -906,7 +935,11 @@ element!(HTML_DETAILS_ELEMENT = "HTMLDetailsElement": HTML_ELEMENT, html_details
     "open" = "open": Boolean,
 });
 element!(HTML_DIALOG_ELEMENT = "HTMLDialogElement": HTML_ELEMENT, html_dialog { "open" = "open": Boolean });
-static SCRIPT_OBJECT: Builtin = interface_object("HTMLScriptElement", 0, illegal_constructor);
+static SCRIPT_OBJECT: Builtin = interface_object(
+    "HTMLScriptElement",
+    0,
+    html_constructor!(HTML_SCRIPT_ELEMENT),
+);
 
 /// `HTMLScriptElement`, mit der statischen Operation `supports()`.
 pub(crate) static HTML_SCRIPT_ELEMENT: Interface = Interface {
@@ -991,7 +1024,13 @@ element!(HTML_PARAM_ELEMENT = "HTMLParamElement": HTML_ELEMENT, html_param {
     "valueType" = "valuetype": Str,
 });
 element!(HTML_TITLE_ELEMENT = "HTMLTitleElement": HTML_ELEMENT, mixins [&TITLE_OWN]);
-element!(HTML_UNKNOWN_ELEMENT = "HTMLUnknownElement": HTML_ELEMENT);
+static UNKNOWN_OBJECT: Builtin = interface_object("HTMLUnknownElement", 0, illegal_constructor);
+
+/// `HTMLUnknownElement` hat keinen Konstruktor.
+pub(crate) static HTML_UNKNOWN_ELEMENT: Interface = Interface {
+    parent: Some(&HTML_ELEMENT),
+    ..Interface::new("HTMLUnknownElement", &UNKNOWN_OBJECT)
+};
 
 /// Die Schnittstellen dieses Moduls, Eltern vor Kindern, für das Fenster.
 pub(crate) static INTERFACES: [&Interface; 67] = [
@@ -1149,64 +1188,13 @@ pub(crate) fn html_interface(name: &DomString) -> &'static Interface {
     }
 }
 
-/// Die Namen, die wie Custom Elements aussehen, aber aus SVG und MathML
-/// stammen.
-const RESERVED_NAMES: [&str; 8] = [
-    "annotation-xml",
-    "color-profile",
-    "font-face",
-    "font-face-src",
-    "font-face-uri",
-    "font-face-format",
-    "font-face-name",
-    "missing-glyph",
-];
-
-/// *valid custom element name* (HTML, Abschnitt 4.13.2): beginnt mit
-/// einem ASCII-Kleinbuchstaben, enthält einen Bindestrich, keine
-/// ASCII-Großbuchstaben, nur Zeichen aus *PCENChar* und ist keiner der
-/// vorbehaltenen Namen.
+/// *valid custom element name* (HTML, Abschnitt 4.13.2) nach mb-dom: ein
+/// gültiger lokaler Name für ein Element, der mit einem
+/// ASCII-Kleinbuchstaben beginnt, keinen ASCII-Großbuchstaben enthält,
+/// einen Bindestrich hat und keiner der vorbehaltenen Namen aus SVG und
+/// MathML ist.
 pub(crate) fn is_valid_custom_element_name(name: &DomString) -> bool {
-    let mut points = char::decode_utf16(name.code_units());
-    if !matches!(points.next(), Some(Ok('a'..='z'))) {
-        return false;
-    }
-    let mut hyphen = false;
-    for point in points {
-        let Ok(point) = point else {
-            return false;
-        };
-        hyphen |= point == '-';
-        if !is_pcen_char(point) {
-            return false;
-        }
-    }
-    hyphen && !RESERVED_NAMES.iter().any(|reserved| name == reserved)
-}
-
-/// *PCENChar*: die Zeichen nach dem ersten in einem Namen eines Custom
-/// Elements.
-fn is_pcen_char(point: char) -> bool {
-    matches!(
-        point,
-        '-' | '.'
-            | '0'..='9'
-            | '_'
-            | 'a'..='z'
-            | '\u{B7}'
-            | '\u{C0}'..='\u{D6}'
-            | '\u{D8}'..='\u{F6}'
-            | '\u{F8}'..='\u{37D}'
-            | '\u{37F}'..='\u{1FFF}'
-            | '\u{200C}'..='\u{200D}'
-            | '\u{203F}'..='\u{2040}'
-            | '\u{2070}'..='\u{218F}'
-            | '\u{2C00}'..='\u{2FEF}'
-            | '\u{3001}'..='\u{D7FF}'
-            | '\u{F900}'..='\u{FDCF}'
-            | '\u{FDF0}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{EFFFF}'
-    )
+    mb_dom::is_valid_custom_element_name(&name.code_units().collect::<Vec<u16>>())
 }
 
 // HTMLElement

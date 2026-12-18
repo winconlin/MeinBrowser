@@ -461,6 +461,19 @@ mod tests {
              <div><template shadowrootmode=\"open\">p</template></div>,NotSupportedError"
         );
 
+        // Custom Elements: Upgrade eines Elements aus dem Parser mit
+        // `attributeChangedCallback` und `connectedCallback`, ein
+        // angepasstes `p`, `createElement()` synchron und mit einem
+        // Konstruktor, der wirft, eine Kopie, die Fehler von `define()`,
+        // `upgrade()` und `whenDefined()` als Mikroaufgabe (Schritt 22c-1).
+        let mut page = seed("custom-elements");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "A a,ac title t,c a,true,P,A ,false,x-a,error TypeError,HTMLUnknownElement,false,\
+             A a,ac title t,true,TypeError,NotSupportedError,SyntaxError,U,when true"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

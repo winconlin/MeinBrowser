@@ -36,10 +36,11 @@
 //!
 //! Den Baum hält `mb-dom` (`shadow.rs`). `innerHTML`, `getHTML()` und
 //! `setHTMLUnsafe()` stehen in `markup.rs`, Slots in `slots.rs`;
-//! deklarative Shadow Roots legt der HTML-Parser an (seit 22b). Es fehlen
-//! Custom Elements (22c) und eigene Registries (22e): Ein Wert für
-//! `customElementRegistry` außer *null* wirft einen TypeError, denn ein
-//! `CustomElementRegistry` gibt es noch nicht.
+//! deklarative Shadow Roots legt der HTML-Parser an (seit 22b). Verbietet
+//! die Definition eines Custom Element Shadow Roots (*disable shadow*),
+//! wirft `attachShadow()` *NotSupportedError* (seit 22c). Es fehlen eigene
+//! Registries (22e): Ein Wert für `customElementRegistry` außer *null*
+//! wirft einen TypeError.
 
 #![forbid(unsafe_code)]
 
@@ -49,6 +50,7 @@ use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{Attribute, Interface, idl, illegal_constructor, throw_type_error};
 
+use super::custom_elements;
 use super::document_fragment::DOCUMENT_FRAGMENT;
 use super::element::ELEMENT;
 use super::event_handlers;
@@ -84,7 +86,11 @@ static ATTRIBUTES: [Attribute; 8] = [
 ];
 
 static OPERATIONS: [Builtin; 2] = [
-    entry("setHTMLUnsafe", 1, markup::set_shadow_html_unsafe),
+    entry(
+        "setHTMLUnsafe",
+        1,
+        ce_reactions!(markup::set_shadow_html_unsafe),
+    ),
     entry("getHTML", 0, markup::get_shadow_html),
 ];
 
@@ -254,6 +260,16 @@ pub(crate) fn attach_shadow<'s>(
     require_arguments(agent, call, 1)?;
     let init = call.argument(agent, scope, 0);
     let init = shadow_root_init(agent, scope, init)?;
+    // *attach a shadow root*, Schritt 3: Die Definition des Elements kann
+    // Shadow Roots verbieten (*disable shadow*); den Rest prüft mb-dom.
+    if custom_elements::shadow_disabled(&host, node) {
+        return Err(throw_dom_error(
+            agent,
+            scope,
+            call.realm,
+            mb_dom::DomError::NotSupported,
+        ));
+    }
     let result = host.document.borrow_mut().attach_shadow(node, init);
     host.charge_growth()?;
     match result {

@@ -14,7 +14,7 @@
 use crate::agent::{Agent, Completion, ErrorKind};
 use crate::conversion::to_length;
 use crate::descriptor::PropertyDescriptor;
-use crate::function::{get_function_realm, is_constructor};
+use crate::function::get_function_realm;
 use crate::heap::{Heap, Local, ObjectClass, Scope};
 use crate::interpreter::{call_function, construct_function};
 use crate::key::{PropertyKey, WellKnownSymbol};
@@ -130,11 +130,17 @@ pub fn function_realm(agent: &Agent, function: Local<'_>, fallback: RealmId) -> 
     get_function_realm(heap, heap.get(function), fallback).unwrap_or(fallback)
 }
 
+/// IsConstructor (Abschnitt 7.2.4) für den Host, etwa für
+/// `customElements.define()`.
+pub fn is_constructor(agent: &Agent, value: Local<'_>) -> bool {
+    crate::function::is_constructor(agent, agent.heap().get(value))
+}
+
 /// Construct (Abschnitt 7.3.14) aus Rust-Code; ohne `new_target` gilt
 /// `constructor` selbst. `current` ist der aktuelle Realm. Die
 /// Spezifikation setzt voraus, dass `constructor` ein Konstruktor ist;
 /// sonst wirft das einen TypeError.
-pub(crate) fn construct<'s>(
+pub fn construct<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     current: RealmId,
@@ -142,7 +148,7 @@ pub(crate) fn construct<'s>(
     arguments: &[Local<'_>],
     new_target: Option<Local<'_>>,
 ) -> Completion<Local<'s>> {
-    if !is_constructor(agent, agent.heap().get(constructor)) {
+    if !is_constructor(agent, constructor) {
         return Err(agent.throw_error(ErrorKind::TypeError));
     }
     let new_target = new_target.unwrap_or(constructor);
@@ -188,7 +194,7 @@ pub(crate) fn species_constructor<'s>(
     if value.is_undefined() || value.is_null() {
         return Ok(default);
     }
-    if is_constructor(agent, value) {
+    if crate::function::is_constructor(agent, value) {
         return Ok(species);
     }
     Err(agent.throw_error(ErrorKind::TypeError))

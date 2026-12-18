@@ -384,31 +384,31 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 17.12.2026
+### Stand am 18.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 132 | 22 von 3.211 | 0,6 % |
-| `dom/events` | 178 | 139 | 573 von 797 | 71,8 % |
-| `dom/nodes` | 390 | 368 | 10.161 von 11.370 | 89,3 % |
-| `domparsing` | 90 | 73 | 449 von 2.110 | 21,2 % |
+| `custom-elements` | 194 | 158 | 2.832 von 4.030 | 70,2 % |
+| `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
+| `dom/nodes` | 390 | 372 | 10.173 von 11.384 | 89,3 % |
+| `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
 | `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
 | `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
 | `html/semantics/forms` | 508 | 484 | 3.570 von 5.026 | 71,0 % |
-| `html/semantics/scripting-1` | 504 | 417 | 1.947 von 3.308 | 58,8 % |
-| `html/semantics/selectors/pseudo-classes` | 32 | 30 | 48 von 94 | 51,0 % |
-| `html/webappapis/dynamic-markup-insertion` | 159 | 147 | 263 von 350 | 75,1 % |
+| `html/semantics/scripting-1` | 504 | 417 | 1.948 von 3.308 | 58,8 % |
+| `html/semantics/selectors/pseudo-classes` | 32 | 31 | 48 von 119 | 40,3 % |
+| `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 266 von 354 | 75,1 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 264 | 9.145 von 9.654 | 94,7 % |
+| `shadow-dom` | 298 | 272 | 9.164 von 9.722 | 94,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.025 | 1.228.555 von 1.241.087 | 98,9 % |
+| **alle** | 3.559 | 3.068 | 1.231.401 von 1.242.068 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -480,7 +480,7 @@ aus CSSOM (fünf Fälle in `declarative-shadow-dom-basic.html`, die zwei
 mit `iframe` in `declarative-shadow-dom-opt-in.html`), dort außerdem
 `createContextualFragment`, `XMLHttpRequest` und `open()` und `write()`
 an Dokumenten ohne Fenster; `customElements` mit `attachInternals()`
-(22c) in `declarative-shadow-dom-slot-assignment.html`, `innerText` in
+(22d) in `declarative-shadow-dom-slot-assignment.html`, `innerText` in
 `declarative-shadow-dom-write-to-iframe.html` und `adoptedStyleSheets`
 in `tentative/shadowrootadoptedstylesheets/`. In den übrigen Bereichen
 bestehen 80 Untertests mehr, die meisten in
@@ -499,6 +499,56 @@ Laden; die übrigen Fälle brauchen `appendHTMLUnsafe()` und die Methoden
 für Nachbarn. `reference-target/tentative/event-path.html` endet mit
 TIMEOUT statt OK bei 0 von 12: Seine Hosts haben jetzt Shadow Roots, und
 ein Fall wartet auf `toggle` eines Popovers, das es noch nicht gibt.
+
+Seit 22c-1 gibt es Custom Elements (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#custom-elements-22c-1)). In
+`custom-elements/` bestehen jetzt 2.832 von 4.030 Untertests, Harness OK
+in 158 Dateien (vorher 22 von 3.211 und 132). Ganz bestehen unter anderem
+`registries/valid-custom-element-names.html` (1.975),
+`builtin-coverage.html` (444), `registries/define.html` (70),
+`HTMLElement-constructor.html`, die beiden Dateien unter
+`htmlconstructor/`, fünf der sieben unter `upgrading/` und
+`parser/parser-constructs-custom-elements.html`; `upgrading.html`
+besteht 25 von 28 statt TIMEOUT. In `upgrading/` prüft
+`Document-importNode.html` `customElementRegistry` (22e), und
+`upgrade-custom-element-error-event.html` liest in der Meldung einer
+Prüfung `event.target`, wo `window.event` `undefined` ist; der Fehler
+selbst kommt wie verlangt am Fenster der Definition an (nachgeprüft mit
+einer Kopie der Datei ohne diese Meldung). Drei Fälle in
+`define.html` und 110 in `valid-custom-element-names.html` verlangen
+Namen nach dem aktuellen Standard (*valid element local name*), etwa
+mit `×` oder U+3000; mb-web prüfte bis dahin nach dem älteren
+*PCENChar* und nimmt jetzt die Regel aus mb-dom.
+`CustomElementRegistry.html` besteht 45 von 46: Ohne `moveBefore()`
+erwartet die Datei, dass `define()` `connectedMoveCallback` nicht liest,
+und so ist es jetzt; ein Fall zählt aber trotzdem fünf Zugriffe auf den
+Prototyp. Was in `custom-elements/` fehlt, braucht vor allem die
+Rückrufe und das synchrone Anlegen im Parser (22c-2), `ElementInternals`
+und Formulare (22d), eigene Registries (22e), `XMLHttpRequest`,
+`element.style` und testdriver.
+
+Zehn Dateien in `custom-elements/` enden schlechter als vorher. In fünf
+unter `registries/` bestanden Fälle nur, weil `customElements` fehlte
+und `undefined` dem ebenso fehlenden `customElementRegistry` glich; sie
+brauchen dieses Attribut aus 22e. `ElementInternals-role.html`,
+`element-internals-shadowroot.html` und
+`custom-element-reaction-queue.html` enden mit ERROR statt OK (in der
+letzten bestehen 4 von 6 statt 0): Ihre Konstruktoren laufen jetzt und
+rufen `attachInternals()` (22d) oder `this.style` (CSSOM), und den
+gemeldeten Fehler wertet die Harness als Fehler. Die beiden
+`throw-on-dynamic-markup-insertion-counter-*.html` enden mit TIMEOUT
+statt OK bei 0 von 11: Der dritte Fall wartet auf eine Navigation durch
+`document.open()` mit drei Argumenten (`window.open`), die es noch nicht
+gibt; vorher scheiterte jeder Fall sofort an `customElements`. In den
+übrigen Bereichen bestehen 36 Untertests mehr, keine Datei weniger, und
+17 Dateien enden mit Harness OK statt ERROR, darunter
+`Element-interface-attachShadow-custom-element.html`,
+`focus-method-with-delegatesFocus.html`,
+`slotchange-customelements.html`, `innerHTML-setter.xhtml`,
+`create-element-realm-after-adoption.html` und
+`attach-shadow-realm-after-adoption.html`, die alle ganz bestehen. Ohne
+`encoding` und die Reflexionstests bestehen nach 22c-1 31.167 von 40.902
+Untertests (76,2 %).
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum

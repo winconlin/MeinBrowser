@@ -48,6 +48,7 @@ use crate::bindings::collections::{
     Collections, HTML_COLLECTION, HTML_FORM_CONTROLS_COLLECTION, HTML_OPTIONS_COLLECTION,
     NODE_LIST, RADIO_NODE_LIST,
 };
+use crate::bindings::custom_elements::{CUSTOM_ELEMENT_REGISTRY, CustomElements};
 use crate::bindings::dataset::DOM_STRING_MAP;
 use crate::bindings::document::DOCUMENT;
 use crate::bindings::document_fragment::DOCUMENT_FRAGMENT;
@@ -362,6 +363,9 @@ pub(crate) struct WindowHost {
     /// Wie viele Bytes die Nachrichten in der Warteschlange außerhalb des
     /// Heaps belegen ([`super::MAX_MESSAGE_BYTES`]).
     pub(super) message_bytes: Cell<usize>,
+    /// Registries, Definitionen und Reaktionen der Custom Elements
+    /// ([`crate::bindings::custom_elements`]).
+    pub(crate) custom_elements: RefCell<CustomElements>,
 }
 
 /// Eine geplante Navigation eines Formulars (*planned navigation*): Das
@@ -443,6 +447,7 @@ impl WindowHost {
             pending_select: RefCell::new(BTreeSet::new()),
             focus_locked: RefCell::new(BTreeSet::new()),
             message_bytes: Cell::new(0),
+            custom_elements: RefCell::new(CustomElements::default()),
         }
     }
 
@@ -1198,6 +1203,7 @@ impl WindowHost {
         if let Some(proxy) = self.reused_proxy.borrow_mut().take() {
             agent.heap_mut().release(proxy);
         }
+        std::mem::take(&mut *self.custom_elements.borrow_mut()).release(agent);
     }
 }
 
@@ -1659,6 +1665,7 @@ impl Host for WindowHost {
             &DOM_TOKEN_LIST,
             &DOM_STRING_MAP,
             &VALIDITY_STATE,
+            &CUSTOM_ELEMENT_REGISTRY,
             &WINDOW,
             &DOM_EXCEPTION,
         ]) {
@@ -1684,7 +1691,9 @@ impl Host for WindowHost {
     /// Argumente und mit *undefined* als `this` aufrufen. Wirft sie, meldet
     /// die Ereignisschleife das (*invoke … with "report"*). *undefined*
     /// ist die Mikroaufgabe der Mutation Observer
-    /// ([`crate::bindings::slots::notify_mutation_observers`]).
+    /// ([`crate::bindings::slots::notify_mutation_observers`]), *null* die
+    /// der *backup element queue*
+    /// ([`crate::bindings::custom_elements::process_backup_queue`]).
     fn run_job(
         &self,
         agent: &mut Agent,
@@ -1694,6 +1703,9 @@ impl Host for WindowHost {
     ) -> Completion<()> {
         if agent.heap().get(value).is_undefined() {
             return crate::bindings::slots::notify_mutation_observers(agent, scope);
+        }
+        if agent.heap().get(value).is_null() {
+            return crate::bindings::custom_elements::process_backup_queue(agent);
         }
         if !is_callable(agent.heap(), agent.heap().get(value)) {
             return Ok(());

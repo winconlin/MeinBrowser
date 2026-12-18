@@ -292,6 +292,9 @@ enum PseudoClass {
     Modal,
     /// `:autofill` und `:-webkit-autofill`
     Autofill,
+    /// `:defined` (HTML, Abschnitt 4.16.3): Elemente, die *uncustomized*
+    /// oder *custom* sind ([`mb_dom::Document::is_defined`]).
+    Defined,
     /// `:host` und `:host(⟨compound-selector⟩)` (CSS Scoping): der Host
     /// eines Shadow Tree, gesehen aus dem Shadow Tree.
     Host(Option<Compound>),
@@ -1057,6 +1060,7 @@ impl<'n> Parser<'n> {
             "popover-open" => PseudoClass::PopoverOpen,
             "modal" => PseudoClass::Modal,
             "autofill" | "-webkit-autofill" => PseudoClass::Autofill,
+            "defined" => PseudoClass::Defined,
             "host" => PseudoClass::Host(None),
             _ => return None,
         };

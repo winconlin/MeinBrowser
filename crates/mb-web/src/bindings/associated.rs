@@ -2,7 +2,8 @@
 //! dieselben sind: `attributes` (`NamedNodeMap`), die `DOMTokenList` von
 //! `classList` und Verwandten, `dataset` (`DOMStringMap`) und `validity`
 //! (`ValidityState`), dazu
-//! `location`, `history` und `implementation` eines Dokuments.
+//! `location`, `history` und `implementation` eines Dokuments und
+//! `customElements` des Fensters an seinem Dokument.
 //!
 //! Der Host hält zu jedem Paar aus Element und Art genau einen Wrapper,
 //! so lange wie die Wrapper der Knoten. Platz 0 des Objekts ist der
@@ -44,6 +45,9 @@ pub(crate) enum Associated {
     History,
     /// `validity` (`ValidityState`) eines Formularelements.
     Validity,
+    /// `customElements` eines Fensters, am Knoten seines Dokuments
+    /// ([`super::custom_elements`]).
+    CustomElementRegistry,
 }
 
 /// Das Objekt `kind` von `element` mit der Schnittstelle `interface`:

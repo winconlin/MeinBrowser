@@ -3,7 +3,7 @@
 //! the buffer source*), neue `ArrayBuffer` und `Uint8Array` (*create*,
 //! Abschnitt 3.2.26.2) und Promises, die schon erfüllt oder abgelehnt sind
 //! (*a promise resolved with*, *a promise rejected with*, Abschnitt
-//! 3.2.23).
+//! 3.2.23), oder die der Host später auflöst (*a new promise*).
 //!
 //! `BufferSource` ist `ArrayBufferView or ArrayBuffer` ohne [AllowShared]
 //! und ohne [AllowResizable]: Ein `SharedArrayBuffer` gehört nicht dazu,
@@ -282,6 +282,33 @@ pub fn promise_resolved_with<'s>(
     let promise = promise_create(agent, scope, prototype)?;
     resolve_promise(agent, scope, realm, promise, value)?;
     Ok(promise)
+}
+
+/// *a new promise* (Abschnitt 3.2.23) mit %Promise% aus dem Realm
+/// `realm`: ein Promise, das aussteht, bis der Host es mit
+/// [`resolve_new_promise`] auflöst. Ein Binding wie
+/// `customElements.whenDefined()` hält es so lange als Persistent.
+pub fn new_promise<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+) -> Completion<Local<'s>> {
+    let prototype = agent.intrinsic(scope, realm, Intrinsic::PromisePrototype);
+    Ok(promise_create(agent, scope, prototype)?)
+}
+
+/// *resolve* (Abschnitt 3.2.23) für ein Promise aus [`new_promise`] mit
+/// `value`, wie die Funktion *resolve* seiner Fähigkeit: Ein Objekt mit
+/// `then` macht das Promise zu seinem Folger. Der Host ruft das höchstens
+/// einmal je Promise; `realm` ist der aktuelle Realm.
+pub fn resolve_new_promise(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    promise: Local<'_>,
+    value: Local<'_>,
+) -> Completion<()> {
+    resolve_promise(agent, scope, realm, promise, value)
 }
 
 /// *a promise rejected with* `reason` (Abschnitt 3.2.23) mit %Promise% aus

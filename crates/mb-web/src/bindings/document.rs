@@ -98,9 +98,13 @@
 //! `readyState` „complete“, `characterSet` UTF-8, `hasFocus()` falsch und
 //! `currentScript` *null*.
 //!
+//! `createElement` und `createElementNS` legen Elemente mit *create an
+//! element* an ([`custom_elements::create_element`]): Ein definiertes
+//! Custom Element entsteht gleich mit seinem Konstruktor.
+//!
 //! Abweichungen: Von `ElementCreationOptions` lesen `createElement` und
-//! `createElementNS` nur `is`; ohne Custom Elements bleibt der Wert
-//! ungenutzt, und `customElementRegistry` gibt es noch nicht. In
+//! `createElementNS` nur `is`; `customElementRegistry` gibt es noch nicht
+//! (22e). In
 //! `ImportNodeOptions` wirft ein `customElementRegistry` darum einen
 //! TypeError, wie für jeden Wert, der keine solche Registry ist. `head`
 //! und `body` sind bisher `HTMLElement`, `currentScript` eins oder *null*.
@@ -127,6 +131,7 @@ use mb_js::platform::idl;
 use mb_js::platform::{Attribute, Interface, throw_dom_exception, throw_type_error};
 
 use super::collections::{Members, collection};
+use super::custom_elements;
 use super::dom_implementation::IMPLEMENTATION_GETTER;
 use super::dom_parsing;
 use super::event_handlers;
@@ -225,12 +230,20 @@ static OPERATIONS: [Builtin; 27] = [
         1,
         parent_node::get_element_by_id::<IN_DOCUMENT>,
     ),
-    entry("prepend", 0, parent_node::prepend::<IN_DOCUMENT>),
-    entry("append", 0, parent_node::append::<IN_DOCUMENT>),
+    entry(
+        "prepend",
+        0,
+        ce_reactions!(parent_node::prepend::<IN_DOCUMENT>),
+    ),
+    entry(
+        "append",
+        0,
+        ce_reactions!(parent_node::append::<IN_DOCUMENT>),
+    ),
     entry(
         "replaceChildren",
         0,
-        parent_node::replace_children::<IN_DOCUMENT>,
+        ce_reactions!(parent_node::replace_children::<IN_DOCUMENT>),
     ),
     entry(
         "querySelector",
@@ -257,8 +270,8 @@ static OPERATIONS: [Builtin; 27] = [
         1,
         parent_node::get_elements_by_class_name::<IN_DOCUMENT>,
     ),
-    entry("createElement", 1, create_element),
-    entry("createElementNS", 2, create_element_ns),
+    entry("createElement", 1, ce_reactions!(create_element)),
+    entry("createElementNS", 2, ce_reactions!(create_element_ns)),
     entry("createDocumentFragment", 0, create_document_fragment),
     entry("createTextNode", 1, create_text_node),
     entry("createCDATASection", 1, create_cdata_section),
@@ -272,12 +285,12 @@ static OPERATIONS: [Builtin; 27] = [
     entry("createAttribute", 1, create_attribute),
     entry("createAttributeNS", 2, create_attribute_ns),
     entry("createEvent", 1, create_event),
-    entry("importNode", 1, import_node),
+    entry("importNode", 1, ce_reactions!(import_node)),
     entry("adoptNode", 1, adopt_node),
-    entry("open", 0, open),
-    entry("close", 0, close),
-    entry("write", 0, write),
-    entry("writeln", 0, writeln),
+    entry("open", 0, ce_reactions!(open)),
+    entry("close", 0, ce_reactions!(close)),
+    entry("write", 0, ce_reactions!(write)),
+    entry("writeln", 0, ce_reactions!(writeln)),
     entry("hasFocus", 0, focus::has_focus),
 ];
 
@@ -622,7 +635,7 @@ fn create_element<'s>(
     let local_name = call.argument(agent, scope, 0);
     let local_name = to_dom_string(agent, scope, local_name)?;
     let options = call.argument(agent, scope, 1);
-    element_creation_options(agent, scope, options)?;
+    let is = element_creation_options(agent, scope, options)?;
     let units: Vec<u16> = local_name.code_units().collect();
     if !is_valid_element_local_name(&units) {
         return Err(throw_dom_exception(
@@ -648,30 +661,29 @@ fn create_element<'s>(
     // Im Namensraum von HTML liegt es in einem HTML-Dokument und in einem
     // mit dem *content type* `application/xhtml+xml`, sonst in keinem.
     let namespace = (html || xhtml).then_some(Namespace::Html);
-    let node = host.document.borrow_mut().in_document(this, |document| {
-        document.create_element(namespace, local_name, Vec::new())
-    });
-    // Mit dem Fragment eines `template`.
-    host.charge_growth()?;
-    wrap_option(agent, scope, &host, Some(node))
+    custom_elements::create_element(
+        agent, scope, call, &host, this, namespace, None, local_name, is,
+    )
 }
 
-/// Das Argument `(DOMString or ElementCreationOptions) options`:
-/// *undefined*, *null* und Objekte sind das Dictionary, alles andere wird
-/// ein String. Ohne Custom Elements bleibt `is` ungenutzt.
+/// Das Argument `(DOMString or ElementCreationOptions) options` und daraus
+/// `is` (*flatten element creation options*): *undefined*, *null* und
+/// Objekte sind das Dictionary, alles andere wird ein String, der nichts
+/// bewirkt.
 fn element_creation_options(
     agent: &mut Agent,
     scope: &Scope,
     options: Local<'_>,
-) -> Completion<()> {
+) -> Completion<Option<DomString>> {
     if idl::is_nullish(agent, options) || super::is_object(agent, options) {
-        if let Some(is) = idl::dictionary_member(agent, scope, options, "is")? {
-            to_dom_string(agent, scope, is)?;
+        match idl::dictionary_member(agent, scope, options, "is")? {
+            Some(is) => Ok(Some(to_dom_string(agent, scope, is)?)),
+            None => Ok(None),
         }
     } else {
         to_dom_string(agent, scope, options)?;
+        Ok(None)
     }
-    Ok(())
 }
 
 /// So viele Bytes zählt ein neuer Namensraum ohne seine URL gegen
@@ -714,7 +726,7 @@ fn create_element_ns<'s>(
     let qualified_name = call.argument(agent, scope, 1);
     let qualified_name = to_dom_string(agent, scope, qualified_name)?;
     let options = call.argument(agent, scope, 2);
-    element_creation_options(agent, scope, options)?;
+    let is = element_creation_options(agent, scope, options)?;
     let name = match validate_and_extract(namespace.as_ref(), &qualified_name, NameContext::Element)
     {
         Ok(name) => name,
@@ -724,12 +736,17 @@ fn create_element_ns<'s>(
         Some(url) => Some(intern_namespace(&host, url)?),
         None => None,
     };
-    let node = host.document.borrow_mut().in_document(this, |document| {
-        document.create_element_ns(namespace, name.prefix, name.local_name, Vec::new())
-    });
-    // Mit dem Fragment eines `template`.
-    host.charge_growth()?;
-    wrap_option(agent, scope, &host, Some(node))
+    custom_elements::create_element(
+        agent,
+        scope,
+        call,
+        &host,
+        this,
+        namespace,
+        name.prefix,
+        name.local_name,
+        is,
+    )
 }
 
 fn create_document_fragment<'s>(

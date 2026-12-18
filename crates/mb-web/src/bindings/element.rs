@@ -45,9 +45,10 @@
 //! };
 //! ```
 //!
-//! Ohne Custom Elements wirft der Konstruktor von `HTMLElement` immer einen
-//! TypeError, wie [HTMLConstructor] für eine Klasse, die niemand definiert
-//! hat. Die Attribute der Elemente bindet `attributes.rs`, `Attr` und
+//! Die Konstruktoren von `HTMLElement` und den übrigen HTML-Elementen sind
+//! [HTMLConstructor] ([`super::custom_elements`]): Sie legen ein Custom
+//! Element an oder geben beim Upgrade das Element zurück, für das sein
+//! Konstruktor läuft. Die Attribute der Elemente bindet `attributes.rs`, `Attr` und
 //! `NamedNodeMap` `attr.rs`, die spiegelnden Attribute (`slot` und die von
 //! `HTMLElement`) und die Schnittstellen der übrigen HTML-Elemente
 //! `html_element.rs`.
@@ -171,12 +172,20 @@ static OPERATIONS: [Builtin; 37] = [
         1,
         parent_node::get_elements_by_class_name::<IN_ELEMENT>,
     ),
-    entry("prepend", 0, parent_node::prepend::<IN_ELEMENT>),
-    entry("append", 0, parent_node::append::<IN_ELEMENT>),
+    entry(
+        "prepend",
+        0,
+        ce_reactions!(parent_node::prepend::<IN_ELEMENT>),
+    ),
+    entry(
+        "append",
+        0,
+        ce_reactions!(parent_node::append::<IN_ELEMENT>),
+    ),
     entry(
         "replaceChildren",
         0,
-        parent_node::replace_children::<IN_ELEMENT>,
+        ce_reactions!(parent_node::replace_children::<IN_ELEMENT>),
     ),
     entry(
         "querySelector",
@@ -188,18 +197,34 @@ static OPERATIONS: [Builtin; 37] = [
         1,
         parent_node::query_selector_all::<IN_ELEMENT>,
     ),
-    entry("before", 0, parent_node::before::<IN_ELEMENT>),
-    entry("after", 0, parent_node::after::<IN_ELEMENT>),
-    entry("replaceWith", 0, parent_node::replace_with::<IN_ELEMENT>),
+    entry(
+        "before",
+        0,
+        ce_reactions!(parent_node::before::<IN_ELEMENT>),
+    ),
+    entry("after", 0, ce_reactions!(parent_node::after::<IN_ELEMENT>)),
+    entry(
+        "replaceWith",
+        0,
+        ce_reactions!(parent_node::replace_with::<IN_ELEMENT>),
+    ),
     entry("remove", 0, parent_node::remove::<IN_ELEMENT>),
     entry("matches", 1, matches),
     entry("webkitMatchesSelector", 1, matches),
     entry("closest", 1, closest),
-    entry("insertAdjacentElement", 2, markup::insert_adjacent_element),
+    entry(
+        "insertAdjacentElement",
+        2,
+        ce_reactions!(markup::insert_adjacent_element),
+    ),
     entry("insertAdjacentText", 2, markup::insert_adjacent_text),
-    entry("setHTMLUnsafe", 1, markup::set_html_unsafe),
+    entry("setHTMLUnsafe", 1, ce_reactions!(markup::set_html_unsafe)),
     entry("getHTML", 0, markup::get_html),
-    entry("insertAdjacentHTML", 2, markup::insert_adjacent_html),
+    entry(
+        "insertAdjacentHTML",
+        2,
+        ce_reactions!(markup::insert_adjacent_html),
+    ),
     entry("attachShadow", 1, shadow_root::attach_shadow),
 ];
 
@@ -221,7 +246,7 @@ pub(crate) static ELEMENT: Interface = Interface {
     ..Interface::new("Element", &OBJECT)
 };
 
-static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, illegal_constructor);
+static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, html_constructor!(HTML_ELEMENT));
 
 /// `click()` ([`activation`]), `focus()` und `blur()` ([`focus`]).
 static HTML_ELEMENT_OPERATIONS: [Builtin; 3] = [
@@ -240,7 +265,8 @@ pub(crate) static HTML_ELEMENT: Interface = Interface {
     ..Interface::new("HTMLElement", &HTML_OBJECT)
 };
 
-static BODY_OBJECT: Builtin = interface_object("HTMLBodyElement", 0, illegal_constructor);
+static BODY_OBJECT: Builtin =
+    interface_object("HTMLBodyElement", 0, html_constructor!(HTML_BODY_ELEMENT));
 
 /// Die Schnittstelle `HTMLBodyElement` (HTML, Abschnitt 4.3.1) mit ihren
 /// veralteten Attributen und den Handlern aus WindowEventHandlers; sie
@@ -251,7 +277,11 @@ pub(crate) static HTML_BODY_ELEMENT: Interface = Interface {
     ..Interface::new("HTMLBodyElement", &BODY_OBJECT)
 };
 
-static FRAME_SET_OBJECT: Builtin = interface_object("HTMLFrameSetElement", 0, illegal_constructor);
+static FRAME_SET_OBJECT: Builtin = interface_object(
+    "HTMLFrameSetElement",
+    0,
+    html_constructor!(HTML_FRAME_SET_ELEMENT),
+);
 
 /// Die Schnittstelle `HTMLFrameSetElement` (HTML, Abschnitt 16.1.2) mit
 /// `cols`, `rows` und den Handlern aus WindowEventHandlers.
@@ -261,7 +291,11 @@ pub(crate) static HTML_FRAME_SET_ELEMENT: Interface = Interface {
     ..Interface::new("HTMLFrameSetElement", &FRAME_SET_OBJECT)
 };
 
-static TEMPLATE_OBJECT: Builtin = interface_object("HTMLTemplateElement", 0, illegal_constructor);
+static TEMPLATE_OBJECT: Builtin = interface_object(
+    "HTMLTemplateElement",
+    0,
+    html_constructor!(HTML_TEMPLATE_ELEMENT),
+);
 
 static CONTENT_GETTER: Builtin = entry("get content", 0, get_content);
 
