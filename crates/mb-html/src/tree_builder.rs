@@ -2120,7 +2120,10 @@ impl TreeBuilder {
 
     /// „Create an element for the token“. Mit `adjust_foreign` werden
     /// vorher die Attribute nach „adjust foreign attributes“ in ihre
-    /// Namensräume gelegt.
+    /// Namensräume gelegt. Das Attribut `is` wird der *is value*, in jedem
+    /// Namensraum. Ein Custom Element mit Definition erzeugt der Parser
+    /// noch nicht selbst (*will execute script*, 22c-2); die Seite holt
+    /// das Upgrade an der nächsten Pause nach.
     fn create_element_for_token(
         &mut self,
         tag: &Tag,
@@ -2141,6 +2144,9 @@ impl TreeBuilder {
         let element = self
             .document
             .create_element(Some(namespace), tag.name.clone(), attributes);
+        if let Some(is) = tag.attribute("is") {
+            self.document.set_is_value(element, Some(is.clone()));
+        }
         let mut errors = 0;
         if let Some(created) = self.document.element(element) {
             let xmlns = |prefix: Option<&str>, local_name: &str| {

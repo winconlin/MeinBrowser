@@ -88,12 +88,20 @@ static OPERATIONS: [Builtin; 9] = [
     entry("insertData", 2, insert_data),
     entry("deleteData", 2, delete_data),
     entry("replaceData", 3, replace_data_operation),
-    entry("before", 0, parent_node::before::<IN_CHARACTER_DATA>),
-    entry("after", 0, parent_node::after::<IN_CHARACTER_DATA>),
+    entry(
+        "before",
+        0,
+        ce_reactions!(parent_node::before::<IN_CHARACTER_DATA>),
+    ),
+    entry(
+        "after",
+        0,
+        ce_reactions!(parent_node::after::<IN_CHARACTER_DATA>),
+    ),
     entry(
         "replaceWith",
         0,
-        parent_node::replace_with::<IN_CHARACTER_DATA>,
+        ce_reactions!(parent_node::replace_with::<IN_CHARACTER_DATA>),
     ),
     entry("remove", 0, parent_node::remove::<IN_CHARACTER_DATA>),
 ];

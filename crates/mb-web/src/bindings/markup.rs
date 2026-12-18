@@ -91,13 +91,15 @@ use crate::script::parser::charge_written_nodes;
 const CHUNK: usize = 4096;
 
 pub(crate) static INNER_HTML_GETTER: Builtin = entry("get innerHTML", 0, get_inner_html);
-pub(crate) static INNER_HTML_SETTER: Builtin = entry("set innerHTML", 1, set_inner_html);
+pub(crate) static INNER_HTML_SETTER: Builtin =
+    entry("set innerHTML", 1, ce_reactions!(set_inner_html));
 pub(crate) static SHADOW_INNER_HTML_GETTER: Builtin =
     entry("get innerHTML", 0, get_shadow_inner_html);
 pub(crate) static SHADOW_INNER_HTML_SETTER: Builtin =
-    entry("set innerHTML", 1, set_shadow_inner_html);
+    entry("set innerHTML", 1, ce_reactions!(set_shadow_inner_html));
 pub(crate) static OUTER_HTML_GETTER: Builtin = entry("get outerHTML", 0, get_outer_html);
-pub(crate) static OUTER_HTML_SETTER: Builtin = entry("set outerHTML", 1, set_outer_html);
+pub(crate) static OUTER_HTML_SETTER: Builtin =
+    entry("set outerHTML", 1, ce_reactions!(set_outer_html));
 
 /// Die Stelle für `insertAdjacent…()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

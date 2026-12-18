@@ -1217,7 +1217,7 @@ fn invoke(
 /// Microtask-Checkpoint; [`Agent::run_jobs`] tut aus einem Skript heraus
 /// nichts. Wirft eine Mikroaufgabe, wird das gemeldet, und die übrigen
 /// laufen weiter.
-fn clean_up_after_callback(
+pub(crate) fn clean_up_after_callback(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,

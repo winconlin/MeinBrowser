@@ -5,6 +5,7 @@
 //! Suche nach Elementen und die Grenzen für Arbeit und Speicher.
 
 mod attr_nodes;
+mod custom_elements;
 mod dataset;
 mod declarative_shadow;
 mod document_collections;

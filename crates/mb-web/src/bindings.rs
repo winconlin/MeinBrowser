@@ -23,12 +23,46 @@
 
 #![forbid(unsafe_code)]
 
+/// [CEReactions] (HTML, Abschnitt 4.13.6): `ce_reactions!(steps)` ist das
+/// Verhalten eines Eintrags ([`entry`]), das `steps` in einer eigenen
+/// *element queue* ausführt und danach ihre Reaktionen
+/// ([`custom_elements::with_reactions`]).
+macro_rules! ce_reactions {
+    ($steps:expr) => {{
+        fn reactions<'s>(
+            agent: &mut ::mb_js::agent::Agent,
+            scope: &'s ::mb_js::heap::Scope,
+            call: &::mb_js::builtin::BuiltinCall<'_, '_>,
+        ) -> ::mb_js::agent::Completion<::mb_js::heap::Local<'s>> {
+            $crate::bindings::custom_elements::with_reactions(agent, scope, call, $steps)
+        }
+        reactions
+    }};
+}
+
+/// [HTMLConstructor] (HTML, Abschnitt 3.2.3): das Verhalten des
+/// Schnittstellenobjekts eines HTML-Elements mit der Schnittstelle
+/// `$interface` ([`custom_elements::html_constructor`]).
+macro_rules! html_constructor {
+    ($interface:path) => {{
+        fn construct<'s>(
+            agent: &mut ::mb_js::agent::Agent,
+            scope: &'s ::mb_js::heap::Scope,
+            call: &::mb_js::builtin::BuiltinCall<'_, '_>,
+        ) -> ::mb_js::agent::Completion<::mb_js::heap::Local<'s>> {
+            $crate::bindings::custom_elements::html_constructor(agent, scope, call, &$interface)
+        }
+        construct
+    }};
+}
+
 pub(crate) mod activation;
 pub(crate) mod associated;
 pub(crate) mod attr;
 pub(crate) mod attributes;
 pub(crate) mod character_data;
 pub(crate) mod collections;
+pub(crate) mod custom_elements;
 pub(crate) mod dataset;
 pub(crate) mod document;
 pub(crate) mod document_fragment;

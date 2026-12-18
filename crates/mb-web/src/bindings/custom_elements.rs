@@ -1,0 +1,1552 @@
+//! Custom Elements (HTML Standard, Abschnitt 4.13): `CustomElementRegistry`
+//! mit `customElements` am Fenster, [HTMLConstructor] der HTML-Elemente,
+//! *create an element* für `createElement()` und `createElementNS()`, das
+//! Upgrade und die Reaktionen mit [CEReactions]:
+//!
+//! ```webidl
+//! [Exposed=Window]
+//! interface CustomElementRegistry {
+//!   [CEReactions] undefined define(DOMString name, CustomElementConstructor constructor,
+//!                                  optional ElementDefinitionOptions options = {});
+//!   (CustomElementConstructor or undefined) get(DOMString name);
+//!   DOMString? getName(CustomElementConstructor constructor);
+//!   Promise<CustomElementConstructor> whenDefined(DOMString name);
+//!   [CEReactions] undefined upgrade(Node root);
+//! };
+//! callback CustomElementConstructor = HTMLElement ();
+//! dictionary ElementDefinitionOptions {
+//!   DOMString extends;
+//! };
+//! partial interface Window {
+//!   readonly attribute CustomElementRegistry customElements;
+//! };
+//! ```
+//!
+//! Den Zustand eines Elements (*custom element state*, *is value*, die
+//! Nummer seiner Definition) hält mb-dom (`custom.rs`), alles mit Werten
+//! aus JavaScript der Host ([`CustomElements`]): die Registries, die
+//! Definitionen, die Reaktionen je Element, den Stapel der *element
+//! queues* (*custom element reactions stack*) und die *active custom
+//! element constructor map*. Definitionen bleiben, solange die Seite lebt;
+//! ihre Nummer in mb-dom gilt also immer.
+//!
+//! Registries: Jedes Fenster hat eine, am Knoten seines Dokuments
+//! ([`Associated::CustomElementRegistry`]). Die *custom element registry*
+//! eines Elements ist die seines *node document*; Dokumente ohne Fenster
+//! haben keine. Eigene Registries (`new CustomElementRegistry()`,
+//! `initialize()`, die Option `customElementRegistry`) kommen mit 22e;
+//! bis dahin ist das dasselbe wie im Standard.
+//!
+//! Reaktionen: Ein Binding mit [CEReactions] läuft in
+//! [`with_reactions`] (Makro `ce_reactions!`): Es legt eine neue *element
+//! queue* auf den Stapel und arbeitet sie danach ab, auch wenn die Schritte
+//! warfen. Ohne Queue auf dem Stapel kommt ein Element in die *backup
+//! element queue*, die eine Mikroaufgabe abarbeitet ([`process_backup_queue`]).
+//!
+//! *try to upgrade* beim Einfügen ins Dokument und für Kopien schreibt der
+//! Standard mitten in *insert* und *clone* vor. Dabei läuft kein
+//! JavaScript; mb-dom merkt sich die Kandidaten, und mb-web schlägt ihre
+//! Definition gleich danach nach ([`try_upgrade_candidates`]), bevor
+//! eingefügte Skripte laufen. Elemente des Parsers kommen so an seiner
+//! nächsten Pause dran, in einer eigenen *element queue*
+//! ([`run_post_connection`]).
+//!
+//! Abweichungen bis 22c-2: Die Rückrufe außer denen, die ein Upgrade
+//! einreiht (`attributeChangedCallback` für jedes Attribut,
+//! `connectedCallback`), fehlen, ebenso das synchrone Anlegen im Parser
+//! und [CEReactions] an den Bindings, die keine Elemente einfügen oder
+//! anlegen. `formAssociated` und die Formular-Rückrufe liest `define()`,
+//! wie der Standard es vorschreibt, gebraucht werden sie erst mit 22d.
+//!
+//! Abweichung wie die WPT: `define()` liest `connectedMoveCallback` nicht.
+//! Der Standard liest ihn immer, `CustomElementRegistry.html` erwartet ihn
+//! aber nur, wenn es `Element.prototype.moveBefore` gibt, und das fehlt.
+
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use mb_base::DomString;
+use mb_dom::{CustomElementState, DomError, Namespace, NodeId};
+use mb_js::agent::{Abrupt, Agent, Completion};
+use mb_js::builtin::{Behaviour, Builtin, BuiltinCall};
+use mb_js::compare::same_value;
+use mb_js::heap::{Local, Persistent, Scope};
+use mb_js::object::set_prototype_of;
+use mb_js::operations::{call as call_function, construct, function_realm, get, is_constructor};
+use mb_js::platform::{
+    Interface, idl, illegal_constructor, implements, new_promise, new_target_prototype,
+    promise_rejected_with, promise_resolved_with, resolve_new_promise, throw_dom_exception,
+    throw_type_error,
+};
+use mb_js::realm::RealmId;
+
+use super::associated::{Associated, associated, this_associated};
+use super::element::HTML_ELEMENT;
+use super::event_target::clean_up_after_callback;
+use super::html_element::{HTML_UNKNOWN_ELEMENT, html_interface, is_valid_custom_element_name};
+use super::node::{node_argument, node_of, wrap, wrap_as, wrap_new};
+use super::window::this_window;
+use super::{
+    dom_string_value, entry, interface_object, is_object, measure, null, require_arguments,
+    spend_nodes, spend_units, to_dom_string,
+};
+use crate::script::host::{WindowHost, report_exception, window_host};
+use crate::script::inserted;
+
+/// Die Rückrufe einer Definition (*lifecycle callbacks*) in der
+/// Reihenfolge, in der `define()` sie liest; `connectedMoveCallback` erst
+/// mit `moveBefore()` (siehe oben).
+const CALLBACK_NAMES: [&str; 4] = [
+    "connectedCallback",
+    "disconnectedCallback",
+    "adoptedCallback",
+    "attributeChangedCallback",
+];
+
+/// Die Rückrufe eines *form-associated custom element*, die `define()`
+/// danach liest.
+const FORM_CALLBACK_NAMES: [&str; 4] = [
+    "formAssociatedCallback",
+    "formResetCallback",
+    "formDisabledCallback",
+    "formStateRestoreCallback",
+];
+
+/// Die Nummer von `connectedCallback` in [`CALLBACK_NAMES`].
+const CONNECTED: usize = 0;
+/// Die Nummer von `attributeChangedCallback` in [`CALLBACK_NAMES`].
+const ATTRIBUTE_CHANGED: usize = 3;
+
+/// So viele Bytes zählt eine Definition ohne ihre Namen gegen
+/// [`crate::DOM_BYTES`]: der Eintrag mit seinen Handles, großzügig
+/// gerundet. Ebenso viel ein Promise aus `whenDefined()`. Festgelegt von
+/// diesem Browser.
+const DEFINITION_BYTES: u64 = 256;
+
+/// Die Registry eines Fensters, am Knoten seines Dokuments.
+#[derive(Default)]
+struct Registry {
+    /// Die Definitionen nach ihrem Namen, als Nummer in
+    /// [`CustomElements::definitions`].
+    names: BTreeMap<DomString, usize>,
+    /// *element definition is running*
+    running: bool,
+    /// *when-defined promise map*
+    when_defined: BTreeMap<DomString, Persistent>,
+}
+
+/// Eine *custom element definition*.
+struct Definition {
+    /// Das Dokument, dessen Registry sie hält.
+    registry: NodeId,
+    name: DomString,
+    local_name: DomString,
+    constructor: Persistent,
+    observed_attributes: BTreeSet<DomString>,
+    /// Die Rückrufe nach [`CALLBACK_NAMES`].
+    callbacks: [Option<Persistent>; 4],
+    /// *construction stack*; `None` ist der *already constructed marker*.
+    construction_stack: Vec<Option<NodeId>>,
+    disable_shadow: bool,
+}
+
+/// Eine Reaktion in der *custom element reaction queue* eines Elements.
+enum Reaction {
+    /// *upgrade reaction* mit der Nummer der Definition.
+    Upgrade(usize),
+    /// *callback reaction*: der Rückruf `callback` der Definition
+    /// `definition` mit Zeichenketten oder *null* als Argumenten.
+    Callback {
+        definition: usize,
+        callback: usize,
+        arguments: Vec<Option<DomString>>,
+    },
+}
+
+/// Was der Host über Custom Elements weiß (siehe oben).
+#[derive(Default)]
+pub(crate) struct CustomElements {
+    /// Die Registries nach dem Dokument ihres Fensters.
+    registries: BTreeMap<NodeId, Registry>,
+    definitions: Vec<Definition>,
+    /// Die *custom element reaction queue* je Element, das eine hat.
+    reactions: BTreeMap<NodeId, VecDeque<Reaction>>,
+    /// *custom element reactions stack*
+    stack: Vec<Vec<NodeId>>,
+    /// *backup element queue*
+    backup: VecDeque<NodeId>,
+    /// *processing the backup element queue flag*
+    processing_backup: bool,
+    /// *active custom element constructor map*: Konstruktor und das
+    /// Dokument seiner Registry.
+    active: Vec<(Persistent, NodeId)>,
+}
+
+impl CustomElements {
+    /// Gibt alle Handles frei.
+    pub(crate) fn release(self, agent: &mut Agent) {
+        let heap = agent.heap_mut();
+        for registry in self.registries.into_values() {
+            for promise in registry.when_defined.into_values() {
+                heap.release(promise);
+            }
+        }
+        for definition in self.definitions {
+            heap.release(definition.constructor);
+            for callback in definition.callbacks.into_iter().flatten() {
+                heap.release(callback);
+            }
+        }
+        for (constructor, _) in self.active {
+            heap.release(constructor);
+        }
+    }
+
+    /// *look up a custom element definition* in der Registry des
+    /// Dokuments `registry`.
+    fn look_up(
+        &self,
+        registry: NodeId,
+        namespace: Option<Namespace>,
+        local_name: &DomString,
+        is: Option<&DomString>,
+    ) -> Option<usize> {
+        if namespace != Some(Namespace::Html) {
+            return None;
+        }
+        let names = &self.registries.get(&registry)?.names;
+        let matches = |index: &&usize| {
+            self.definitions
+                .get(**index)
+                .is_some_and(|definition| definition.local_name == *local_name)
+        };
+        if let Some(&index) = names.get(local_name).filter(matches) {
+            return Some(index);
+        }
+        names.get(is?).filter(matches).copied()
+    }
+
+    /// Hängt `reaction` an die Warteschlange von `element`.
+    fn add_reaction(&mut self, element: NodeId, reaction: Reaction) {
+        self.reactions
+            .entry(element)
+            .or_default()
+            .push_back(reaction);
+    }
+}
+
+/// Ein Wert aus einem Handle.
+fn local<'s>(agent: &Agent, scope: &'s Scope, handle: &Persistent) -> Local<'s> {
+    let heap = agent.heap();
+    heap.local(scope, heap.get_persistent(handle))
+}
+
+/// Get(`object`, `name`).
+fn get_named<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    object: Local<'_>,
+    name: &str,
+) -> Completion<Local<'s>> {
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let key = agent.key_from_units(scope, &units)?;
+    get(agent, scope, object, key)
+}
+
+fn is_undefined(agent: &Agent, value: Local<'_>) -> bool {
+    agent.heap().get(value).is_undefined()
+}
+
+fn not_supported(agent: &mut Agent, scope: &Scope, realm: RealmId, message: &str) -> Abrupt {
+    throw_dom_exception(agent, scope, realm, DomError::NotSupported.name(), message)
+}
+
+/// Die Definition mit dem Konstruktor `constructor` in der Registry des
+/// Dokuments `registry`. Die Suche kostet nach der Zahl der Definitionen.
+fn definition_with_constructor(
+    agent: &Agent,
+    host: &WindowHost,
+    registry: NodeId,
+    constructor: Local<'_>,
+) -> Completion<Option<usize>> {
+    let custom = host.custom_elements.borrow();
+    let Some(names) = custom.registries.get(&registry).map(|found| &found.names) else {
+        return Ok(None);
+    };
+    spend_nodes(agent, names.len())?;
+    let heap = agent.heap();
+    let wanted = heap.get(constructor);
+    Ok(names.values().copied().find(|&index| {
+        custom.definitions.get(index).is_some_and(|definition| {
+            same_value(heap, heap.get_persistent(&definition.constructor), wanted)
+        })
+    }))
+}
+
+/// Das Dokument des Fensters von `realm`, dessen Registry für den Realm
+/// gilt.
+fn document_of_realm(host: &WindowHost, realm: RealmId) -> Option<NodeId> {
+    host.window_of_realm(realm).map(|window| window.document())
+}
+
+// Die *active custom element constructor map*
+
+/// Setzt map[`constructor`] auf `registry` und gibt den Wert davor zurück.
+fn set_active(
+    agent: &mut Agent,
+    host: &WindowHost,
+    constructor: Local<'_>,
+    registry: NodeId,
+) -> Option<NodeId> {
+    let mut custom = host.custom_elements.borrow_mut();
+    let heap = agent.heap();
+    let wanted = heap.get(constructor);
+    let found = custom
+        .active
+        .iter_mut()
+        .find(|(handle, _)| same_value(heap, heap.get_persistent(handle), wanted));
+    if let Some((_, previous)) = found {
+        return Some(std::mem::replace(previous, registry));
+    }
+    let handle = agent.heap_mut().persist(constructor);
+    custom.active.push((handle, registry));
+    None
+}
+
+/// Stellt map[`constructor`] wieder her: `previous` oder kein Eintrag.
+fn restore_active(
+    agent: &mut Agent,
+    host: &WindowHost,
+    constructor: Local<'_>,
+    previous: Option<NodeId>,
+) {
+    let mut custom = host.custom_elements.borrow_mut();
+    let heap = agent.heap();
+    let wanted = heap.get(constructor);
+    let Some(position) = custom
+        .active
+        .iter()
+        .position(|(handle, _)| same_value(heap, heap.get_persistent(handle), wanted))
+    else {
+        return;
+    };
+    match previous {
+        Some(registry) => {
+            if let Some(entry) = custom.active.get_mut(position) {
+                entry.1 = registry;
+            }
+        }
+        None => {
+            let (handle, _) = custom.active.remove(position);
+            agent.heap_mut().release(handle);
+        }
+    }
+}
+
+/// map[`constructor`], wenn es den Eintrag gibt.
+fn active_registry(agent: &Agent, host: &WindowHost, constructor: Local<'_>) -> Option<NodeId> {
+    let custom = host.custom_elements.borrow();
+    let heap = agent.heap();
+    let wanted = heap.get(constructor);
+    custom
+        .active
+        .iter()
+        .find(|(handle, _)| same_value(heap, heap.get_persistent(handle), wanted))
+        .map(|&(_, registry)| registry)
+}
+
+// Reaktionen
+
+/// *enqueue an element on the appropriate element queue*
+fn enqueue_element(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    element: NodeId,
+) -> Completion<()> {
+    let start = {
+        let mut custom = host.custom_elements.borrow_mut();
+        if let Some(queue) = custom.stack.last_mut() {
+            queue.push(element);
+            return Ok(());
+        }
+        custom.backup.push_back(element);
+        !custom.processing_backup
+    };
+    if start {
+        // Die Mikroaufgabe mit *null* arbeitet die *backup element queue*
+        // ab (`WindowHost::run_job`).
+        let realm = host.node_realm(element);
+        let marker = null(agent, scope);
+        agent.enqueue_host_job(scope, realm, marker)?;
+        host.custom_elements.borrow_mut().processing_backup = true;
+    }
+    Ok(())
+}
+
+/// *enqueue a custom element upgrade reaction*
+fn enqueue_upgrade(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    element: NodeId,
+    definition: usize,
+) -> Completion<()> {
+    host.custom_elements
+        .borrow_mut()
+        .add_reaction(element, Reaction::Upgrade(definition));
+    enqueue_element(agent, scope, host, element)
+}
+
+/// *enqueue a custom element callback reaction* mit dem Rückruf
+/// `callback` (nach [`CALLBACK_NAMES`]) der Definition des Elements. Ein
+/// fehlender Rückruf und ein Attribut, das die Definition nicht beobachtet,
+/// reihen nichts ein.
+fn enqueue_callback(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    element: NodeId,
+    callback: usize,
+    arguments: Vec<Option<DomString>>,
+) -> Completion<()> {
+    let Some(definition) = host
+        .document
+        .borrow()
+        .custom_element_definition(element)
+        .and_then(|index| usize::try_from(index).ok())
+    else {
+        return Ok(());
+    };
+    {
+        let mut custom = host.custom_elements.borrow_mut();
+        let Some(found) = custom.definitions.get(definition) else {
+            return Ok(());
+        };
+        if found.callbacks.get(callback).is_none_or(Option::is_none) {
+            return Ok(());
+        }
+        if callback == ATTRIBUTE_CHANGED {
+            let observed = arguments
+                .first()
+                .and_then(Option::as_ref)
+                .is_some_and(|name| found.observed_attributes.contains(name));
+            if !observed {
+                return Ok(());
+            }
+        }
+        custom.add_reaction(
+            element,
+            Reaction::Callback {
+                definition,
+                callback,
+                arguments,
+            },
+        );
+    }
+    enqueue_element(agent, scope, host, element)
+}
+
+/// *invoke custom element reactions* für eine *element queue*. Bricht es
+/// ab (Speicher, Quote), verlieren die übrigen Elemente ihre Reaktionen.
+fn invoke_reactions(
+    agent: &mut Agent,
+    host: &Rc<WindowHost>,
+    queue: Vec<NodeId>,
+) -> Completion<()> {
+    let mut elements = queue.into_iter();
+    while let Some(element) = elements.next() {
+        if let Err(abrupt) = invoke_element_reactions(agent, host, element) {
+            discard(host, elements);
+            return Err(abrupt);
+        }
+    }
+    Ok(())
+}
+
+/// Leert die Reaktionen der Elemente einer Queue, die nicht mehr abgearbeitet
+/// wird.
+fn discard(host: &WindowHost, elements: impl IntoIterator<Item = NodeId>) {
+    let mut custom = host.custom_elements.borrow_mut();
+    for element in elements {
+        custom.reactions.remove(&element);
+    }
+}
+
+/// Die Reaktionen eines Elements, bis seine Warteschlange leer ist, auch
+/// mit denen, die dabei dazukommen.
+fn invoke_element_reactions(
+    agent: &mut Agent,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+) -> Completion<()> {
+    loop {
+        let reaction = {
+            let mut custom = host.custom_elements.borrow_mut();
+            let Some(queue) = custom.reactions.get_mut(&element) else {
+                return Ok(());
+            };
+            let reaction = queue.pop_front();
+            if queue.is_empty() {
+                custom.reactions.remove(&element);
+            }
+            reaction
+        };
+        let Some(reaction) = reaction else {
+            return Ok(());
+        };
+        agent.scope(|agent, scope| run_reaction(agent, scope, host, element, reaction))?;
+    }
+}
+
+/// Eine Reaktion: das Upgrade, dessen Ausnahme im Realm des Konstruktors
+/// gemeldet wird, oder ein Rückruf mit dem Element als `this` (*invoke …
+/// with "report"*).
+fn run_reaction(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    reaction: Reaction,
+) -> Completion<()> {
+    match reaction {
+        Reaction::Upgrade(definition) => match upgrade(agent, scope, host, element, definition) {
+            Err(Abrupt::Throw) => {
+                let realm = constructor_realm(agent, scope, host, definition);
+                report_exception(agent, scope, host, realm)
+            }
+            result => result,
+        },
+        Reaction::Callback {
+            definition,
+            callback,
+            arguments,
+        } => {
+            let function = {
+                let custom = host.custom_elements.borrow();
+                custom
+                    .definitions
+                    .get(definition)
+                    .and_then(|found| found.callbacks.get(callback))
+                    .and_then(Option::as_ref)
+                    .map(|handle| local(agent, scope, handle))
+            };
+            let Some(function) = function else {
+                return Ok(());
+            };
+            let this = wrap(agent, scope, host, element)?;
+            let mut values = Vec::with_capacity(arguments.len());
+            for argument in &arguments {
+                values.push(match argument {
+                    Some(text) => dom_string_value(agent, scope, text)?,
+                    None => null(agent, scope),
+                });
+            }
+            let realm = function_realm(agent, function, host.node_realm(element));
+            match call_function(agent, scope, function, this, &values) {
+                Ok(_) => {}
+                Err(Abrupt::Throw) => report_exception(agent, scope, host, realm)?,
+                Err(abrupt) => return Err(abrupt),
+            }
+            clean_up_after_callback(agent, scope, host, realm)
+        }
+    }
+}
+
+/// Der Realm des Konstruktors einer Definition, für die Meldung seiner
+/// Ausnahmen.
+fn constructor_realm(
+    agent: &Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    definition: usize,
+) -> RealmId {
+    let fallback = host.top().realm;
+    let custom = host.custom_elements.borrow();
+    match custom.definitions.get(definition) {
+        Some(found) => {
+            let constructor = local(agent, scope, &found.constructor);
+            function_realm(agent, constructor, fallback)
+        }
+        None => fallback,
+    }
+}
+
+/// [CEReactions] (HTML, Abschnitt 4.13.6) um `steps`: eine neue *element
+/// queue* auf den Stapel, die Schritte, die Queue wieder herunter und ihre
+/// Reaktionen, dann das Ergebnis der Schritte. Ihre Ausnahme hält es
+/// währenddessen fest. Bricht es anders ab (Speicher, Quote), verfallen
+/// die Reaktionen. Ohne Reaktionen bleibt das Ergebnis unberührt, auch ein
+/// Fehler der Engine, der erst beim Fangen ein Objekt wird; so bleibt etwa
+/// ein RangeError am Ende des Stapels einer, den die Meldung ohne
+/// JavaScript benennt.
+pub(crate) fn with_reactions<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    steps: Behaviour,
+) -> Completion<Local<'s>> {
+    let host = window_host(agent)?;
+    host.custom_elements.borrow_mut().stack.push(Vec::new());
+    let result = steps(agent, scope, call);
+    let queue = pop_queue(&host);
+    if queue.is_empty() {
+        return result;
+    }
+    match result {
+        Ok(value) => {
+            invoke_reactions(agent, &host, queue)?;
+            Ok(value)
+        }
+        Err(Abrupt::Throw) => {
+            let exception = agent.take_exception_value(scope, call.realm)?;
+            invoke_reactions(agent, &host, queue)?;
+            Err(match exception {
+                Some(value) => agent.throw_value(value),
+                None => Abrupt::Throw,
+            })
+        }
+        Err(abrupt) => {
+            discard(&host, queue);
+            Err(abrupt)
+        }
+    }
+}
+
+/// Nimmt die oberste *element queue* vom Stapel.
+fn pop_queue(host: &WindowHost) -> Vec<NodeId> {
+    host.custom_elements
+        .borrow_mut()
+        .stack
+        .pop()
+        .unwrap_or_default()
+}
+
+/// Die Mikroaufgabe der *backup element queue*: abarbeiten, auch was dabei
+/// dazukommt, dann das Flag löschen.
+pub(crate) fn process_backup_queue(agent: &mut Agent) -> Completion<()> {
+    let host = window_host(agent)?;
+    let result = loop {
+        let next = host.custom_elements.borrow_mut().backup.pop_front();
+        let Some(element) = next else {
+            break Ok(());
+        };
+        if let Err(abrupt) = invoke_element_reactions(agent, &host, element) {
+            break Err(abrupt);
+        }
+    };
+    host.custom_elements.borrow_mut().processing_backup = false;
+    result
+}
+
+/// *try to upgrade* für die Kandidaten, die mb-dom beim Einfügen ins
+/// Dokument und beim Kopieren gesammelt hat: Die Upgrades kommen in die
+/// aktuelle *element queue* oder die *backup element queue*.
+pub(crate) fn try_upgrade_candidates(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+) -> Completion<()> {
+    let candidates = {
+        let mut document = host.document.borrow_mut();
+        if !document.has_custom_element_candidates() {
+            return Ok(());
+        }
+        document.take_custom_element_candidates()
+    };
+    spend_nodes(agent, candidates.len())?;
+    for element in candidates {
+        try_upgrade(agent, scope, host, element)?;
+    }
+    Ok(())
+}
+
+/// *try to upgrade an element*
+fn try_upgrade(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    element: NodeId,
+) -> Completion<()> {
+    let definition = {
+        let document = host.document.borrow();
+        let Some(data) = document.element(element) else {
+            return Ok(());
+        };
+        let Some(registry) = document.node_document(element) else {
+            return Ok(());
+        };
+        host.custom_elements.borrow().look_up(
+            registry,
+            data.namespace,
+            &data.local_name,
+            document.is_value(element),
+        )
+    };
+    match definition {
+        Some(definition) => enqueue_upgrade(agent, scope, host, element, definition),
+        None => Ok(()),
+    }
+}
+
+/// An einer Pause des Parsers und nach den Mikroaufgaben einer Task, außerhalb
+/// von JavaScript: die Upgrades der Kandidaten in einer eigenen *element
+/// queue*, wie beim Einfügen durch den Parser, und gleich ihre Reaktionen;
+/// danach die eingefügten Skripte und Frames ([`inserted::run_post_connection`]).
+pub(crate) fn run_post_connection(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+) -> Completion<()> {
+    if host.document.borrow().has_custom_element_candidates() {
+        host.custom_elements.borrow_mut().stack.push(Vec::new());
+        let result = try_upgrade_candidates(agent, scope, host);
+        let queue = host
+            .custom_elements
+            .borrow_mut()
+            .stack
+            .pop()
+            .unwrap_or_default();
+        match result {
+            Ok(()) => invoke_reactions(agent, host, queue)?,
+            Err(abrupt) => {
+                discard(host, queue);
+                return Err(abrupt);
+            }
+        }
+    }
+    inserted::run_post_connection(agent, scope, host)
+}
+
+// Upgrade und Konstruktion
+
+/// *upgrade an element*
+fn upgrade(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    definition: usize,
+) -> Completion<()> {
+    let (attributes, connected) = {
+        let mut document = host.document.borrow_mut();
+        let state = document.custom_element_state(element);
+        if !matches!(
+            state,
+            Some(CustomElementState::Undefined | CustomElementState::Uncustomized)
+        ) {
+            return Ok(());
+        }
+        document.set_custom_element_definition(element, u32::try_from(definition).ok());
+        document.set_custom_element_state(element, CustomElementState::Failed);
+        let custom = host.custom_elements.borrow();
+        let observed = custom
+            .definitions
+            .get(definition)
+            .filter(|found| {
+                found
+                    .callbacks
+                    .get(ATTRIBUTE_CHANGED)
+                    .is_some_and(Option::is_some)
+            })
+            .map(|found| &found.observed_attributes);
+        // Nur beobachtete Attribute kommen in die Warteschlange; die übrigen
+        // verwirft *enqueue a custom element callback reaction* ohnehin.
+        let attributes: Vec<_> = match observed {
+            Some(observed) => document
+                .attributes(element)
+                .iter()
+                .filter(|attribute| observed.contains(&attribute.local_name))
+                .map(|attribute| {
+                    let namespace = attribute
+                        .namespace
+                        .and_then(|namespace| document.namespace_url(namespace))
+                        .map(DomString::from);
+                    vec![
+                        Some(attribute.local_name.clone()),
+                        None,
+                        Some(attribute.value.clone()),
+                        namespace,
+                    ]
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        (attributes, document.is_connected(element))
+    };
+    let units: usize = attributes
+        .iter()
+        .flatten()
+        .flatten()
+        .map(DomString::len)
+        .sum();
+    spend_units(agent, units)?;
+    for arguments in attributes {
+        enqueue_callback(agent, scope, host, element, ATTRIBUTE_CHANGED, arguments)?;
+    }
+    if connected {
+        enqueue_callback(agent, scope, host, element, CONNECTED, Vec::new())?;
+    }
+    let (constructor, disable_shadow, registry) = {
+        let mut custom = host.custom_elements.borrow_mut();
+        let Some(found) = custom.definitions.get_mut(definition) else {
+            return Ok(());
+        };
+        found.construction_stack.push(Some(element));
+        (
+            local(agent, scope, &found.constructor),
+            found.disable_shadow,
+            found.registry,
+        )
+    };
+    // Die Registry des Elements ist die seines Dokuments; sonst hätte es
+    // keine Definition gefunden.
+    let previous = set_active(agent, host, constructor, registry);
+    let result = construct_for_upgrade(agent, scope, host, element, constructor, disable_shadow);
+    restore_active(agent, host, constructor, previous);
+    if let Some(found) = host
+        .custom_elements
+        .borrow_mut()
+        .definitions
+        .get_mut(definition)
+    {
+        found.construction_stack.pop();
+    }
+    if let Err(abrupt) = result {
+        host.document
+            .borrow_mut()
+            .set_custom_element_definition(element, None);
+        host.custom_elements.borrow_mut().reactions.remove(&element);
+        return Err(abrupt);
+    }
+    host.document
+        .borrow_mut()
+        .set_custom_element_state(element, CustomElementState::Custom);
+    Ok(())
+}
+
+/// Der Teil von *upgrade an element*, der Ausnahmen werfen kann: das
+/// Shadow-Verbot, *precustomized* und *construct* mit `C`, dessen Ergebnis
+/// das Element selbst sein muss.
+fn construct_for_upgrade(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+    constructor: Local<'_>,
+    disable_shadow: bool,
+) -> Completion<()> {
+    let realm = function_realm(agent, constructor, host.node_realm(element));
+    {
+        let mut document = host.document.borrow_mut();
+        if disable_shadow && document.shadow_root(element).is_some() {
+            drop(document);
+            return Err(not_supported(
+                agent,
+                scope,
+                realm,
+                "Die Definition verbietet einen Shadow Root.",
+            ));
+        }
+        document.set_custom_element_state(element, CustomElementState::Precustomized);
+    }
+    let result = construct_callback(agent, scope, host, realm, constructor)?;
+    let same = {
+        let wrappers = host.wrappers.borrow();
+        let heap = agent.heap();
+        wrappers
+            .get(&element)
+            .is_some_and(|handle| same_value(heap, heap.get_persistent(handle), heap.get(result)))
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(throw_type_error(agent))
+    }
+}
+
+/// *construct* einer `CustomElementConstructor` ohne Argumente (WebIDL,
+/// Abschnitt 3.12) mit *clean up after running a callback*: Das Ergebnis
+/// muss ein `HTMLElement` sein.
+fn construct_callback<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &Rc<WindowHost>,
+    realm: RealmId,
+    constructor: Local<'_>,
+) -> Completion<Local<'s>> {
+    let result = construct(agent, scope, realm, constructor, &[], None);
+    // Eine Ausnahme des Konstruktors geht vor einer aus den Mikroaufgaben.
+    let exception = match result {
+        Err(Abrupt::Throw) => agent.take_exception_value(scope, realm)?,
+        _ => None,
+    };
+    clean_up_after_callback(agent, scope, host, realm)?;
+    if let Some(value) = exception {
+        return Err(agent.throw_value(value));
+    }
+    let result = result?;
+    if !implements(agent, result, &HTML_ELEMENT) {
+        return Err(throw_type_error(agent));
+    }
+    Ok(result)
+}
+
+/// [HTMLConstructor] (HTML, Abschnitt 3.2.3) für das Schnittstellenobjekt
+/// von `interface`: ein neues Element für `new C()` oder beim Upgrade das
+/// Element, für das der Konstruktor läuft.
+pub(crate) fn html_constructor<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    let host = window_host(agent)?;
+    // Schritt 1, auch für einen Aufruf ohne `new`.
+    let Some(new_target) = call.new_target else {
+        return Err(throw_type_error(agent));
+    };
+    {
+        let heap = agent.heap();
+        if same_value(heap, heap.get(new_target), heap.get(call.function)) {
+            return Err(throw_type_error(agent));
+        }
+    }
+    // Schritte 2 und 3.
+    let Some(document) = document_of_realm(&host, call.realm) else {
+        return Err(throw_type_error(agent));
+    };
+    let registry = active_registry(agent, &host, new_target).unwrap_or(document);
+    let Some(definition) = definition_with_constructor(agent, &host, registry, new_target)? else {
+        return Err(throw_type_error(agent));
+    };
+    // Schritte 4 und 5.
+    let (name, local_name, empty) = {
+        let custom = host.custom_elements.borrow();
+        let Some(found) = custom.definitions.get(definition) else {
+            return Err(throw_type_error(agent));
+        };
+        (
+            found.name.clone(),
+            found.local_name.clone(),
+            found.construction_stack.is_empty(),
+        )
+    };
+    let is = if name == local_name {
+        if !std::ptr::eq(interface, &HTML_ELEMENT) {
+            return Err(throw_type_error(agent));
+        }
+        None
+    } else {
+        if !std::ptr::eq(html_interface(&local_name), interface) {
+            return Err(throw_type_error(agent));
+        }
+        Some(name)
+    };
+    // Schritt 6: `new C()` legt ein neues Element im Dokument des Fensters
+    // an.
+    if empty {
+        let node = {
+            let mut store = host.document.borrow_mut();
+            let node = store.in_document(document, |store| {
+                store.create_element(Some(Namespace::Html), local_name, Vec::new())
+            });
+            store.set_custom_element_state(node, CustomElementState::Custom);
+            store.set_custom_element_definition(node, u32::try_from(definition).ok());
+            store.set_is_value(node, is);
+            node
+        };
+        host.charge_growth()?;
+        return wrap_new(agent, scope, call, &host, interface, node);
+    }
+    // Schritte 7 bis 13: beim Upgrade das Element zuoberst im
+    // *construction stack*.
+    let prototype = new_target_prototype(agent, scope, call, interface)?;
+    let last = host
+        .custom_elements
+        .borrow()
+        .definitions
+        .get(definition)
+        .and_then(|found| found.construction_stack.last().copied());
+    let Some(Some(element)) = last else {
+        return Err(throw_type_error(agent));
+    };
+    let wrapper = wrap(agent, scope, &host, element)?;
+    set_prototype_of(agent, wrapper, Some(prototype))?;
+    if let Some(top) = host
+        .custom_elements
+        .borrow_mut()
+        .definitions
+        .get_mut(definition)
+        .and_then(|found| found.construction_stack.last_mut())
+    {
+        *top = None;
+    }
+    Ok(wrapper)
+}
+
+/// *create an element* (DOM, Abschnitt 4.9) mit *synchronous custom
+/// elements flag* für `createElement()` und `createElementNS()`: in
+/// `document`, mit der Registry des Dokuments. Gibt den Wrapper zurück.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_element<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    document: NodeId,
+    namespace: Option<Namespace>,
+    prefix: Option<DomString>,
+    local_name: DomString,
+    is: Option<DomString>,
+) -> Completion<Local<'s>> {
+    let found =
+        host.custom_elements
+            .borrow()
+            .look_up(document, namespace, &local_name, is.as_ref());
+    let Some(definition) = found else {
+        let node = host.document.borrow_mut().in_document(document, |store| {
+            let node = store.create_element_ns(namespace, prefix, local_name, Vec::new());
+            store.set_is_value(node, is);
+            node
+        });
+        // Mit dem Fragment eines `template`.
+        host.charge_growth()?;
+        return wrap(agent, scope, host, node);
+    };
+    let (autonomous, constructor) = {
+        let custom = host.custom_elements.borrow();
+        let Some(found) = custom.definitions.get(definition) else {
+            return Err(throw_type_error(agent));
+        };
+        (
+            found.name == found.local_name,
+            local(agent, scope, &found.constructor),
+        )
+    };
+    let realm = function_realm(agent, constructor, call.realm);
+    if !autonomous {
+        // Ein *customized built-in element*: das Element mit seiner
+        // Schnittstelle, dann gleich das Upgrade.
+        let node = host.document.borrow_mut().in_document(document, |store| {
+            let node = store.create_element_ns(namespace, prefix, local_name, Vec::new());
+            store.set_is_value(node, is);
+            node
+        });
+        host.charge_growth()?;
+        match upgrade(agent, scope, host, node, definition) {
+            Ok(()) => {}
+            Err(Abrupt::Throw) => {
+                report_exception(agent, scope, host, realm)?;
+                host.document
+                    .borrow_mut()
+                    .set_custom_element_state(node, CustomElementState::Failed);
+            }
+            Err(abrupt) => return Err(abrupt),
+        }
+        return wrap(agent, scope, host, node);
+    }
+    let previous = set_active(agent, host, constructor, document);
+    let result = construct_autonomous(
+        agent,
+        scope,
+        call,
+        host,
+        constructor,
+        realm,
+        (document, &local_name, prefix.as_ref()),
+    );
+    restore_active(agent, host, constructor, previous);
+    match result {
+        Ok(element) => Ok(element),
+        Err(Abrupt::Throw) => {
+            report_exception(agent, scope, host, realm)?;
+            let node = host.document.borrow_mut().in_document(document, |store| {
+                let node = store.create_element_ns(namespace, prefix, local_name, Vec::new());
+                store.set_custom_element_state(node, CustomElementState::Failed);
+                node
+            });
+            host.charge_growth()?;
+            wrap_as(agent, scope, host, node, &HTML_UNKNOWN_ELEMENT)
+        }
+        Err(abrupt) => Err(abrupt),
+    }
+}
+
+/// *create an element*, Schritt 6.1: `C` konstruieren und prüfen, ob das
+/// Ergebnis ein neues, leeres Element von `document` mit dem Namen
+/// `local_name` ist; dann bekommt es das Präfix.
+fn construct_autonomous<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    host: &Rc<WindowHost>,
+    constructor: Local<'_>,
+    realm: RealmId,
+    (document, local_name, prefix): (NodeId, &DomString, Option<&DomString>),
+) -> Completion<Local<'s>> {
+    let result = construct_callback(agent, scope, host, realm, constructor)?;
+    let Some(element) = node_of(agent, scope, result) else {
+        return Err(throw_type_error(agent));
+    };
+    let fits = {
+        let store = host.document.borrow();
+        store.attributes(element).is_empty()
+            && store.first_child(element).is_none()
+            && store.parent(element).is_none()
+            && store.node_document(element) == Some(document)
+            && store
+                .element(element)
+                .is_some_and(|data| data.local_name == *local_name)
+    };
+    if !fits {
+        return Err(not_supported(
+            agent,
+            scope,
+            call.realm,
+            "Der Konstruktor gab kein neues, leeres Element mit diesem Namen.",
+        ));
+    }
+    let mut store = host.document.borrow_mut();
+    store.set_element_prefix(element, prefix.cloned());
+    store.set_is_value(element, None);
+    Ok(result)
+}
+
+/// Ob die Definition eines Elements einen Shadow Root verbietet
+/// (*disable shadow*): für `attachShadow()`, das nach der Definition für
+/// Namen und *is value* des Elements sucht.
+pub(crate) fn shadow_disabled(host: &WindowHost, element: NodeId) -> bool {
+    let document = host.document.borrow();
+    let Some(data) = document.element(element) else {
+        return false;
+    };
+    let Some(registry) = document.node_document(element) else {
+        return false;
+    };
+    let custom = host.custom_elements.borrow();
+    custom
+        .look_up(
+            registry,
+            data.namespace,
+            &data.local_name,
+            document.is_value(element),
+        )
+        .and_then(|index| custom.definitions.get(index))
+        .is_some_and(|found| found.disable_shadow)
+}
+
+// CustomElementRegistry
+
+static OBJECT: Builtin = interface_object("CustomElementRegistry", 0, illegal_constructor);
+
+static OPERATIONS: [Builtin; 5] = [
+    entry("define", 2, ce_reactions!(define)),
+    entry("get", 1, get_constructor),
+    entry("getName", 1, get_name),
+    entry("whenDefined", 1, when_defined),
+    entry("upgrade", 1, ce_reactions!(upgrade_root)),
+];
+
+/// Die Schnittstelle `CustomElementRegistry`; den Konstruktor für eigene
+/// Registries gibt es mit 22e.
+pub(crate) static CUSTOM_ELEMENT_REGISTRY: Interface = Interface {
+    operations: &OPERATIONS,
+    ..Interface::new("CustomElementRegistry", &OBJECT)
+};
+
+/// `customElements` am Fenster.
+pub(crate) static CUSTOM_ELEMENTS_GETTER: Builtin =
+    entry("get customElements", 0, get_custom_elements);
+
+/// `customElements`: die Registry des Fensters, immer dieselbe.
+fn get_custom_elements<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, window) = this_window(agent, scope, call)?;
+    let document = window.document();
+    let registry = associated(
+        agent,
+        scope,
+        &host,
+        document,
+        Associated::CustomElementRegistry,
+        &CUSTOM_ELEMENT_REGISTRY,
+        &[],
+    )?;
+    host.custom_elements
+        .borrow_mut()
+        .registries
+        .entry(document)
+        .or_default();
+    Ok(registry)
+}
+
+/// Was `define()` vom Konstruktor liest: die Rückrufe, die beobachteten
+/// Attribute und *disable shadow*.
+struct Read<'s> {
+    callbacks: [Option<Local<'s>>; 4],
+    observed_attributes: Vec<DomString>,
+    disable_shadow: bool,
+}
+
+/// `define()`, Schritt 14.6 bis 14.10: liest Prototyp, Rückrufe,
+/// `observedAttributes`, `disabledFeatures` und `formAssociated`, in
+/// dieser Reihenfolge.
+fn read_definition<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    constructor: Local<'_>,
+) -> Completion<Read<'s>> {
+    let prototype = get_named(agent, scope, constructor, "prototype")?;
+    if !is_object(agent, prototype) {
+        return Err(throw_type_error(agent));
+    }
+    let mut callbacks = [None; 4];
+    for (slot, name) in callbacks.iter_mut().zip(CALLBACK_NAMES) {
+        let value = get_named(agent, scope, prototype, name)?;
+        if !is_undefined(agent, value) {
+            *slot = idl::to_callback_function(agent, scope, value, false)?;
+        }
+    }
+    let mut observed_attributes = Vec::new();
+    if callbacks
+        .get(ATTRIBUTE_CHANGED)
+        .is_some_and(Option::is_some)
+    {
+        let iterable = get_named(agent, scope, constructor, "observedAttributes")?;
+        if !is_undefined(agent, iterable) {
+            observed_attributes = idl::to_sequence(agent, scope, iterable, to_dom_string)?;
+        }
+    }
+    let features = get_named(agent, scope, constructor, "disabledFeatures")?;
+    let features = if is_undefined(agent, features) {
+        Vec::new()
+    } else {
+        idl::to_sequence(agent, scope, features, to_dom_string)?
+    };
+    let disable_shadow = features.iter().any(|feature| *feature == "shadow");
+    let form_associated = get_named(agent, scope, constructor, "formAssociated")?;
+    if idl::to_boolean(agent, form_associated) {
+        for name in FORM_CALLBACK_NAMES {
+            let value = get_named(agent, scope, prototype, name)?;
+            if !is_undefined(agent, value) {
+                idl::to_callback_function(agent, scope, value, false)?;
+            }
+        }
+    }
+    Ok(Read {
+        callbacks,
+        observed_attributes,
+        disable_shadow,
+    })
+}
+
+/// `define(name, constructor, options)`
+fn define<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, registry) = this_associated(agent, scope, call, &CUSTOM_ELEMENT_REGISTRY)?;
+    require_arguments(agent, call, 2)?;
+    let name = call.argument(agent, scope, 0);
+    let name = to_dom_string(agent, scope, name)?;
+    let constructor = call.argument(agent, scope, 1);
+    let Some(constructor) = idl::to_callback_function(agent, scope, constructor, false)? else {
+        return Err(throw_type_error(agent));
+    };
+    let options = call.argument(agent, scope, 2);
+    let extends = match idl::dictionary_member(agent, scope, options, "extends")? {
+        Some(value) => Some(to_dom_string(agent, scope, value)?),
+        None => None,
+    };
+    // Schritte 1 bis 4.
+    if !is_constructor(agent, constructor) {
+        return Err(throw_type_error(agent));
+    }
+    if !is_valid_custom_element_name(&name) {
+        return Err(throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            DomError::Syntax.name(),
+            "Das ist kein gültiger Name für ein Custom Element.",
+        ));
+    }
+    let (defined, running) = {
+        let custom = host.custom_elements.borrow();
+        custom
+            .registries
+            .get(&registry)
+            .map_or((false, false), |found| {
+                (found.names.contains_key(&name), found.running)
+            })
+    };
+    if defined {
+        return Err(not_supported(
+            agent,
+            scope,
+            call.realm,
+            "Diesen Namen gibt es schon.",
+        ));
+    }
+    if definition_with_constructor(agent, &host, registry, constructor)?.is_some() {
+        return Err(not_supported(
+            agent,
+            scope,
+            call.realm,
+            "Dieser Konstruktor ist schon definiert.",
+        ));
+    }
+    // Schritte 5 bis 7.
+    let local_name = match extends {
+        Some(extends) => {
+            if is_valid_custom_element_name(&extends)
+                || std::ptr::eq(html_interface(&extends), &HTML_UNKNOWN_ELEMENT)
+            {
+                return Err(not_supported(
+                    agent,
+                    scope,
+                    call.realm,
+                    "Ein Custom Element kann nur ein Element aus HTML erweitern.",
+                ));
+            }
+            extends
+        }
+        None => name.clone(),
+    };
+    if running {
+        return Err(not_supported(
+            agent,
+            scope,
+            call.realm,
+            "Eine Definition läuft gerade.",
+        ));
+    }
+    // Schritte 8 bis 14.
+    host.custom_elements
+        .borrow_mut()
+        .registries
+        .entry(registry)
+        .or_default()
+        .running = true;
+    let read = read_definition(agent, scope, constructor);
+    if let Some(found) = host
+        .custom_elements
+        .borrow_mut()
+        .registries
+        .get_mut(&registry)
+    {
+        found.running = false;
+    }
+    let read = read?;
+    // Schritte 15 und 16: Die Definition bleibt, solange die Seite lebt.
+    let bytes = read.observed_attributes.iter().map(DomString::len).fold(
+        name.len().saturating_add(local_name.len()),
+        usize::saturating_add,
+    );
+    let bytes = u64::try_from(bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(2)
+        .saturating_add(DEFINITION_BYTES);
+    host.charge_dom_bytes(bytes)?;
+    let definition = {
+        let heap = agent.heap_mut();
+        let callbacks = read
+            .callbacks
+            .map(|callback| callback.map(|value| heap.persist(value)));
+        let constructor = heap.persist(constructor);
+        let mut custom = host.custom_elements.borrow_mut();
+        let index = custom.definitions.len();
+        custom.definitions.push(Definition {
+            registry,
+            name: name.clone(),
+            local_name: local_name.clone(),
+            constructor,
+            observed_attributes: read.observed_attributes.into_iter().collect(),
+            callbacks,
+            construction_stack: Vec::new(),
+            disable_shadow: read.disable_shadow,
+        });
+        custom
+            .registries
+            .entry(registry)
+            .or_default()
+            .names
+            .insert(name.clone(), index);
+        index
+    };
+    host.document.borrow_mut().watch_custom_elements();
+    // Schritt 17: *upgrade particular elements within a document*.
+    let candidates = {
+        let document = host.document.borrow();
+        let is = (name != local_name).then_some(&name);
+        measure(agent, |work| {
+            document.upgrade_candidates(registry, &local_name, is, work)
+        })?
+    };
+    for element in candidates {
+        enqueue_upgrade(agent, scope, &host, element, definition)?;
+    }
+    // Schritt 18.
+    let promise = host
+        .custom_elements
+        .borrow_mut()
+        .registries
+        .get_mut(&registry)
+        .and_then(|found| found.when_defined.remove(&name));
+    if let Some(promise) = promise {
+        let value = local(agent, scope, &promise);
+        agent.heap_mut().release(promise);
+        resolve_new_promise(agent, scope, call.realm, value, constructor)?;
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+/// `get(name)`: der Konstruktor oder *undefined*.
+fn get_constructor<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, registry) = this_associated(agent, scope, call, &CUSTOM_ELEMENT_REGISTRY)?;
+    require_arguments(agent, call, 1)?;
+    let name = call.argument(agent, scope, 0);
+    let name = to_dom_string(agent, scope, name)?;
+    let custom = host.custom_elements.borrow();
+    let found = custom
+        .registries
+        .get(&registry)
+        .and_then(|found| found.names.get(&name))
+        .and_then(|&index| custom.definitions.get(index));
+    Ok(match found {
+        Some(found) => local(agent, scope, &found.constructor),
+        None => idl::undefined(agent, scope),
+    })
+}
+
+/// `getName(constructor)`: der Name oder *null*.
+fn get_name<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, registry) = this_associated(agent, scope, call, &CUSTOM_ELEMENT_REGISTRY)?;
+    require_arguments(agent, call, 1)?;
+    let constructor = call.argument(agent, scope, 0);
+    let Some(constructor) = idl::to_callback_function(agent, scope, constructor, false)? else {
+        return Err(throw_type_error(agent));
+    };
+    let name =
+        definition_with_constructor(agent, &host, registry, constructor)?.and_then(|index| {
+            host.custom_elements
+                .borrow()
+                .definitions
+                .get(index)
+                .map(|found| found.name.clone())
+        });
+    match name {
+        Some(name) => dom_string_value(agent, scope, &name),
+        None => Ok(null(agent, scope)),
+    }
+}
+
+/// `whenDefined(name)`: Jede Ausnahme wird ein abgelehntes Promise.
+fn when_defined<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    match when_defined_steps(agent, scope, call) {
+        Err(Abrupt::Throw) => {
+            let reason = match agent.take_exception_value(scope, call.realm)? {
+                Some(reason) => reason,
+                None => idl::undefined(agent, scope),
+            };
+            promise_rejected_with(agent, scope, call.realm, reason)
+        }
+        result => result,
+    }
+}
+
+fn when_defined_steps<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, registry) = this_associated(agent, scope, call, &CUSTOM_ELEMENT_REGISTRY)?;
+    require_arguments(agent, call, 1)?;
+    let name = call.argument(agent, scope, 0);
+    let name = to_dom_string(agent, scope, name)?;
+    if !is_valid_custom_element_name(&name) {
+        return Err(throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            DomError::Syntax.name(),
+            "Das ist kein gültiger Name für ein Custom Element.",
+        ));
+    }
+    let (constructor, waiting) = {
+        let custom = host.custom_elements.borrow();
+        let found = custom.registries.get(&registry);
+        let constructor = found
+            .and_then(|found| found.names.get(&name))
+            .and_then(|&index| custom.definitions.get(index))
+            .map(|definition| local(agent, scope, &definition.constructor));
+        let waiting = found
+            .and_then(|found| found.when_defined.get(&name))
+            .map(|promise| local(agent, scope, promise));
+        (constructor, waiting)
+    };
+    if let Some(constructor) = constructor {
+        return promise_resolved_with(agent, scope, call.realm, constructor);
+    }
+    if let Some(promise) = waiting {
+        return Ok(promise);
+    }
+    let bytes = u64::try_from(name.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(2)
+        .saturating_add(DEFINITION_BYTES);
+    host.charge_dom_bytes(bytes)?;
+    let promise = new_promise(agent, scope, host.node_realm(registry))?;
+    let handle = agent.heap_mut().persist(promise);
+    host.custom_elements
+        .borrow_mut()
+        .registries
+        .entry(registry)
+        .or_default()
+        .when_defined
+        .insert(name, handle);
+    Ok(promise)
+}
+
+/// `upgrade(root)`: *try to upgrade* für jedes Element ab `root` mit
+/// Shadow Trees, dessen Registry diese ist.
+fn upgrade_root<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, registry) = this_associated(agent, scope, call, &CUSTOM_ELEMENT_REGISTRY)?;
+    require_arguments(agent, call, 1)?;
+    let root = call.argument(agent, scope, 0);
+    let root = node_argument(agent, scope, root)?;
+    let elements = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.shadow_including_elements(root, work))?
+    };
+    for element in elements {
+        let same = host.document.borrow().node_document(element) == Some(registry);
+        if same {
+            try_upgrade(agent, scope, &host, element)?;
+        }
+    }
+    Ok(idl::undefined(agent, scope))
+}

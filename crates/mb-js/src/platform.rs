@@ -58,8 +58,9 @@ pub use crate::builtins::structured_clone::{
 };
 pub use buffer_source::{
     array_buffer_bytes, buffer_source_bytes, bytes_fit, create_array_buffer, create_uint8_array,
-    is_allow_shared_buffer_source, is_buffer_source, promise_from_result, promise_rejected_with,
-    promise_resolved_with, uint8_array_length, write_uint8_array,
+    is_allow_shared_buffer_source, is_buffer_source, new_promise, promise_from_result,
+    promise_rejected_with, promise_resolved_with, resolve_new_promise, uint8_array_length,
+    write_uint8_array,
 };
 pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
 pub(crate) use dom_exception::{MESSAGE as DOM_EXCEPTION_MESSAGE, NAME as DOM_EXCEPTION_NAME};
@@ -1004,19 +1005,34 @@ pub fn create_platform_object_for<'s>(
     interface: &'static Interface,
     slots: &[Local<'_>],
 ) -> Completion<Local<'s>> {
+    let prototype = new_target_prototype(agent, scope, call, interface)?;
+    new_platform_object(agent, scope, call.realm, interface, prototype, slots)
+}
+
+/// Der Prototyp für ein neues Objekt von `interface` aus new.target
+/// (Abschnitt 3.8, *internally create a new object implementing the
+/// interface*, Schritte 3 bis 5): `prototype` von new.target, wenn das ein
+/// Objekt ist, sonst der Prototyp von `interface` im Realm von new.target
+/// (GetFunctionRealm). HTML braucht das auch für ein Element, das es schon
+/// gibt (*HTML element constructors*, beim Upgrade). Ohne new.target und
+/// für einen widerrufenen Proxy wirft es einen TypeError.
+pub fn new_target_prototype<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
     let new_target = require_new_target(agent, call)?;
     let key = agent.key_from_units(scope, &units("prototype"))?;
     let found = get(agent, scope, new_target, key)?;
-    let prototype = if matches!(agent.heap().get(found).kind(), Kind::Object(_)) {
-        found
-    } else {
-        let heap = agent.heap();
-        let Some(target_realm) = get_function_realm(heap, heap.get(new_target), call.realm) else {
-            return Err(agent.throw_error(ErrorKind::TypeError));
-        };
-        interface_prototype_object(agent, scope, target_realm, interface)?
+    if matches!(agent.heap().get(found).kind(), Kind::Object(_)) {
+        return Ok(found);
+    }
+    let heap = agent.heap();
+    let Some(target_realm) = get_function_realm(heap, heap.get(new_target), call.realm) else {
+        return Err(agent.throw_error(ErrorKind::TypeError));
     };
-    new_platform_object(agent, scope, call.realm, interface, prototype, slots)
+    interface_prototype_object(agent, scope, target_realm, interface)
 }
 
 /// new.target eines Konstruktors; ein Aufruf ohne `new` wirft einen

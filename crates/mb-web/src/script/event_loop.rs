@@ -33,6 +33,7 @@ use super::parser::{self, with_parser};
 use super::submission::RequestBody;
 use super::windows::{NewWindow, WindowState};
 use super::{Clock, DocumentReadiness, ReportKind, ScriptReport, Scripting, TASK_COST};
+use crate::bindings::custom_elements;
 use crate::bindings::event_handlers;
 
 /// Ein Skript in der Liste, die nach dem Parsen läuft (*list of scripts
@@ -505,7 +506,9 @@ impl Scripts {
     pub(crate) fn run_post_connection(&mut self) {
         let waiting = {
             let document = self.host.document.borrow();
-            document.has_post_connection() || document.has_removed_frames()
+            document.has_post_connection()
+                || document.has_removed_frames()
+                || document.has_custom_element_candidates()
         };
         if self.stopped || !waiting {
             return;
@@ -515,7 +518,9 @@ impl Scripts {
         self.host.skip_parser_nodes();
         self.start_budget();
         self.apply_parsed_handlers();
-        self.run_host_steps(inserted::run_post_connection);
+        // Die Upgrades der Elemente, die der Parser einfügte, kommen in eine
+        // eigene *element queue* und laufen vor den Skripten.
+        self.run_host_steps(custom_elements::run_post_connection);
     }
 
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
@@ -736,8 +741,9 @@ impl Scripts {
             return;
         }
         // Kopien von `script`, die sie einfügen, laufen jetzt, ohne eigenen
-        // Checkpoint; ihre Mikroaufgaben warten auf den nächsten.
-        self.run_host_steps(inserted::run_post_connection);
+        // Checkpoint; ihre Mikroaufgaben warten auf den nächsten. Ebenso die
+        // Upgrades von Kopien, in einer eigenen *element queue*.
+        self.run_host_steps(custom_elements::run_post_connection);
         if self.stopped {
             return;
         }

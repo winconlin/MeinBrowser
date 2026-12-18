@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::{CodePoint, DomString};
 use mb_dom::{
-    ATTRIBUTE_UNITS, Document, NODE_BYTES, Namespace, NodeId, NodeKind, QuirksMode, ScriptFlags,
-    ShadowRootMode, SlotAssignment,
+    ATTRIBUTE_UNITS, CustomElementState, Document, NODE_BYTES, Namespace, NodeId, NodeKind,
+    QuirksMode, ScriptFlags, ShadowRootMode, SlotAssignment,
 };
 
 use super::{
@@ -1482,4 +1482,42 @@ fn the_fragment_parser_attaches_shadow_roots_only_when_allowed() {
             }
         }
     }
+}
+
+#[test]
+fn the_is_attribute_becomes_the_is_value() {
+    let options = Options {
+        scripting: ScriptingMode::Disabled,
+        collect_errors: false,
+    };
+    let input = "<body><p is=x-p></p><x-a is=x-b></x-a><b></b><svg is=x-s></svg>";
+    let mut document = Document::new();
+    parse_document(&mut document, input.chars().map(CodePoint::from), options);
+    let html = document.first_child(document.root()).expect("html");
+    let body = document.last_child(html).expect("body");
+    let found: Vec<(String, Option<String>, Option<CustomElementState>)> = document
+        .children(body)
+        .map(|child| {
+            (
+                document
+                    .element(child)
+                    .map(|element| element.local_name.to_string_lossy())
+                    .unwrap_or_default(),
+                document.is_value(child).map(DomString::to_string_lossy),
+                document.custom_element_state(child),
+            )
+        })
+        .collect();
+    let state =
+        |name: &str, is: Option<&str>, state| (name.to_owned(), is.map(str::to_owned), Some(state));
+    assert_eq!(
+        found,
+        [
+            state("p", Some("x-p"), CustomElementState::Undefined),
+            state("x-a", Some("x-b"), CustomElementState::Undefined),
+            state("b", None, CustomElementState::Uncustomized),
+            // Außerhalb von HTML bleibt es beim *is value*.
+            state("svg", Some("x-s"), CustomElementState::Uncustomized),
+        ]
+    );
 }

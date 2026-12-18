@@ -147,7 +147,7 @@ static OPERATIONS: [Builtin; 15] = [
     entry("getRootNode", 0, get_root_node),
     entry("hasChildNodes", 0, has_child_nodes),
     entry("normalize", 0, normalize),
-    entry("cloneNode", 0, clone_node),
+    entry("cloneNode", 0, ce_reactions!(clone_node)),
     entry("isEqualNode", 1, is_equal_node),
     entry("isSameNode", 1, is_same_node),
     entry("compareDocumentPosition", 1, compare_document_position),
@@ -155,9 +155,9 @@ static OPERATIONS: [Builtin; 15] = [
     entry("lookupPrefix", 1, lookup_prefix),
     entry("lookupNamespaceURI", 1, lookup_namespace_uri),
     entry("isDefaultNamespace", 1, is_default_namespace),
-    entry("insertBefore", 2, insert_before),
-    entry("appendChild", 1, append_child),
-    entry("replaceChild", 2, replace_child),
+    entry("insertBefore", 2, ce_reactions!(insert_before)),
+    entry("appendChild", 1, ce_reactions!(append_child)),
+    entry("replaceChild", 2, ce_reactions!(replace_child)),
     entry("removeChild", 1, remove_child),
 ];
 
@@ -240,11 +240,39 @@ pub(crate) fn wrap<'s>(
         let heap = agent.heap();
         return Ok(heap.local(scope, heap.get_persistent(handle)));
     }
-    let realm = host.node_realm(node);
     let interface = interface_for(&host.document.borrow(), node);
     let Some(interface) = interface else {
         return Err(throw_type_error(agent));
     };
+    create_wrapper(agent, scope, host, node, interface)
+}
+
+/// Wie [`wrap`], aber ein neuer Wrapper implementiert `interface` statt der
+/// Schnittstelle, die aus dem Namen folgt: `HTMLUnknownElement` für ein
+/// Custom Element, dessen Konstruktor in *create an element* scheiterte.
+pub(crate) fn wrap_as<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    node: NodeId,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    if let Some(handle) = host.wrappers.borrow().get(&node) {
+        let heap = agent.heap();
+        return Ok(heap.local(scope, heap.get_persistent(handle)));
+    }
+    create_wrapper(agent, scope, host, node, interface)
+}
+
+/// Der erste Wrapper eines Knotens, im Realm seines Dokuments.
+fn create_wrapper<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &WindowHost,
+    node: NodeId,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    let realm = host.node_realm(node);
     let (index, generation) = node.to_parts();
     let heap = agent.heap();
     let index = heap.local(scope, Value::number(f64::from(index)));
@@ -827,7 +855,8 @@ fn clone_node<'s>(
 /// *clone a node* für `cloneNode` und `importNode`: Was die Kopie kostet,
 /// wird vorher geprüft und bezahlt. Die Kopie gehört zu `document`, ohne
 /// es zum Dokument von `node`. Die Kopie eines Dokuments ist ein neues
-/// Dokument mit derselben URL.
+/// Dokument mit derselben URL. Kopien mit einer Definition bekommen ein
+/// Upgrade in der *element queue* des Aufrufers.
 pub(crate) fn clone<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -855,6 +884,8 @@ pub(crate) fn clone<'s>(
         }
     };
     host.charge_growth()?;
+    // *clone a single node* reiht für Kopien mit Definition ein Upgrade ein.
+    super::custom_elements::try_upgrade_candidates(agent, scope, host)?;
     match clone {
         Some(clone) => {
             if host.document.borrow().kind(clone) == Some(NodeKind::Document) {

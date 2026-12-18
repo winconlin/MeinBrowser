@@ -31,7 +31,7 @@ fn every_html_element_gets_the_interface_from_the_index() {
                   'keygen', 'font-face', 'foo', 'x_y', 'foo-bar!'].map(proto).join()",
                 "HTMLElement,HTMLElement,HTMLElement,HTMLElement,HTMLElement,HTMLElement,\
                  HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement,\
-                 HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement",
+                 HTMLUnknownElement,HTMLUnknownElement,HTMLElement",
             ),
             (
                 "Object.getPrototypeOf(document.createElementNS(\

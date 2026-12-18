@@ -900,9 +900,9 @@ impl Document {
     }
 
     /// Was ein einzelner Knoten zählt, ohne Kinder. Bei einem Element
-    /// zählen Präfix und lokaler Name, bei seinen Attributen auch Präfix
-    /// und Wert (Skripte können mit `createElementNS` lange Präfixe
-    /// anlegen) und je Attribut [`crate::ATTRIBUTE_UNITS`].
+    /// zählen Präfix, lokaler Name und *is value*, bei seinen Attributen
+    /// auch Präfix und Wert (Skripte können mit `createElementNS` lange
+    /// Präfixe anlegen) und je Attribut [`crate::ATTRIBUTE_UNITS`].
     pub fn measure_node(&self, node: NodeId) -> TreeSize {
         let mut size = TreeSize {
             nodes: 1,
@@ -920,7 +920,8 @@ impl Document {
                 let name = element
                     .local_name
                     .len()
-                    .saturating_add(element.prefix.as_ref().map_or(0, DomString::len));
+                    .saturating_add(element.prefix.as_ref().map_or(0, DomString::len))
+                    .saturating_add(self.is_value(node).map_or(0, DomString::len));
                 element
                     .attributes
                     .iter()

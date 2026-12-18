@@ -49,18 +49,22 @@ use super::frames::{connect_frame, disconnect_frame, frame_attribute_changed};
 use super::host::{Task, WindowHost, error_name, report_error, report_exception};
 use super::modules::{self, ModuleScript};
 use super::windows::WindowState;
+use crate::bindings::custom_elements::try_upgrade_candidates;
 
-/// Räumt die Frames ab, die das Dokument verlassen haben, bereitet dann die
-/// `script` vor, die das Dokument seit dem letzten Mal gemeldet hat, und
-/// legt die Fenster der `iframe` an, in ihrer Reihenfolge; was sofort
-/// läuft, läuft. Die Listen werden vorher ganz herausgenommen: Fügt ein
-/// Skript dabei selbst Skripte ein, laufen die in seinem Aufruf, vor den
-/// übrigen hier, wie im Standard.
+/// Reiht zuerst die Upgrades der Custom Elements ein, die ins Dokument
+/// kamen oder kopiert wurden (*try to upgrade*, vor den *post-connection
+/// steps*; [`try_upgrade_candidates`]). Räumt dann die Frames ab, die das
+/// Dokument verlassen haben, bereitet die `script` vor, die das Dokument
+/// seit dem letzten Mal gemeldet hat, und legt die Fenster der `iframe`
+/// an, in ihrer Reihenfolge; was sofort läuft, läuft. Die Listen werden
+/// vorher ganz herausgenommen: Fügt ein Skript dabei selbst Skripte ein,
+/// laufen die in seinem Aufruf, vor den übrigen hier, wie im Standard.
 pub(crate) fn run_post_connection(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
+    try_upgrade_candidates(agent, scope, host)?;
     let (removed, connected, changed) = {
         let mut document = host.document.borrow_mut();
         if !document.has_post_connection()

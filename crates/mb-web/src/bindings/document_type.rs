@@ -36,12 +36,20 @@ static ATTRIBUTES: [Attribute; 3] = [
 ];
 
 static OPERATIONS: [Builtin; 4] = [
-    entry("before", 0, parent_node::before::<IN_DOCUMENT_TYPE>),
-    entry("after", 0, parent_node::after::<IN_DOCUMENT_TYPE>),
+    entry(
+        "before",
+        0,
+        ce_reactions!(parent_node::before::<IN_DOCUMENT_TYPE>),
+    ),
+    entry(
+        "after",
+        0,
+        ce_reactions!(parent_node::after::<IN_DOCUMENT_TYPE>),
+    ),
     entry(
         "replaceWith",
         0,
-        parent_node::replace_with::<IN_DOCUMENT_TYPE>,
+        ce_reactions!(parent_node::replace_with::<IN_DOCUMENT_TYPE>),
     ),
     entry("remove", 0, parent_node::remove::<IN_DOCUMENT_TYPE>),
 ];

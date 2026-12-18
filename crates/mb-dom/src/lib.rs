@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use mb_base::DomString;
 
 mod attributes;
+mod custom;
 pub mod dataset;
 mod directionality;
 mod documents;
@@ -40,6 +41,7 @@ pub mod token_list;
 pub mod validity;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
+pub use custom::CustomElementState;
 pub use directionality::Direction;
 pub use documents::ContentType;
 pub use forms::FormNamed;
@@ -365,6 +367,14 @@ pub struct Document {
     /// Die Knoten, die die Slot-Zuordnung besucht hat
     /// ([`Document::take_slot_work`]).
     slot_work: Cell<u64>,
+    /// Zustand, *is value* und Definition der Elemente, die nicht nur
+    /// *uncustomized* sind (`custom.rs`).
+    custom_elements: custom::CustomElements,
+    /// Ob die Seite Custom Elements definiert hat; erst dann sammelt das
+    /// Dokument Kandidaten für *try to upgrade*
+    /// ([`Document::take_custom_element_candidates`]).
+    watch_custom_elements: bool,
+    custom_element_candidates: Vec<NodeId>,
 }
 
 impl Default for Document {
@@ -420,6 +430,9 @@ impl Document {
             signal_slots: Vec::new(),
             mutation_observer_microtask_queued: false,
             slot_work: Cell::new(0),
+            custom_elements: BTreeMap::new(),
+            watch_custom_elements: false,
+            custom_element_candidates: Vec::new(),
         };
         let mut data = documents::DocumentData::new(true, ContentType::TextHtml, false);
         data.allow_declarative_shadow_roots = true;
@@ -564,6 +577,7 @@ impl Document {
         attributes: Vec<Attribute>,
     ) -> NodeId {
         let is_template = namespace == Some(Namespace::Html) && local_name == "template";
+        let undefined = custom::starts_undefined(namespace, &local_name);
         let state = html::State::new(namespace, &local_name, &attributes);
         match state {
             html::State::SelectedContent { .. } => {
@@ -581,6 +595,9 @@ impl Document {
             shadow_root: None,
             state,
         }));
+        if undefined {
+            self.start_undefined(element);
+        }
         if is_template {
             let owner = self.template_contents_owner(element);
             let contents = self.push_owned(
@@ -948,10 +965,16 @@ impl Document {
             self.update_option_lists(node);
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen. Sie gelten auch in Shadow Trees.
+            // Vor ihnen kommen die Schritte für Custom Elements (7.7.1);
+            // die Kandidaten sammelt das Dokument nur im Dokument.
+            let connected = self.watch_custom_elements && self.is_connected(node);
             let mut named = Vec::new();
             let mut current = Some(node);
             while let Some(descendant) = current {
                 self.visit(1);
+                if connected {
+                    self.note_custom_element_candidate(descendant);
+                }
                 self.insertion_steps(descendant);
                 if self.has_past_names(descendant) {
                     named.push(descendant);
@@ -1149,10 +1172,12 @@ impl Document {
                             let copy = self.push_document(data);
                             (copy, copy)
                         }
-                        _ => (
-                            self.in_document(document, |store| store.clone_single_node(source))?,
-                            document,
-                        ),
+                        _ => {
+                            let copy = self
+                                .in_document(document, |store| store.clone_single_node(source))?;
+                            self.copy_is_value(source, copy);
+                            (copy, document)
+                        }
                     };
                     result.get_or_insert(copy);
                     work.push(Work::Attach {

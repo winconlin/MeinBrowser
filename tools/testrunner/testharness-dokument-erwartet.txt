@@ -6,24 +6,24 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3025; bestanden 1228555 von 1241087 Untertests
+# 3559 Dateien, Harness OK in 3068; bestanden 1231401 von 1242068 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
-# custom-elements	194	132	22	3211
-# dom/events	178	139	573	797
-# dom/nodes	390	368	10161	11370
-# domparsing	90	73	449	2110
+# custom-elements	194	158	2832	4030
+# dom/events	178	139	574	797
+# dom/nodes	390	372	10173	11384
+# domparsing	90	75	449	2161
 # encoding	152	149	1139313	1139864
 # html/browsers	660	488	719	2068
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
 # html/semantics/forms	508	484	3570	5026
-# html/semantics/scripting-1	504	417	1947	3308
-# html/semantics/selectors/pseudo-classes	32	30	48	94
-# html/webappapis/dynamic-markup-insertion	159	147	263	350
+# html/semantics/scripting-1	504	417	1948	3308
+# html/semantics/selectors/pseudo-classes	32	31	48	119
+# html/webappapis/dynamic-markup-insertion	159	149	266	354
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	264	9145	9654
+# shadow-dom	298	272	9164	9722
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -56,95 +56,95 @@ FileAPI/file/send-file-formdata-controls.any.js	OK	0	12
 FileAPI/file/send-file-formdata-punctuation.any.js	OK	0	27
 FileAPI/file/send-file-formdata-utf-8.any.js	OK	0	6
 FileAPI/file/send-file-formdata.any.js	OK	0	1
-custom-elements/CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	ERROR	0	0
-custom-elements/CustomElementRegistry-getName.html	OK	0	4
-custom-elements/CustomElementRegistry.html	OK	0	46
-custom-elements/Document-createElement-customized-builtins.html	OK	0	4
-custom-elements/Document-createElement.html	OK	0	36
-custom-elements/Document-createElementNS-customized-builtins.html	OK	0	3
-custom-elements/Document-createElementNS-prefix-timing.html	OK	0	3
-custom-elements/Document-createElementNS.html	OK	1	4
+custom-elements/CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html	OK	0	5
+custom-elements/CustomElementRegistry-getName.html	OK	4	4
+custom-elements/CustomElementRegistry.html	OK	45	46
+custom-elements/Document-createElement-customized-builtins.html	OK	4	4
+custom-elements/Document-createElement.html	OK	33	36
+custom-elements/Document-createElementNS-customized-builtins.html	OK	3	3
+custom-elements/Document-createElementNS-prefix-timing.html	OK	3	3
+custom-elements/Document-createElementNS.html	OK	4	4
 custom-elements/ElementInternals-accessibility-values.html	ERROR	0	0
 custom-elements/ElementInternals-accessibility.html	ERROR	0	0
 custom-elements/ElementInternals-accessibility.tentative.html	ERROR	0	0
-custom-elements/ElementInternals-role.html	OK	0	68
+custom-elements/ElementInternals-role.html	ERROR	0	68
 custom-elements/HTMLElement-attachInternals.html	OK	0	4
-custom-elements/HTMLElement-constructor-customized-builtins.html	OK	0	2
-custom-elements/HTMLElement-constructor.html	OK	2	12
-custom-elements/adopted-callback.html	ERROR	0	0
+custom-elements/HTMLElement-constructor-customized-builtins.html	OK	2	2
+custom-elements/HTMLElement-constructor.html	OK	12	12
+custom-elements/adopted-callback.html	OK	0	71
 custom-elements/append-children-to-new-parent-cycle.html	OK	1	1
-custom-elements/attribute-changed-callback.html	ERROR	0	0
-custom-elements/builtin-coverage.html	OK	0	111
-custom-elements/connected-callbacks-html-fragment-parsing.html	OK	0	8
+custom-elements/attribute-changed-callback.html	OK	1	13
+custom-elements/builtin-coverage.html	OK	444	444
+custom-elements/connected-callbacks-html-fragment-parsing.html	OK	7	8
 custom-elements/connected-callbacks-template.html	OK	0	1
-custom-elements/connected-callbacks.html	ERROR	0	0
-custom-elements/createElement-reentrant-construction.window.js	OK	0	2
-custom-elements/cross-realm-callback-report-exception.html	OK	0	5
-custom-elements/custom-element-reaction-queue.html	OK	0	6
-custom-elements/customized-built-in-constructor-exceptions.html	OK	0	5
-custom-elements/disconnected-callbacks.html	ERROR	0	0
-custom-elements/element-internals-aria-element-reflection-shadow-including-root.tentative.html	ERROR	0	0
+custom-elements/connected-callbacks.html	OK	7	40
+custom-elements/createElement-reentrant-construction.window.js	OK	2	2
+custom-elements/cross-realm-callback-report-exception.html	OK	1	5
+custom-elements/custom-element-reaction-queue.html	ERROR	4	6
+custom-elements/customized-built-in-constructor-exceptions.html	OK	5	5
+custom-elements/disconnected-callbacks.html	OK	7	40
+custom-elements/element-internals-aria-element-reflection-shadow-including-root.tentative.html	ERROR	0	7
 custom-elements/element-internals-aria-element-reflection.html	ERROR	0	0
-custom-elements/element-internals-behaviors.tentative.html	ERROR	0	0
-custom-elements/element-internals-shadowroot.html	OK	0	7
+custom-elements/element-internals-behaviors.tentative.html	OK	6	15
+custom-elements/element-internals-shadowroot.html	ERROR	0	7
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	OK	0	8
 custom-elements/form-associated/ElementInternals-NotSupportedError.html	OK	0	1
 custom-elements/form-associated/ElementInternals-behavior-accessibility.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-form.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-labels.html	ERROR	0	0
+custom-elements/form-associated/ElementInternals-labels.html	ERROR	0	3
 custom-elements/form-associated/ElementInternals-setFormValue-nullish-value.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-setFormValue.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-setValidity-normalize-newlines.html	ERROR	0	0
+custom-elements/form-associated/ElementInternals-setFormValue.html	ERROR	1	55
+custom-elements/form-associated/ElementInternals-setValidity-normalize-newlines.html	OK	0	2
 custom-elements/form-associated/ElementInternals-submit-behavior-dialog.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-submit-behavior.tentative.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-target-element-is-held-strongly.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-validation.html	ERROR	0	0
+custom-elements/form-associated/ElementInternals-target-element-is-held-strongly.html	OK	0	1
+custom-elements/form-associated/ElementInternals-validation.html	ERROR	0	14
 custom-elements/form-associated/disabled-delegatesFocus.html	ERROR	0	0
 custom-elements/form-associated/fieldset-elements-after-upgrade.html	OK	0	1
 custom-elements/form-associated/fieldset-elements-during-construction.html	OK	0	1
-custom-elements/form-associated/fieldset-elements.html	ERROR	0	0
+custom-elements/form-associated/fieldset-elements.html	OK	0	1
 custom-elements/form-associated/focusability.html	OK	0	1
 custom-elements/form-associated/form-associated-callback.html	ERROR	0	0
-custom-elements/form-associated/form-disabled-callback.html	ERROR	0	0
-custom-elements/form-associated/form-disabled-legend.html	ERROR	0	0
-custom-elements/form-associated/form-elements-namedItem.html	ERROR	0	0
-custom-elements/form-associated/form-reset-callback.html	ERROR	0	0
-custom-elements/form-associated/label-delegatesFocus.html	ERROR	0	0
+custom-elements/form-associated/form-disabled-callback.html	ERROR	1	10
+custom-elements/form-associated/form-disabled-legend.html	ERROR	0	6
+custom-elements/form-associated/form-elements-namedItem.html	OK	0	3
+custom-elements/form-associated/form-reset-callback.html	OK	0	3
+custom-elements/form-associated/label-delegatesFocus.html	OK	0	2
 custom-elements/historical.html	OK	3	3
-custom-elements/htmlconstructor/newtarget-customized-builtins.html	OK	0	10
-custom-elements/htmlconstructor/newtarget.html	OK	0	10
+custom-elements/htmlconstructor/newtarget-customized-builtins.html	OK	10	10
+custom-elements/htmlconstructor/newtarget.html	OK	10	10
 custom-elements/microtasks-and-constructors.html	OK	0	5
-custom-elements/overwritten-customElements-global.html	OK	0	4
-custom-elements/parser/parser-constructs-custom-element-in-document-write.html	ERROR	0	0
-custom-elements/parser/parser-constructs-custom-element-synchronously.html	ERROR	0	0
-custom-elements/parser/parser-constructs-custom-elements-with-is.html	ERROR	0	0
-custom-elements/parser/parser-constructs-custom-elements.html	ERROR	1	2
-custom-elements/parser/parser-custom-element-in-foreign-content.html	ERROR	0	0
+custom-elements/overwritten-customElements-global.html	OK	4	4
+custom-elements/parser/parser-constructs-custom-element-in-document-write.html	OK	1	2
+custom-elements/parser/parser-constructs-custom-element-synchronously.html	OK	0	1
+custom-elements/parser/parser-constructs-custom-elements-with-is.html	OK	2	2
+custom-elements/parser/parser-constructs-custom-elements.html	OK	2	2
+custom-elements/parser/parser-custom-element-in-foreign-content.html	OK	0	1
 custom-elements/parser/parser-fallsback-to-unknown-element.html	OK	0	4
 custom-elements/parser/parser-sets-attributes-after-autonomous-constructor.html	ERROR	0	0
 custom-elements/parser/parser-sets-attributes-after-built-in-constructor.html	ERROR	0	0
-custom-elements/parser/parser-sets-attributes-and-children.html	ERROR	0	0
+custom-elements/parser/parser-sets-attributes-and-children.html	OK	2	5
 custom-elements/parser/parser-uses-constructed-element.html	ERROR	0	0
-custom-elements/parser/parser-uses-registry-of-owner-document.html	ERROR	0	0
-custom-elements/parser/serializing-html-fragments-customized-builtins.html	OK	0	3
+custom-elements/parser/parser-uses-registry-of-owner-document.html	OK	9	10
+custom-elements/parser/serializing-html-fragments-customized-builtins.html	OK	3	3
 custom-elements/parser/xml-parser-custom-element-reparents-during-construction.xhtml	OK	0	2
 custom-elements/perform-microtask-checkpoint-before-construction-xml-parser.xhtml	OK	0	1
 custom-elements/perform-microtask-checkpoint-before-construction.html	OK	0	2
-custom-elements/pseudo-class-defined-customized-builtins.html	ERROR	0	4
-custom-elements/pseudo-class-defined.html	ERROR	0	12
-custom-elements/range-and-constructors.html	ERROR	0	0
-custom-elements/reaction-timing.html	ERROR	0	0
+custom-elements/pseudo-class-defined-customized-builtins.html	OK	6	16
+custom-elements/pseudo-class-defined.html	OK	10	24
+custom-elements/range-and-constructors.html	OK	0	2
+custom-elements/reaction-timing.html	OK	1	3
 custom-elements/reactions/Animation.html	OK	0	3
 custom-elements/reactions/AriaMixin-element-attributes.html	OK	0	16
 custom-elements/reactions/AriaMixin-string-attributes.html	OK	0	80
 custom-elements/reactions/AriaMixin-string-attributes.tentative.html	OK	0	8
-custom-elements/reactions/Attr.html	OK	0	2
+custom-elements/reactions/Attr.html	OK	1	2
 custom-elements/reactions/CSSStyleDeclaration.html	ERROR	0	10
 custom-elements/reactions/ChildNode.html	OK	0	7
-custom-elements/reactions/DOMStringMap.html	OK	0	8
-custom-elements/reactions/DOMTokenList.html	OK	0	19
-custom-elements/reactions/Document.html	OK	0	12
-custom-elements/reactions/Element.html	OK	0	47
+custom-elements/reactions/DOMStringMap.html	OK	4	8
+custom-elements/reactions/DOMTokenList.html	OK	6	19
+custom-elements/reactions/Document.html	OK	4	12
+custom-elements/reactions/Element.html	OK	24	47
 custom-elements/reactions/ElementContentEditable.html	OK	0	2
 custom-elements/reactions/HTMLAnchorElement.html	OK	0	1
 custom-elements/reactions/HTMLElement.html	OK	0	22
@@ -156,12 +156,12 @@ custom-elements/reactions/HTMLTableElement.html	OK	0	10
 custom-elements/reactions/HTMLTableRowElement.html	OK	0	1
 custom-elements/reactions/HTMLTableSectionElement.html	OK	0	2
 custom-elements/reactions/HTMLTitleElement.html	OK	0	1
-custom-elements/reactions/NamedNodeMap.html	OK	0	14
-custom-elements/reactions/Node.html	OK	0	14
+custom-elements/reactions/NamedNodeMap.html	OK	8	14
+custom-elements/reactions/Node.html	OK	2	14
 custom-elements/reactions/ParentNode.html	OK	0	4
 custom-elements/reactions/Range.html	OK	0	10
 custom-elements/reactions/Selection.html	OK	0	1
-custom-elements/reactions/ShadowRoot.html	OK	0	3
+custom-elements/reactions/ShadowRoot.html	OK	1	3
 custom-elements/reactions/customized-builtins/HTMLAreaElement.html	OK	0	16
 custom-elements/reactions/customized-builtins/HTMLBaseElement.html	OK	0	4
 custom-elements/reactions/customized-builtins/HTMLButtonElement.html	OK	0	20
@@ -198,58 +198,58 @@ custom-elements/registries/CustomElementRegistry-multi-register.html	OK	0	2
 custom-elements/registries/CustomElementRegistry-upgrade.html	ERROR	0	0
 custom-elements/registries/Document-createElement.html	ERROR	0	0
 custom-elements/registries/Document-createElementNS.html	ERROR	0	0
-custom-elements/registries/Document-customElementRegistry.html	OK	3	4
-custom-elements/registries/Document-importNode-cross-document.window.js	OK	2	15
+custom-elements/registries/Document-customElementRegistry.html	OK	0	4
+custom-elements/registries/Document-importNode-cross-document.window.js	OK	0	15
 custom-elements/registries/Document-importNode.html	ERROR	0	0
 custom-elements/registries/Element-customElementRegistry-exceptions.html	OK	1	3
-custom-elements/registries/Element-customElementRegistry.html	OK	2	11
-custom-elements/registries/Element-innerHTML.html	ERROR	0	0
-custom-elements/registries/ShadowRoot-init-customElementRegistry.html	ERROR	0	0
+custom-elements/registries/Element-customElementRegistry.html	OK	0	11
+custom-elements/registries/Element-innerHTML.html	OK	0	12
+custom-elements/registries/ShadowRoot-init-customElementRegistry.html	OK	0	12
 custom-elements/registries/ShadowRoot-init-declarative.html	OK	0	3
 custom-elements/registries/ShadowRoot-innerHTML.html	OK	0	4
 custom-elements/registries/adoption.window.js	OK	0	36
-custom-elements/registries/constructor-direct-call-fallback-registry.window.js	ERROR	0	0
-custom-elements/registries/constructor-reentry-createElement.window.js	OK	0	2
+custom-elements/registries/constructor-direct-call-fallback-registry.window.js	OK	0	2
+custom-elements/registries/constructor-reentry-createElement.window.js	OK	0	4
 custom-elements/registries/constructor-reentry-with-different-definition.html	OK	0	4
-custom-elements/registries/define-customized-builtins.html	OK	0	15
-custom-elements/registries/define.html	OK	0	1
+custom-elements/registries/define-customized-builtins.html	OK	15	15
+custom-elements/registries/define.html	OK	70	70
 custom-elements/registries/element-mutation-null-registry-removal.html	OK	0	1
 custom-elements/registries/element-mutation.html	OK	0	15
 custom-elements/registries/global.window.js	OK	0	5
-custom-elements/registries/initial-about-blank.window.js	OK	0	1
-custom-elements/registries/per-document.html	OK	0	3
+custom-elements/registries/initial-about-blank.window.js	OK	1	1
+custom-elements/registries/per-document.html	OK	3	3
 custom-elements/registries/pseudo-class-defined.window.js	OK	0	3
-custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-in-xhtml.xhtml	ERROR	0	0
-custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html	OK	4	23
-custom-elements/registries/scoped-registry-append.html	OK	1	16
+custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute-in-xhtml.xhtml	OK	0	4
+custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html	OK	0	23
+custom-elements/registries/scoped-registry-append.html	OK	0	16
 custom-elements/registries/scoped-registry-define-upgrade-criteria.html	OK	0	14
 custom-elements/registries/scoped-registry-define-upgrade-order.html	OK	0	7
 custom-elements/registries/scoped-registry-effective-global-registry.html	ERROR	0	0
 custom-elements/registries/scoped-registry-initialize-upgrades.html	OK	0	12
 custom-elements/registries/scoped-registry-initialize.html	ERROR	0	0
 custom-elements/registries/scoped-registry-registry-define-get-etc.html	OK	0	7
-custom-elements/registries/template.window.js	OK	0	10
-custom-elements/registries/upgrade.html	OK	0	5
-custom-elements/registries/valid-custom-element-names.html	OK	0	1975
+custom-elements/registries/template.window.js	OK	1	10
+custom-elements/registries/upgrade.html	OK	5	5
+custom-elements/registries/valid-custom-element-names.html	OK	1975	1975
 custom-elements/shadow-descendant-lifecycle-order.html	OK	0	2
-custom-elements/state/ElementInternals-states.html	ERROR	0	0
+custom-elements/state/ElementInternals-states.html	OK	0	4
 custom-elements/state/custom-state-set-strong-ref.html	ERROR	0	0
 custom-elements/state/state-css-selector-nth-of.html	ERROR	0	0
 custom-elements/state/state-css-selector-shadow-dom.html	ERROR	0	0
 custom-elements/state/state-css-selector.html	ERROR	0	0
-custom-elements/state/state-pseudo-class.html	ERROR	0	0
+custom-elements/state/state-pseudo-class.html	OK	2	8
 custom-elements/throw-on-dynamic-markup-insertion-counter-construct-xml-parser.xhtml	OK	0	11
-custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html	OK	0	11
+custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html	TIMEOUT	0	11
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions-xml-parser.xhtml	OK	0	11
-custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	OK	0	11
-custom-elements/upgrading.html	TIMEOUT	0	0
-custom-elements/upgrading/Document-importNode-customized-builtins.html	OK	0	2
+custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	TIMEOUT	0	11
+custom-elements/upgrading.html	OK	25	28
+custom-elements/upgrading/Document-importNode-customized-builtins.html	OK	2	2
 custom-elements/upgrading/Document-importNode.html	OK	0	2
-custom-elements/upgrading/Node-cloneNode-customized-builtins.html	OK	0	1
-custom-elements/upgrading/Node-cloneNode.html	OK	0	9
-custom-elements/upgrading/upgrade-custom-element-error-event.html	ERROR	0	0
-custom-elements/upgrading/upgrading-enqueue-reactions.html	OK	0	5
-custom-elements/upgrading/upgrading-parser-created-element.html	OK	0	6
+custom-elements/upgrading/Node-cloneNode-customized-builtins.html	OK	1	1
+custom-elements/upgrading/Node-cloneNode.html	OK	9	9
+custom-elements/upgrading/upgrade-custom-element-error-event.html	OK	0	4
+custom-elements/upgrading/upgrading-enqueue-reactions.html	OK	5	5
+custom-elements/upgrading/upgrading-parser-created-element.html	OK	6	6
 dom/events/AddEventListenerOptions-once.any.js	OK	4	4
 dom/events/AddEventListenerOptions-passive.any.js	OK	5	5
 dom/events/AddEventListenerOptions-signal.any.js	OK	2	11
@@ -302,7 +302,7 @@ dom/events/EventListener-handleEvent-cross-realm.html	OK	0	5
 dom/events/EventListener-handleEvent.html	OK	6	6
 dom/events/EventListener-invoke-legacy.html	OK	0	6
 dom/events/EventListenerOptions-capture.html	OK	4	4
-dom/events/EventTarget-add-listener-platform-object.html	OK	0	1
+dom/events/EventTarget-add-listener-platform-object.html	OK	1	1
 dom/events/EventTarget-add-remove-listener.any.js	OK	1	1
 dom/events/EventTarget-addEventListener.any.js	OK	1	1
 dom/events/EventTarget-constructible.any.js	OK	3	3
@@ -676,12 +676,12 @@ dom/nodes/Text-splitText.html	OK	6	6
 dom/nodes/Text-wholeText.html	OK	1	1
 dom/nodes/adoption.window.js	OK	5	6
 dom/nodes/append-on-Document.html	OK	5	5
-dom/nodes/attach-shadow-realm-after-adoption.html	ERROR	0	0
+dom/nodes/attach-shadow-realm-after-adoption.html	OK	5	5
 dom/nodes/attributes-namednodemap-cross-document.window.js	OK	2	2
 dom/nodes/attributes-namednodemap.html	OK	8	8
 dom/nodes/attributes.html	OK	66	67
 dom/nodes/case.html	OK	285	285
-dom/nodes/create-element-realm-after-adoption.html	ERROR	0	0
+dom/nodes/create-element-realm-after-adoption.html	OK	5	5
 dom/nodes/getElementById-namespaced-id.html	OK	4	4
 dom/nodes/getElementsByClassName-01.htm	OK	1	1
 dom/nodes/getElementsByClassName-02.htm	OK	1	1
@@ -719,7 +719,7 @@ dom/nodes/insert-adjacent.html	OK	14	14
 dom/nodes/insertion-removing-steps/Node-append-form-and-script-from-fragment.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-append-meta-referrer-and-script-from-fragment.html	ERROR	0	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-button-from-div.html	OK	1	1
-dom/nodes/insertion-removing-steps/Node-appendChild-script-and-custom-from-fragment.html	ERROR	0	1
+dom/nodes/insertion-removing-steps/Node-appendChild-script-and-custom-from-fragment.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-default-style-meta-from-fragment.html	OK	0	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-div-from-fragment.html	OK	1	1
 dom/nodes/insertion-removing-steps/Node-appendChild-script-and-iframe.html	OK	4	4
@@ -794,7 +794,7 @@ dom/nodes/moveBefore/role-updates-after-move.html	OK	0	1
 dom/nodes/moveBefore/script-move-before.html	OK	0	2
 dom/nodes/moveBefore/select-option-optgroup.html	OK	0	2
 dom/nodes/moveBefore/selection-preserve.html	OK	0	6
-dom/nodes/moveBefore/slotchange-events.html	ERROR	0	0
+dom/nodes/moveBefore/slotchange-events.html	OK	0	4
 dom/nodes/moveBefore/style-applies.html	OK	0	1
 dom/nodes/moveBefore/stylesheet-cascade-order.html	TIMEOUT	0	1
 dom/nodes/moveBefore/stylesheet-no-refetch.html	TIMEOUT	0	1
@@ -803,7 +803,7 @@ dom/nodes/name-validation.html	OK	5	5
 dom/nodes/namespaced-attribute-mutations.html	OK	12	24
 dom/nodes/node-creation-realm.html	OK	12	13
 dom/nodes/node-realm-adoption-after-frame-removal.html	OK	3	3
-dom/nodes/node-realm-mixed-across-adoption.html	OK	3	4
+dom/nodes/node-realm-mixed-across-adoption.html	OK	4	4
 dom/nodes/node-realm-preserved-across-adoption.html	OK	5	5
 dom/nodes/node-realm-preserved-across-frameless-adoption.html	OK	4	4
 dom/nodes/post-connection-steps-shadow-tree.html	OK	1	1
@@ -866,7 +866,7 @@ domparsing/positional-methods-with-trusted-types-no-createParserOptions.html	ERR
 domparsing/positional-methods-with-trusted-types.html	ERROR	0	0
 domparsing/positional-methods.html	OK	7	480
 domparsing/positional-template-child.html	OK	0	6
-domparsing/stream-html-reentrancy.html	ERROR	0	0
+domparsing/stream-html-reentrancy.html	OK	0	21
 domparsing/style_attribute_html.html	OK	0	4
 domparsing/svg-template.html	OK	2	2
 domparsing/tentative/all-stream-methods-with-trusted-types-no-policy.html	OK	6	12
@@ -899,7 +899,7 @@ domparsing/tentative/stream-html.html	OK	0	16
 domparsing/tentative/stream-insertion-logic.html	OK	0	70
 domparsing/tentative/stream-positional-template-child.html	OK	0	12
 domparsing/tentative/stream-positional.html	OK	6	88
-domparsing/tentative/stream-sanitizer-customized-builtins.html	ERROR	0	0
+domparsing/tentative/stream-sanitizer-customized-builtins.html	OK	0	30
 domparsing/tentative/stream-sanitizer-img-ctor.html	OK	0	65
 domparsing/tentative/stream-sanitizer-resource-fetch.html	OK	0	18
 domparsing/tentative/stream-tokenizer-context.html	OK	0	45
@@ -2606,7 +2606,7 @@ html/semantics/scripting-1/the-script-element/module/compilation-error-2.html	OK
 html/semantics/scripting-1/the-script-element/module/concurrent-failed-imports.html	OK	0	2
 html/semantics/scripting-1/the-script-element/module/crossorigin.html	OK	3	8
 html/semantics/scripting-1/the-script-element/module/currentScript-null.html	OK	1	1
-html/semantics/scripting-1/the-script-element/module/custom-element-exception.html	OK	0	1
+html/semantics/scripting-1/the-script-element/module/custom-element-exception.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/duplicated-imports-1.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/duplicated-imports-2.html	OK	1	1
 html/semantics/scripting-1/the-script-element/module/dynamic-import/alpha/base-url-worker-importScripts.html	ERROR	0	0
@@ -2899,7 +2899,7 @@ html/semantics/selectors/pseudo-classes/invalid-after-clone.html	OK	0	1
 html/semantics/selectors/pseudo-classes/link.html	OK	1	1
 html/semantics/selectors/pseudo-classes/placeholder-shown-type-change.html	OK	0	1
 html/semantics/selectors/pseudo-classes/readwrite-readonly-type-change.html	OK	0	1
-html/semantics/selectors/pseudo-classes/readwrite-readonly.html	ERROR	0	0
+html/semantics/selectors/pseudo-classes/readwrite-readonly.html	OK	0	25
 html/semantics/selectors/pseudo-classes/required-optional-hidden.html	OK	0	1
 html/semantics/selectors/pseudo-classes/required-optional.html	OK	6	6
 html/semantics/selectors/pseudo-classes/valid-invalid-fieldset-disconnected.html	OK	2	2
@@ -3007,8 +3007,8 @@ html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLU
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe-url.html	OK	6	6
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Document-parseHTMLUnsafe.html	OK	9	9
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/Element-setHTMLUnsafe-04.html	OK	1	1
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-CEReactions.html	ERROR	0	0
-html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html	ERROR	20	28
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-CEReactions.html	OK	0	2
+html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-runScripts.html	ERROR	22	28
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe-xml.html	OK	2	2
 html/webappapis/dynamic-markup-insertion/html-unsafe-methods/setHTMLUnsafe.html	OK	5	5
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/002.html	OK	1	1
@@ -3032,7 +3032,7 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/bailout-side-e
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/bailout-side-effects-xml.window.js	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/beforeunload.window.js	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/crbug-583445-regression.window.js	TIMEOUT	0	1
-html/webappapis/dynamic-markup-insertion/opening-the-input-stream/custom-element.window.js	ERROR	0	0
+html/webappapis/dynamic-markup-insertion/opening-the-input-stream/custom-element.window.js	OK	1	2
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document-open-cancels-javascript-url-navigation.html	OK	0	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document.open-01.xhtml	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document.open-02.html	OK	0	2
@@ -3196,8 +3196,8 @@ shadow-dom/Document-caretPositionFromPoint.tentative.html	OK	1	14
 shadow-dom/Document-prototype-adoptNode.html	OK	2	2
 shadow-dom/Document-prototype-currentScript.html	OK	8	8
 shadow-dom/Document-prototype-importNode.html	OK	2	2
-shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html	ERROR	0	0
-shadow-dom/Element-interface-attachShadow-custom-element.html	ERROR	0	0
+shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html	OK	0	41
+shadow-dom/Element-interface-attachShadow-custom-element.html	OK	6	6
 shadow-dom/Element-interface-attachShadow.html	OK	6	6
 shadow-dom/Element-interface-shadowRoot-attribute.html	OK	3	3
 shadow-dom/Extensions-to-Event-Interface.html	OK	16	16
@@ -3284,7 +3284,7 @@ shadow-dom/event-post-dispatch-no-listeners.html	OK	5	5
 shadow-dom/event-post-dispatch.html	OK	16	16
 shadow-dom/event-with-related-target.html	OK	18	18
 shadow-dom/execcommand-insertList-in-shadow.html	OK	0	1
-shadow-dom/focus-navigation/delegatesFocus-highlight-sibling.html	ERROR	0	0
+shadow-dom/focus-navigation/delegatesFocus-highlight-sibling.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slot-fallback-default-tabindex.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slot-fallback.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slot-nested-2levels.html	OK	0	1
@@ -3296,7 +3296,7 @@ shadow-dom/focus-navigation/focus-navigation-slot-shadow-in-slot.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slot-with-tabindex.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slots-in-slot.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-slots.html	OK	0	1
-shadow-dom/focus-navigation/focus-navigation-web-component-radio.html	ERROR	0	0
+shadow-dom/focus-navigation/focus-navigation-web-component-radio.html	OK	0	1
 shadow-dom/focus-navigation/focus-navigation-with-delegatesFocus.html	OK	0	16
 shadow-dom/focus-navigation/focus-navigation.html	OK	0	1
 shadow-dom/focus-navigation/focus-negative-tabindex-at-end-of-shadow-tree.html	OK	0	2
@@ -3361,7 +3361,7 @@ shadow-dom/focus/focus-autofocus.html	OK	5	5
 shadow-dom/focus/focus-click-on-shadow-host.html	OK	0	1
 shadow-dom/focus/focus-method-delegatesFocus-nested-browsing-context.html	OK	1	1
 shadow-dom/focus/focus-method-delegatesFocus.html	OK	15	15
-shadow-dom/focus/focus-method-with-delegatesFocus.html	ERROR	0	0
+shadow-dom/focus/focus-method-with-delegatesFocus.html	OK	8	8
 shadow-dom/focus/focus-preserved-on-slot-reorder.html	OK	0	1
 shadow-dom/focus/focus-pseudo-matches-on-shadow-host.html	TIMEOUT	0	20
 shadow-dom/focus/focus-scroll-under-delegatesFocus.html	OK	0	1
@@ -3397,7 +3397,7 @@ shadow-dom/imperative-slot-api-slotchange.html	OK	13	13
 shadow-dom/imperative-slot-api.html	OK	16	16
 shadow-dom/imperative-slot-fallback-clear.html	OK	0	2
 shadow-dom/imperative-slot-initial-fallback.html	OK	0	2
-shadow-dom/innerHTML-setter.xhtml	ERROR	0	0
+shadow-dom/innerHTML-setter.xhtml	OK	4	4
 shadow-dom/input-element-list.html	OK	0	2
 shadow-dom/input-type-radio.html	OK	1	1
 shadow-dom/inserting-fragment-under-shadow-host.html	OK	1	1
@@ -3407,11 +3407,11 @@ shadow-dom/leaktests/selection.html	ERROR	0	1
 shadow-dom/leaktests/window-frames.html	OK	0	1
 shadow-dom/offsetParent-across-shadow-boundaries.html	OK	0	22
 shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html	OK	0	3
-shadow-dom/reference-target/tentative/aria-labelledby.html	ERROR	0	0
+shadow-dom/reference-target/tentative/aria-labelledby.html	OK	0	5
 shadow-dom/reference-target/tentative/commandfor.html	OK	0	3
 shadow-dom/reference-target/tentative/dom-mutation.html	OK	0	15
 shadow-dom/reference-target/tentative/event-path.html	TIMEOUT	0	12
-shadow-dom/reference-target/tentative/form.html	ERROR	0	7
+shadow-dom/reference-target/tentative/form.html	ERROR	0	8
 shadow-dom/reference-target/tentative/gethtml-serialization.html	OK	0	3
 shadow-dom/reference-target/tentative/interestfor.tentative.html	OK	0	3
 shadow-dom/reference-target/tentative/label-descendant.html	OK	0	22
@@ -3427,7 +3427,7 @@ shadow-dom/scroll-restore-shadow.html	OK	0	1
 shadow-dom/scroll-to-the-fragment-in-shadow-tree.html	ERROR	0	10
 shadow-dom/shadow-root-clonable.html	OK	6	6
 shadow-dom/slot-reconciliation-at-node-removal.html	OK	1	1
-shadow-dom/slotchange-customelements.html	ERROR	0	0
+shadow-dom/slotchange-customelements.html	OK	1	1
 shadow-dom/slotchange-event.html	ERROR	28	29
 shadow-dom/slotchange.html	OK	17	17
 shadow-dom/slots-fallback-in-document.html	OK	2	2
