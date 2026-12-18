@@ -737,6 +737,15 @@ impl Agent {
         }
     }
 
+    /// Die Art des Fehlers der Engine, den der Agent gerade hält, ohne ihn
+    /// herauszunehmen; `None` für einen geworfenen Wert und ohne Ausnahme.
+    pub fn pending_error_kind(&self) -> Option<ErrorKind> {
+        match self.exception {
+            Some(Pending::Error(kind, _)) => Some(kind),
+            _ => None,
+        }
+    }
+
     /// Nimmt die geworfene Ausnahme als Wert heraus, wie ein Handler von
     /// `catch` sie sähe: Ein Fehler der Engine wird ein neues Fehlerobjekt
     /// in dem Realm, in dem er entstand, sonst in `realm`. So bekommt etwa

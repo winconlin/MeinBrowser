@@ -578,7 +578,10 @@ fn constructor_realm(
 /// queue* auf den Stapel, die Schritte, die Queue wieder herunter und ihre
 /// Reaktionen, dann das Ergebnis der Schritte. Ihre Ausnahme hält es
 /// währenddessen fest. Bricht es anders ab (Speicher, Quote), verfallen
-/// die Reaktionen.
+/// die Reaktionen. Ohne Reaktionen bleibt das Ergebnis unberührt, auch ein
+/// Fehler der Engine, der erst beim Fangen ein Objekt wird; so bleibt etwa
+/// ein RangeError am Ende des Stapels einer, den die Meldung ohne
+/// JavaScript benennt.
 pub(crate) fn with_reactions<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
@@ -588,12 +591,10 @@ pub(crate) fn with_reactions<'s>(
     let host = window_host(agent)?;
     host.custom_elements.borrow_mut().stack.push(Vec::new());
     let result = steps(agent, scope, call);
-    let queue = host
-        .custom_elements
-        .borrow_mut()
-        .stack
-        .pop()
-        .unwrap_or_default();
+    let queue = pop_queue(&host);
+    if queue.is_empty() {
+        return result;
+    }
     match result {
         Ok(value) => {
             invoke_reactions(agent, &host, queue)?;
@@ -612,6 +613,15 @@ pub(crate) fn with_reactions<'s>(
             Err(abrupt)
         }
     }
+}
+
+/// Nimmt die oberste *element queue* vom Stapel.
+fn pop_queue(host: &WindowHost) -> Vec<NodeId> {
+    host.custom_elements
+        .borrow_mut()
+        .stack
+        .pop()
+        .unwrap_or_default()
 }
 
 /// Die Mikroaufgabe der *backup element queue*: abarbeiten, auch was dabei

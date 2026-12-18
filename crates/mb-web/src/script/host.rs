@@ -1216,8 +1216,18 @@ pub(crate) fn report_exception(
     host: &Rc<WindowHost>,
     realm: RealmId,
 ) -> Completion<()> {
+    // Ein Fehler der Engine heißt nach seiner Art, wie bei ToString seines
+    // neuen Objekts; ToString bräuchte JavaScript, und für das ist etwa nach
+    // einem RangeError am Ende des Stapels kein Platz mehr.
+    let engine = agent.pending_error_kind();
     match agent.take_exception_value(scope, realm)? {
-        Some(value) => report_value(agent, scope, host, realm, value),
+        Some(value) => match engine {
+            Some(kind) => {
+                let message = error_name(kind).to_owned();
+                report_error(agent, scope, host, realm, message, value)
+            }
+            None => report_value(agent, scope, host, realm, value),
+        },
         None => Ok(()),
     }
 }
