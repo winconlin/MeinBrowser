@@ -397,3 +397,27 @@ fn copies_and_parsed_elements_are_upgraded() {
         ],
     );
 }
+
+#[test]
+fn upgrades_at_a_parser_pause_run_their_callbacks_afterwards() {
+    // Die Elemente des Parsers kommen an der Pause vor dem zweiten Skript
+    // dran, außerhalb von JavaScript. Ein gescheitertes Upgrade ruft
+    // `connectedCallback` nicht auf, ein gelungenes erst danach.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><script>{ERRORS} \
+         customElements.define('x-bad', class extends HTMLElement {{ \
+           constructor() {{ super(); throw new TypeError('b'); }} \
+           connectedCallback() {{ log.push('bad connected'); }} }}); \
+         customElements.define('x-good', class extends HTMLElement {{ \
+           constructor() {{ super(); log.push('good'); }} \
+           connectedCallback() {{ log.push('good connected ' + this.matches(':defined')); }} }}); \
+         </script><x-bad></x-bad><x-good></x-good><script>log.push('next');</script>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "log.join()",
+            "error TypeError,good,good connected true,next",
+        )],
+    );
+}
