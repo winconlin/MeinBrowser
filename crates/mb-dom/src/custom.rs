@@ -627,6 +627,48 @@ mod tests {
     }
 
     #[test]
+    fn template_contents_are_adopted_before_the_next_node() {
+        // DOM, *adopt*, Schritt 3: Die *adopting steps* des `template`
+        // übernehmen seinen Inhalt, bevor es mit dem nächsten Knoten
+        // weitergeht.
+        let mut document = Document::new();
+        let root = document.root();
+        let div = element(&mut document, Namespace::Html, "div");
+        let template = element(&mut document, Namespace::Html, "template");
+        let contents = document.template_contents(template).unwrap();
+        let inert = document.node_document(contents).unwrap();
+        let inner = document.in_document(inert, |store| {
+            store.create_element(Some(Namespace::Html), DomString::from("x-a"), Vec::new())
+        });
+        document.append(contents, inner).unwrap();
+        let after = element(&mut document, Namespace::Html, "x-b");
+        document.append(div, template).unwrap();
+        document.append(div, after).unwrap();
+        for custom in [inner, after] {
+            document.set_custom_element_state(custom, CustomElementState::Custom);
+        }
+        document.watch_custom_elements();
+        let other = document.create_document(false, ContentType::ApplicationXml, true);
+        document.adopt(div, other).unwrap();
+        let moved = document.node_document(contents).unwrap();
+        assert_eq!(
+            document.take_custom_element_events(),
+            vec![
+                CustomElementEvent::Adopted {
+                    element: inner,
+                    old_document: inert,
+                    new_document: moved,
+                },
+                CustomElementEvent::Adopted {
+                    element: after,
+                    old_document: root,
+                    new_document: other,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn the_serializer_writes_a_missing_is_attribute() {
         let mut document = Document::new();
         document.set_html_document(document.root(), true);
