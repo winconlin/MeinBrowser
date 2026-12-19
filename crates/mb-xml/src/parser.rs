@@ -836,6 +836,16 @@ impl Parser {
         let namespace = element
             .namespace
             .map(|url| self.document.intern_namespace(&url));
+        // *create an element for a token*: Das Attribut `is` (ohne Präfix,
+        // also ohne Namensraum) wird der *is value*.
+        let is = dom_attributes
+            .iter()
+            .find(|attribute| {
+                attribute.namespace.is_none()
+                    && attribute.prefix.is_none()
+                    && attribute.local_name == "is"
+            })
+            .map(|attribute| attribute.value.clone());
         let node = self.document.create_element_ns(
             namespace,
             element
@@ -844,6 +854,9 @@ impl Parser {
             DomString::from(element.local.as_str()),
             dom_attributes,
         );
+        if is.is_some() {
+            self.document.set_is_value(node, is);
+        }
         // Ein HTML-`script` bekommt *parser document* und verliert *force
         // async*, wie beim HTML-Parser. Ausführen kann es nur der Aufrufer,
         // wenn der Parser an Skripten anhält ([`Step::Script`]).

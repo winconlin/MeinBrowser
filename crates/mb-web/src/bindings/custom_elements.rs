@@ -38,25 +38,28 @@
 //! bis dahin ist das dasselbe wie im Standard.
 //!
 //! Reaktionen: Ein Binding mit [CEReactions] läuft in
-//! [`with_reactions`] (Makro `ce_reactions!`): Es legt eine neue *element
-//! queue* auf den Stapel und arbeitet sie danach ab, auch wenn die Schritte
-//! warfen. Ohne Queue auf dem Stapel kommt ein Element in die *backup
-//! element queue*, die eine Mikroaufgabe abarbeitet ([`process_backup_queue`]).
+//! [`with_reactions`] (Makro `ce_reactions!`, für Setter und Deleter
+//! benannter Eigenschaften [`with_reactions_around`]): Es legt eine neue
+//! *element queue* auf den Stapel und arbeitet sie danach ab, auch wenn die
+//! Schritte warfen. Ohne Queue auf dem Stapel kommt ein Element in die
+//! *backup element queue*, die eine Mikroaufgabe abarbeitet
+//! ([`process_backup_queue`]).
 //!
-//! *try to upgrade* beim Einfügen ins Dokument und für Kopien schreibt der
-//! Standard mitten in *insert* und *clone* vor. Dabei läuft kein
-//! JavaScript; mb-dom merkt sich die Kandidaten, und mb-web schlägt ihre
-//! Definition gleich danach nach ([`try_upgrade_candidates`]), bevor
-//! eingefügte Skripte laufen. Elemente des Parsers kommen so an seiner
-//! nächsten Pause dran, in einer eigenen *element queue*
-//! ([`run_post_connection`]).
+//! *try to upgrade* und die Rückrufe `connectedCallback`,
+//! `disconnectedCallback`, `adoptedCallback` und `attributeChangedCallback`
+//! schreibt der Standard mitten in *insert*, *remove*, *adopt*, *clone* und
+//! den Änderungen von Attributen vor. Dabei läuft kein JavaScript; mb-dom
+//! merkt sich, was zu tun ist ([`mb_dom::CustomElementEvent`]), und mb-web
+//! reiht es gleich danach ein ([`enqueue_tree_reactions`]), bevor
+//! eingefügte Skripte laufen, und spätestens am Ende eines Bindings mit
+//! [CEReactions]. Elemente des Parsers kommen so an seiner nächsten Pause
+//! dran, in einer eigenen *element queue* ([`run_post_connection`]).
 //!
-//! Abweichungen bis 22c-2: Die Rückrufe außer denen, die ein Upgrade
-//! einreiht (`attributeChangedCallback` für jedes Attribut,
-//! `connectedCallback`), fehlen, ebenso das synchrone Anlegen im Parser
-//! und [CEReactions] an den Bindings, die keine Elemente einfügen oder
-//! anlegen. `formAssociated` und die Formular-Rückrufe liest `define()`,
-//! wie der Standard es vorschreibt, gebraucht werden sie erst mit 22d.
+//! Abweichung bis 22c-2b: Der Parser legt Custom Elements noch nicht selbst
+//! an (*will execute script*); ihre Upgrades und Rückrufe kommen an seiner
+//! nächsten Pause. `formAssociated` und die Formular-Rückrufe liest
+//! `define()`, wie der Standard es vorschreibt, gebraucht werden sie erst
+//! mit 22d.
 //!
 //! Abweichung wie die WPT: `define()` liest `connectedMoveCallback` nicht.
 //! Der Standard liest ihn immer, `CustomElementRegistry.html` erwartet ihn
@@ -68,7 +71,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use mb_base::DomString;
-use mb_dom::{CustomElementState, DomError, Namespace, NodeId};
+use mb_dom::{CustomElementEvent, CustomElementState, DomError, Namespace, NodeId};
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Behaviour, Builtin, BuiltinCall};
 use mb_js::compare::same_value;
@@ -116,6 +119,10 @@ const FORM_CALLBACK_NAMES: [&str; 4] = [
 
 /// Die Nummer von `connectedCallback` in [`CALLBACK_NAMES`].
 const CONNECTED: usize = 0;
+/// Die Nummer von `disconnectedCallback` in [`CALLBACK_NAMES`].
+const DISCONNECTED: usize = 1;
+/// Die Nummer von `adoptedCallback` in [`CALLBACK_NAMES`].
+const ADOPTED: usize = 2;
 /// Die Nummer von `attributeChangedCallback` in [`CALLBACK_NAMES`].
 const ATTRIBUTE_CHANGED: usize = 3;
 
@@ -152,16 +159,39 @@ struct Definition {
     disable_shadow: bool,
 }
 
+/// Ein Argument eines Rückrufs.
+enum Argument {
+    Text(DomString),
+    Null,
+    /// Ein Knoten, für `adoptedCallback` die Dokumente.
+    Node(NodeId),
+}
+
+impl Argument {
+    /// Eine Zeichenkette oder *null*.
+    fn text(value: Option<DomString>) -> Argument {
+        value.map_or(Argument::Null, Argument::Text)
+    }
+
+    /// Die Codeeinheiten einer Zeichenkette, die der Aufruf kopiert.
+    fn units(&self) -> usize {
+        match self {
+            Argument::Text(text) => text.len(),
+            Argument::Null | Argument::Node(_) => 0,
+        }
+    }
+}
+
 /// Eine Reaktion in der *custom element reaction queue* eines Elements.
 enum Reaction {
     /// *upgrade reaction* mit der Nummer der Definition.
     Upgrade(usize),
     /// *callback reaction*: der Rückruf `callback` der Definition
-    /// `definition` mit Zeichenketten oder *null* als Argumenten.
+    /// `definition` mit seinen Argumenten.
     Callback {
         definition: usize,
         callback: usize,
-        arguments: Vec<Option<DomString>>,
+        arguments: Vec<Argument>,
     },
 }
 
@@ -410,7 +440,7 @@ fn enqueue_callback(
     host: &WindowHost,
     element: NodeId,
     callback: usize,
-    arguments: Vec<Option<DomString>>,
+    arguments: Vec<Argument>,
 ) -> Completion<()> {
     let Some(definition) = host
         .document
@@ -429,10 +459,10 @@ fn enqueue_callback(
             return Ok(());
         }
         if callback == ATTRIBUTE_CHANGED {
-            let observed = arguments
-                .first()
-                .and_then(Option::as_ref)
-                .is_some_and(|name| found.observed_attributes.contains(name));
+            let observed = matches!(
+                arguments.first(),
+                Some(Argument::Text(name)) if found.observed_attributes.contains(name)
+            );
             if !observed {
                 return Ok(());
             }
@@ -540,8 +570,9 @@ fn run_reaction(
             let mut values = Vec::with_capacity(arguments.len());
             for argument in &arguments {
                 values.push(match argument {
-                    Some(text) => dom_string_value(agent, scope, text)?,
-                    None => null(agent, scope),
+                    Argument::Text(text) => dom_string_value(agent, scope, text)?,
+                    Argument::Null => null(agent, scope),
+                    Argument::Node(node) => wrap(agent, scope, host, *node)?,
                 });
             }
             let realm = function_realm(agent, function, host.node_realm(element));
@@ -574,23 +605,38 @@ fn constructor_realm(
     }
 }
 
-/// [CEReactions] (HTML, Abschnitt 4.13.6) um `steps`: eine neue *element
-/// queue* auf den Stapel, die Schritte, die Queue wieder herunter und ihre
-/// Reaktionen, dann das Ergebnis der Schritte. Ihre Ausnahme hält es
-/// währenddessen fest. Bricht es anders ab (Speicher, Quote), verfallen
-/// die Reaktionen. Ohne Reaktionen bleibt das Ergebnis unberührt, auch ein
-/// Fehler der Engine, der erst beim Fangen ein Objekt wird; so bleibt etwa
-/// ein RangeError am Ende des Stapels einer, den die Meldung ohne
-/// JavaScript benennt.
+/// [CEReactions] (HTML, Abschnitt 4.13.6) um die Schritte eines Eintrags
+/// ([`with_reactions_around`]).
 pub(crate) fn with_reactions<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
     call: &BuiltinCall<'_, '_>,
     steps: Behaviour,
 ) -> Completion<Local<'s>> {
+    with_reactions_around(agent, scope, call.realm, |agent| steps(agent, scope, call))
+}
+
+/// [CEReactions] um `steps`: eine neue *element queue* auf den Stapel, die
+/// Schritte, die Queue wieder herunter und ihre Reaktionen, dann das
+/// Ergebnis der Schritte. Was mb-dom vorher gemeldet hat, kommt noch in die
+/// Queue darunter, was die Schritte auslösten, in die neue. Eine Ausnahme
+/// der Schritte hält es währenddessen fest; ein Fehler der Engine wird
+/// dabei ein Objekt in `realm`. Bricht es anders ab (Speicher, Quote),
+/// verfallen die Reaktionen. Ohne Reaktionen bleibt das Ergebnis unberührt,
+/// auch ein Fehler der Engine, der erst beim Fangen ein Objekt wird; so
+/// bleibt etwa ein RangeError am Ende des Stapels einer, den die Meldung
+/// ohne JavaScript benennt.
+pub(crate) fn with_reactions_around<T>(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    steps: impl FnOnce(&mut Agent) -> Completion<T>,
+) -> Completion<T> {
     let host = window_host(agent)?;
+    enqueue_tree_reactions(agent, scope, &host)?;
     host.custom_elements.borrow_mut().stack.push(Vec::new());
-    let result = steps(agent, scope, call);
+    let result =
+        steps(agent).and_then(|value| enqueue_tree_reactions(agent, scope, &host).map(|()| value));
     let queue = pop_queue(&host);
     if queue.is_empty() {
         return result;
@@ -601,7 +647,7 @@ pub(crate) fn with_reactions<'s>(
             Ok(value)
         }
         Err(Abrupt::Throw) => {
-            let exception = agent.take_exception_value(scope, call.realm)?;
+            let exception = agent.take_exception_value(scope, realm)?;
             invoke_reactions(agent, &host, queue)?;
             Err(match exception {
                 Some(value) => agent.throw_value(value),
@@ -641,24 +687,68 @@ pub(crate) fn process_backup_queue(agent: &mut Agent) -> Completion<()> {
     result
 }
 
-/// *try to upgrade* für die Kandidaten, die mb-dom beim Einfügen ins
-/// Dokument und beim Kopieren gesammelt hat: Die Upgrades kommen in die
-/// aktuelle *element queue* oder die *backup element queue*.
-pub(crate) fn try_upgrade_candidates(
+/// Setzt um, was mb-dom beim Einfügen, Entfernen, Übernehmen, Kopieren
+/// und Ändern von Attributen gemeldet hat: *try to upgrade* und die
+/// Rückrufe kommen in die aktuelle *element queue* oder die *backup
+/// element queue*. Bezahlt wird jede Meldung und jede kopierte Zeichenkette;
+/// reicht die Quote nicht, fallen die übrigen weg.
+pub(crate) fn enqueue_tree_reactions(
     agent: &mut Agent,
     scope: &Scope,
     host: &WindowHost,
 ) -> Completion<()> {
-    let candidates = {
+    let events = {
         let mut document = host.document.borrow_mut();
-        if !document.has_custom_element_candidates() {
+        if !document.has_custom_element_events() {
             return Ok(());
         }
-        document.take_custom_element_candidates()
+        document.take_custom_element_events()
     };
-    spend_nodes(agent, candidates.len())?;
-    for element in candidates {
-        try_upgrade(agent, scope, host, element)?;
+    spend_nodes(agent, events.len())?;
+    for event in events {
+        match event {
+            CustomElementEvent::TryUpgrade(element) => try_upgrade(agent, scope, host, element)?,
+            CustomElementEvent::Connected(element) => {
+                enqueue_callback(agent, scope, host, element, CONNECTED, Vec::new())?;
+            }
+            CustomElementEvent::Disconnected(element) => {
+                enqueue_callback(agent, scope, host, element, DISCONNECTED, Vec::new())?;
+            }
+            CustomElementEvent::Adopted {
+                element,
+                old_document,
+                new_document,
+            } => {
+                let arguments = vec![Argument::Node(old_document), Argument::Node(new_document)];
+                enqueue_callback(agent, scope, host, element, ADOPTED, arguments)?;
+            }
+            CustomElementEvent::AttributeChanged {
+                element,
+                local_name,
+                old_value,
+                new_value,
+                namespace,
+            } => {
+                let namespace = namespace.and_then(|namespace| {
+                    host.document
+                        .borrow()
+                        .namespace_url(namespace)
+                        .map(DomString::from)
+                });
+                let arguments = vec![
+                    Argument::Text(local_name),
+                    Argument::text(old_value),
+                    Argument::text(new_value),
+                    Argument::text(namespace),
+                ];
+                let units = arguments
+                    .iter()
+                    .map(Argument::units)
+                    .fold(0, usize::saturating_add);
+                spend_units(agent, units)?;
+                enqueue_callback(agent, scope, host, element, ATTRIBUTE_CHANGED, arguments)?;
+            }
+        }
     }
     Ok(())
 }
@@ -692,9 +782,10 @@ fn try_upgrade(
 }
 
 /// An einer Pause des Parsers und nach den Mikroaufgaben einer Task, außerhalb
-/// von JavaScript: die Upgrades der Kandidaten in einer eigenen *element
-/// queue*, wie beim Einfügen durch den Parser, und gleich ihre Reaktionen;
-/// danach die eingefügten Skripte und Frames ([`inserted::run_post_connection`]).
+/// von JavaScript: die Upgrades und Rückrufe aus den Meldungen von mb-dom in
+/// einer eigenen *element queue*, wie beim Einfügen durch den Parser, und
+/// gleich ihre Reaktionen; danach die eingefügten Skripte und Frames
+/// ([`inserted::run_post_connection`]).
 ///
 /// Während die Reaktionen laufen, liegt eine weitere *element queue* auf dem
 /// Stapel. Sonst kämen die Rückrufe, die ein Upgrade einreiht, in die
@@ -706,9 +797,9 @@ pub(crate) fn run_post_connection(
     scope: &Scope,
     host: &Rc<WindowHost>,
 ) -> Completion<()> {
-    if host.document.borrow().has_custom_element_candidates() {
+    if host.document.borrow().has_custom_element_events() {
         host.custom_elements.borrow_mut().stack.push(Vec::new());
-        let result = try_upgrade_candidates(agent, scope, host);
+        let result = enqueue_tree_reactions(agent, scope, host);
         let mut queue = pop_queue(host);
         if let Err(abrupt) = result {
             discard(host, queue);
@@ -772,10 +863,10 @@ fn upgrade(
                         .and_then(|namespace| document.namespace_url(namespace))
                         .map(DomString::from);
                     vec![
-                        Some(attribute.local_name.clone()),
-                        None,
-                        Some(attribute.value.clone()),
-                        namespace,
+                        Argument::Text(attribute.local_name.clone()),
+                        Argument::Null,
+                        Argument::Text(attribute.value.clone()),
+                        Argument::text(namespace),
                     ]
                 })
                 .collect(),
@@ -783,12 +874,11 @@ fn upgrade(
         };
         (attributes, document.is_connected(element))
     };
-    let units: usize = attributes
+    let units = attributes
         .iter()
         .flatten()
-        .flatten()
-        .map(DomString::len)
-        .sum();
+        .map(Argument::units)
+        .fold(0, usize::saturating_add);
     spend_units(agent, units)?;
     for arguments in attributes {
         enqueue_callback(agent, scope, host, element, ATTRIBUTE_CHANGED, arguments)?;

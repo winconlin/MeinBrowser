@@ -167,9 +167,9 @@ static DOCUMENT_ELEMENT_GETTER: Builtin = entry("get documentElement", 0, get_do
 static ROOT_ELEMENT_GETTER: Builtin = entry("get rootElement", 0, get_root_element);
 static READY_STATE_GETTER: Builtin = entry("get readyState", 0, get_ready_state);
 static TITLE_GETTER: Builtin = entry("get title", 0, get_title);
-static TITLE_SETTER: Builtin = entry("set title", 1, set_title);
+static TITLE_SETTER: Builtin = entry("set title", 1, ce_reactions!(set_title));
 static BODY_GETTER: Builtin = entry("get body", 0, get_body);
-static BODY_SETTER: Builtin = entry("set body", 1, set_body);
+static BODY_SETTER: Builtin = entry("set body", 1, ce_reactions!(set_body));
 static HEAD_GETTER: Builtin = entry("get head", 0, get_head);
 static CURRENT_SCRIPT_GETTER: Builtin = entry("get currentScript", 0, get_current_script);
 static DEFAULT_VIEW_GETTER: Builtin = entry("get defaultView", 0, get_default_view);
@@ -286,7 +286,7 @@ static OPERATIONS: [Builtin; 27] = [
     entry("createAttributeNS", 2, create_attribute_ns),
     entry("createEvent", 1, create_event),
     entry("importNode", 1, ce_reactions!(import_node)),
-    entry("adoptNode", 1, adopt_node),
+    entry("adoptNode", 1, ce_reactions!(adopt_node)),
     entry("open", 0, ce_reactions!(open)),
     entry("close", 0, ce_reactions!(close)),
     entry("write", 0, ce_reactions!(write)),

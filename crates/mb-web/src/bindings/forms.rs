@@ -178,9 +178,10 @@ macro_rules! bound {
     )*};
 }
 
-/// Eine Tabelle von Attributen: Getter und, wenn angegeben, Setter.
+/// Eine Tabelle von Attributen: Getter und, wenn angegeben, Setter (mit
+/// [CEReactions] als `ce_reactions!(setter)`).
 macro_rules! attributes {
-    ($table:ident: $($name:literal => $getter:ident $(/ $setter:ident)?),+ $(,)?) => {
+    ($table:ident: $($name:literal => $getter:ident $(/ $setter:expr)?),+ $(,)?) => {
         pub(crate) static $table: [Attribute; attributes!(@count $($name)+)] = [$(
             attributes!(@one $name, $getter $(, $setter)?)
         ),+];
@@ -189,7 +190,7 @@ macro_rules! attributes {
         static GETTER: Builtin = entry(concat!("get ", $name), 0, $getter);
         Attribute::readonly($name, &GETTER)
     }};
-    (@one $name:literal, $getter:ident, $setter:ident) => {{
+    (@one $name:literal, $getter:ident, $setter:expr) => {{
         static GETTER: Builtin = entry(concat!("get ", $name), 0, $getter);
         static SETTER: Builtin = entry(concat!("set ", $name), 1, $setter);
         Attribute::writable($name, &GETTER, &SETTER)
@@ -308,7 +309,7 @@ attributes!(FORM_OWN:
 pub(crate) static FORM_OPERATIONS: [Builtin; 5] = [
     entry("submit", 0, form_submit),
     entry("requestSubmit", 0, form_request_submit),
-    entry("reset", 0, form_reset),
+    entry("reset", 0, ce_reactions!(form_reset)),
     entry("checkValidity", 0, validation::form_check_validity),
     entry("reportValidity", 0, validation::form_check_validity),
 ];
@@ -734,7 +735,7 @@ fn get_label_form<'s>(
 
 attributes!(INPUT_OWN:
     "form" => get_input_form,
-    "value" => get_input_value / set_input_value,
+    "value" => get_input_value / ce_reactions!(set_input_value),
     "valueAsDate" => get_input_value_as_date / set_input_value_as_date,
     "valueAsNumber" => get_input_value_as_number / set_input_value_as_number,
     "labels" => get_input_labels,
@@ -1310,7 +1311,7 @@ fn value_len(host: &WindowHost, element: NodeId) -> usize {
 
 attributes!(BUTTON_OWN:
     "form" => get_button_form,
-    "type" => get_button_type / set_button_type,
+    "type" => get_button_type / ce_reactions!(set_button_type),
     "labels" => get_button_labels,
 );
 
@@ -1327,10 +1328,10 @@ attributes!(SELECT_OWN:
     "form" => get_select_form,
     "type" => get_select_type,
     "options" => get_select_options,
-    "length" => get_select_length / set_select_length,
+    "length" => get_select_length / ce_reactions!(set_select_length),
     "selectedOptions" => get_selected_options,
-    "selectedIndex" => get_select_selected_index / set_select_selected_index,
-    "value" => get_select_value / set_select_value,
+    "selectedIndex" => get_select_selected_index / ce_reactions!(set_select_selected_index),
+    "value" => get_select_value / ce_reactions!(set_select_value),
     "labels" => get_select_labels,
 );
 
@@ -1338,8 +1339,8 @@ attributes!(SELECT_OWN:
 pub(crate) static SELECT_OPERATIONS: [Builtin; 7] = [
     entry("item", 1, select_item),
     entry("namedItem", 1, select_named_item),
-    entry("add", 1, select_add),
-    entry("remove", 0, select_remove),
+    entry("add", 1, ce_reactions!(select_add)),
+    entry("remove", 0, ce_reactions!(select_remove)),
     entry("checkValidity", 0, validation::select_check),
     entry("reportValidity", 0, validation::select_check),
     entry("setCustomValidity", 1, validation::select_custom),
@@ -1785,10 +1786,10 @@ pub(crate) fn remove_option(
 
 attributes!(OPTION_OWN:
     "form" => get_option_form,
-    "label" => get_option_label / set_option_label,
-    "selected" => get_option_selected / set_option_selected,
-    "value" => get_option_value / set_option_value,
-    "text" => get_option_text / set_option_text,
+    "label" => get_option_label / ce_reactions!(set_option_label),
+    "selected" => get_option_selected / ce_reactions!(set_option_selected),
+    "value" => get_option_value / ce_reactions!(set_option_value),
+    "text" => get_option_text / ce_reactions!(set_option_text),
     "index" => get_option_index,
 );
 
@@ -2005,7 +2006,7 @@ fn construct_option<'s>(
 attributes!(TEXT_AREA_OWN:
     "form" => get_textarea_form,
     "type" => get_textarea_type,
-    "defaultValue" => get_textarea_default_value / set_textarea_default_value,
+    "defaultValue" => get_textarea_default_value / ce_reactions!(set_textarea_default_value),
     "value" => get_textarea_value / set_textarea_value,
     "textLength" => get_text_length,
     "labels" => get_textarea_labels,
@@ -2114,8 +2115,8 @@ fn get_text_length<'s>(
 attributes!(OUTPUT_OWN:
     "form" => get_output_form,
     "type" => get_output_type,
-    "defaultValue" => get_output_default_value / set_output_default_value,
-    "value" => get_output_value / set_output_value,
+    "defaultValue" => get_output_default_value / ce_reactions!(set_output_default_value),
+    "value" => get_output_value / ce_reactions!(set_output_value),
     "labels" => get_output_labels,
 );
 
@@ -2498,18 +2499,18 @@ meter_getters! {
 }
 
 attributes!(METER_OWN:
-    "value" => get_meter_value / set_meter_value,
-    "min" => get_meter_min / set_meter_min,
-    "max" => get_meter_max / set_meter_max,
-    "low" => get_meter_low / set_meter_low,
-    "high" => get_meter_high / set_meter_high,
-    "optimum" => get_meter_optimum / set_meter_optimum,
+    "value" => get_meter_value / ce_reactions!(set_meter_value),
+    "min" => get_meter_min / ce_reactions!(set_meter_min),
+    "max" => get_meter_max / ce_reactions!(set_meter_max),
+    "low" => get_meter_low / ce_reactions!(set_meter_low),
+    "high" => get_meter_high / ce_reactions!(set_meter_high),
+    "optimum" => get_meter_optimum / ce_reactions!(set_meter_optimum),
     "labels" => get_meter_labels,
 );
 
 attributes!(PROGRESS_OWN:
-    "value" => get_progress_value / set_progress_value,
-    "max" => get_progress_max / set_progress_max,
+    "value" => get_progress_value / ce_reactions!(set_progress_value),
+    "max" => get_progress_max / ce_reactions!(set_progress_max),
     "position" => get_progress_position,
     "labels" => get_progress_labels,
 );

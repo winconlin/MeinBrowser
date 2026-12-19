@@ -161,6 +161,7 @@ impl Document {
         index: usize,
         value: DomString,
     ) -> Option<DomString> {
+        let reported = self.reports_custom_callbacks(node).then(|| value.clone());
         let slot = self.slot(node)?;
         let Some(Payload::Element(element)) = self.payload.get_mut(slot) else {
             return None;
@@ -168,6 +169,15 @@ impl Document {
         let attribute = element.attributes.get_mut(index)?;
         let old = std::mem::replace(&mut attribute.value, value);
         let (namespace, local_name) = (attribute.namespace, attribute.local_name.clone());
+        if let Some(value) = reported {
+            self.note_attribute_change(
+                node,
+                namespace,
+                local_name.clone(),
+                Some(old.clone()),
+                Some(value),
+            );
+        }
         self.handle_attribute_changes(node, namespace, &local_name, true, true);
         Some(old)
     }
@@ -185,6 +195,15 @@ impl Document {
         }
         let attribute = element.attributes.remove(index);
         self.detach_attr_node(node, &attribute);
+        if self.reports_custom_callbacks(node) {
+            self.note_attribute_change(
+                node,
+                attribute.namespace,
+                attribute.local_name.clone(),
+                Some(attribute.value.clone()),
+                None,
+            );
+        }
         self.handle_attribute_changes(
             node,
             attribute.namespace,
@@ -333,6 +352,15 @@ impl Document {
         let old = std::mem::replace(old, attribute.clone());
         self.detach_attr_node(element, &old);
         self.link_attr(element, node, &attribute);
+        if self.reports_custom_callbacks(element) {
+            self.note_attribute_change(
+                element,
+                attribute.namespace,
+                attribute.local_name.clone(),
+                Some(old.value.clone()),
+                Some(attribute.value.clone()),
+            );
+        }
         self.handle_attribute_changes(
             element,
             attribute.namespace,

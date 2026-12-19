@@ -13,16 +13,32 @@
 //! *is value* (*clone a single node*). Der Serialisierer schreibt einen
 //! *is value* als Attribut `is`, wenn das Element keins hat.
 //!
-//! Kandidaten: Hat die Seite einmal eine Definition
-//! ([`Document::watch_custom_elements`]), merkt sich das Dokument die
-//! Elemente, für die mb-web *try to upgrade* ausführen muss
-//! ([`Document::take_custom_element_candidates`]): die *undefined*, die
-//! *insert* ins Dokument bringt (DOM, *insert*, Schritt 7.7, in *shadow-
-//! including tree order*), und die *undefined* Kopien, die *clone a single
-//! node* anlegt. Beides schreibt der Standard beim Anlegen oder Einfügen
-//! vor; weil dabei kein JavaScript läuft, ist es dasselbe, wenn mb-web die
-//! Definition gleich danach nachschlägt. Die Rückrufe für *custom*
-//! Elemente beim Einfügen kommen mit 22c-2.
+//! Meldungen: Hat die Seite einmal eine Definition
+//! ([`Document::watch_custom_elements`]), merkt sich das Dokument, was
+//! mb-web für Custom Elements tun muss ([`CustomElementEvent`],
+//! [`Document::take_custom_element_events`]), in der Reihenfolge, in der der
+//! Standard es mitten in den Algorithmen des Baums vorschreibt:
+//!
+//! - *try to upgrade* für die *undefined* Elemente, die *insert* ins Dokument
+//!   bringt (DOM, *insert*, Schritt 7.7, in *shadow-including tree order*),
+//!   und für die *undefined* Kopien, die *clone a single node* anlegt;
+//! - `connectedCallback` für die *custom* Elemente, die *insert* ins Dokument
+//!   bringt, an derselben Stelle;
+//! - `disconnectedCallback` für die *custom* Elemente, die *remove* aus dem
+//!   Dokument nimmt (Schritte 15 und 18);
+//! - `adoptedCallback` für die *custom* Elemente, die *adopt* in ein anderes
+//!   Dokument bringt (Schritt 3.1);
+//! - `attributeChangedCallback` für jede Änderung eines Attributs an einem
+//!   *custom* Element (*handle attribute changes*, Schritt 2).
+//!
+//! Weil dabei kein JavaScript läuft, ist es dasselbe, wenn mb-web die
+//! Meldungen gleich danach in die Reaktionen umsetzt. Ob eine Definition den
+//! Rückruf hat und das Attribut beobachtet, weiß nur mb-web.
+//!
+//! Abweichung wie die WPT: `connectedCallback` kommt auch in Dokumenten ohne
+//! Fenster. Der Standard verlangt dafür eine *custom element registry* am
+//! Element, die ein solches Dokument beim Übernehmen nicht vergibt;
+//! `connected-callbacks.html` erwartet den Rückruf aber in jedem Dokument.
 
 use std::collections::BTreeMap;
 
@@ -31,6 +47,33 @@ use mb_base::DomString;
 use crate::node_api::Tally;
 use crate::shadow::is_valid_custom_element_name;
 use crate::{Document, Namespace, NodeId, Payload};
+
+/// Was mb-web nach einer Änderung des Baums für Custom Elements tun muss
+/// (siehe oben).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CustomElementEvent {
+    /// *try to upgrade an element*
+    TryUpgrade(NodeId),
+    /// `connectedCallback` ohne Argumente.
+    Connected(NodeId),
+    /// `disconnectedCallback` ohne Argumente.
+    Disconnected(NodeId),
+    /// `adoptedCallback` mit altem und neuem Dokument.
+    Adopted {
+        element: NodeId,
+        old_document: NodeId,
+        new_document: NodeId,
+    },
+    /// `attributeChangedCallback` mit lokalem Namen, altem und neuem Wert
+    /// (*null* als `None`) und Namensraum des Attributs.
+    AttributeChanged {
+        element: NodeId,
+        local_name: DomString,
+        old_value: Option<DomString>,
+        new_value: Option<DomString>,
+        namespace: Option<Namespace>,
+    },
+}
 
 /// Der Zustand eines Elements (HTML: *custom element state*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,25 +204,47 @@ impl Document {
         }
     }
 
-    /// Von jetzt an merkt sich das Dokument Kandidaten für *try to
-    /// upgrade*; mb-web ruft das bei der ersten Definition. Davor kann
-    /// kein Element eine Definition haben.
+    /// Von jetzt an merkt sich das Dokument, was mb-web für Custom Elements
+    /// tun muss; mb-web ruft das bei der ersten Definition. Davor kann kein
+    /// Element eine Definition haben.
     pub fn watch_custom_elements(&mut self) {
         self.watch_custom_elements = true;
     }
 
-    /// Ob seit dem letzten Abholen Kandidaten dazukamen.
+    /// Ob seit dem letzten Abholen Meldungen dazukamen.
+    pub fn has_custom_element_events(&self) -> bool {
+        !self.custom_element_events.is_empty()
+    }
+
+    /// Nimmt alle Meldungen heraus, in der Reihenfolge, in der sie
+    /// entstanden.
+    pub fn take_custom_element_events(&mut self) -> Vec<CustomElementEvent> {
+        std::mem::take(&mut self.custom_element_events)
+    }
+
+    /// Ob unter den Meldungen Kandidaten für *try to upgrade* sind.
     pub fn has_custom_element_candidates(&self) -> bool {
-        !self.custom_element_candidates.is_empty()
+        self.custom_element_events
+            .iter()
+            .any(|event| matches!(event, CustomElementEvent::TryUpgrade(_)))
     }
 
-    /// Nimmt die Kandidaten für *try to upgrade* heraus, in der Reihenfolge,
-    /// in der sie entstanden oder ins Dokument kamen.
+    /// Nimmt nur die Kandidaten für *try to upgrade* heraus, in der
+    /// Reihenfolge, in der sie entstanden oder ins Dokument kamen; die
+    /// übrigen Meldungen bleiben.
     pub fn take_custom_element_candidates(&mut self) -> Vec<NodeId> {
-        std::mem::take(&mut self.custom_element_candidates)
+        let mut candidates = Vec::new();
+        self.custom_element_events.retain(|event| match event {
+            CustomElementEvent::TryUpgrade(element) => {
+                candidates.push(*element);
+                false
+            }
+            _ => true,
+        });
+        candidates
     }
 
-    /// Merkt sich `element` als Kandidaten, wenn das Dokument Kandidaten
+    /// Merkt sich `element` als Kandidaten, wenn das Dokument Meldungen
     /// sammelt und das Element *undefined* ist.
     pub(crate) fn note_custom_element_candidate(&mut self, element: NodeId) {
         if self.watch_custom_elements
@@ -188,8 +253,78 @@ impl Document {
                 .get(&element)
                 .is_some_and(|data| data.state == CustomElementState::Undefined)
         {
-            self.custom_element_candidates.push(element);
+            self.custom_element_events
+                .push(CustomElementEvent::TryUpgrade(element));
         }
+    }
+
+    /// Ob das Dokument Meldungen sammelt und `element` *custom* ist: Nur
+    /// dann gibt es Rückrufe.
+    pub(crate) fn reports_custom_callbacks(&self, element: NodeId) -> bool {
+        self.watch_custom_elements
+            && self
+                .custom_elements
+                .get(&element)
+                .is_some_and(|data| data.state == CustomElementState::Custom)
+    }
+
+    /// *insert*, Schritt 7.7 für ein Element, das ins Dokument kam:
+    /// `connectedCallback`, wenn es *custom* ist, sonst *try to upgrade*.
+    pub(crate) fn note_connected_custom_element(&mut self, element: NodeId) {
+        if self.reports_custom_callbacks(element) {
+            self.custom_element_events
+                .push(CustomElementEvent::Connected(element));
+        } else {
+            self.note_custom_element_candidate(element);
+        }
+    }
+
+    /// *remove*, Schritte 15 und 18 für ein Element, das das Dokument
+    /// verließ.
+    pub(crate) fn note_disconnected_custom_element(&mut self, element: NodeId) {
+        if self.reports_custom_callbacks(element) {
+            self.custom_element_events
+                .push(CustomElementEvent::Disconnected(element));
+        }
+    }
+
+    /// *adopt*, Schritt 3.1 für ein Element, das von `old_document` nach
+    /// `new_document` kam.
+    pub(crate) fn note_adopted_custom_element(
+        &mut self,
+        element: NodeId,
+        old_document: NodeId,
+        new_document: NodeId,
+    ) {
+        if self.reports_custom_callbacks(element) {
+            self.custom_element_events
+                .push(CustomElementEvent::Adopted {
+                    element,
+                    old_document,
+                    new_document,
+                });
+        }
+    }
+
+    /// *handle attribute changes*, Schritt 2: Der Aufrufer prüft vorher mit
+    /// [`Document::reports_custom_callbacks`], damit er die Werte nur dann
+    /// kopiert.
+    pub(crate) fn note_attribute_change(
+        &mut self,
+        element: NodeId,
+        namespace: Option<Namespace>,
+        local_name: DomString,
+        old_value: Option<DomString>,
+        new_value: Option<DomString>,
+    ) {
+        self.custom_element_events
+            .push(CustomElementEvent::AttributeChanged {
+                element,
+                local_name,
+                old_value,
+                new_value,
+                namespace,
+            });
     }
 
     /// Die Kopie `copy` von `source` bekommt deren *is value* (*clone a
@@ -260,7 +395,7 @@ pub(crate) type CustomElements = BTreeMap<NodeId, CustomData>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Attribute, ShadowRoot, ShadowRootMode};
+    use crate::{Attribute, ContentType, ShadowRoot, ShadowRootMode};
 
     fn element(document: &mut Document, namespace: Namespace, name: &str) -> NodeId {
         document.create_element(Some(namespace), DomString::from(name), Vec::new())
@@ -400,6 +535,95 @@ mod tests {
             document.shadow_including_elements(html, &mut |_| false),
             None
         );
+    }
+
+    #[test]
+    fn callbacks_come_from_inserts_removals_adoptions_and_attribute_changes() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, Namespace::Html, "html");
+        document.append(root, html).unwrap();
+        let custom = element(&mut document, Namespace::Html, "x-a");
+        document.set_custom_element_state(custom, CustomElementState::Custom);
+        // Vor der ersten Definition meldet das Dokument nichts.
+        document.append(html, custom).unwrap();
+        assert!(!document.has_custom_element_events());
+        document.watch_custom_elements();
+        let undefined = element(&mut document, Namespace::Html, "x-b");
+        document.append(custom, undefined).unwrap();
+        document.append_attribute(
+            custom,
+            Attribute::new(DomString::from("title"), DomString::from("a")),
+        );
+        document.change_attribute(custom, 0, DomString::from("b"));
+        document.remove_attribute_at(custom, 0);
+        // Umziehen im Dokument: erst weg, dann wieder da, das Kind wieder
+        // als Kandidat.
+        let div = element(&mut document, Namespace::Html, "div");
+        document.append(html, div).unwrap();
+        document.append(div, custom).unwrap();
+        // In ein anderes Dokument: weg, dann übernommen; Attribute zählen
+        // auch dort.
+        let other = document.create_document(false, ContentType::ApplicationXml, true);
+        document.adopt(custom, other).unwrap();
+        document.append_new_attribute(
+            custom,
+            Attribute::new(DomString::from("lang"), DomString::from("de")),
+        );
+        assert!(document.has_custom_element_candidates());
+        let title = || DomString::from("title");
+        assert_eq!(
+            document.take_custom_element_events(),
+            vec![
+                CustomElementEvent::TryUpgrade(undefined),
+                CustomElementEvent::AttributeChanged {
+                    element: custom,
+                    local_name: title(),
+                    old_value: None,
+                    new_value: Some(DomString::from("a")),
+                    namespace: None,
+                },
+                CustomElementEvent::AttributeChanged {
+                    element: custom,
+                    local_name: title(),
+                    old_value: Some(DomString::from("a")),
+                    new_value: Some(DomString::from("b")),
+                    namespace: None,
+                },
+                CustomElementEvent::AttributeChanged {
+                    element: custom,
+                    local_name: title(),
+                    old_value: Some(DomString::from("b")),
+                    new_value: None,
+                    namespace: None,
+                },
+                CustomElementEvent::Disconnected(custom),
+                CustomElementEvent::Connected(custom),
+                CustomElementEvent::TryUpgrade(undefined),
+                CustomElementEvent::Disconnected(custom),
+                CustomElementEvent::Adopted {
+                    element: custom,
+                    old_document: root,
+                    new_document: other,
+                },
+                CustomElementEvent::AttributeChanged {
+                    element: custom,
+                    local_name: DomString::from("lang"),
+                    old_value: None,
+                    new_value: Some(DomString::from("de")),
+                    namespace: None,
+                },
+            ]
+        );
+        assert!(!document.has_custom_element_events());
+        // Außerhalb des Dokuments gibt es weder `connectedCallback` noch
+        // `disconnectedCallback`.
+        let outside = document.in_document(other, |store| {
+            store.create_element(Some(Namespace::Html), DomString::from("div"), Vec::new())
+        });
+        document.append(outside, custom).unwrap();
+        document.remove(custom);
+        assert!(!document.has_custom_element_events());
     }
 
     #[test]

@@ -666,3 +666,31 @@ fn byte_limit_counts_the_nodes_before_pauses_and_after_the_root() {
         assert!(parser.error().is_none(), "{text:.40}");
     }
 }
+
+#[test]
+fn the_is_attribute_becomes_the_is_value() {
+    let text = format!(
+        "<html xmlns='{XHTML}'><p is='x-p'/><g xmlns='http://www.w3.org/2000/svg' is='x-g'/>\
+         <p xmlns:a='urn:a' a:is='x-a'/></html>"
+    );
+    let document = well_formed(&text);
+    let html = root_element(&document);
+    let &[p, g, other] = children(&document, html).as_slice() else {
+        panic!("drei Kinder erwartet");
+    };
+    assert_eq!(document.is_value(p), Some(&DomString::from("x-p")));
+    assert_eq!(
+        document.custom_element_state(p),
+        Some(mb_dom::CustomElementState::Undefined)
+    );
+    // Den *is value* bekommt jedes Element, *undefined* wird nur eines aus
+    // HTML.
+    assert_eq!(document.is_value(g), Some(&DomString::from("x-g")));
+    assert_eq!(
+        document.custom_element_state(g),
+        Some(mb_dom::CustomElementState::Uncustomized)
+    );
+    // Ein Attribut mit Präfix heißt nicht `is`.
+    assert_eq!(document.is_value(other), None);
+    assert_eq!(attribute_value(&document, p, "is").as_deref(), Some("x-p"));
+}

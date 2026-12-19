@@ -474,6 +474,20 @@ mod tests {
              A a,ac title t,true,TypeError,NotSupportedError,SyntaxError,U,when true"
         );
 
+        // Rückrufe: Upgrade an der Parser-Pause, `attributeChangedCallback`
+        // aus Reflexion, `removeAttribute()`, `setAttributeNS()` und
+        // `classList`, Wechsel in ein Dokument ohne Fenster und zurück mit
+        // `disconnectedCallback`, `adoptedCallback` und `connectedCallback`,
+        // `is` aus dem XML-Parser über `importNode()` (Schritt 22c-2a).
+        let mut page = seed("custom-element-callbacks");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "ac title null t null,c p true,ac title t u null,ac title u null null,\
+             ac lang null de urn:x,ac class null q null,d p,a p true false,c p false,\
+             d p,a p false true,c p true,d p,q p"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

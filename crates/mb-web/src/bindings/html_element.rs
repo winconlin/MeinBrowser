@@ -382,11 +382,11 @@ reflect!(html for HTML_ELEMENT {
 });
 
 static HIDDEN_GETTER: Builtin = entry("get hidden", 0, get_hidden);
-static HIDDEN_SETTER: Builtin = entry("set hidden", 1, set_hidden);
+static HIDDEN_SETTER: Builtin = entry("set hidden", 1, ce_reactions!(set_hidden));
 static TRANSLATE_GETTER: Builtin = entry("get translate", 0, get_translate);
-static TRANSLATE_SETTER: Builtin = entry("set translate", 1, set_translate);
+static TRANSLATE_SETTER: Builtin = entry("set translate", 1, ce_reactions!(set_translate));
 static TAB_INDEX_GETTER: Builtin = entry("get tabIndex", 0, get_tab_index);
-static TAB_INDEX_SETTER: Builtin = entry("set tabIndex", 1, set_tab_index);
+static TAB_INDEX_SETTER: Builtin = entry("set tabIndex", 1, ce_reactions!(set_tab_index));
 
 static HTML_ELEMENT_OWN: [Attribute; 4] = [
     Attribute::writable("hidden", &HIDDEN_GETTER, &HIDDEN_SETTER),
@@ -1481,7 +1481,7 @@ fn set_title_text<'s>(
 }
 
 static TITLE_TEXT_GETTER: Builtin = entry("get text", 0, get_title_text);
-static TITLE_TEXT_SETTER: Builtin = entry("set text", 1, set_title_text);
+static TITLE_TEXT_SETTER: Builtin = entry("set text", 1, ce_reactions!(set_title_text));
 static TITLE_OWN: [Attribute; 1] = [Attribute::writable(
     "text",
     &TITLE_TEXT_GETTER,
@@ -1505,7 +1505,7 @@ fn set_anchor_text<'s>(
 }
 
 static ANCHOR_TEXT_GETTER: Builtin = entry("get text", 0, get_anchor_text);
-static ANCHOR_TEXT_SETTER: Builtin = entry("set text", 1, set_anchor_text);
+static ANCHOR_TEXT_SETTER: Builtin = entry("set text", 1, ce_reactions!(set_anchor_text));
 static ANCHOR_OWN: [Attribute; 1] = [Attribute::writable(
     "text",
     &ANCHOR_TEXT_GETTER,
@@ -1591,9 +1591,9 @@ fn supports<'s>(
 }
 
 static SCRIPT_TEXT_GETTER: Builtin = entry("get text", 0, get_script_text);
-static SCRIPT_TEXT_SETTER: Builtin = entry("set text", 1, set_script_text);
+static SCRIPT_TEXT_SETTER: Builtin = entry("set text", 1, ce_reactions!(set_script_text));
 static ASYNC_GETTER: Builtin = entry("get async", 0, get_async);
-static ASYNC_SETTER: Builtin = entry("set async", 1, set_async);
+static ASYNC_SETTER: Builtin = entry("set async", 1, ce_reactions!(set_async));
 static SCRIPT_OWN: [Attribute; 2] = [
     Attribute::writable("async", &ASYNC_GETTER, &ASYNC_SETTER),
     Attribute::writable("text", &SCRIPT_TEXT_GETTER, &SCRIPT_TEXT_SETTER),
@@ -1642,7 +1642,7 @@ fn set_base_href<'s>(
 }
 
 static BASE_HREF_GETTER: Builtin = entry("get href", 0, get_base_href);
-static BASE_HREF_SETTER: Builtin = entry("set href", 1, set_base_href);
+static BASE_HREF_SETTER: Builtin = entry("set href", 1, ce_reactions!(set_base_href));
 static BASE_OWN: [Attribute; 1] = [Attribute::writable(
     "href",
     &BASE_HREF_GETTER,
@@ -1782,16 +1782,40 @@ macro_rules! hyperlink {
             ];
 
             static SETTERS: [Builtin; 10] = [
-                entry("set href", 1, set_url_part::<$area, HREF>),
-                entry("set protocol", 1, set_url_part::<$area, PROTOCOL>),
-                entry("set username", 1, set_url_part::<$area, USERNAME>),
-                entry("set password", 1, set_url_part::<$area, PASSWORD>),
-                entry("set host", 1, set_url_part::<$area, HOST>),
-                entry("set hostname", 1, set_url_part::<$area, HOSTNAME>),
-                entry("set port", 1, set_url_part::<$area, PORT>),
-                entry("set pathname", 1, set_url_part::<$area, PATHNAME>),
-                entry("set search", 1, set_url_part::<$area, SEARCH>),
-                entry("set hash", 1, set_url_part::<$area, HASH>),
+                entry("set href", 1, ce_reactions!(set_url_part::<$area, HREF>)),
+                entry(
+                    "set protocol",
+                    1,
+                    ce_reactions!(set_url_part::<$area, PROTOCOL>),
+                ),
+                entry(
+                    "set username",
+                    1,
+                    ce_reactions!(set_url_part::<$area, USERNAME>),
+                ),
+                entry(
+                    "set password",
+                    1,
+                    ce_reactions!(set_url_part::<$area, PASSWORD>),
+                ),
+                entry("set host", 1, ce_reactions!(set_url_part::<$area, HOST>)),
+                entry(
+                    "set hostname",
+                    1,
+                    ce_reactions!(set_url_part::<$area, HOSTNAME>),
+                ),
+                entry("set port", 1, ce_reactions!(set_url_part::<$area, PORT>)),
+                entry(
+                    "set pathname",
+                    1,
+                    ce_reactions!(set_url_part::<$area, PATHNAME>),
+                ),
+                entry(
+                    "set search",
+                    1,
+                    ce_reactions!(set_url_part::<$area, SEARCH>),
+                ),
+                entry("set hash", 1, ce_reactions!(set_url_part::<$area, HASH>)),
             ];
 
             pub(crate) static ATTRIBUTES: [Attribute; 11] = [
@@ -1917,12 +1941,12 @@ static DOCUMENT_GETTERS: [Builtin; 6] = [
 ];
 
 static DOCUMENT_SETTERS: [Builtin; 6] = [
-    entry("set dir", 1, set_document_dir),
-    entry("set fgColor", 1, set_document_color::<0>),
-    entry("set linkColor", 1, set_document_color::<1>),
-    entry("set vlinkColor", 1, set_document_color::<2>),
-    entry("set alinkColor", 1, set_document_color::<3>),
-    entry("set bgColor", 1, set_document_color::<4>),
+    entry("set dir", 1, ce_reactions!(set_document_dir)),
+    entry("set fgColor", 1, ce_reactions!(set_document_color::<0>)),
+    entry("set linkColor", 1, ce_reactions!(set_document_color::<1>)),
+    entry("set vlinkColor", 1, ce_reactions!(set_document_color::<2>)),
+    entry("set alinkColor", 1, ce_reactions!(set_document_color::<3>)),
+    entry("set bgColor", 1, ce_reactions!(set_document_color::<4>)),
 ];
 
 /// `dir`, `fgColor`, `linkColor`, `vlinkColor`, `alinkColor` und `bgColor`

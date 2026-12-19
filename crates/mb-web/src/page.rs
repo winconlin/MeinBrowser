@@ -822,15 +822,15 @@ fn finish_document(
 
 /// Bereitet die `script` vor und legt die Fenster der `iframe` an, die
 /// das Dokument während des Parsens meldet, etwa Kopien in einem
-/// `selectedcontent` oder Frames im Markup, nach den Upgrades der Custom
-/// Elements, die der Parser einfügte. Kann die Seite keine Skripte
+/// `selectedcontent` oder Frames im Markup, nach den Upgrades und Rückrufen
+/// der Custom Elements, die der Parser einfügte. Kann die Seite keine Skripte
 /// ausführen, fallen sie weg; ohne Skripte sieht niemand die Fenster.
 fn prepare_reported_scripts(scripts: &mut ScriptsOnDemand, document: &RefCell<Document>) {
     let waiting = {
         let document = document.borrow();
         document.has_post_connection()
             || document.has_removed_frames()
-            || document.has_custom_element_candidates()
+            || document.has_custom_element_events()
     };
     if !waiting {
         return;
@@ -841,7 +841,7 @@ fn prepare_reported_scripts(scripts: &mut ScriptsOnDemand, document: &RefCell<Do
             let mut document = document.borrow_mut();
             drop(document.take_post_connection());
             drop(document.take_removed_frames());
-            drop(document.take_custom_element_candidates());
+            drop(document.take_custom_element_events());
         }
     }
 }

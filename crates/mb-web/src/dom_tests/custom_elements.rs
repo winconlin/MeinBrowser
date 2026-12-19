@@ -1,7 +1,8 @@
-//! Custom Elements (Schritt 22c-1): `customElements` mit `define()`,
-//! `get()`, `getName()`, `whenDefined()` und `upgrade()`, [HTMLConstructor],
-//! *create an element* in `createElement()`, Upgrades mit ihren Reaktionen
-//! und `:defined`.
+//! Custom Elements (Schritte 22c-1 und 22c-2): `customElements` mit
+//! `define()`, `get()`, `getName()`, `whenDefined()` und `upgrade()`,
+//! [HTMLConstructor], *create an element* in `createElement()`, Upgrades mit
+//! ihren Reaktionen, die Rückrufe beim Einfügen, Entfernen, Übernehmen und
+//! Ändern von Attributen, [CEReactions] und `:defined`.
 
 use super::{check, loaded, log};
 
@@ -418,6 +419,150 @@ fn upgrades_at_a_parser_pause_run_their_callbacks_afterwards() {
         &[(
             "log.join()",
             "error TypeError,good,good connected true,next",
+        )],
+    );
+}
+
+/// Ein Custom Element `x-a`, das jeden Rückruf ins Log schreibt; Dokumente
+/// heißen `main` (das der Seite) und `neu` (`doc`, ohne Fenster).
+const LIFECYCLE: &str = "var doc = document.implementation.createHTMLDocument(); \
+     var label = d => d === document ? 'main' : d === doc ? 'neu' : '?'; \
+     class XA extends HTMLElement { \
+       connectedCallback() { log.push('c ' + this.id + ' ' + label(this.ownerDocument)); } \
+       disconnectedCallback() { log.push('d ' + this.id + ' ' + this.isConnected); } \
+       adoptedCallback(old, now) { log.push('a ' + this.id + ' ' + label(old) + ' ' + label(now)); } \
+     } \
+     customElements.define('x-a', XA);";
+
+#[test]
+fn lifecycle_callbacks_follow_insertion_removal_and_adoption() {
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} {LIFECYCLE}</script>"
+    ));
+    check(
+        &mut page,
+        &[
+            // Außerhalb des Dokuments kein Rückruf; die Rückrufe laufen, bevor
+            // der Aufruf zurückkehrt.
+            (
+                "var a = document.createElement('x-a'); a.id = 'a'; \
+                 var div = document.createElement('div'); div.appendChild(a); \
+                 log.push('draußen'); document.body.appendChild(div); log.push('drin'); \
+                 log.join()",
+                "draußen,c a main,drin",
+            ),
+            // Umziehen im Dokument: erst weg, dann wieder da.
+            (
+                "log = []; document.body.appendChild(a); a.remove(); log.join()",
+                "d a true,c a main,d a false",
+            ),
+            // In ein Dokument ohne Fenster und zurück, wie die WPT.
+            (
+                "log = []; doc.body.appendChild(a); document.adoptNode(a); \
+                 document.importNode(a); log.join()",
+                "a a main neu,c a neu,d a false,a a neu main",
+            ),
+            // Shadow Trees zählen mit, beim Einfügen und Entfernen.
+            (
+                "log = []; var host = document.createElement('div'); \
+                 var root = host.attachShadow({mode: 'open'}); root.append(a); \
+                 var b = new XA(); b.id = 'b'; host.append(b); \
+                 document.body.append(host); host.remove(); log.join()",
+                "c a main,c b main,d a false,d b false",
+            ),
+            // `textContent` und `replaceChildren` entfernen in Baumordnung.
+            (
+                "log = []; div.replaceChildren(a, b); div.textContent = ''; \
+                 document.body.append(a, b); document.body.replaceChildren(div); log.join()",
+                "c a main,c b main,d a false,d b false,c a main,c b main,d a false,d b false",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn callbacks_and_upgrades_keep_the_order_of_the_tree() {
+    // Ein Element mit Definition aus einem Dokument ohne Fenster ist noch
+    // *undefined* und wird beim Einfügen ins Dokument aufgerüstet, nach dem
+    // Rückruf des Elements davor.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         class XD extends HTMLElement {{ \
+           constructor() {{ super(); log.push('new ' + this.id); }} \
+           connectedCallback() {{ log.push('c ' + this.id); }} }} \
+         customElements.define('x-d', XD);</script>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "log = []; var doc = document.implementation.createHTMLDocument(); \
+             var first = new XD(); first.id = 'first'; \
+             var second = doc.createElement('x-d'); second.id = 'second'; \
+             var fragment = document.createDocumentFragment(); \
+             fragment.append(first, second); log.push(second instanceof XD); \
+             document.body.append(fragment); \
+             log.push(second instanceof XD); log.join()",
+            "new ,false,c first,new second,c second,true",
+        )],
+    );
+}
+
+#[test]
+fn attribute_changes_reach_observed_attributes() {
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         class XB extends HTMLElement {{ \
+           static get observedAttributes() {{ return ['title', 'data-x', 'class']; }} \
+           attributeChangedCallback(name, old, now, ns) {{ log.push([name, old, now, ns].join('|')); }} }} \
+         customElements.define('x-b', XB); var b = new XB();</script>"
+    ));
+    check(
+        &mut page,
+        &[
+            (
+                "log = []; b.setAttribute('title', 'a'); b.title = 'b'; b.setAttribute('lang', 'de'); \
+                 b.removeAttribute('title'); log.join()",
+                "title||a|,title|a|b|,title|b||",
+            ),
+            (
+                "log = []; b.dataset.x = '1'; delete b.dataset.x; b.classList.add('k'); \
+                 b.className = 'm'; b.classList = 'n'; log.join()",
+                "data-x||1|,data-x|1||,class||k|,class|k|m|,class|m|n|",
+            ),
+            (
+                "log = []; b.setAttributeNS('urn:x', 'p:title', 'n'); \
+                 var attr = document.createAttribute('title'); attr.value = 'v'; \
+                 b.setAttributeNode(attr); attr.value = 'w'; b.toggleAttribute('title'); \
+                 b.attributes.removeNamedItemNS('urn:x', 'title'); log.join()",
+                "title||n|urn:x,title||v|,title|v|w|,title|w||,title|n||urn:x",
+            ),
+            // Ein Fehler im Rückruf wird gemeldet; der Aufruf geht weiter.
+            (
+                "log = []; class XE extends HTMLElement { static observedAttributes = ['t']; \
+                 attributeChangedCallback() { throw new TypeError('x'); } } \
+                 customElements.define('x-e', XE); new XE().setAttribute('t', '1'); \
+                 log.push('weiter'); log.join()",
+                "error TypeError,weiter",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_xml_parser_reads_the_is_attribute() {
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         class XP extends HTMLParagraphElement {{}} \
+         customElements.define('x-p', XP, {{extends: 'p'}});</script>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "var xml = new DOMParser().parseFromString(\
+             '<p xmlns=\"http://www.w3.org/1999/xhtml\" is=\"x-p\"/>', 'application/xhtml+xml'); \
+             var copy = document.importNode(xml.documentElement); \
+             [xml.documentElement instanceof XP, copy instanceof XP, copy.outerHTML].join()",
+            "false,true,<p xmlns=\"http://www.w3.org/1999/xhtml\" is=\"x-p\"></p>",
         )],
     );
 }

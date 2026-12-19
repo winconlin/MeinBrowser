@@ -508,7 +508,7 @@ impl Scripts {
             let document = self.host.document.borrow();
             document.has_post_connection()
                 || document.has_removed_frames()
-                || document.has_custom_element_candidates()
+                || document.has_custom_element_events()
         };
         if self.stopped || !waiting {
             return;
@@ -518,8 +518,8 @@ impl Scripts {
         self.host.skip_parser_nodes();
         self.start_budget();
         self.apply_parsed_handlers();
-        // Die Upgrades der Elemente, die der Parser einfügte, kommen in eine
-        // eigene *element queue* und laufen vor den Skripten.
+        // Die Upgrades und Rückrufe der Elemente, die der Parser einfügte,
+        // kommen in eine eigene *element queue* und laufen vor den Skripten.
         self.run_host_steps(custom_elements::run_post_connection);
     }
 
@@ -742,7 +742,8 @@ impl Scripts {
         }
         // Kopien von `script`, die sie einfügen, laufen jetzt, ohne eigenen
         // Checkpoint; ihre Mikroaufgaben warten auf den nächsten. Ebenso die
-        // Upgrades von Kopien, in einer eigenen *element queue*.
+        // Upgrades und Rückrufe, die noch anstehen, in einer eigenen *element
+        // queue*.
         self.run_host_steps(custom_elements::run_post_connection);
         if self.stopped {
             return;

@@ -202,7 +202,11 @@ macro_rules! token_list_attribute {
                 &GETTER
             },
             {
-                static SETTER: Builtin = entry(concat!("set ", $name), 1, set_list::<{ $kind }>);
+                static SETTER: Builtin = entry(
+                    concat!("set ", $name),
+                    1,
+                    ce_reactions!(set_list::<{ $kind }>),
+                );
                 &SETTER
             },
         )
@@ -211,7 +215,8 @@ macro_rules! token_list_attribute {
 
 /// Getter und Setter von `classList` an `Element`.
 pub(crate) static CLASS_LIST_GETTER: Builtin = entry("get classList", 0, get_list::<CLASS_LIST>);
-pub(crate) static CLASS_LIST_SETTER: Builtin = entry("set classList", 1, set_list::<CLASS_LIST>);
+pub(crate) static CLASS_LIST_SETTER: Builtin =
+    entry("set classList", 1, ce_reactions!(set_list::<CLASS_LIST>));
 /// `relList` an `a`.
 pub(crate) static ANCHOR_TOKEN_LISTS: [Attribute; 1] =
     [token_list_attribute!("relList", ANCHOR_REL)];
@@ -300,7 +305,7 @@ fn set_list<'s, const KIND: u8>(
 static TOKEN_LIST_OBJECT: Builtin = interface_object("DOMTokenList", 0, illegal_constructor);
 static LENGTH_GETTER: Builtin = entry("get length", 0, get_length);
 static VALUE_GETTER: Builtin = entry("get value", 0, get_value);
-static VALUE_SETTER: Builtin = entry("set value", 1, set_value);
+static VALUE_SETTER: Builtin = entry("set value", 1, ce_reactions!(set_value));
 
 static ATTRIBUTES: [Attribute; 2] = [
     Attribute::readonly("length", &LENGTH_GETTER),
@@ -310,10 +315,10 @@ static ATTRIBUTES: [Attribute; 2] = [
 static OPERATIONS: [Builtin; 8] = [
     entry("item", 1, item),
     entry("contains", 1, contains),
-    entry("add", 0, add),
-    entry("remove", 0, remove),
-    entry("toggle", 1, toggle),
-    entry("replace", 2, replace),
+    entry("add", 0, ce_reactions!(add)),
+    entry("remove", 0, ce_reactions!(remove)),
+    entry("toggle", 1, ce_reactions!(toggle)),
+    entry("replace", 2, ce_reactions!(replace)),
     entry("supports", 1, supports),
     entry("toString", 0, get_value),
 ];

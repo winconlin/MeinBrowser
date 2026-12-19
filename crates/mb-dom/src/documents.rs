@@ -367,12 +367,20 @@ impl Document {
             }
             // Sammlungen unter `root` fragen je nach Dokument anders.
             self.tree_version = self.tree_version.wrapping_add(1);
+            // `adoptedCallback` bekommt das alte Dokument.
+            let old_document = self
+                .watch_custom_elements
+                .then(|| self.node_document(root))
+                .flatten();
             // Erst alle Dokumente setzen, dann die *adopting steps*.
             let mut templates = Vec::new();
             let mut current = Some(root);
             while let Some(descendant) = current {
                 self.visit(1);
                 self.set_owner(descendant, document);
+                if let Some(old_document) = old_document {
+                    self.note_adopted_custom_element(descendant, old_document, document);
+                }
                 let attrs: Vec<NodeId> = self.attr_nodes_of(descendant).collect();
                 for attr in attrs {
                     self.set_owner(attr, document);
