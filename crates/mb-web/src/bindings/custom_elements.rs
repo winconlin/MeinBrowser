@@ -97,6 +97,7 @@ use mb_js::realm::RealmId;
 
 use super::associated::{Associated, associated, this_associated};
 use super::element::HTML_ELEMENT;
+use super::event_handlers;
 use super::event_target::clean_up_after_callback;
 use super::html_element::{HTML_UNKNOWN_ELEMENT, html_interface, is_valid_custom_element_name};
 use super::node::{node_argument, node_of, wrap, wrap_as, wrap_new};
@@ -879,8 +880,11 @@ pub(crate) fn create_parser_element(
 }
 
 /// Das Element von [`create_parser_element`] mit seinen Attributen; ihre
-/// Reaktionen kommen in die oberste Queue. Ein NotSupportedError, weil
-/// der Konstruktor kein passendes Element gab, entsteht im Realm des
+/// Reaktionen kommen in die oberste Queue. Den Wrapper legte schon der
+/// Konstruktor an, also gelten die Handler aus den Attributen nicht erst
+/// mit ihm ([`event_handlers::activate_on_wrap`]), sondern über die
+/// *event handler content attribute change steps*. Ein NotSupportedError,
+/// weil der Konstruktor kein passendes Element gab, entsteht im Realm des
 /// Dokuments.
 fn create_with_attributes(
     agent: &mut Agent,
@@ -911,6 +915,17 @@ fn create_with_attributes(
         for attribute in &pending.attributes {
             document.append_attribute(element, attribute.clone());
         }
+    }
+    for attribute in &pending.attributes {
+        event_handlers::attribute_changed(
+            agent,
+            scope,
+            host,
+            element,
+            attribute.namespace,
+            &attribute.local_name,
+            Some(&attribute.value),
+        )?;
     }
     enqueue_tree_reactions(agent, scope, host)?;
     Ok(element)

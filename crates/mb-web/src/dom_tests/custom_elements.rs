@@ -674,3 +674,24 @@ fn written_and_reconstructed_custom_elements_are_constructed() {
         )],
     );
 }
+
+#[test]
+fn parser_custom_elements_activate_their_handler_attributes() {
+    // Der Konstruktor legt den Wrapper an, bevor die Attribute des Tokens
+    // kommen; die Handler aus ihnen gelten trotzdem.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         customElements.define('x-h', class extends HTMLElement {{}}); \
+         customElements.define('x-q', class extends HTMLParagraphElement {{}}, {{extends: 'p'}});</script>\
+         <x-h id=h onclick=\"log.push('h')\"></x-h><p is=x-q id=q onclick=\"log.push('q')\"></p>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "var h = document.getElementById('h'), q = document.getElementById('q'); \
+             h.dispatchEvent(new Event('click')); q.dispatchEvent(new Event('click')); \
+             [typeof h.onclick, typeof q.onclick, log.join()].join()",
+            "function,function,h,q",
+        )],
+    );
+}
