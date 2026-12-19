@@ -695,6 +695,12 @@ fn try_upgrade(
 /// von JavaScript: die Upgrades der Kandidaten in einer eigenen *element
 /// queue*, wie beim Einfügen durch den Parser, und gleich ihre Reaktionen;
 /// danach die eingefügten Skripte und Frames ([`inserted::run_post_connection`]).
+///
+/// Während die Reaktionen laufen, liegt eine weitere *element queue* auf dem
+/// Stapel. Sonst kämen die Rückrufe, die ein Upgrade einreiht, in die
+/// *backup element queue*, und die Mikroaufgaben nach dem Konstruktor
+/// riefen sie auf, bevor das Upgrade fertig ist, auch wenn es scheitert.
+/// Was in dieser Queue landet, kommt danach dran.
 pub(crate) fn run_post_connection(
     agent: &mut Agent,
     scope: &Scope,
@@ -703,15 +709,16 @@ pub(crate) fn run_post_connection(
     if host.document.borrow().has_custom_element_candidates() {
         host.custom_elements.borrow_mut().stack.push(Vec::new());
         let result = try_upgrade_candidates(agent, scope, host);
-        let queue = host
-            .custom_elements
-            .borrow_mut()
-            .stack
-            .pop()
-            .unwrap_or_default();
-        match result {
-            Ok(()) => invoke_reactions(agent, host, queue)?,
-            Err(abrupt) => {
+        let mut queue = pop_queue(host);
+        if let Err(abrupt) = result {
+            discard(host, queue);
+            return Err(abrupt);
+        }
+        while !queue.is_empty() {
+            host.custom_elements.borrow_mut().stack.push(Vec::new());
+            let result = invoke_reactions(agent, host, queue);
+            queue = pop_queue(host);
+            if let Err(abrupt) = result {
                 discard(host, queue);
                 return Err(abrupt);
             }
