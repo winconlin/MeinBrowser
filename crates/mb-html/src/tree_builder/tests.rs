@@ -1521,3 +1521,247 @@ fn the_is_attribute_becomes_the_is_value() {
         ]
     );
 }
+
+/// Ein Dokument, dessen Registry `x-a` und `x-b` (für `b`) definiert.
+fn document_with_definitions() -> Document {
+    let mut document = Document::new();
+    let root = document.root();
+    document.add_custom_element_definition(root, DomString::from("x-a"), DomString::from("x-a"));
+    document.add_custom_element_definition(root, DomString::from("x-b"), DomString::from("b"));
+    document
+}
+
+/// Ob im Baum unter `root` schon ein Element namens `name` steht.
+fn has_element(document: &Document, root: NodeId, name: &str) -> bool {
+    let mut node = Some(root);
+    while let Some(current) = node {
+        if document
+            .element(current)
+            .is_some_and(|element| element.local_name == *name)
+        {
+            return true;
+        }
+        node = document.following(current, root);
+    }
+    false
+}
+
+#[test]
+fn custom_elements_with_a_definition_wait_for_the_caller() {
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    let input = "<!DOCTYPE html><body><p>a<x-a id=one class=c>b</x-a>c</p>\
+                 <b is=x-b>d</b><x-z></x-z><i is=x-b></i>";
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    parser.pause_at_connections();
+    let mut document = document_with_definitions();
+    let root = document.root();
+    let mut seen = Vec::new();
+    loop {
+        match parser.resume(&mut document) {
+            Pause::Connected => {
+                while let Some(pending) = parser.pending_custom_element().cloned() {
+                    assert_eq!((pending.document, pending.parser_document), (root, root));
+                    let attributes: Vec<String> = pending
+                        .attributes
+                        .iter()
+                        .map(|attribute| {
+                            format!(
+                                "{}={}",
+                                attribute.local_name.to_string_lossy(),
+                                attribute.value.to_string_lossy()
+                            )
+                        })
+                        .collect();
+                    // Das Markup danach ist noch nicht im Dokument.
+                    seen.push(format!(
+                        "{} {:?} {} {}",
+                        pending.local_name.to_string_lossy(),
+                        pending.is.as_ref().map(DomString::to_string_lossy),
+                        attributes.join(" "),
+                        has_element(&document, root, "x-z")
+                    ));
+                    // Wie der Aufrufer: das Element, dann seine Attribute.
+                    let element = document.create_element(
+                        Some(Namespace::Html),
+                        pending.local_name.clone(),
+                        Vec::new(),
+                    );
+                    for attribute in pending.attributes {
+                        document.append_attribute(element, attribute);
+                    }
+                    parser.place_custom_element(&mut document, Some(element));
+                }
+            }
+            Pause::Finished => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            "x-a None id=one class=c false",
+            "b Some(\"x-b\") is=x-b false",
+        ]
+    );
+    assert_eq!(
+        serialize(&document, root),
+        "| <!DOCTYPE html>\n\
+         | <html>\n\
+         |   <head>\n\
+         |   <body>\n\
+         |     <p>\n\
+         |       \"a\"\n\
+         |       <x-a>\n\
+         |         class=\"c\"\n\
+         |         id=\"one\"\n\
+         |         \"b\"\n\
+         |       \"c\"\n\
+         |     <b>\n\
+         |       is=\"x-b\"\n\
+         |       \"d\"\n\
+         |     <x-z>\n\
+         |     <i>\n\
+         |       is=\"x-b\""
+    );
+
+    // Ohne den Schalter legt der Parser alles selbst an.
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    let mut document = document_with_definitions();
+    assert_eq!(parser.resume(&mut document), Pause::Finished);
+    assert!(has_element(&document, document.root(), "x-a"));
+}
+
+#[test]
+fn placed_custom_elements_take_over_the_place_of_the_placeholder() {
+    let options = Options {
+        scripting: ScriptingMode::Normal,
+        collect_errors: false,
+    };
+    // Das zweite `b` entsteht beim Wiederherstellen der
+    // Formatierungselemente, sein Text zuerst im Platzhalter; das Ende von
+    // `b` findet danach das eingesetzte Element. `x-a` setzt der Aufrufer
+    // nicht ein, dann kommt der Platzhalter mit den Attributen.
+    let input = "<!DOCTYPE html><body><p><b is=x-b id=l>1</p>2</b>3<x-a id=n>4</x-a>";
+    let mut parser = DocumentParser::new(input.chars().map(CodePoint::from), options);
+    parser.pause_at_connections();
+    let mut document = document_with_definitions();
+    let root = document.root();
+    let mut placed = Vec::new();
+    loop {
+        match parser.resume(&mut document) {
+            Pause::Connected => {
+                while let Some(pending) = parser.pending_custom_element().cloned() {
+                    if pending.local_name == "x-a" {
+                        parser.place_custom_element(&mut document, None);
+                        continue;
+                    }
+                    let element = document.create_element(
+                        Some(Namespace::Html),
+                        pending.local_name.clone(),
+                        Vec::new(),
+                    );
+                    for attribute in pending.attributes {
+                        document.append_attribute(element, attribute);
+                    }
+                    placed.push(element);
+                    parser.place_custom_element(&mut document, Some(element));
+                }
+            }
+            Pause::Finished => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(placed.len(), 2);
+    assert_eq!(
+        serialize(&document, root),
+        "| <!DOCTYPE html>\n\
+         | <html>\n\
+         |   <head>\n\
+         |   <body>\n\
+         |     <p>\n\
+         |       <b>\n\
+         |         id=\"l\"\n\
+         |         is=\"x-b\"\n\
+         |         \"1\"\n\
+         |     <b>\n\
+         |       id=\"l\"\n\
+         |       is=\"x-b\"\n\
+         |       \"2\"\n\
+         |     \"3\"\n\
+         |     <x-a>\n\
+         |       id=\"n\"\n\
+         |       \"4\""
+    );
+    for element in placed {
+        assert!(document.parent(element).is_some());
+    }
+
+    // Beim Schreiben ebenso; setzt der Aufrufer nichts ein, tut es der
+    // Parser, bevor er weiterparst.
+    let mut parser = DocumentParser::script_created(options);
+    parser.pause_at_connections();
+    let mut document = document_with_definitions();
+    let root = document.root();
+    parser.build_into(root);
+    parser.write("<x-a id=w>w</x-a><p>".chars().map(CodePoint::from));
+    parser.close();
+    assert_eq!(
+        parser.resume_to_end(&mut document, 1024),
+        Written::Connected
+    );
+    let pending = parser.pending_custom_element().cloned().expect("x-a");
+    assert_eq!(pending.local_name, "x-a");
+    assert_eq!(parser.resume_to_end(&mut document, 1024), Written::Finished);
+    assert!(parser.pending_custom_element().is_none());
+    assert_eq!(
+        serialize(&document, root),
+        "| <html>\n\
+         |   <head>\n\
+         |   <body>\n\
+         |     <x-a>\n\
+         |       id=\"w\"\n\
+         |       \"w\"\n\
+         |     <p>"
+    );
+}
+
+#[test]
+fn fragment_parsing_makes_new_elements_upgrade_candidates() {
+    let options = Options {
+        scripting: ScriptingMode::Inert,
+        collect_errors: false,
+    };
+    let mut document = document_with_definitions();
+    let context =
+        document.create_element(Some(Namespace::Html), DomString::from("div"), Vec::new());
+    let input = "<x-a></x-a><b is=x-b></b><i></i><x-z></x-z>";
+    // Ohne Definitionen auf der Seite merkt sich das Dokument nichts.
+    parse_fragment(
+        &mut document,
+        context,
+        input.chars().map(CodePoint::from),
+        options,
+    )
+    .expect("Fragment");
+    assert!(document.take_custom_element_candidates().is_empty());
+    document.watch_custom_elements();
+    parse_fragment(
+        &mut document,
+        context,
+        input.chars().map(CodePoint::from),
+        options,
+    )
+    .expect("Fragment");
+    let names: Vec<String> = document
+        .take_custom_element_candidates()
+        .into_iter()
+        .filter_map(|node| document.element(node))
+        .map(|element| element.local_name.to_string_lossy())
+        .collect();
+    // Jedes *undefined* Element, ob mit Definition oder nicht; die sucht
+    // erst mb-web.
+    assert_eq!(names, ["x-a", "b", "x-z"]);
+}

@@ -63,10 +63,10 @@ use super::host::{Task, WindowHost, fire_at_element, update_readiness};
 use super::inserted;
 use super::windows::WindowState;
 use super::{Deferred, DocumentReadiness, ReportKind};
-use crate::bindings::event_handlers;
 use crate::bindings::event_target::erase_listeners;
 use crate::bindings::node::{charge_mutation, finish_mutation};
 use crate::bindings::spend_nodes;
+use crate::bindings::{custom_elements, event_handlers};
 
 /// So viele Zeichen verarbeitet der Parser am Stück, bevor das Schreiben
 /// die neuen Knoten bezahlt. Mehr als der längste Blick voraus des
@@ -447,10 +447,13 @@ fn process(
         match written {
             Written::InsertionPoint => break,
             Written::More => {}
-            // Die *post-connection steps* eines Elements aus dem
-            // Geschriebenen, etwa `load` an einem `iframe`, bevor das
-            // Markup danach im Dokument steht.
-            Written::Connected => inserted::run_post_connection(agent, scope, host)?,
+            // Die Custom Elements und die *post-connection steps* eines
+            // Elements aus dem Geschriebenen, etwa `load` an einem
+            // `iframe`, bevor das Markup danach im Dokument steht.
+            Written::Connected => {
+                create_written_elements(agent, scope, host, window)?;
+                inserted::run_post_connection(agent, scope, host)?;
+            }
             Written::Finished => {
                 finished = true;
                 break;
@@ -476,6 +479,47 @@ fn process(
         the_end(agent, scope, host, window)?;
     }
     Ok(())
+}
+
+/// Die Custom Elements, die der Parser im Geschriebenen anlegen lassen
+/// will ([`DocumentParser::pending_custom_element`],
+/// [`custom_elements::create_parser_element`]), ohne Microtask-Checkpoint,
+/// denn außen läuft JavaScript. Der Parser bleibt im Slot, während
+/// Konstruktoren laufen; `document.write()` wirft dann ohnehin
+/// (*throw-on-dynamic-markup-insertion counter*). Bricht es ab, setzt der
+/// Parser die übrigen ohne Konstruktor ein.
+fn create_written_elements(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    window: &WindowState,
+) -> Completion<()> {
+    loop {
+        let pending = window
+            .parser
+            .borrow_mut()
+            .parser_mut()
+            .and_then(|parser| parser.pending_custom_element().cloned());
+        let Some(pending) = pending else {
+            return Ok(());
+        };
+        custom_elements::count_dynamic_markup(host, &pending, true);
+        let created = custom_elements::create_parser_element(agent, scope, host, &pending);
+        custom_elements::count_dynamic_markup(host, &pending, false);
+        let result = created.and_then(|element| {
+            custom_elements::insert_parser_element(agent, scope, host, |document| {
+                if let Some(parser) = window.parser.borrow_mut().parser_mut() {
+                    parser.place_custom_element(document, Some(element));
+                }
+            })
+        });
+        if let Err(abrupt) = result {
+            if let Some(parser) = window.parser.borrow_mut().parser_mut() {
+                parser.place_custom_elements(&mut host.document.borrow_mut());
+            }
+            return Err(abrupt);
+        }
+    }
 }
 
 /// Das *pending parsing-blocking script*, wenn außen kein Skript des

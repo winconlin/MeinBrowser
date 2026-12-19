@@ -1439,7 +1439,11 @@ Seit 22b ordnen Slots die Kinder ihres Host zu (DOM Standard, Abschnitte
   `slotchange` mit `bubbles` an jedem gemeldeten Slot, einmal je Slot und
   in der Reihenfolge der Meldung. Mutation Observer selbst gibt es noch
   nicht; die Mikroaufgabe steht als *undefined* in der Warteschlange des
-  Agents, einem Wert, den `queueMicrotask` nie einreiht.
+  Agents, einem Wert, den `queueMicrotask` nie einreiht. Abweichung:
+  Meldet der Parser einen Slot ohne Skript, kommt die Mikroaufgabe erst
+  im Checkpoint nach dem nächsten Skript in die Warteschlange; der
+  Standard verlangt einen Checkpoint vor dem Skript (*tree
+  construction*, „text“, `</script>`).
 - **Ereignisse.** Ein zugeordneter Knoten hat seinen Slot als
   Elternziel (*get the parent*). Der Pfad geht also durch den Shadow
   Tree des Host, ohne Ziel und `relatedTarget` zu ändern; liegt der Slot
@@ -1516,7 +1520,8 @@ Seit 22c-1 gibt es Custom Elements (HTML, Abschnitt 4.13):
 `createElementNS()`, das Upgrade und die Reaktionen mit [CEReactions].
 Seit 22c-2 kommen die Rückrufe beim Einfügen, Entfernen, Übernehmen und
 Ändern von Attributen dazu, [CEReactions] an allen Bindings, die es hier
-gibt, und `is` im XML-Parser.
+gibt, und `is` im XML-Parser; seit 22c-2b legt der HTML-Parser Custom
+Elements synchron mit ihrem Konstruktor an.
 Den Zustand eines Elements (*custom element state*, *is value*, seine
 Definition) hält mb-dom (`crates/mb-dom/src/custom.rs`), alles mit Werten
 aus JavaScript der Host (`bindings/custom_elements.rs`).
@@ -1556,10 +1561,31 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
   seine Reaktionen fallen weg, und der Fehler geht an das Fenster des
   Konstruktors. *try to upgrade* beim Einfügen ins Dokument und für
   Kopien merkt sich mb-dom; mb-web schlägt die Definition gleich danach
-  nach, bevor eingefügte Skripte laufen. Elemente des Parsers kommen an
-  seiner nächsten Pause dran (das synchrone Anlegen im Parser kommt mit
-  22c-2b). `:defined` passt auf Elemente in den Zuständen *uncustomized*
-  und *custom*.
+  nach, bevor eingefügte Skripte laufen. Elemente des Parsers ohne
+  Konstruktor (siehe unten) kommen an seiner nächsten Pause dran.
+  `:defined` passt auf Elemente in den Zuständen *uncustomized* und
+  *custom*.
+- **HTML-Parser** (*create an element for a token*). Hat die Registry
+  des Dokuments an der Einfügestelle eine Definition für ein Start-Tag,
+  legt mb-html einen Platzhalter an und hält nach dem Token an (mb-dom
+  spiegelt dafür die Namen der Definitionen je Registry). Dann zählt
+  mb-web den *throw-on-dynamic-markup-insertion counter* hoch, sodass
+  `document.write()`, `open()` und `close()` einen `InvalidStateError`
+  werfen, macht ohne laufendes Skript einen Microtask-Checkpoint, legt
+  das Element wie `createElement()` mit dem Konstruktor an, hängt die
+  Attribute des Tokens an (mit `attributeChangedCallback`) und gibt es
+  dem Parser zurück. Der setzt es an die Stelle des Platzhalters, fügt es
+  am neu bestimmten Ort ein (mit `connectedCallback`) und gibt ihm, was
+  im selben Token schon im Platzhalter entstand, etwa Text nach dem
+  Wiederherstellen der Formatierungselemente. Beim Fragment-Parsing
+  (`innerHTML` und Verwandte) läuft kein Konstruktor; jedes neue Element
+  wird gleich beim Anlegen ein Kandidat für ein Upgrade, wie die WPT es
+  auch außerhalb des Dokuments erwarten (`reactions/ShadowRoot.html`,
+  `registries/Element-innerHTML.html`). Abweichung: `html`, `script`,
+  `template` und die Elemente, die der *adoption agency algorithm* neu
+  anlegt, entstehen ohne Konstruktor und werden erst beim Einfügen ins
+  Dokument aufgewertet; der XML-Parser legt Custom Elements noch nicht
+  synchron an.
 - **Rückrufe.** mb-dom meldet mitten in *insert*, *remove*, *adopt* und
   *handle attribute changes*, was für *custom* Elemente zu tun ist, in
   der Reihenfolge des Standards und zusammen mit den Kandidaten für *try
@@ -1588,7 +1614,8 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
 - **`attachShadow()`** wirft `NotSupportedError`, wenn die Definition
   des Elements `"shadow"` in `disabledFeatures` hat.
 - **Kosten.** Eine Definition zählt mit 256 Bytes und 2 Bytes je
-  Codeeinheit ihrer Namen und beobachteten Attribute gegen
+  Codeeinheit ihrer beobachteten Attribute und zweimal ihrer Namen (mit
+  dem Spiegel in mb-dom) gegen
   `Scripting::dom_bytes`, ein wartendes Versprechen aus `whenDefined()`
   ebenso. Die Suche nach einem Konstruktor bezahlt jede Definition wie
   einen Knoten, `define()` und `upgrade()` den Weg durch den Baum, das
@@ -1861,9 +1888,11 @@ Später oder auf anderen Spuren:
   `prependHTMLUnsafe()`, die Methoden für Streams und für Nachbarn
   (`beforeHTML()` und Verwandte), `shadowrootcustomelementregistry`
   und das Patchen mit `<template for>`
-- Aus 22c (zum Teil in 22c-2b bis 22e): `connectedMoveCallback` mit
-  `moveBefore()`, das synchrone Anlegen in den Parsern, eigene
-  Registries, `ElementInternals` und Custom Elements in Formularen;
+- Aus 22c (zum Teil in 22d und 22e): `connectedMoveCallback` mit
+  `moveBefore()`, das synchrone Anlegen im XML-Parser und für `html`,
+  `script`, `template` und die Elemente der *adoption agency* im
+  HTML-Parser, *disable shadow* für deklarative Shadow Roots im Parser,
+  eigene Registries, `ElementInternals` und Custom Elements in Formularen;
   [CEReactions] an Bindings, die es noch nicht gibt (die Setter für
   Indizes an `select` und `options`, die Methoden von `table`, `width`
   und `height` an `img`, `Range`, `innerText`, `draggable`,
@@ -2070,7 +2099,12 @@ Später oder auf anderen Spuren:
   Entfernen und Übernehmen, auch in Shadow Trees und in Dokumenten ohne
   Fenster, ihre Reihenfolge mit Upgrades, `attributeChangedCallback` über
   alle Wege zu Attributen, ein Fehler im Rückruf und `is` aus dem
-  XML-Parser. `cargo test -p mb-dom custom` prüft Zustand, Kandidaten,
+  XML-Parser. Seit 22c-2b dort auch das synchrone Anlegen im HTML-Parser:
+  Konstruktor vor Attributen, Einfügen und Kindern, `document.write()`,
+  `open()` und `close()` im Konstruktor, ein Konstruktor, der wirft, der
+  Microtask-Checkpoint davor, Geschriebenes und beim Wiederherstellen neu
+  angelegte Elemente; `cargo test -p mb-html tree_builder` prüft die
+  Platzhalter, das Einsetzen und die Kandidaten beim Fragment-Parsing. `cargo test -p mb-dom custom` prüft Zustand, Kandidaten,
   Upgrades in Shadow Trees und die Meldungen für die Rückrufe, `cargo test
   -p mb-html tree_builder` und `cargo test -p mb-xml` das Attribut `is`
   und `cargo test -p mb-style selectors` `:defined`.

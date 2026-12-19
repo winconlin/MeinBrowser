@@ -722,11 +722,21 @@ fn parse_with_scripts(
                     parser.pause_at_connections();
                     break;
                 }
+                // *create an element for a token* für Custom Elements, dann
                 // *insert an element at the adjusted insertion location*:
                 // Die *post-connection steps*, etwa das Fenster eines
                 // `iframe` mit `load`, laufen gleich beim Einfügen, bevor
-                // das Markup danach im Dokument steht.
-                Pause::Connected => prepare_reported_scripts(&mut scripts, &document),
+                // das Markup danach im Dokument steht. Definitionen gibt es
+                // nur mit Agent.
+                Pause::Connected => {
+                    if parser.pending_custom_element().is_some() {
+                        match scripts.get() {
+                            Some(running) => running.create_parser_elements(&mut parser),
+                            None => parser.place_custom_elements(&mut document.borrow_mut()),
+                        }
+                    }
+                    prepare_reported_scripts(&mut scripts, &document);
+                }
                 Pause::Finished => return finish_document(scripts, document, encoding),
             }
         }

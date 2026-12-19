@@ -291,9 +291,10 @@ fn define_upgrades_elements_in_the_document() {
             // `upgrade()` auch außerhalb des Dokuments, ohne
             // `connectedCallback`.
             (
-                "log = []; var later = document.createElement('div'); \
-                 later.innerHTML = '<x-a id=inner></x-a>'; log.push('vorher'); \
-                 customElements.upgrade(later); log.join()",
+                "log = []; var tpl = document.createElement('template'); \
+                 tpl.innerHTML = '<x-a id=inner></x-a>'; \
+                 var later = document.createElement('div'); later.append(tpl.content); \
+                 log.push('vorher'); customElements.upgrade(later); log.join()",
                 "vorher,ctor inner",
             ),
             (
@@ -379,7 +380,7 @@ fn copies_and_parsed_elements_are_upgraded() {
         &[
             (
                 "log.join()",
-                "definiert,k parsed,connected parsed,p para,skript true true",
+                "definiert,k ,connected parsed,p ,skript true true",
             ),
             (
                 "log = []; var copy = early.cloneNode(); copy.id = 'copy'; \
@@ -563,6 +564,134 @@ fn the_xml_parser_reads_the_is_attribute() {
              var copy = document.importNode(xml.documentElement); \
              [xml.documentElement instanceof XP, copy instanceof XP, copy.outerHTML].join()",
             "false,true,<p xmlns=\"http://www.w3.org/1999/xhtml\" is=\"x-p\"></p>",
+        )],
+    );
+}
+
+#[test]
+fn the_parser_constructs_custom_elements_before_attributes_and_children() {
+    // *create an element for a token*: Der Konstruktor sieht weder
+    // Attribute noch Kinder noch das Markup danach; dann kommen die
+    // Attribute (mit `attributeChangedCallback`), das Einfügen (mit
+    // `connectedCallback`) und erst danach die Kinder.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         class XA extends HTMLElement {{ \
+           constructor() {{ super(); log.push(['a', this.attributes.length, this.childNodes.length, \
+             this.isConnected, document.getElementById('after') === null].join(' ')); }} \
+           static get observedAttributes() {{ return ['id']; }} \
+           attributeChangedCallback(name, old, value) {{ \
+             log.push(['attr', name, old, value, this.childNodes.length].join(' ')); }} \
+           connectedCallback() {{ log.push('c ' + this.parentNode.id + ' ' + this.childNodes.length); }} }} \
+         customElements.define('x-a', XA); \
+         class XP extends HTMLParagraphElement {{ \
+           constructor() {{ super(); log.push('p ' + this.attributes.length); }} }} \
+         customElements.define('x-p', XP, {{extends: 'p'}});</script>\
+         <div id=before><x-a id=one>text<b>b</b></x-a></div><p is=x-p id=two>p</p><span id=after></span>"
+    ));
+    check(
+        &mut page,
+        &[
+            (
+                "log.join()",
+                "a 0 0 false true,attr id  one 0,c before 0,p 0",
+            ),
+            (
+                "var one = document.getElementById('one'), two = document.getElementById('two'); \
+                 [one instanceof XA, one.textContent, two instanceof XP, \
+                 two.getAttribute('is'), two.textContent].join()",
+                "true,textb,true,x-p,p",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn parser_constructors_block_document_write_and_may_fail() {
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         customElements.define('x-bad', class extends HTMLElement {{ \
+           constructor() {{ super(); throw new TypeError('b'); }} }}); \
+         customElements.define('x-w', class extends HTMLElement {{ constructor() {{ super(); \
+           for (const [name, call] of [['write', () => document.write('<i>')], \
+             ['open', () => document.open()], ['close', () => document.close()]]) {{ \
+             try {{ call(); log.push(name + ' ok'); }} catch (e) {{ log.push(name + ' ' + e.name); }} \
+           }} }} }});</script>\
+         <x-bad id=bad>kind</x-bad><x-w></x-w><script>var bad = document.getElementById('bad'); \
+         log.push([bad instanceof HTMLUnknownElement, bad.matches(':defined'), bad.textContent, \
+         document.querySelectorAll('i').length].join(' '));</script>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "log.join()",
+            "error TypeError,write InvalidStateError,open InvalidStateError,\
+             close InvalidStateError,true false kind 0",
+        )],
+    );
+}
+
+#[test]
+fn microtasks_run_before_a_parser_constructor() {
+    // Der Parser fügt `span` in den Host ein; `slotchange` wartet als
+    // Mikroaufgabe und läuft im Checkpoint vor dem Konstruktor.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><div><script>{ERRORS} \
+         var root = document.currentScript.parentNode.attachShadow({{mode: 'open'}}); \
+         root.innerHTML = '<slot name=s></slot>'; \
+         root.firstChild.addEventListener('slotchange', () => log.push('slotchange')); \
+         customElements.define('x-m', class extends HTMLElement {{ \
+           constructor() {{ super(); log.push('m'); }} }});</script>\
+         <span slot=s>s</span><x-m></x-m></div>"
+    ));
+    check(&mut page, &[("log.join()", "slotchange,m")]);
+}
+
+#[test]
+fn written_and_reconstructed_custom_elements_are_constructed() {
+    // Im Geschriebenen ohne Checkpoint, aber ebenso synchron; ein beim
+    // Wiederherstellen neu angelegtes `b` hat seinen eigenen Konstruktor,
+    // sein Text kommt danach.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         customElements.define('x-a', class extends HTMLElement {{ \
+           constructor() {{ super(); \
+             log.push('a ' + this.attributes.length + ' ' + (document.getElementById('w') === null)); }} \
+           connectedCallback() {{ log.push('c ' + this.id); }} }}); \
+         class XB extends HTMLElement {{ \
+           constructor() {{ super(); log.push('b ' + this.childNodes.length); }} }} \
+         customElements.define('x-b', XB, {{extends: 'b'}}); \
+         document.write('<x-a id=w>w</x-a>'); var w = document.getElementById('w'); \
+         log.push('nach write ' + (w instanceof customElements.get('x-a')) + ' ' + w.textContent);\
+         </script><p><b is=x-b>1</p>2</b><script>var all = [...document.querySelectorAll('b')]; \
+         log.push(all.length + ' ' + all.every(b => b instanceof XB) + ' ' + all[1].textContent);</script>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "log.join()",
+            "a 0 true,c w,nach write true w,b 0,b 0,2 true 2",
+        )],
+    );
+}
+
+#[test]
+fn parser_custom_elements_activate_their_handler_attributes() {
+    // Der Konstruktor legt den Wrapper an, bevor die Attribute des Tokens
+    // kommen; die Handler aus ihnen gelten trotzdem.
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>{ERRORS} \
+         customElements.define('x-h', class extends HTMLElement {{}}); \
+         customElements.define('x-q', class extends HTMLParagraphElement {{}}, {{extends: 'p'}});</script>\
+         <x-h id=h onclick=\"log.push('h')\"></x-h><p is=x-q id=q onclick=\"log.push('q')\"></p>"
+    ));
+    check(
+        &mut page,
+        &[(
+            "var h = document.getElementById('h'), q = document.getElementById('q'); \
+             h.dispatchEvent(new Event('click')); q.dispatchEvent(new Event('click')); \
+             [typeof h.onclick, typeof q.onclick, log.join()].join()",
+            "function,function,h,q",
         )],
     );
 }

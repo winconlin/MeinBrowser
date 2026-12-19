@@ -35,6 +35,12 @@
 //! Meldungen gleich danach in die Reaktionen umsetzt. Ob eine Definition den
 //! Rückruf hat und das Attribut beobachtet, weiß nur mb-web.
 //!
+//! Für den Parser spiegelt das Dokument die Namen der Definitionen je
+//! Registry ([`Document::add_custom_element_definition`]): Ob ein Start-Tag
+//! ein Custom Element mit Konstruktor wird (*create an element for a
+//! token*, *will execute script*), muss mb-html mitten im Baumaufbau
+//! wissen, ohne JavaScript.
+//!
 //! Abweichung wie die WPT: `connectedCallback` kommt auch in Dokumenten ohne
 //! Fenster. Der Standard verlangt dafür eine *custom element registry* am
 //! Element, die ein solches Dokument beim Übernehmen nicht vergibt;
@@ -211,6 +217,43 @@ impl Document {
         self.watch_custom_elements = true;
     }
 
+    /// Merkt sich die Definition `name` mit dem lokalen Namen `local_name`
+    /// in der Registry des Dokuments `registry`; mb-web ruft das in
+    /// `define()`. Definitionen bleiben, solange die Seite lebt.
+    pub fn add_custom_element_definition(
+        &mut self,
+        registry: NodeId,
+        name: DomString,
+        local_name: DomString,
+    ) {
+        self.custom_element_definitions
+            .entry(registry)
+            .or_default()
+            .insert(name, local_name);
+    }
+
+    /// Ob die Registry des Dokuments `registry` eine Definition für ein
+    /// Element mit diesem Namensraum, lokalen Namen und *is value* hat
+    /// (*look up a custom element definition*): nur im HTML-Namensraum,
+    /// eine Definition namens `local_name` für diesen lokalen Namen, sonst
+    /// eine namens `is` für ihn.
+    pub fn has_custom_element_definition(
+        &self,
+        registry: NodeId,
+        namespace: Option<Namespace>,
+        local_name: &DomString,
+        is: Option<&DomString>,
+    ) -> bool {
+        if namespace != Some(Namespace::Html) {
+            return false;
+        }
+        let Some(names) = self.custom_element_definitions.get(&registry) else {
+            return false;
+        };
+        let fits = |name: &DomString| names.get(name).is_some_and(|found| found == local_name);
+        fits(local_name) || is.is_some_and(fits)
+    }
+
     /// Ob seit dem letzten Abholen Meldungen dazukamen.
     pub fn has_custom_element_events(&self) -> bool {
         !self.custom_element_events.is_empty()
@@ -245,8 +288,11 @@ impl Document {
     }
 
     /// Merkt sich `element` als Kandidaten, wenn das Dokument Meldungen
-    /// sammelt und das Element *undefined* ist.
-    pub(crate) fn note_custom_element_candidate(&mut self, element: NodeId) {
+    /// sammelt und das Element *undefined* ist. Der Fragment-Parser ruft
+    /// das für jedes neue Element: Dort reiht *create an element* das
+    /// Upgrade gleich beim Anlegen ein, auch wenn das Element nie ins
+    /// Dokument kommt.
+    pub fn note_custom_element_candidate(&mut self, element: NodeId) {
         if self.watch_custom_elements
             && self
                 .custom_elements
@@ -666,6 +712,37 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_definition_mirror_answers_like_the_registry() {
+        let mut document = Document::new();
+        let root = document.root();
+        let other = document.create_document(true, ContentType::TextHtml, false);
+        let name = |text: &str| DomString::from(text);
+        document.add_custom_element_definition(root, name("x-a"), name("x-a"));
+        document.add_custom_element_definition(root, name("x-p"), name("p"));
+        let html = Some(Namespace::Html);
+        let has = |document: &Document, registry, namespace, local: &str, is: Option<&str>| {
+            document.has_custom_element_definition(
+                registry,
+                namespace,
+                &name(local),
+                is.map(name).as_ref(),
+            )
+        };
+        assert!(has(&document, root, html, "x-a", None));
+        // Der Name allein reicht nicht: Ein `div` mit `is=x-a` hat keine.
+        assert!(!has(&document, root, html, "div", Some("x-a")));
+        assert!(has(&document, root, html, "p", Some("x-p")));
+        assert!(!has(&document, root, html, "p", None));
+        assert!(!has(&document, root, html, "x-p", None));
+        // `is` zählt nicht, wenn der Name schon passt.
+        assert!(has(&document, root, html, "x-a", Some("x-p")));
+        assert!(!has(&document, root, Some(Namespace::Svg), "x-a", None));
+        assert!(!has(&document, root, None, "x-a", None));
+        // Jede Registry für sich.
+        assert!(!has(&document, other, html, "x-a", None));
     }
 
     #[test]

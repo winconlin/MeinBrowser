@@ -488,6 +488,19 @@ mod tests {
              d p,a p false true,c p true,d p,q p"
         );
 
+        // Der Parser legt Custom Elements synchron an: Konstruktor vor den
+        // Attributen, `document.write()` wirft darin, auch im
+        // Geschriebenen; neu angelegte Formatierungselemente, ein
+        // Konstruktor, der wirft, Pflegeeltern in `table` und ein
+        // angepasstes `input` im Formular (Schritt 22c-2b).
+        let mut page = seed("custom-element-parser");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "A 0,InvalidStateError,ac w,c w 0,A 0,InvalidStateError,ac p,c p 0,B 0,B 0,\
+             error TypeError,A 0,InvalidStateError,ac t,c t 0,I,HTMLUnknownElement,table,true,2,0"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes
