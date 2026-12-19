@@ -1,7 +1,8 @@
 //! Objekte, die zu einem Element gehören und mit [SameObject] immer
 //! dieselben sind: `attributes` (`NamedNodeMap`), die `DOMTokenList` von
 //! `classList` und Verwandten, `dataset` (`DOMStringMap`) und `validity`
-//! (`ValidityState`), dazu
+//! (`ValidityState`), das `ElementInternals` aus `attachInternals()` mit
+//! seinem `CustomStateSet` (`states`), dazu
 //! `location`, `history` und `implementation` eines Dokuments und
 //! `customElements` des Fensters an seinem Dokument.
 //!
@@ -48,6 +49,11 @@ pub(crate) enum Associated {
     /// `customElements` eines Fensters, am Knoten seines Dokuments
     /// ([`super::custom_elements`]).
     CustomElementRegistry,
+    /// Das `ElementInternals` eines Custom Element (*attached internals*,
+    /// [`super::element_internals`]).
+    ElementInternals,
+    /// `states` (`CustomStateSet`) seines `ElementInternals`.
+    CustomStateSet,
 }
 
 /// Das Objekt `kind` von `element` mit der Schnittstelle `interface`:

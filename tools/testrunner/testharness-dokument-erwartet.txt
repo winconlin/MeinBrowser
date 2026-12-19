@@ -6,14 +6,14 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3070; bestanden 1231874 von 1242071 Untertests
+# 3559 Dateien, Harness OK in 3090; bestanden 1232000 von 1242044 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
-# custom-elements	194	159	3302	4032
+# custom-elements	194	178	3425	4172
 # dom/events	178	139	574	797
 # dom/nodes	390	372	10174	11384
 # domparsing	90	75	449	2161
-# encoding	152	149	1139313	1139864
+# encoding	152	148	1139313	1139696
 # html/browsers	660	488	719	2068
 # html/dom/reflection	11	11	60921	61302
 # html/semantics/embedded-content/the-iframe-element	129	107	90	193
@@ -23,7 +23,7 @@
 # html/webappapis/dynamic-markup-insertion	159	149	269	354
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	273	9163	9723
+# shadow-dom	298	275	9166	9724
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -64,11 +64,11 @@ custom-elements/Document-createElement.html	OK	33	36
 custom-elements/Document-createElementNS-customized-builtins.html	OK	3	3
 custom-elements/Document-createElementNS-prefix-timing.html	OK	3	3
 custom-elements/Document-createElementNS.html	OK	4	4
-custom-elements/ElementInternals-accessibility-values.html	ERROR	0	0
-custom-elements/ElementInternals-accessibility.html	ERROR	0	0
-custom-elements/ElementInternals-accessibility.tentative.html	ERROR	0	0
-custom-elements/ElementInternals-role.html	ERROR	0	68
-custom-elements/HTMLElement-attachInternals.html	OK	0	4
+custom-elements/ElementInternals-accessibility-values.html	OK	49	49
+custom-elements/ElementInternals-accessibility.html	OK	50	50
+custom-elements/ElementInternals-accessibility.tentative.html	OK	0	3
+custom-elements/ElementInternals-role.html	OK	0	68
+custom-elements/HTMLElement-attachInternals.html	OK	4	4
 custom-elements/HTMLElement-constructor-customized-builtins.html	OK	2	2
 custom-elements/HTMLElement-constructor.html	OK	12	12
 custom-elements/adopted-callback.html	OK	61	71
@@ -83,30 +83,30 @@ custom-elements/cross-realm-callback-report-exception.html	OK	5	5
 custom-elements/custom-element-reaction-queue.html	ERROR	5	6
 custom-elements/customized-built-in-constructor-exceptions.html	OK	5	5
 custom-elements/disconnected-callbacks.html	OK	35	40
-custom-elements/element-internals-aria-element-reflection-shadow-including-root.tentative.html	ERROR	0	7
-custom-elements/element-internals-aria-element-reflection.html	ERROR	0	0
-custom-elements/element-internals-behaviors.tentative.html	OK	6	15
-custom-elements/element-internals-shadowroot.html	ERROR	0	7
+custom-elements/element-internals-aria-element-reflection-shadow-including-root.tentative.html	OK	4	7
+custom-elements/element-internals-aria-element-reflection.html	OK	7	9
+custom-elements/element-internals-behaviors.tentative.html	OK	1	15
+custom-elements/element-internals-shadowroot.html	OK	7	7
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	OK	8	8
 custom-elements/form-associated/ElementInternals-NotSupportedError.html	OK	0	1
 custom-elements/form-associated/ElementInternals-behavior-accessibility.tentative.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-form.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-labels.html	ERROR	0	3
-custom-elements/form-associated/ElementInternals-setFormValue-nullish-value.html	ERROR	0	0
-custom-elements/form-associated/ElementInternals-setFormValue.html	ERROR	1	55
+custom-elements/form-associated/ElementInternals-form.html	OK	0	2
+custom-elements/form-associated/ElementInternals-labels.html	OK	0	3
+custom-elements/form-associated/ElementInternals-setFormValue-nullish-value.html	OK	0	2
+custom-elements/form-associated/ElementInternals-setFormValue.html	OK	1	55
 custom-elements/form-associated/ElementInternals-setValidity-normalize-newlines.html	OK	0	2
 custom-elements/form-associated/ElementInternals-submit-behavior-dialog.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-submit-behavior.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-target-element-is-held-strongly.html	OK	0	1
-custom-elements/form-associated/ElementInternals-validation.html	ERROR	0	14
-custom-elements/form-associated/disabled-delegatesFocus.html	ERROR	0	0
+custom-elements/form-associated/ElementInternals-validation.html	OK	0	14
+custom-elements/form-associated/disabled-delegatesFocus.html	OK	1	1
 custom-elements/form-associated/fieldset-elements-after-upgrade.html	OK	0	1
 custom-elements/form-associated/fieldset-elements-during-construction.html	OK	0	1
 custom-elements/form-associated/fieldset-elements.html	OK	0	1
 custom-elements/form-associated/focusability.html	OK	0	1
-custom-elements/form-associated/form-associated-callback.html	ERROR	0	0
+custom-elements/form-associated/form-associated-callback.html	OK	0	5
 custom-elements/form-associated/form-disabled-callback.html	ERROR	1	10
-custom-elements/form-associated/form-disabled-legend.html	ERROR	0	6
+custom-elements/form-associated/form-disabled-legend.html	OK	0	6
 custom-elements/form-associated/form-elements-namedItem.html	OK	0	3
 custom-elements/form-associated/form-reset-callback.html	OK	0	3
 custom-elements/form-associated/label-delegatesFocus.html	OK	0	2
@@ -195,7 +195,7 @@ custom-elements/registries/Construct.html	OK	0	3
 custom-elements/registries/CustomElementRegistry-define.html	OK	0	3
 custom-elements/registries/CustomElementRegistry-initialize.html	OK	0	13
 custom-elements/registries/CustomElementRegistry-multi-register.html	OK	0	2
-custom-elements/registries/CustomElementRegistry-upgrade.html	ERROR	0	0
+custom-elements/registries/CustomElementRegistry-upgrade.html	OK	0	5
 custom-elements/registries/Document-createElement.html	ERROR	0	0
 custom-elements/registries/Document-createElementNS.html	ERROR	0	0
 custom-elements/registries/Document-customElementRegistry.html	OK	0	4
@@ -232,12 +232,12 @@ custom-elements/registries/template.window.js	OK	1	10
 custom-elements/registries/upgrade.html	OK	5	5
 custom-elements/registries/valid-custom-element-names.html	OK	1975	1975
 custom-elements/shadow-descendant-lifecycle-order.html	OK	2	2
-custom-elements/state/ElementInternals-states.html	OK	0	4
-custom-elements/state/custom-state-set-strong-ref.html	ERROR	0	0
-custom-elements/state/state-css-selector-nth-of.html	ERROR	0	0
+custom-elements/state/ElementInternals-states.html	OK	4	4
+custom-elements/state/custom-state-set-strong-ref.html	OK	0	1
+custom-elements/state/state-css-selector-nth-of.html	OK	0	3
 custom-elements/state/state-css-selector-shadow-dom.html	ERROR	0	0
-custom-elements/state/state-css-selector.html	ERROR	0	0
-custom-elements/state/state-pseudo-class.html	OK	2	8
+custom-elements/state/state-css-selector.html	OK	0	10
+custom-elements/state/state-pseudo-class.html	OK	4	8
 custom-elements/throw-on-dynamic-markup-insertion-counter-construct-xml-parser.xhtml	OK	0	11
 custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html	TIMEOUT	2	11
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions-xml-parser.xhtml	OK	0	11
@@ -1026,7 +1026,7 @@ encoding/legacy-mb-tchinese/big5/big5-encode-href.html	OK	14362	14362
 encoding/remove-only-one-bom.html	OK	3	3
 encoding/replacement-encodings.any.js	OK	0	12
 encoding/sharedarraybuffer.https.html	OK	0	1
-encoding/single-byte-decoder-iframe.window.js	OK	0	168
+encoding/single-byte-decoder-iframe.window.js	ERROR	0	0
 encoding/single-byte-decoder.any.js	OK	168	336
 encoding/sniffing.html	OK	0	1
 encoding/streams/backpressure.any.js	OK	0	4
@@ -3217,7 +3217,7 @@ shadow-dom/capturing-and-bubbling-event-listeners-across-shadow-trees.html	OK	5	
 shadow-dom/declarative/declarative-after-attachshadow.html	ERROR	0	0
 shadow-dom/declarative/declarative-parser-interaction.html	OK	1	1
 shadow-dom/declarative/declarative-shadow-dom-attachment.html	OK	654	654
-shadow-dom/declarative/declarative-shadow-dom-available-to-element-internals.html	ERROR	0	0
+shadow-dom/declarative/declarative-shadow-dom-available-to-element-internals.html	OK	1	1
 shadow-dom/declarative/declarative-shadow-dom-basic.html	OK	17	22
 shadow-dom/declarative/declarative-shadow-dom-opt-in.html	OK	112	120
 shadow-dom/declarative/declarative-shadow-dom-repeats-2.html	OK	1	1
@@ -3225,9 +3225,9 @@ shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html	OK	2	
 shadow-dom/declarative/declarative-shadow-dom-repeats.html	OK	3	3
 shadow-dom/declarative/declarative-shadow-dom-serialization.html	OK	2	2
 shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html	OK	3	3
-shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html	OK	7	8
+shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html	OK	8	8
 shadow-dom/declarative/declarative-shadow-dom-write-to-iframe.html	OK	0	1
-shadow-dom/declarative/declarative-with-disabled-shadow.html	OK	0	1
+shadow-dom/declarative/declarative-with-disabled-shadow.html	OK	1	1
 shadow-dom/declarative/gethtml-ordering.html	ERROR	0	0
 shadow-dom/declarative/gethtml.html	OK	6908	6908
 shadow-dom/declarative/innerhtml-before-closing-tag.html	ERROR	0	0
@@ -3411,7 +3411,7 @@ shadow-dom/reference-target/tentative/aria-labelledby.html	OK	0	5
 shadow-dom/reference-target/tentative/commandfor.html	OK	0	3
 shadow-dom/reference-target/tentative/dom-mutation.html	OK	0	15
 shadow-dom/reference-target/tentative/event-path.html	TIMEOUT	0	12
-shadow-dom/reference-target/tentative/form.html	ERROR	0	8
+shadow-dom/reference-target/tentative/form.html	OK	0	8
 shadow-dom/reference-target/tentative/gethtml-serialization.html	OK	0	3
 shadow-dom/reference-target/tentative/interestfor.tentative.html	OK	0	3
 shadow-dom/reference-target/tentative/label-descendant.html	OK	0	22

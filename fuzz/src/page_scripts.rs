@@ -501,6 +501,20 @@ mod tests {
              error TypeError,A 0,InvalidStateError,ac t,c t 0,I,HTMLUnknownElement,table,true,2,0"
         );
 
+        // `ElementInternals` aus dem Konstruktor beim Parsen: der
+        // deklarative geschlossene Shadow Root, `states` mit `:state()`,
+        // ARIA-Text und Element-Referenzen ohne den eigenen Shadow Tree;
+        // *disable shadow* lässt das `template` stehen, *disable
+        // internals* und ein zweites `attachInternals()` werfen (Schritt
+        // 22d-1).
+        let mut page = seed("element-internals");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "closed,true,1,false,--x,tab,1,true,true,,template,NotSupportedError,\
+             NotSupportedError,0"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

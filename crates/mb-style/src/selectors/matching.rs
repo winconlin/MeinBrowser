@@ -749,6 +749,7 @@ impl<'c, 'd> Matcher<'c, 'd> {
             // ohne Formulardaten füllt nichts automatisch aus.
             PseudoClass::PopoverOpen | PseudoClass::Modal | PseudoClass::Autofill => false,
             PseudoClass::Defined => self.document.is_defined(node),
+            PseudoClass::State(state) => self.document.has_custom_state(node, state),
             PseudoClass::Valid => self.validity(node) == Some(true),
             PseudoClass::Invalid => self.validity(node) == Some(false),
             PseudoClass::InRange => self.in_range(node) == Some(true),

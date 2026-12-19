@@ -295,6 +295,10 @@ enum PseudoClass {
     /// `:defined` (HTML, Abschnitt 4.16.3): Elemente, die *uncustomized*
     /// oder *custom* sind ([`mb_dom::Document::is_defined`]).
     Defined,
+    /// `:state(⟨ident⟩)` (HTML, Abschnitt 4.16.3): Elemente, deren *custom
+    /// state set* den Bezeichner enthält, genau verglichen
+    /// ([`mb_dom::Document::has_custom_state`]).
+    State(DomString),
     /// `:host` und `:host(⟨compound-selector⟩)` (CSS Scoping): der Host
     /// eines Shadow Tree, gesehen aus dem Shadow Tree.
     Host(Option<Compound>),
@@ -1148,6 +1152,12 @@ impl<'n> Parser<'n> {
                     .collect::<Option<Vec<DomString>>>()?;
                 Some(PseudoClass::Lang(ranges))
             }
+            "state" => match trim(&values) {
+                [ComponentValue::Token(Token::Ident(ident))] => {
+                    Some(PseudoClass::State(DomString::from(ident.as_str())))
+                }
+                _ => None,
+            },
             "heading" => {
                 let levels = split_commas(&values)
                     .into_iter()

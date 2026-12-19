@@ -68,7 +68,12 @@
 //! kommt das Upgrade beim Einfügen ins Dokument.
 //!
 //! `formAssociated` und die Formular-Rückrufe liest `define()`, wie der
-//! Standard es vorschreibt, gebraucht werden sie erst mit 22d.
+//! Standard es vorschreibt, gebraucht werden sie erst mit 22d-2.
+//! `disabledFeatures` setzt *disable shadow* und *disable internals*; die
+//! Definitionen mit *disable shadow* kennt auch der Spiegel in mb-dom, damit
+//! der Parser keinen deklarativen Shadow Root an ihre Elemente hängt.
+//! `attachInternals()` steht in [`super::element_internals`] und fragt hier
+//! nach der Definition ([`internals_refusal`]).
 //!
 //! Abweichung wie die WPT: `define()` liest `connectedMoveCallback` nicht.
 //! Der Standard liest ihn immer, `CustomElementRegistry.html` erwartet ihn
@@ -167,6 +172,7 @@ struct Definition {
     callbacks: [Option<Persistent>; 4],
     /// *construction stack*; `None` ist der *already constructed marker*.
     construction_stack: Vec<Option<NodeId>>,
+    disable_internals: bool,
     disable_shadow: bool,
 }
 
@@ -1425,6 +1431,31 @@ pub(crate) fn shadow_disabled(host: &WindowHost, element: NodeId) -> bool {
         .is_some_and(|found| found.disable_shadow)
 }
 
+/// `attachInternals()`, Schritte 1 bis 4: Warum das Element kein
+/// `ElementInternals` bekommt, wenn es einen *is value* hat, seine Registry
+/// keine Definition für Namensraum und lokalen Namen ohne *is* hat oder
+/// die Definition *disable internals* setzt; sonst `None`.
+pub(crate) fn internals_refusal(host: &WindowHost, element: NodeId) -> Option<&'static str> {
+    let document = host.document.borrow();
+    if document.is_value(element).is_some() {
+        return Some("Ein angepasstes eingebautes Element hat keine ElementInternals.");
+    }
+    let found = document.element(element).and_then(|data| {
+        let registry = document.node_document(element)?;
+        let custom = host.custom_elements.borrow();
+        let index = custom.look_up(registry, data.namespace, &data.local_name, None)?;
+        custom
+            .definitions
+            .get(index)
+            .map(|definition| definition.disable_internals)
+    });
+    match found {
+        None => Some("Für dieses Element gibt es keine Definition."),
+        Some(true) => Some("Die Definition verbietet ElementInternals."),
+        Some(false) => None,
+    }
+}
+
 // CustomElementRegistry
 
 static OBJECT: Builtin = interface_object("CustomElementRegistry", 0, illegal_constructor);
@@ -1474,10 +1505,11 @@ fn get_custom_elements<'s>(
 }
 
 /// Was `define()` vom Konstruktor liest: die Rückrufe, die beobachteten
-/// Attribute und *disable shadow*.
+/// Attribute, *disable internals* und *disable shadow*.
 struct Read<'s> {
     callbacks: [Option<Local<'s>>; 4],
     observed_attributes: Vec<DomString>,
+    disable_internals: bool,
     disable_shadow: bool,
 }
 
@@ -1516,6 +1548,7 @@ fn read_definition<'s>(
     } else {
         idl::to_sequence(agent, scope, features, to_dom_string)?
     };
+    let disable_internals = features.iter().any(|feature| *feature == "internals");
     let disable_shadow = features.iter().any(|feature| *feature == "shadow");
     let form_associated = get_named(agent, scope, constructor, "formAssociated")?;
     if idl::to_boolean(agent, form_associated) {
@@ -1529,6 +1562,7 @@ fn read_definition<'s>(
     Ok(Read {
         callbacks,
         observed_attributes,
+        disable_internals,
         disable_shadow,
     })
 }
@@ -1661,6 +1695,7 @@ fn define<'s>(
             observed_attributes: read.observed_attributes.into_iter().collect(),
             callbacks,
             construction_stack: Vec::new(),
+            disable_internals: read.disable_internals,
             disable_shadow: read.disable_shadow,
         });
         custom
@@ -1675,6 +1710,9 @@ fn define<'s>(
         let mut document = host.document.borrow_mut();
         document.watch_custom_elements();
         document.add_custom_element_definition(registry, name.clone(), local_name.clone());
+        if read.disable_shadow {
+            document.disable_custom_element_shadow(registry, &name);
+        }
     }
     // Schritt 17: *upgrade particular elements within a document*.
     let candidates = {

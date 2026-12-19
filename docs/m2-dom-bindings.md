@@ -69,6 +69,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
 | `TextEncoder`, `TextDecoder` | seit 21b alle Mitglieder ([TextEncoder und TextDecoder](#textencoder-und-textdecoder-21b)) |
 | `ValidityState` | seit 21c alle Mitglieder ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
+| `ElementInternals`, `CustomStateSet` | seit 22d-1 `shadowRoot`, `states` und ARIAMixin ohne die vorläufigen Attribute, `CustomStateSet` mit `setlike<DOMString>`; `attachInternals()` an `HTMLElement` ([ElementInternals](#elementinternals-22d-1)) |
 
 ## Wrapper
 
@@ -1621,6 +1622,55 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
   einen Knoten, `define()` und `upgrade()` den Weg durch den Baum, das
   Upgrade die Argumente für `attributeChangedCallback` nach ihrer Länge.
 
+## ElementInternals (22d-1)
+
+Seit 22d-1 gibt es `attachInternals()` an `HTMLElement` mit
+`ElementInternals` und `CustomStateSet` (HTML, Abschnitte *Element
+internals* und *Custom state pseudo-class*), noch ohne die Mitglieder für
+Formulare, die mit 22d-2 kommen (`bindings/element_internals.rs`).
+
+- **`attachInternals()`** wirft `NotSupportedError` für ein Element mit
+  *is value*, ohne Definition in der Registry seines Dokuments, mit
+  `"internals"` in `disabledFeatures`, mit schon vorhandenem
+  `ElementInternals` und vor dem Konstruktor (Zustand weder
+  *precustomized* noch *custom*), in dieser Reihenfolge. Das Objekt
+  gehört zum Element wie `dataset`.
+- **`shadowRoot`** gibt den Shadow Root des Elements, auch einen
+  geschlossenen, wenn er *available to element internals* ist. Das setzt
+  mb-dom in *attach a shadow root*, wenn das Element *precustomized* oder
+  *custom* ist, und der HTML-Parser für jeden deklarativen; ein Shadow
+  Root, den ein Element vor seinem Upgrade bekam, bleibt verborgen.
+- **`states`** ist immer dasselbe `CustomStateSet`, ein
+  `setlike<DOMString>` (siehe `m2-bindings-laufzeit.md`); jeder Text ist
+  erlaubt. mb-dom spiegelt die Einträge je Element, und `:state(<ident>)`
+  in mb-style passt auf Elemente, deren Einträge den Namen genau so
+  enthalten. Die Einträge bleiben beim Element, auch in einem anderen
+  Dokument.
+- **ARIAMixin** an `ElementInternals`: `role` und 40 Attribute `aria…`
+  als `DOMString?`, `ariaActiveDescendantElement` als `Element?` und die
+  sieben Listen von `ariaControlsElements` bis `ariaOwnsElements` als
+  `FrozenArray<Element>?`. Die Texte stehen in der *internal content
+  attribute map*, die der Host hält, nicht in den Attributen des
+  Elements. Die Getter der Referenzen zeigen nur Elemente, die Nachfahren
+  eines *shadow-including ancestor* des Elements sind, also keine aus dem
+  eigenen Shadow Tree, aus anderen Dokumenten oder entfernte; eine Liste
+  gibt dasselbe eingefrorene Array, solange dieselben Elemente darin
+  wären. Abweichung wie die WPT
+  (`element-internals-aria-element-reflection.html`): Ein Getter, der
+  noch nie ein Objekt gab, gibt für eine leere Liste `[]` statt *null*.
+  Die vorläufigen `ariaColIndexText`, `ariaDescription` und
+  `ariaRowIndexText` fehlen, ebenso ARIAMixin an `Element`.
+- **Deklarative Shadow Roots.** Hat die Definition des Hosts `"shadow"`
+  in `disabledFeatures`, legt der HTML-Parser keinen Shadow Root an und
+  lässt das `template` stehen; mb-dom spiegelt dafür *disable shadow*
+  mit den Namen der Definitionen.
+- **Kosten.** Die Texte der ARIA-Attribute und die Einträge von `states`
+  zählen mit 2 Bytes je Codeeinheit gegen `Scripting::dom_bytes`, jede
+  Element-Referenz mit 8 Bytes, auch in den zuletzt gezeigten Listen; was
+  ersetzt oder gelöscht wird, gibt seinen Teil zurück. Die Getter der
+  Referenzen bezahlen den Weg nach oben für das Element und jede
+  Referenz.
+
 ## Selektoren
 
 - `querySelector`, `querySelectorAll`, `matches` (auch als
@@ -1888,15 +1938,18 @@ Später oder auf anderen Spuren:
   `prependHTMLUnsafe()`, die Methoden für Streams und für Nachbarn
   (`beforeHTML()` und Verwandte), `shadowrootcustomelementregistry`
   und das Patchen mit `<template for>`
-- Aus 22c (zum Teil in 22d und 22e): `connectedMoveCallback` mit
+- Aus 22c (zum Teil in 22d-2 und 22e): `connectedMoveCallback` mit
   `moveBefore()`, das synchrone Anlegen im XML-Parser und für `html`,
   `script`, `template` und die Elemente der *adoption agency* im
-  HTML-Parser, *disable shadow* für deklarative Shadow Roots im Parser,
-  eigene Registries, `ElementInternals` und Custom Elements in Formularen;
+  HTML-Parser, eigene Registries und Custom Elements in Formularen;
   [CEReactions] an Bindings, die es noch nicht gibt (die Setter für
   Indizes an `select` und `options`, die Methoden von `table`, `width`
   und `height` an `img`, `Range`, `innerText`, `draggable`,
-  `spellcheck`, `contentEditable`, ARIA, `style`)
+  `spellcheck`, `contentEditable`, ARIA an `Element`, `style`)
+- Aus 22d-1: ARIAMixin an `Element` mit den Inhaltsattributen `role`
+  und `aria-*`, die vorläufigen ARIA-Attribute, die Formular-Mitglieder
+  von `ElementInternals` (22d-2) und `:state()` in Stylesheets, solange
+  es noch kein Layout gibt
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei

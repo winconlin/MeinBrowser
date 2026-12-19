@@ -116,7 +116,7 @@ pub(super) fn create_iterator_prototype<'s>(
 }
 
 /// Die Schnittstelle, deren Nummer die Funktion einfängt.
-fn captured_interface(
+pub(super) fn captured_interface(
     agent: &mut Agent,
     scope: &Scope,
     call: &BuiltinCall<'_, '_>,

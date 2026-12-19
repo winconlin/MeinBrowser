@@ -30,13 +30,14 @@
 //!
 //! Eine Schnittstelle mit `iterable<K, V>` nennt eine Funktion für ihre
 //! Paare ([`Interface::pair_iterable`]); die Iteratoren dazu stehen in
-//! `platform/pair_iterator.rs`. Bindings, die Puffer annehmen oder liefern
+//! `platform/pair_iterator.rs`. Eine mit `setlike<T>` nennt den Platz ihrer
+//! Einträge ([`Interface::setlike`], `platform/setlike.rs`). Bindings, die Puffer annehmen oder liefern
 //! oder Promises zurückgeben, finden die Bausteine in
 //! `platform/buffer_source.rs`.
 //!
 //! Was es noch nicht gibt: [LegacyNoInterfaceObject], Operationen mit
 //! [LegacyUnforgeable], Overloads (eine Operation wählt selbst nach ihren
-//! Argumenten), *async iterable*, maplike und setlike, Setter indizierter Eigenschaften und
+//! Argumenten), *async iterable*, maplike, Setter indizierter Eigenschaften und
 //! Callback-Schnittstellen. Plattformobjekte mit indizierten und benannten
 //! Eigenschaften (*legacy platform objects*) stehen in
 //! `object/legacy_platform.rs`, ebenso die internen Methoden des Objekts
@@ -49,6 +50,7 @@ mod buffer_source;
 mod dom_exception;
 pub mod idl;
 mod pair_iterator;
+mod setlike;
 
 #[cfg(test)]
 mod tests;
@@ -64,6 +66,7 @@ pub use buffer_source::{
 };
 pub use dom_exception::{DOM_EXCEPTION, throw_dom_exception};
 pub(crate) use dom_exception::{MESSAGE as DOM_EXCEPTION_MESSAGE, NAME as DOM_EXCEPTION_NAME};
+pub use setlike::{SetChange, SetChanged, SetConvert, Setlike, create_set_entries};
 
 use crate::agent::{Abrupt, Agent, Completion, ErrorKind};
 use crate::builtin::{
@@ -244,6 +247,9 @@ pub struct Interface {
     /// Ein *pair iterator* (`iterable<K, V>`): die Paare, über die
     /// `entries`, `keys`, `values`, `forEach` und @@iterator laufen.
     pub pair_iterable: Option<PairGetter>,
+    /// Eine *setlike declaration* (`setlike<T>`, Abschnitt 3.7.12) mit dem
+    /// Platz ihrer Einträge (`platform/setlike.rs`).
+    pub setlike: Option<&'static Setlike>,
     /// Die Namen der Mitglieder mit [Unscopable], auch aus Mixins; sie
     /// stehen im Objekt @@unscopables des Prototyps (Abschnitt 3.7.3).
     pub unscopables: &'static [&'static str],
@@ -269,6 +275,7 @@ impl Interface {
             named: None,
             value_iterable: false,
             pair_iterable: None,
+            setlike: None,
             unscopables: &[],
         }
     }
@@ -679,6 +686,8 @@ fn create_objects(
             define_iteration_methods(agent, scope, realm, prototype)?;
         } else if interface.pair_iterable.is_some() {
             pair_iterator::define_iteration_methods(agent, scope, realm, prototype, number)?;
+        } else if interface.setlike.is_some() {
+            setlike::define_setlike_members(agent, scope, realm, prototype, interface, number)?;
         } else if interface.indexed.is_some()
             && interface
                 .all_attributes()

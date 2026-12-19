@@ -33,6 +33,7 @@
 //!   [HTMLConstructor] constructor();
 //!   // die Attribute siehe `html_element.rs`
 //!   undefined click();                                  // siehe `activation.rs`
+//!   ElementInternals attachInternals();     // siehe `element_internals.rs`
 //!   undefined focus(optional FocusOptions options = {}); // siehe `focus.rs`
 //!   undefined blur();
 //! };
@@ -65,6 +66,7 @@ use mb_js::platform::{Attribute, Interface, illegal_constructor};
 use super::activation;
 use super::attr;
 use super::attributes;
+use super::element_internals;
 use super::focus;
 use super::html_element;
 use super::markup;
@@ -272,9 +274,11 @@ pub(crate) static ELEMENT: Interface = Interface {
 
 static HTML_OBJECT: Builtin = interface_object("HTMLElement", 0, html_constructor!(HTML_ELEMENT));
 
-/// `click()` ([`activation`]), `focus()` und `blur()` ([`focus`]).
-static HTML_ELEMENT_OPERATIONS: [Builtin; 3] = [
+/// `click()` ([`activation`]), `attachInternals()`
+/// ([`element_internals`]), `focus()` und `blur()` ([`focus`]).
+static HTML_ELEMENT_OPERATIONS: [Builtin; 4] = [
     entry("click", 0, activation::click),
+    entry("attachInternals", 0, element_internals::attach_internals),
     entry("focus", 0, focus::focus),
     entry("blur", 0, focus::blur),
 ];

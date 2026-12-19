@@ -58,6 +58,7 @@ use crate::bindings::dom_parsing::{DOM_PARSER, XML_SERIALIZER};
 use crate::bindings::element::{
     ELEMENT, HTML_BODY_ELEMENT, HTML_ELEMENT, HTML_FRAME_SET_ELEMENT, HTML_TEMPLATE_ELEMENT,
 };
+use crate::bindings::element_internals::{CUSTOM_STATE_SET, ELEMENT_INTERNALS, Internals};
 use crate::bindings::encoding::{TEXT_DECODER, TEXT_ENCODER};
 use crate::bindings::event::{self, ERROR_EVENT, EVENT, PROMISE_REJECTION_EVENT};
 use crate::bindings::event_target::{EVENT_TARGET, dispatch, fire_event};
@@ -366,6 +367,9 @@ pub(crate) struct WindowHost {
     /// Registries, Definitionen und Reaktionen der Custom Elements
     /// ([`crate::bindings::custom_elements`]).
     pub(crate) custom_elements: RefCell<CustomElements>,
+    /// Die Daten für ARIAMixin an `ElementInternals` je Element, das sie
+    /// gesetzt hat ([`crate::bindings::element_internals`]).
+    pub(crate) element_internals: RefCell<BTreeMap<NodeId, Internals>>,
 }
 
 /// Eine geplante Navigation eines Formulars (*planned navigation*): Das
@@ -448,6 +452,7 @@ impl WindowHost {
             focus_locked: RefCell::new(BTreeSet::new()),
             message_bytes: Cell::new(0),
             custom_elements: RefCell::new(CustomElements::default()),
+            element_internals: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -1676,6 +1681,8 @@ impl Host for WindowHost {
             &DOM_STRING_MAP,
             &VALIDITY_STATE,
             &CUSTOM_ELEMENT_REGISTRY,
+            &ELEMENT_INTERNALS,
+            &CUSTOM_STATE_SET,
             &WINDOW,
             &DOM_EXCEPTION,
         ]) {

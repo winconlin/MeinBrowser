@@ -1372,6 +1372,40 @@ fn templates_with_shadowrootmode_attach_declarative_shadow_roots() {
     );
 }
 
+#[test]
+fn definitions_with_disable_shadow_keep_their_templates() {
+    let options = Options {
+        scripting: ScriptingMode::Disabled,
+        collect_errors: false,
+    };
+    let input = "<body><x-h><template shadowrootmode=open><b></b></template></x-h>\
+                 <p is=x-p><template shadowrootmode=open><i></i></template></p>\
+                 <x-o><template shadowrootmode=open><u></u></template></x-o>";
+    let mut document = Document::new();
+    let root = document.root();
+    let name = |text: &str| DomString::from(text);
+    document.add_custom_element_definition(root, name("x-h"), name("x-h"));
+    document.add_custom_element_definition(root, name("x-p"), name("p"));
+    document.add_custom_element_definition(root, name("x-o"), name("x-o"));
+    document.disable_custom_element_shadow(root, &name("x-h"));
+    document.disable_custom_element_shadow(root, &name("x-p"));
+    parse_document(&mut document, input.chars().map(CodePoint::from), options);
+    let body = document.body(root).expect("body");
+    let hosts: Vec<NodeId> = document.children(body).collect();
+    // Bei *disable shadow* bleibt das `template` ein gewöhnliches; sonst
+    // wird es der Shadow Root.
+    for (index, kept) in [(0, true), (1, true), (2, false)] {
+        let host = *hosts.get(index).expect("Host");
+        assert_eq!(document.shadow_root(host).is_none(), kept, "{index}");
+        let names = element_names(&document, host);
+        if kept {
+            assert_eq!(names, ["template"], "{index}");
+        } else {
+            assert_eq!(names, Vec::<String>::new(), "{index}");
+        }
+    }
+}
+
 /// *already started*, *parser-inserted* und *force async* der `script`
 /// unter `parent`.
 fn script_flags(document: &Document, parent: NodeId) -> Vec<(bool, bool, bool)> {

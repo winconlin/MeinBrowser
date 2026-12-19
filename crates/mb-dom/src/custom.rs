@@ -38,15 +38,21 @@
 //! Für den Parser spiegelt das Dokument die Namen der Definitionen je
 //! Registry ([`Document::add_custom_element_definition`]): Ob ein Start-Tag
 //! ein Custom Element mit Konstruktor wird (*create an element for a
-//! token*, *will execute script*), muss mb-html mitten im Baumaufbau
-//! wissen, ohne JavaScript.
+//! token*, *will execute script*) und ob die Definition eines Hosts einen
+//! deklarativen Shadow Root verbietet (*disable shadow*,
+//! [`Document::disable_custom_element_shadow`]), muss mb-html mitten im
+//! Baumaufbau wissen, ohne JavaScript.
+//!
+//! Ebenso spiegelt es die Einträge der *custom state set* eines Elements
+//! ([`Document::add_custom_state`]), die Skripte über
+//! `ElementInternals.states` ändern: `:state()` in mb-style fragt danach.
 //!
 //! Abweichung wie die WPT: `connectedCallback` kommt auch in Dokumenten ohne
 //! Fenster. Der Standard verlangt dafür eine *custom element registry* am
 //! Element, die ein solches Dokument beim Übernehmen nicht vergibt;
 //! `connected-callbacks.html` erwartet den Rückruf aber in jedem Dokument.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mb_base::DomString;
 
@@ -100,6 +106,8 @@ pub(crate) struct CustomData {
     is: Option<DomString>,
     /// *custom element definition*, als Nummer aus mb-web.
     definition: Option<u32>,
+    /// Die Einträge der *custom state set* (Spiegel aus mb-web).
+    states: BTreeSet<DomString>,
 }
 
 impl Default for CustomData {
@@ -108,8 +116,17 @@ impl Default for CustomData {
             state: CustomElementState::Uncustomized,
             is: None,
             definition: None,
+            states: BTreeSet::new(),
         }
     }
+}
+
+/// Eine Definition im Spiegel für den Parser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MirroredDefinition {
+    local_name: DomString,
+    /// *disable shadow*
+    disable_shadow: bool,
 }
 
 /// Ob ein neues Element mit diesem Namensraum und Namen *undefined* beginnt
@@ -229,14 +246,53 @@ impl Document {
         self.custom_element_definitions
             .entry(registry)
             .or_default()
-            .insert(name, local_name);
+            .insert(
+                name,
+                MirroredDefinition {
+                    local_name,
+                    disable_shadow: false,
+                },
+            );
+    }
+
+    /// Die Definition `name` in der Registry des Dokuments `registry`
+    /// verbietet Shadow Roots (*disable shadow*); mb-web ruft das in
+    /// `define()` gleich nach [`Document::add_custom_element_definition`].
+    pub fn disable_custom_element_shadow(&mut self, registry: NodeId, name: &DomString) {
+        if let Some(definition) = self
+            .custom_element_definitions
+            .get_mut(&registry)
+            .and_then(|names| names.get_mut(name))
+        {
+            definition.disable_shadow = true;
+        }
+    }
+
+    /// *look up a custom element definition* im Spiegel: nur im
+    /// HTML-Namensraum, eine Definition namens `local_name` für diesen
+    /// lokalen Namen, sonst eine namens `is` für ihn.
+    fn mirrored_definition(
+        &self,
+        registry: NodeId,
+        namespace: Option<Namespace>,
+        local_name: &DomString,
+        is: Option<&DomString>,
+    ) -> Option<&MirroredDefinition> {
+        if namespace != Some(Namespace::Html) {
+            return None;
+        }
+        let names = self.custom_element_definitions.get(&registry)?;
+        let fits = |name: &DomString| {
+            names
+                .get(name)
+                .filter(|found| found.local_name == *local_name)
+        };
+        fits(local_name).or_else(|| is.and_then(fits))
     }
 
     /// Ob die Registry des Dokuments `registry` eine Definition für ein
     /// Element mit diesem Namensraum, lokalen Namen und *is value* hat
-    /// (*look up a custom element definition*): nur im HTML-Namensraum,
-    /// eine Definition namens `local_name` für diesen lokalen Namen, sonst
-    /// eine namens `is` für ihn.
+    /// (*look up a custom element definition*).
     pub fn has_custom_element_definition(
         &self,
         registry: NodeId,
@@ -244,14 +300,70 @@ impl Document {
         local_name: &DomString,
         is: Option<&DomString>,
     ) -> bool {
-        if namespace != Some(Namespace::Html) {
-            return false;
+        self.mirrored_definition(registry, namespace, local_name, is)
+            .is_some()
+    }
+
+    /// Ob es diese Definition gibt und sie Shadow Roots verbietet (*attach a
+    /// shadow root*, Schritt 3, für deklarative Shadow Roots im Parser).
+    pub fn custom_element_shadow_disabled(
+        &self,
+        registry: NodeId,
+        namespace: Option<Namespace>,
+        local_name: &DomString,
+        is: Option<&DomString>,
+    ) -> bool {
+        self.mirrored_definition(registry, namespace, local_name, is)
+            .is_some_and(|definition| definition.disable_shadow)
+    }
+
+    /// Fügt `state` der *custom state set* von `element` hinzu; ob er neu
+    /// ist. `:state()` hängt daran.
+    pub fn add_custom_state(&mut self, element: NodeId, state: DomString) -> bool {
+        let added = self
+            .custom_data_mut(element)
+            .is_some_and(|data| data.states.insert(state));
+        if added {
+            self.tree_version = self.tree_version.wrapping_add(1);
         }
-        let Some(names) = self.custom_element_definitions.get(&registry) else {
-            return false;
+        added
+    }
+
+    /// Nimmt `state` aus der *custom state set* von `element`; ob er darin
+    /// war.
+    pub fn remove_custom_state(&mut self, element: NodeId, state: &DomString) -> bool {
+        let removed = self
+            .custom_elements
+            .get_mut(&element)
+            .is_some_and(|data| data.states.remove(state));
+        if removed {
+            self.tree_version = self.tree_version.wrapping_add(1);
+        }
+        removed
+    }
+
+    /// Leert die *custom state set* von `element` und gibt zurück, wie
+    /// viele Codeeinheiten die Einträge zusammen hatten.
+    pub fn clear_custom_states(&mut self, element: NodeId) -> usize {
+        let Some(data) = self.custom_elements.get_mut(&element) else {
+            return 0;
         };
-        let fits = |name: &DomString| names.get(name).is_some_and(|found| found == local_name);
-        fits(local_name) || is.is_some_and(fits)
+        let states = std::mem::take(&mut data.states);
+        if !states.is_empty() {
+            self.tree_version = self.tree_version.wrapping_add(1);
+        }
+        states
+            .iter()
+            .map(DomString::len)
+            .fold(0, usize::saturating_add)
+    }
+
+    /// Ob die *custom state set* von `element` `state` enthält
+    /// (`:state()`), genau, auch in Groß- und Kleinschreibung.
+    pub fn has_custom_state(&self, element: NodeId, state: &DomString) -> bool {
+        self.custom_elements
+            .get(&element)
+            .is_some_and(|data| data.states.contains(state))
     }
 
     /// Ob seit dem letzten Abholen Meldungen dazukamen.
@@ -769,5 +881,81 @@ mod tests {
                 "<p is=\"x-&quot;p\"></p><p is=\"x-q\"></p>"
             ))
         );
+    }
+
+    #[test]
+    fn the_definition_mirror_knows_disable_shadow() {
+        let mut document = Document::new();
+        let root = document.root();
+        let other = document.create_document(true, ContentType::TextHtml, false);
+        let name = |text: &str| DomString::from(text);
+        document.add_custom_element_definition(root, name("x-a"), name("x-a"));
+        document.add_custom_element_definition(root, name("x-p"), name("p"));
+        document.add_custom_element_definition(other, name("x-a"), name("x-a"));
+        let html = Some(Namespace::Html);
+        let disabled = |document: &Document, registry, local: &str, is: Option<&str>| {
+            document.custom_element_shadow_disabled(
+                registry,
+                html,
+                &name(local),
+                is.map(name).as_ref(),
+            )
+        };
+        assert!(!disabled(&document, root, "x-a", None));
+        document.disable_custom_element_shadow(root, &name("x-a"));
+        document.disable_custom_element_shadow(root, &name("x-p"));
+        // Ohne Definition legt es keine an.
+        document.disable_custom_element_shadow(root, &name("x-none"));
+        assert!(!document.has_custom_element_definition(root, html, &name("x-none"), None));
+        assert!(disabled(&document, root, "x-a", None));
+        assert!(disabled(&document, root, "p", Some("x-p")));
+        assert!(!disabled(&document, root, "p", None));
+        assert!(!disabled(&document, root, "div", Some("x-a")));
+        assert!(!document.custom_element_shadow_disabled(
+            root,
+            Some(Namespace::Svg),
+            &name("x-a"),
+            None
+        ));
+        // Jede Registry für sich.
+        assert!(!disabled(&document, other, "x-a", None));
+        assert!(document.has_custom_element_definition(other, html, &name("x-a"), None));
+    }
+
+    #[test]
+    fn custom_states_are_mirrored_exactly() {
+        let mut document = Document::new();
+        let host = element(&mut document, Namespace::Html, "x-a");
+        let plain = element(&mut document, Namespace::Html, "div");
+        let state = |text: &str| DomString::from(text);
+        let version = document.tree_version();
+        assert!(document.add_custom_state(host, state("open")));
+        assert_ne!(document.tree_version(), version);
+        let version = document.tree_version();
+        assert!(!document.add_custom_state(host, state("open")));
+        assert_eq!(document.tree_version(), version);
+        assert!(document.add_custom_state(host, state("Open")));
+        assert!(document.has_custom_state(host, &state("open")));
+        assert!(document.has_custom_state(host, &state("Open")));
+        assert!(!document.has_custom_state(host, &state("OPEN")));
+        assert!(!document.has_custom_state(plain, &state("open")));
+        assert!(document.remove_custom_state(host, &state("Open")));
+        assert!(!document.remove_custom_state(host, &state("Open")));
+        assert!(!document.remove_custom_state(plain, &state("open")));
+        assert!(!document.has_custom_state(host, &state("Open")));
+        assert!(document.add_custom_state(host, state("ab")));
+        let version = document.tree_version();
+        // Vier und zwei Codeeinheiten.
+        assert_eq!(document.clear_custom_states(host), 6);
+        assert_ne!(document.tree_version(), version);
+        assert!(!document.has_custom_state(host, &state("open")));
+        let version = document.tree_version();
+        assert_eq!(document.clear_custom_states(host), 0);
+        assert_eq!(document.clear_custom_states(plain), 0);
+        assert_eq!(document.tree_version(), version);
+        // Nur Elemente haben welche.
+        let root = document.root();
+        assert!(!document.add_custom_state(root, state("open")));
+        assert!(!document.has_custom_state(root, &state("open")));
     }
 }

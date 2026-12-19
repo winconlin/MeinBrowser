@@ -11,6 +11,7 @@ mod declarative_shadow;
 mod document_collections;
 mod documents;
 mod dom_parsing;
+mod element_internals;
 mod encodings;
 mod form_data;
 mod forms;

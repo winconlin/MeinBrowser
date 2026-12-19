@@ -390,11 +390,11 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 159 | 3.302 von 4.032 | 81,8 % |
+| `custom-elements` | 194 | 178 | 3.425 von 4.172 | 82,0 % |
 | `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
 | `dom/nodes` | 390 | 372 | 10.174 von 11.384 | 89,3 % |
 | `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
-| `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
+| `encoding` | 152 | 148 | 1.139.313 von 1.139.696 | 99,9 % |
 | `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
 | `html/dom/reflection` | 11 | 11 | 60.921 von 61.302 | 99,3 % |
 | `html/semantics/embedded-content/the-iframe-element` | 129 | 107 | 90 von 193 | 46,6 % |
@@ -404,11 +404,11 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 269 von 354 | 75,9 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 273 | 9.163 von 9.723 | 94,2 % |
+| `shadow-dom` | 298 | 275 | 9.166 von 9.724 | 94,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.070 | 1.231.874 von 1.242.071 | 99,1 % |
+| **alle** | 3.559 | 3.090 | 1.232.000 von 1.242.044 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -585,6 +585,42 @@ synchronen Anlegen im Parser (22c-2b) als solche an
 und `setHTMLUnsafe-CEReactions.html` ganz, keine Datei weniger. Ohne
 `encoding` und die Reflexionstests bestehen nach 22c-2a 31.623 von
 40.902 Untertests (77,3 %).
+
+Seit 22d-1 gibt es `attachInternals()` mit `ElementInternals`,
+`CustomStateSet` und `:state()` (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#elementinternals-22d-1)). In
+`custom-elements/` bestehen jetzt 3.425 von 4.172 Untertests, Harness OK
+in 178 Dateien. Ganz bestehen `HTMLElement-attachInternals.html`,
+`element-internals-shadowroot.html`, `state/ElementInternals-states.html`,
+`ElementInternals-accessibility.html` und
+`ElementInternals-accessibility-values.html`, in `shadow-dom/`
+`declarative-with-disabled-shadow.html`,
+`declarative-shadow-dom-available-to-element-internals.html` und
+`declarative-shadow-dom-slot-assignment.html` (8 statt 7 von 8).
+`element-internals-aria-element-reflection.html` besteht 7 von 9; die
+beiden übrigen Fälle fragen über testdriver nach dem zugänglichen Namen,
+wie alle 68 Fälle von `ElementInternals-role.html`.
+`state-pseudo-class.html` besteht 4 statt 2 von 8; es fehlen
+`document.styleSheets`, `:focus`, `::part()` und `getComputedStyle`, ohne
+das auch `state-css-selector*.html` nicht bestehen.
+`custom-state-set-strong-ref.html` bricht in `garbageCollect()` aus
+`common/gc.js` ab, das `console` braucht. Die vorläufige
+`element-internals-aria-element-reflection-shadow-including-root.tentative.html`
+besteht 4 von 7: Sie erwartet Elemente aus dem eigenen Shadow Tree nach
+einem Vorschlag (whatwg/html#8932); der Standard zeigt nur Nachfahren der
+*shadow-including ancestors*. Die Dateien in `form-associated/` enden mit
+Harness OK, bestehen aber erst mit 22d-2. Zwei Dateien enden schlechter:
+`element-internals-behaviors.tentative.html` besteht 1 statt 6 von 15. Es
+prüft einen Vorschlag (`behaviors` an `attachInternals()`), und sechs
+Fälle bestanden nur, weil `attachInternals` fehlte und der Aufruf deshalb
+den erwarteten TypeError gab. `encoding/single-byte-decoder-iframe.window.js`
+endet mit ERROR statt Harness OK mit 0 von 168: Die Seite hält 169
+Fenster zugleich, und mit den beiden neuen Schnittstellen in jedem Realm
+reicht der Heap von 64 MB des Läufers nicht mehr; ohne sie endet sie wie
+vorher. Bestanden hat sie nie, denn alle Fälle erwarten den Zeichensatz
+aus `resources/text-plain-charset.py`, und Python führt der Läufer nicht
+aus. Ohne `encoding` und die Reflexionstests bestehen nach 22d-1 31.766
+von 41.046 Untertests (77,3 %).
 
 Seit 22c-2b legt der HTML-Parser Custom Elements mit Definition selbst
 an, synchron mit ihrem Konstruktor, und `document.write()`, `open()` und
