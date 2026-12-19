@@ -384,15 +384,15 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 18.12.2026
+### Stand am 19.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 158 | 2.832 von 4.030 | 70,2 % |
+| `custom-elements` | 194 | 158 | 3.285 von 4.030 | 81,5 % |
 | `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
-| `dom/nodes` | 390 | 372 | 10.173 von 11.384 | 89,3 % |
+| `dom/nodes` | 390 | 372 | 10.174 von 11.384 | 89,3 % |
 | `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
 | `encoding` | 152 | 149 | 1.139.313 von 1.139.864 | 99,9 % |
 | `html/browsers` | 660 | 488 | 719 von 2.068 | 34,7 % |
@@ -401,14 +401,14 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/semantics/forms` | 508 | 484 | 3.570 von 5.026 | 71,0 % |
 | `html/semantics/scripting-1` | 504 | 417 | 1.948 von 3.308 | 58,8 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 31 | 48 von 119 | 40,3 % |
-| `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 266 von 354 | 75,1 % |
+| `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 268 von 354 | 75,7 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
 | `shadow-dom` | 298 | 272 | 9.164 von 9.722 | 94,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.068 | 1.231.401 von 1.242.068 | 99,1 % |
+| **alle** | 3.559 | 3.068 | 1.231.857 von 1.242.068 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -501,7 +501,7 @@ TIMEOUT statt OK bei 0 von 12: Seine Hosts haben jetzt Shadow Roots, und
 ein Fall wartet auf `toggle` eines Popovers, das es noch nicht gibt.
 
 Seit 22c-1 gibt es Custom Elements (siehe
-[m2-dom-bindings.md](m2-dom-bindings.md#custom-elements-22c-1)). In
+[m2-dom-bindings.md](m2-dom-bindings.md#custom-elements-22c)). In
 `custom-elements/` bestehen jetzt 2.832 von 4.030 Untertests, Harness OK
 in 158 Dateien (vorher 22 von 3.211 und 132). Ganz bestehen unter anderem
 `registries/valid-custom-element-names.html` (1.975),
@@ -549,6 +549,42 @@ gibt; vorher scheiterte jeder Fall sofort an `customElements`. In den
 `attach-shadow-realm-after-adoption.html`, die alle ganz bestehen. Ohne
 `encoding` und die Reflexionstests bestehen nach 22c-1 31.167 von 40.902
 Untertests (76,2 %).
+
+Seit 22c-2a rufen Custom Elements `connectedCallback`,
+`disconnectedCallback`, `adoptedCallback` und
+`attributeChangedCallback`, alle Bindings mit `[CEReactions]` arbeiten
+ihre Reaktionen ab, und der XML-Parser liest `is` (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#custom-elements-22c)). In
+`custom-elements/` bestehen jetzt 3.285 von 4.030 Untertests, Harness OK
+weiter in 158 Dateien; 55 Dateien bestehen mehr, keine weniger. Ganz
+bestehen unter anderem `reactions/Element.html` (47), `Node.html`,
+`DOMTokenList.html`, `NamedNodeMap.html`, `ChildNode.html`,
+`ParentNode.html`, `DOMStringMap.html`, 26 Dateien unter
+`reactions/customized-builtins/`, die vorher keinen Fall bestanden,
+`reaction-timing.html`,
+`cross-realm-callback-report-exception.html`,
+`enqueue-custom-element-callback-reactions-inside-another-callback.html`
+und `shadow-descendant-lifecycle-order.html`. `adopted-callback.html`
+besteht 61 von 71 statt 0, `connected-callbacks.html` und
+`disconnected-callbacks.html` je 35 von 40 statt 7: Was dort fehlt, holt
+ein Dokument mit `XMLHttpRequest`, das es noch nicht gibt.
+`connectedCallback` feuert dabei wie in der WPT auch in Dokumenten ohne
+Fenster; der Standard verlangt dafür inzwischen eine Registry am Element.
+In `attribute-changed-callback.html` (11 von 13) fehlen die beiden Fälle
+mit `element.style` (CSSOM), in `custom-element-reaction-queue.html`
+(5 von 6, weiter ERROR) wirft ein Konstruktor an `this.style`. In
+`reactions/` fehlen `draggable`, `spellcheck`, `innerText` und
+`outerText` (`HTMLElement.html`, 16 von 22), `width` und `height` an
+`img` (`HTMLImageElement.html`, 18 von 22), die Setter mit Index an
+`HTMLOptionsCollection` und `HTMLSelectElement` (je zwei Fälle) und
+`execCommand()` (`Document.html`, 11 von 12). `innerHTML` am Shadow Root
+eines Host außerhalb des Dokuments legt Custom Elements erst mit dem
+synchronen Anlegen im Parser (22c-2b) als solche an
+(`reactions/ShadowRoot.html`, 2 von 3). Außerhalb von
+`custom-elements/` bestehen `Node-appendChild-cereactions-vs-script.window.js`
+und `setHTMLUnsafe-CEReactions.html` ganz, keine Datei weniger. Ohne
+`encoding` und die Reflexionstests bestehen nach 22c-2a 31.623 von
+40.902 Untertests (77,3 %).
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum

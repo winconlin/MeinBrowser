@@ -51,7 +51,11 @@ static OPERATIONS: [Builtin; 4] = [
         0,
         ce_reactions!(parent_node::replace_with::<IN_DOCUMENT_TYPE>),
     ),
-    entry("remove", 0, parent_node::remove::<IN_DOCUMENT_TYPE>),
+    entry(
+        "remove",
+        0,
+        ce_reactions!(parent_node::remove::<IN_DOCUMENT_TYPE>),
+    ),
 ];
 
 /// Die Schnittstelle `DocumentType`.

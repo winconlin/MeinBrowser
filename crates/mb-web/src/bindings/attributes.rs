@@ -67,9 +67,10 @@ use super::{
 use crate::script::host::WindowHost;
 
 pub(crate) static ID_GETTER: Builtin = entry("get id", 0, get_id);
-pub(crate) static ID_SETTER: Builtin = entry("set id", 1, set_id);
+pub(crate) static ID_SETTER: Builtin = entry("set id", 1, ce_reactions!(set_id));
 pub(crate) static CLASS_NAME_GETTER: Builtin = entry("get className", 0, get_class_name);
-pub(crate) static CLASS_NAME_SETTER: Builtin = entry("set className", 1, set_class_name);
+pub(crate) static CLASS_NAME_SETTER: Builtin =
+    entry("set className", 1, ce_reactions!(set_class_name));
 
 /// Die Bytes, die ein Attribut mit `units` Codeeinheiten belegt.
 fn attribute_bytes(units: usize) -> u64 {

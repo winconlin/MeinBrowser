@@ -65,7 +65,7 @@ static PREFIX_GETTER: Builtin = entry("get prefix", 0, get_prefix);
 static LOCAL_NAME_GETTER: Builtin = entry("get localName", 0, get_local_name);
 static NAME_GETTER: Builtin = entry("get name", 0, get_name);
 static VALUE_GETTER: Builtin = entry("get value", 0, get_value);
-static VALUE_SETTER: Builtin = entry("set value", 1, set_value);
+static VALUE_SETTER: Builtin = entry("set value", 1, ce_reactions!(set_value));
 static OWNER_ELEMENT_GETTER: Builtin = entry("get ownerElement", 0, get_owner_element);
 static SPECIFIED_GETTER: Builtin = entry("get specified", 0, get_specified);
 
@@ -231,10 +231,10 @@ static MAP_OPERATIONS: [Builtin; 7] = [
     entry("item", 1, item),
     entry("getNamedItem", 1, get_named_item),
     entry("getNamedItemNS", 2, get_named_item_ns),
-    entry("setNamedItem", 1, set_named_item),
-    entry("setNamedItemNS", 1, set_named_item),
-    entry("removeNamedItem", 1, remove_named_item),
-    entry("removeNamedItemNS", 2, remove_named_item_ns),
+    entry("setNamedItem", 1, ce_reactions!(set_named_item)),
+    entry("setNamedItemNS", 1, ce_reactions!(set_named_item)),
+    entry("removeNamedItem", 1, ce_reactions!(remove_named_item)),
+    entry("removeNamedItemNS", 2, ce_reactions!(remove_named_item_ns)),
 ];
 static MAP_INDEXED: Indexed = Indexed {
     length: map_length,

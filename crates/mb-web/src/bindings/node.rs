@@ -121,9 +121,9 @@ static LAST_CHILD_GETTER: Builtin = entry("get lastChild", 0, get_last_child);
 static PREVIOUS_SIBLING_GETTER: Builtin = entry("get previousSibling", 0, get_previous_sibling);
 static NEXT_SIBLING_GETTER: Builtin = entry("get nextSibling", 0, get_next_sibling);
 static NODE_VALUE_GETTER: Builtin = entry("get nodeValue", 0, get_node_value);
-static NODE_VALUE_SETTER: Builtin = entry("set nodeValue", 1, set_node_value);
+static NODE_VALUE_SETTER: Builtin = entry("set nodeValue", 1, ce_reactions!(set_node_value));
 static TEXT_CONTENT_GETTER: Builtin = entry("get textContent", 0, get_text_content);
-static TEXT_CONTENT_SETTER: Builtin = entry("set textContent", 1, set_text_content);
+static TEXT_CONTENT_SETTER: Builtin = entry("set textContent", 1, ce_reactions!(set_text_content));
 static CHILD_NODES_GETTER: Builtin = entry("get childNodes", 0, get_child_nodes);
 
 static ATTRIBUTES: [Attribute; 14] = [
@@ -146,7 +146,7 @@ static ATTRIBUTES: [Attribute; 14] = [
 static OPERATIONS: [Builtin; 15] = [
     entry("getRootNode", 0, get_root_node),
     entry("hasChildNodes", 0, has_child_nodes),
-    entry("normalize", 0, normalize),
+    entry("normalize", 0, ce_reactions!(normalize)),
     entry("cloneNode", 0, ce_reactions!(clone_node)),
     entry("isEqualNode", 1, is_equal_node),
     entry("isSameNode", 1, is_same_node),
@@ -158,7 +158,7 @@ static OPERATIONS: [Builtin; 15] = [
     entry("insertBefore", 2, ce_reactions!(insert_before)),
     entry("appendChild", 1, ce_reactions!(append_child)),
     entry("replaceChild", 2, ce_reactions!(replace_child)),
-    entry("removeChild", 1, remove_child),
+    entry("removeChild", 1, ce_reactions!(remove_child)),
 ];
 
 const fn constant(name: &'static str, value: f64) -> Constant {
@@ -885,7 +885,7 @@ pub(crate) fn clone<'s>(
     };
     host.charge_growth()?;
     // *clone a single node* reiht für Kopien mit Definition ein Upgrade ein.
-    super::custom_elements::try_upgrade_candidates(agent, scope, host)?;
+    super::custom_elements::enqueue_tree_reactions(agent, scope, host)?;
     match clone {
         Some(clone) => {
             if host.document.borrow().kind(clone) == Some(NodeKind::Document) {

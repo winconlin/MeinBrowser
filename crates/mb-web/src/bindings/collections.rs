@@ -853,11 +853,14 @@ fn set_radio_value<'s>(
 
 static OPTIONS_OBJECT: Builtin = interface_object("HTMLOptionsCollection", 0, illegal_constructor);
 static OPTIONS_LENGTH_GETTER: Builtin = entry("get length", 0, get_options_length);
-static OPTIONS_LENGTH_SETTER: Builtin = entry("set length", 1, set_options_length);
+static OPTIONS_LENGTH_SETTER: Builtin = entry("set length", 1, ce_reactions!(set_options_length));
 static OPTIONS_SELECTED_INDEX_GETTER: Builtin =
     entry("get selectedIndex", 0, get_options_selected_index);
-static OPTIONS_SELECTED_INDEX_SETTER: Builtin =
-    entry("set selectedIndex", 1, set_options_selected_index);
+static OPTIONS_SELECTED_INDEX_SETTER: Builtin = entry(
+    "set selectedIndex",
+    1,
+    ce_reactions!(set_options_selected_index),
+);
 static OPTIONS_ATTRIBUTES: [Attribute; 2] = [
     Attribute::writable("length", &OPTIONS_LENGTH_GETTER, &OPTIONS_LENGTH_SETTER),
     Attribute::writable(
@@ -867,8 +870,8 @@ static OPTIONS_ATTRIBUTES: [Attribute; 2] = [
     ),
 ];
 static OPTIONS_OPERATIONS: [Builtin; 2] = [
-    entry("add", 1, options_add),
-    entry("remove", 1, options_remove),
+    entry("add", 1, ce_reactions!(options_add)),
+    entry("remove", 1, ce_reactions!(options_remove)),
 ];
 
 /// Die Schnittstelle `HTMLOptionsCollection` (`select.options`); den

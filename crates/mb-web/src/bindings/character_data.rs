@@ -103,7 +103,11 @@ static OPERATIONS: [Builtin; 9] = [
         0,
         ce_reactions!(parent_node::replace_with::<IN_CHARACTER_DATA>),
     ),
-    entry("remove", 0, parent_node::remove::<IN_CHARACTER_DATA>),
+    entry(
+        "remove",
+        0,
+        ce_reactions!(parent_node::remove::<IN_CHARACTER_DATA>),
+    ),
 ];
 
 /// Die Schnittstelle `CharacterData`.

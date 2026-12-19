@@ -41,7 +41,7 @@ pub mod token_list;
 pub mod validity;
 
 pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
-pub use custom::CustomElementState;
+pub use custom::{CustomElementEvent, CustomElementState};
 pub use directionality::Direction;
 pub use documents::ContentType;
 pub use forms::FormNamed;
@@ -371,10 +371,10 @@ pub struct Document {
     /// *uncustomized* sind (`custom.rs`).
     custom_elements: custom::CustomElements,
     /// Ob die Seite Custom Elements definiert hat; erst dann sammelt das
-    /// Dokument Kandidaten für *try to upgrade*
-    /// ([`Document::take_custom_element_candidates`]).
+    /// Dokument, was mb-web für sie tun muss
+    /// ([`Document::take_custom_element_events`]).
     watch_custom_elements: bool,
-    custom_element_candidates: Vec<NodeId>,
+    custom_element_events: Vec<CustomElementEvent>,
 }
 
 impl Default for Document {
@@ -432,7 +432,7 @@ impl Document {
             slot_work: Cell::new(0),
             custom_elements: BTreeMap::new(),
             watch_custom_elements: false,
-            custom_element_candidates: Vec::new(),
+            custom_element_events: Vec::new(),
         };
         let mut data = documents::DocumentData::new(true, ContentType::TextHtml, false);
         data.allow_declarative_shadow_roots = true;
@@ -879,6 +879,10 @@ impl Document {
     }
 
     fn push_attribute(&mut self, node: NodeId, attribute: Attribute, was_present: bool) {
+        // Für `attributeChangedCallback` mit *null* als altem Wert.
+        let reported = self
+            .reports_custom_callbacks(node)
+            .then(|| attribute.value.clone());
         let Some(slot) = self.slot(node) else {
             return;
         };
@@ -887,6 +891,9 @@ impl Document {
         };
         let (namespace, local_name) = (attribute.namespace, attribute.local_name.clone());
         element.attributes.push(attribute);
+        if let Some(value) = reported {
+            self.note_attribute_change(node, namespace, local_name.clone(), None, Some(value));
+        }
         self.handle_attribute_changes(node, namespace, &local_name, was_present, true);
     }
 
@@ -966,14 +973,14 @@ impl Document {
             // Die *insertion steps* ändern den Baum nicht, also darf der
             // Durchlauf ihn dabei lesen. Sie gelten auch in Shadow Trees.
             // Vor ihnen kommen die Schritte für Custom Elements (7.7.1);
-            // die Kandidaten sammelt das Dokument nur im Dokument.
+            // die Meldungen sammelt das Dokument nur im Dokument.
             let connected = self.watch_custom_elements && self.is_connected(node);
             let mut named = Vec::new();
             let mut current = Some(node);
             while let Some(descendant) = current {
                 self.visit(1);
                 if connected {
-                    self.note_custom_element_candidate(descendant);
+                    self.note_connected_custom_element(descendant);
                 }
                 self.insertion_steps(descendant);
                 if self.has_past_names(descendant) {
@@ -1058,11 +1065,17 @@ impl Document {
         let old_root = self
             .has_parser_form_owners()
             .then(|| self.root_counted(parent));
+        // `disconnectedCallback` vor den *removing steps* jedes Knotens
+        // (Schritte 15 und 18), nur wenn `parent` im Dokument ist.
+        let parent_connected = self.watch_custom_elements && self.is_connected(parent);
         let mut named = Vec::new();
         let mut held_slots = false;
         let mut current = Some(node);
         while let Some(descendant) = current {
             self.visit(1);
+            if parent_connected {
+                self.note_disconnected_custom_element(descendant);
+            }
             self.removing_steps(descendant);
             if let Some(old_root) = old_root {
                 self.form_removing_steps(descendant, node, old_root);

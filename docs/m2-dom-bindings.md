@@ -326,8 +326,9 @@ Algorithmen in `mb-dom/src/attributes.rs` zusammen, die Bindings stehen in
   desselben Elements ergeben einen), eine neue Version des Baums, damit
   Sammlungen neu rechnen, und die *attribute change steps* aus HTML für
   Attribute ohne Namensraum (`option` mit `selected` und `disabled`,
-  `script` mit `async` und `src`). Mutation Records und die Rückrufe der
-  Custom Elements (22c-2) gibt es noch nicht.
+  `script` mit `async` und `src`). An einem *custom* Element meldet es
+  die Änderung für `attributeChangedCallback` (22c-2). Mutation Records
+  gibt es noch nicht.
 - `id` und `className` spiegeln `id` und `class` (*reflect*).
 - `toggleAttribute` mit `undefined` als `force` verhält sich wie ohne
   (WebIDL, fehlendes optionales Argument).
@@ -1506,13 +1507,16 @@ und `bindings/dom_parsing.rs`.
   `shadowrootslotassignment` mit `named` für fehlende und ungültige
   Werte; die Attribute stehen in der Reihenfolge der IDL.
 
-## Custom Elements (22c-1)
+## Custom Elements (22c)
 
 Seit 22c-1 gibt es Custom Elements (HTML, Abschnitt 4.13):
 `customElements` am Fenster mit `define()`, `get()`, `getName()`,
 `whenDefined()` und `upgrade()`, die Konstruktoren der HTML-Elemente
 ([HTMLConstructor]), *create an element* in `createElement()` und
 `createElementNS()`, das Upgrade und die Reaktionen mit [CEReactions].
+Seit 22c-2 kommen die Rückrufe beim Einfügen, Entfernen, Übernehmen und
+Ändern von Attributen dazu, [CEReactions] an allen Bindings, die es hier
+gibt, und `is` im XML-Parser.
 Den Zustand eines Elements (*custom element state*, *is value*, seine
 Definition) hält mb-dom (`crates/mb-dom/src/custom.rs`), alles mit Werten
 aus JavaScript der Host (`bindings/custom_elements.rs`).
@@ -1554,16 +1558,33 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
   Kopien merkt sich mb-dom; mb-web schlägt die Definition gleich danach
   nach, bevor eingefügte Skripte laufen. Elemente des Parsers kommen an
   seiner nächsten Pause dran (das synchrone Anlegen im Parser kommt mit
-  22c-2). `:defined` passt auf Elemente in den Zuständen *uncustomized*
+  22c-2b). `:defined` passt auf Elemente in den Zuständen *uncustomized*
   und *custom*.
-- **Reaktionen.** Die Bindings, die Elemente einfügen, kopieren oder
-  anlegen (`appendChild()` und Verwandte, `cloneNode()`,
-  `importNode()`, die Methoden aus `ParentNode` und `ChildNode`,
-  `innerHTML`, `outerHTML`, `insertAdjacentHTML()`, `setHTMLUnsafe()`,
-  `document.open()`, `write()`, `writeln()` und `close()`), laufen mit
-  einer eigenen *element queue* und rufen ihre Reaktionen danach auf,
-  auch wenn sie warfen. Ohne solche Queue kommt ein Element in die
-  *backup element queue*, die eine Mikroaufgabe abarbeitet.
+- **Rückrufe.** mb-dom meldet mitten in *insert*, *remove*, *adopt* und
+  *handle attribute changes*, was für *custom* Elemente zu tun ist, in
+  der Reihenfolge des Standards und zusammen mit den Kandidaten für *try
+  to upgrade*: `connectedCallback` für jedes, das ins Dokument kommt, auch
+  in Shadow Trees, `disconnectedCallback` für jedes, das es verlässt,
+  `adoptedCallback` mit altem und neuem Dokument und
+  `attributeChangedCallback` mit Name, altem und neuem Wert und
+  Namensraum. mb-web reiht das gleich danach ein und spätestens am Ende
+  eines Bindings mit [CEReactions]; ob die Definition den Rückruf hat und
+  das Attribut beobachtet, prüft es dabei. Wie die WPT
+  (`connected-callbacks.html`) kommt `connectedCallback` auch in
+  Dokumenten ohne Fenster; der neue Standard verlangt dafür eine Registry
+  am Element, die solche Dokumente beim Übernehmen nicht vergeben.
+- **Reaktionen.** Jedes Binding mit [CEReactions] in der IDL läuft mit
+  einer eigenen *element queue* und ruft ihre Reaktionen danach auf, auch
+  wenn es warf: die Methoden, die Knoten einfügen, entfernen, kopieren
+  oder anlegen, die für Attribute an `Element`, `NamedNodeMap` und
+  `Attr`, `DOMTokenList`, `dataset`, alle spiegelnden Attribute und die
+  übrigen Setter aus HTML (etwa `textContent`, `nodeValue`, `title`,
+  `body`, `hidden`, die Teile einer URL an `a` und `area`, `value` und
+  `selectedIndex` an Formularelementen, `form.reset()`). Ohne solche
+  Queue kommt ein Element in die *backup element queue*, die eine
+  Mikroaufgabe abarbeitet.
+- **XML-Parser.** Das Attribut `is` ohne Präfix wird der *is value* des
+  Elements, wie im HTML-Parser.
 - **`attachShadow()`** wirft `NotSupportedError`, wenn die Definition
   des Elements `"shadow"` in `disabledFeatures` hat.
 - **Kosten.** Eine Definition zählt mit 256 Bytes und 2 Bytes je
@@ -1840,12 +1861,13 @@ Später oder auf anderen Spuren:
   `prependHTMLUnsafe()`, die Methoden für Streams und für Nachbarn
   (`beforeHTML()` und Verwandte), `shadowrootcustomelementregistry`
   und das Patchen mit `<template for>`
-- Aus 22c-1 (zum Teil in 22c-2 bis 22e): die Rückrufe `connectedCallback`,
-  `disconnectedCallback`, `adoptedCallback` und `attributeChangedCallback`
-  außer beim Upgrade, `connectedMoveCallback` mit `moveBefore()`, das
-  synchrone Anlegen im HTML-Parser, `is` im XML-Parser, [CEReactions] an
-  den Bindings, die keine Elemente einfügen oder anlegen, eigene
-  Registries, `ElementInternals` und Custom Elements in Formularen
+- Aus 22c (zum Teil in 22c-2b bis 22e): `connectedMoveCallback` mit
+  `moveBefore()`, das synchrone Anlegen in den Parsern, eigene
+  Registries, `ElementInternals` und Custom Elements in Formularen;
+  [CEReactions] an Bindings, die es noch nicht gibt (die Setter für
+  Indizes an `select` und `options`, die Methoden von `table`, `width`
+  und `height` an `img`, `Range`, `innerText`, `draggable`,
+  `spellcheck`, `contentEditable`, ARIA, `style`)
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei
@@ -2044,10 +2066,14 @@ Später oder auf anderen Spuren:
   mit autonomen und angepassten Elementen und einem Konstruktor, der
   wirft, Upgrades im Dokument, ein Upgrade, das sich selbst wieder
   auslöst, gemeldete Fehler beim Upgrade und Upgrades von Kopien und von
-  Elementen des Parsers. `cargo test -p mb-dom custom` prüft Zustand,
-  Kandidaten und Upgrades in Shadow Trees, `cargo test -p mb-html
-  tree_builder` das Attribut `is` und `cargo test -p mb-style selectors`
-  `:defined`.
+  Elementen des Parsers. Seit 22c-2 dort auch die Rückrufe beim Einfügen,
+  Entfernen und Übernehmen, auch in Shadow Trees und in Dokumenten ohne
+  Fenster, ihre Reihenfolge mit Upgrades, `attributeChangedCallback` über
+  alle Wege zu Attributen, ein Fehler im Rückruf und `is` aus dem
+  XML-Parser. `cargo test -p mb-dom custom` prüft Zustand, Kandidaten,
+  Upgrades in Shadow Trees und die Meldungen für die Rückrufe, `cargo test
+  -p mb-html tree_builder` und `cargo test -p mb-xml` das Attribut `is`
+  und `cargo test -p mb-style selectors` `:defined`.
   `cargo test -p mb-dom shadow` prüft die Regeln von *attach a shadow
   root*, deklarative Shadow Roots, die Wege durch Shadow Trees,
   *retarget*, Kopien, das Übernehmen, den *focus delegate* auch

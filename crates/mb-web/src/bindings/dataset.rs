@@ -29,6 +29,7 @@ use mb_js::platform::{Interface, Named, illegal_constructor};
 
 use super::associated::{Associated, associated, owner_of};
 use super::attributes::{attribute_value_of, remove_attribute_value_of, set_attribute_value_of};
+use super::custom_elements::with_reactions_around;
 use super::element::HTML_ELEMENT;
 use super::node::this_node;
 use super::{
@@ -115,7 +116,8 @@ fn named_value<'s>(
     }
 }
 
-/// Der Setter: setzt `data-…` auf den Wert als `DOMString`.
+/// Der Setter mit [CEReactions]: setzt `data-…` auf den Wert als
+/// `DOMString`.
 fn set_named(
     agent: &mut Agent,
     scope: &Scope,
@@ -124,24 +126,27 @@ fn set_named(
     value: Local<'_>,
 ) -> Completion<()> {
     let element = owner_of(agent, scope, map)?;
-    let value = to_dom_string(agent, scope, value)?;
     let host = window_host(agent)?;
-    spend_units(agent, name.len())?;
-    let local_name = match dataset::checked_attribute_name(name) {
-        Ok(local_name) => local_name,
-        Err(error) => {
-            let realm = host.node_realm(element);
-            return Err(throw_dom_error(agent, scope, realm, error));
-        }
-    };
-    set_attribute_value_of(agent, scope, &host, element, local_name, value)
+    let realm = host.node_realm(element);
+    with_reactions_around(agent, scope, realm, |agent| {
+        let value = to_dom_string(agent, scope, value)?;
+        spend_units(agent, name.len())?;
+        let local_name = match dataset::checked_attribute_name(name) {
+            Ok(local_name) => local_name,
+            Err(error) => return Err(throw_dom_error(agent, scope, realm, error)),
+        };
+        set_attribute_value_of(agent, scope, &host, element, local_name, value)
+    })
 }
 
-/// Der Deleter: entfernt `data-…`.
+/// Der Deleter mit [CEReactions]: entfernt `data-…`.
 fn delete_named(agent: &mut Agent, scope: &Scope, map: Local<'_>, name: &[u16]) -> Completion<()> {
     let element = owner_of(agent, scope, map)?;
     let host = window_host(agent)?;
-    spend_units(agent, name.len())?;
-    let local_name = dataset::attribute_name(name);
-    remove_attribute_value_of(agent, scope, &host, element, &local_name)
+    let realm = host.node_realm(element);
+    with_reactions_around(agent, scope, realm, |agent| {
+        spend_units(agent, name.len())?;
+        let local_name = dataset::attribute_name(name);
+        remove_attribute_value_of(agent, scope, &host, element, &local_name)
+    })
 }

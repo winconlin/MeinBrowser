@@ -176,10 +176,11 @@ macro_rules! reflect {
                 get::<{ reflect::position(&NAMES, $idl) }>,
             )),+];
 
+            // Jedes spiegelnde Attribut hat [CEReactions].
             static SETTERS: [Builtin; NAMES.len()] = [$(entry(
                 concat!("set ", $idl),
                 1,
-                set::<{ reflect::position(&NAMES, $idl) }>,
+                ce_reactions!(set::<{ reflect::position(&NAMES, $idl) }>),
             )),+];
 
             pub(crate) static ATTRIBUTES: [Attribute; NAMES.len()] = [$(Attribute::writable(
