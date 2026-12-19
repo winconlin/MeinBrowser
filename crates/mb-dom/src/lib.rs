@@ -375,6 +375,10 @@ pub struct Document {
     /// ([`Document::take_custom_element_events`]).
     watch_custom_elements: bool,
     custom_element_events: Vec<CustomElementEvent>,
+    /// Je Registry (das Dokument ihres Fensters) die Namen ihrer
+    /// Definitionen mit dem lokalen Namen, als Spiegel für den Parser
+    /// ([`Document::has_custom_element_definition`]).
+    custom_element_definitions: BTreeMap<NodeId, BTreeMap<DomString, DomString>>,
 }
 
 impl Default for Document {
@@ -433,6 +437,7 @@ impl Document {
             custom_elements: BTreeMap::new(),
             watch_custom_elements: false,
             custom_element_events: Vec::new(),
+            custom_element_definitions: BTreeMap::new(),
         };
         let mut data = documents::DocumentData::new(true, ContentType::TextHtml, false);
         data.allow_declarative_shadow_roots = true;

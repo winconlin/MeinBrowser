@@ -489,7 +489,10 @@ impl Scripts {
                     };
                     self.replace_document(window, document, info);
                 }
-                Pause::Connected => self.run_post_connection(),
+                Pause::Connected => {
+                    self.create_parser_elements(&mut parser);
+                    self.run_post_connection();
+                }
                 Pause::Finished => break,
             }
         }

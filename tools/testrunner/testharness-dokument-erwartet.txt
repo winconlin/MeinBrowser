@@ -6,10 +6,10 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3068; bestanden 1231857 von 1242068 Untertests
+# 3559 Dateien, Harness OK in 3070; bestanden 1231874 von 1242071 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
-# custom-elements	194	158	3285	4030
+# custom-elements	194	159	3302	4032
 # dom/events	178	139	574	797
 # dom/nodes	390	372	10174	11384
 # domparsing	90	75	449	2161
@@ -20,10 +20,10 @@
 # html/semantics/forms	508	484	3570	5026
 # html/semantics/scripting-1	504	417	1948	3308
 # html/semantics/selectors/pseudo-classes	32	31	48	119
-# html/webappapis/dynamic-markup-insertion	159	149	268	354
+# html/webappapis/dynamic-markup-insertion	159	149	269	354
 # html/webappapis/scripting	113	83	198	307
 # html/webappapis/timers	16	15	22	25
-# shadow-dom	298	272	9164	9722
+# shadow-dom	298	273	9163	9723
 # url	34	32	478	565
 # webidl/ecmascript-binding	44	41	224	294
 # xhr/formdata	18	18	79	81
@@ -113,18 +113,18 @@ custom-elements/form-associated/label-delegatesFocus.html	OK	0	2
 custom-elements/historical.html	OK	3	3
 custom-elements/htmlconstructor/newtarget-customized-builtins.html	OK	10	10
 custom-elements/htmlconstructor/newtarget.html	OK	10	10
-custom-elements/microtasks-and-constructors.html	OK	0	5
+custom-elements/microtasks-and-constructors.html	OK	1	5
 custom-elements/overwritten-customElements-global.html	OK	4	4
-custom-elements/parser/parser-constructs-custom-element-in-document-write.html	OK	1	2
-custom-elements/parser/parser-constructs-custom-element-synchronously.html	OK	0	1
+custom-elements/parser/parser-constructs-custom-element-in-document-write.html	OK	2	2
+custom-elements/parser/parser-constructs-custom-element-synchronously.html	OK	1	1
 custom-elements/parser/parser-constructs-custom-elements-with-is.html	OK	2	2
 custom-elements/parser/parser-constructs-custom-elements.html	OK	2	2
 custom-elements/parser/parser-custom-element-in-foreign-content.html	OK	0	1
-custom-elements/parser/parser-fallsback-to-unknown-element.html	OK	0	4
+custom-elements/parser/parser-fallsback-to-unknown-element.html	OK	4	4
 custom-elements/parser/parser-sets-attributes-after-autonomous-constructor.html	ERROR	0	0
 custom-elements/parser/parser-sets-attributes-after-built-in-constructor.html	ERROR	0	0
-custom-elements/parser/parser-sets-attributes-and-children.html	OK	2	5
-custom-elements/parser/parser-uses-constructed-element.html	ERROR	0	0
+custom-elements/parser/parser-sets-attributes-and-children.html	OK	5	5
+custom-elements/parser/parser-uses-constructed-element.html	OK	2	2
 custom-elements/parser/parser-uses-registry-of-owner-document.html	OK	9	10
 custom-elements/parser/serializing-html-fragments-customized-builtins.html	OK	3	3
 custom-elements/parser/xml-parser-custom-element-reparents-during-construction.xhtml	OK	0	2
@@ -161,7 +161,7 @@ custom-elements/reactions/Node.html	OK	14	14
 custom-elements/reactions/ParentNode.html	OK	4	4
 custom-elements/reactions/Range.html	OK	0	10
 custom-elements/reactions/Selection.html	OK	0	1
-custom-elements/reactions/ShadowRoot.html	OK	2	3
+custom-elements/reactions/ShadowRoot.html	OK	3	3
 custom-elements/reactions/customized-builtins/HTMLAreaElement.html	OK	16	16
 custom-elements/reactions/customized-builtins/HTMLBaseElement.html	OK	4	4
 custom-elements/reactions/customized-builtins/HTMLButtonElement.html	OK	20	20
@@ -239,9 +239,9 @@ custom-elements/state/state-css-selector-shadow-dom.html	ERROR	0	0
 custom-elements/state/state-css-selector.html	ERROR	0	0
 custom-elements/state/state-pseudo-class.html	OK	2	8
 custom-elements/throw-on-dynamic-markup-insertion-counter-construct-xml-parser.xhtml	OK	0	11
-custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html	TIMEOUT	0	11
+custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html	TIMEOUT	2	11
 custom-elements/throw-on-dynamic-markup-insertion-counter-reactions-xml-parser.xhtml	OK	0	11
-custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	TIMEOUT	0	11
+custom-elements/throw-on-dynamic-markup-insertion-counter-reactions.html	TIMEOUT	2	11
 custom-elements/upgrading.html	OK	25	28
 custom-elements/upgrading/Document-importNode-customized-builtins.html	OK	2	2
 custom-elements/upgrading/Document-importNode.html	OK	0	2
@@ -3032,7 +3032,7 @@ html/webappapis/dynamic-markup-insertion/opening-the-input-stream/bailout-side-e
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/bailout-side-effects-xml.window.js	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/beforeunload.window.js	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/crbug-583445-regression.window.js	TIMEOUT	0	1
-html/webappapis/dynamic-markup-insertion/opening-the-input-stream/custom-element.window.js	OK	1	2
+html/webappapis/dynamic-markup-insertion/opening-the-input-stream/custom-element.window.js	OK	2	2
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document-open-cancels-javascript-url-navigation.html	OK	0	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document.open-01.xhtml	OK	1	1
 html/webappapis/dynamic-markup-insertion/opening-the-input-stream/document.open-02.html	OK	0	2
@@ -3227,7 +3227,7 @@ shadow-dom/declarative/declarative-shadow-dom-serialization.html	OK	2	2
 shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html	OK	3	3
 shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html	OK	7	8
 shadow-dom/declarative/declarative-shadow-dom-write-to-iframe.html	OK	0	1
-shadow-dom/declarative/declarative-with-disabled-shadow.html	ERROR	0	0
+shadow-dom/declarative/declarative-with-disabled-shadow.html	OK	0	1
 shadow-dom/declarative/gethtml-ordering.html	ERROR	0	0
 shadow-dom/declarative/gethtml.html	OK	6908	6908
 shadow-dom/declarative/innerhtml-before-closing-tag.html	ERROR	0	0
@@ -3427,7 +3427,7 @@ shadow-dom/scroll-restore-shadow.html	OK	0	1
 shadow-dom/scroll-to-the-fragment-in-shadow-tree.html	ERROR	0	10
 shadow-dom/shadow-root-clonable.html	OK	6	6
 shadow-dom/slot-reconciliation-at-node-removal.html	OK	1	1
-shadow-dom/slotchange-customelements.html	OK	1	1
+shadow-dom/slotchange-customelements.html	OK	0	1
 shadow-dom/slotchange-event.html	ERROR	28	29
 shadow-dom/slotchange.html	OK	17	17
 shadow-dom/slots-fallback-in-document.html	OK	2	2

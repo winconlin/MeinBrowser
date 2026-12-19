@@ -40,21 +40,42 @@
 //! einen Bruchteil davon; ohne Grenze wüchse die Arbeit bei tief
 //! verschachtelten Eingaben mit dem Quadrat ihrer Tiefe.
 //!
+//! Custom Elements (*create an element for a token*): JavaScript ruft der
+//! Parser nicht selbst. Hat beim Parsen eines Dokuments mit
+//! [`DocumentParser::pause_at_connections`] die Registry des Dokuments an
+//! der Einfügestelle eine Definition für ein Start-Tag im HTML-Namensraum
+//! ([`Document::has_custom_element_definition`]), wäre *will execute
+//! script* wahr. Dann legt der Parser einen Platzhalter ohne Attribute an,
+//! mit dem der Rest des Tokens arbeitet (Stapel, Liste aktiver
+//! Formatierungselemente, Zeiger auf `head` und `form`), und hält nach dem
+//! Token an. Der Aufrufer legt das Element mit dem Konstruktor an, hängt
+//! die Attribute an ([`PendingElement`]) und gibt es zurück
+//! ([`DocumentParser::place_custom_element`]); es tritt an die Stelle des
+//! Platzhalters und kommt an den Ort, den der Parser dann neu bestimmt,
+//! danach das, was im Platzhalter entstand. Beim Fragment-Parsing gibt es
+//! keinen Konstruktor; dort wird jedes neue Element gleich ein Kandidat
+//! für ein Upgrade ([`Document::note_custom_element_candidate`]), wie
+//! *create an element* ohne *synchronous custom elements flag* es
+//! einreiht.
+//!
+//! Abweichung: `html`, `script`, `template` und die Elemente, die das
+//! Wiederherstellen in der *adoption agency* neu anlegt, entstehen ohne
+//! Konstruktor; ihr Upgrade kommt beim Einfügen ins Dokument.
+//!
 //! Noch nicht umgesetzt, weil die übrigen Teile fehlen:
 //!
 //! - Der Sanitizer (*parser sanitizer configuration* bleibt null).
 //! - Das Patchen von Inhalten (`<template for>`): Die *insertion target*
 //!   eines `template` bleibt null, und ein `template` mit `for` wird wie
 //!   beim Scheitern von *prepare content patching* normal eingefügt.
-//! - Benutzerdefinierte Elemente, Formularzuordnung und das Zurücksetzen
-//!   (*reset algorithm*).
+//! - Das Zurücksetzen (*reset algorithm*).
 //! - *parser cannot change the mode flag*: Es gilt als nicht gesetzt. Ein
 //!   *iframe srcdoc document* kennt der Parser nur, wenn der Aufrufer es
 //!   sagt ([`DocumentParser::iframe_srcdoc`]).
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mb_base::{CodePoint, DomString};
 use mb_dom::{self as dom, Document, Namespace, NodeId, NodeKind};
@@ -188,7 +209,10 @@ pub enum Pause {
     /// Token kam ein Element in das Dokument oder ging, dessen Schritte
     /// danach jetzt laufen ([`Document::has_post_connection`],
     /// [`Document::has_removed_frames`]), etwa ein `iframe`, das sein
-    /// Fenster bekommt. Der Aufrufer arbeitet sie ab und setzt fort.
+    /// Fenster bekommt, oder es wartet ein Custom Element
+    /// ([`DocumentParser::pending_custom_element`]). Der Aufrufer legt
+    /// erst die Custom Elements an, arbeitet dann die Schritte ab und
+    /// setzt fort.
     Connected,
     /// Das Dateiende ist verarbeitet (*stop parsing*); jetzt kommt beim
     /// Aufrufer *the end*.
@@ -210,14 +234,38 @@ pub enum Written {
     /// Nach so vielen Zeichen, wie der Aufrufer am Stück zulässt; davor
     /// steht noch mehr.
     More,
-    /// Wie [`Pause::Connected`]: Der Aufrufer arbeitet die Schritte nach
-    /// dem Einfügen ab und setzt fort.
+    /// Wie [`Pause::Connected`]: Der Aufrufer legt die Custom Elements an,
+    /// arbeitet die Schritte nach dem Einfügen ab und setzt fort.
     Connected,
     /// Das explizite Dateiende ([`DocumentParser::close`]) ist verarbeitet
     /// (*stop parsing*), oder ein Parser von `document.open()` endete
     /// vorher an seiner Grenze ([`DocumentParser::limit_bytes`]); jetzt
     /// kommt beim Aufrufer *the end*.
     Finished,
+}
+
+/// Ein Custom Element, das der Parser anlegen lassen will (*create an
+/// element for a token* mit *will execute script*, siehe oben), nach
+/// [`Pause::Connected`] oder [`Written::Connected`]. Der Aufrufer zählt
+/// den *throw-on-dynamic-markup-insertion counter* von `document` und
+/// `parser_document` hoch, führt ohne laufendes Skript einen
+/// Microtask-Checkpoint aus, legt das Element in `document` mit dem
+/// Konstruktor an (*create an element* mit *synchronous custom elements
+/// flag*), hängt `attributes` an, arbeitet die Reaktionen ab, zählt
+/// herunter und gibt das Element mit
+/// [`DocumentParser::place_custom_element`] zurück.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingElement {
+    /// Das Dokument des Elternknotens an der Einfügestelle; seine Registry
+    /// hat die Definition.
+    pub document: NodeId,
+    /// Das Dokument, in das der Parser baut (*parserDocument*).
+    pub parser_document: NodeId,
+    pub local_name: DomString,
+    /// Der Wert des Attributs `is`, wenn es eins gibt.
+    pub is: Option<DomString>,
+    /// Die Attribute des Tokens in ihrer Reihenfolge, ohne Namensraum.
+    pub attributes: Vec<dom::Attribute>,
 }
 
 /// So viele Zeichen verarbeitet [`DocumentParser::resume_to_insertion_point`]
@@ -381,7 +429,9 @@ impl DocumentParser {
     /// steps* eines Elements laufen gleich, wenn der Parser es einfügt,
     /// etwa die eines `iframe` mit `load`, bevor das Markup danach im
     /// Dokument steht. Ohne das sammelt das Dokument sie bis zur nächsten
-    /// Pause.
+    /// Pause. Ebenso nach einem Token, für das ein Custom Element mit
+    /// Konstruktor entstehen soll ([`PendingElement`]); ohne den Schalter
+    /// legt der Parser jedes Element selbst an.
     pub fn pause_at_connections(&mut self) {
         self.builder.pause_at_connections = true;
     }
@@ -395,10 +445,15 @@ impl DocumentParser {
             return Pause::Finished;
         }
         std::mem::swap(&mut self.builder.document, document);
+        self.builder.place_all();
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
         if let Some(script) = self.builder.paused.take() {
             return Pause::Script(script);
+        }
+        if !self.builder.placeholders.is_empty() {
+            self.builder.connected = false;
+            return Pause::Connected;
         }
         if std::mem::take(&mut self.builder.connected) && !self.builder.ended {
             return Pause::Connected;
@@ -415,6 +470,42 @@ impl DocumentParser {
     /// dann tut er nichts mehr.
     pub fn is_finished(&self) -> bool {
         self.finished
+    }
+
+    /// Das nächste Custom Element, das der Parser anlegen lassen will,
+    /// nach [`Pause::Connected`] oder [`Written::Connected`], bis der
+    /// Aufrufer jedes eingesetzt hat; in der Reihenfolge der Start-Tags.
+    pub fn pending_custom_element(&self) -> Option<&PendingElement> {
+        self.builder
+            .placeholders
+            .front()
+            .map(|placeholder| &placeholder.element)
+    }
+
+    /// Setzt `element` für [`DocumentParser::pending_custom_element`] ein
+    /// (*insert an element at the adjusted insertion location*): Es tritt
+    /// an die Stelle des Platzhalters, kommt an den Ort, den der Parser
+    /// jetzt neu bestimmt, wenn es dort hinpasst, und bekommt danach, was
+    /// im Platzhalter entstand. Ohne `element`, etwa wenn die Quote
+    /// verbraucht ist, kommt der Platzhalter selbst mit den Attributen des
+    /// Tokens dorthin, ohne Konstruktor; um wie viel er dabei wächst, zählt
+    /// [`DocumentParser::take_growth`].
+    pub fn place_custom_element(&mut self, document: &mut Document, element: Option<NodeId>) {
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.place_next(element);
+        std::mem::swap(&mut self.builder.document, document);
+    }
+
+    /// Setzt alle Platzhalter, die noch warten, ohne Konstruktor ein, wie
+    /// [`DocumentParser::place_custom_element`] ohne Element. Das tut der
+    /// Parser auch selbst, bevor er weiterparst.
+    pub fn place_custom_elements(&mut self, document: &mut Document) {
+        if self.builder.placeholders.is_empty() {
+            return;
+        }
+        std::mem::swap(&mut self.builder.document, document);
+        self.builder.place_all();
+        std::mem::swap(&mut self.builder.document, document);
     }
 
     /// Bevor ein Skript des Parsers läuft, am End-Tag eines `script` oder
@@ -526,6 +617,7 @@ impl DocumentParser {
         self.builder.counted = Some(document.len());
         self.builder.stop_after(max.max(MIN_CHUNK));
         std::mem::swap(&mut self.builder.document, document);
+        self.builder.place_all();
         self.builder.run();
         std::mem::swap(&mut self.builder.document, document);
         self.builder.counted = None;
@@ -533,6 +625,10 @@ impl DocumentParser {
         self.builder.tokenizer.set_limit(None);
         if let Some(script) = self.builder.paused.take() {
             return Written::Script(script);
+        }
+        if !self.builder.placeholders.is_empty() {
+            self.builder.connected = false;
+            return Written::Connected;
         }
         if std::mem::take(&mut self.builder.connected) && !self.builder.ended {
             return Written::Connected;
@@ -801,6 +897,20 @@ enum Mode {
 struct Location {
     parent: NodeId,
     before: Option<NodeId>,
+}
+
+/// Ein Platzhalter für ein [`PendingElement`]: ein Element ohne Attribute,
+/// das für das echte im Stapel und in der Liste aktiver
+/// Formatierungselemente steht, bis der Aufrufer es anlegt. Eingefügt wird
+/// erst dann, an einem neu bestimmten Ort (*insert an element at the
+/// adjusted insertion location*); dafür merkt er sich das Ziel und ob
+/// Pflegeeltern galten, dazu den Zeiger auf `form` für die Zuordnung.
+struct Placeholder {
+    element: PendingElement,
+    node: NodeId,
+    target: NodeId,
+    foster_parenting: bool,
+    form: Option<NodeId>,
 }
 
 /// Ein Eintrag der Liste aktiver Formatierungselemente mit dem Token, für
@@ -1080,6 +1190,12 @@ struct TreeBuilder {
     /// Die Namen der Attribute an `html` und `body`, wie ein `<html>` oder
     /// `<body>` im Modus „in body“ sie zuletzt sah (höchstens zwei Einträge).
     present_names: Vec<PresentNames>,
+    /// Die Platzhalter für Custom Elements aus dem letzten Token, in der
+    /// Reihenfolge ihrer Start-Tags ([`PendingElement`]).
+    placeholders: VecDeque<Placeholder>,
+    /// Welche Platzhalter ihr Element schon bekamen, solange noch welche
+    /// warten: Ein späterer kann im früheren stehen.
+    replaced: BTreeMap<NodeId, NodeId>,
 }
 
 /// Zählungen über den Stapel offener Elemente. Namen und Namensräume von
@@ -1165,6 +1281,8 @@ impl TreeBuilder {
             stop_at: None,
             full: false,
             present_names: Vec::new(),
+            placeholders: VecDeque::new(),
+            replaced: BTreeMap::new(),
         }
     }
 
@@ -1280,7 +1398,12 @@ impl TreeBuilder {
             self.account();
             self.full = self.stop_at.is_some_and(|stop| self.created >= stop);
             self.connected = self.pause_at_connections && !waiting && self.waiting_connections();
-            if end || self.restart.is_some() || self.paused.is_some() || self.full || self.connected
+            if end
+                || self.restart.is_some()
+                || self.paused.is_some()
+                || self.full
+                || self.connected
+                || !self.placeholders.is_empty()
             {
                 break;
             }
@@ -2048,9 +2171,15 @@ impl TreeBuilder {
             Some(target) => target,
             None => self.current_node()?,
         };
+        self.appropriate_place_for(target, self.foster_parenting)
+    }
+
+    /// „Appropriate place for inserting a node“ mit dem Ziel `target` und
+    /// dem Zustand von *foster parenting*.
+    fn appropriate_place_for(&self, target: NodeId, foster_parenting: bool) -> Option<Location> {
         let mut parent = target;
         let mut before = None;
-        if self.foster_parenting
+        if foster_parenting
             && matches!(
                 self.html_name(target),
                 Some("table" | "tbody" | "tfoot" | "thead" | "tr")
@@ -2121,9 +2250,10 @@ impl TreeBuilder {
     /// „Create an element for the token“. Mit `adjust_foreign` werden
     /// vorher die Attribute nach „adjust foreign attributes“ in ihre
     /// Namensräume gelegt. Das Attribut `is` wird der *is value*, in jedem
-    /// Namensraum. Ein Custom Element mit Definition erzeugt der Parser
-    /// noch nicht selbst (*will execute script*, 22c-2); die Seite holt
-    /// das Upgrade an der nächsten Pause nach.
+    /// Namensraum. Ein Custom Element mit Konstruktor wird vorher ein
+    /// Platzhalter ([`TreeBuilder::insert_placeholder`]); was hier
+    /// entsteht, wird beim Fragment-Parsing ein Kandidat für ein Upgrade,
+    /// sonst beim Einfügen ins Dokument.
     fn create_element_for_token(
         &mut self,
         tag: &Tag,
@@ -2146,6 +2276,11 @@ impl TreeBuilder {
             .create_element(Some(namespace), tag.name.clone(), attributes);
         if let Some(is) = tag.attribute("is") {
             self.document.set_is_value(element, Some(is.clone()));
+        }
+        // *create an element* ohne *synchronous custom elements flag*
+        // reiht das Upgrade eines Elements mit Definition gleich ein.
+        if self.context.is_some() {
+            self.document.note_custom_element_candidate(element);
         }
         let mut errors = 0;
         if let Some(created) = self.document.element(element) {
@@ -2207,17 +2342,181 @@ impl TreeBuilder {
         debug_assert!(inserted.is_ok(), "Einfügen nach dem Standard gültig");
     }
 
-    /// „Insert a foreign element“
+    /// „Insert a foreign element“. Für ein Custom Element mit Konstruktor
+    /// kommt ein Platzhalter auf den Stapel ([`TreeBuilder::insert_placeholder`]).
     fn insert_foreign_element(
         &mut self,
         tag: &Tag,
         namespace: Namespace,
         adjust_foreign: bool,
     ) -> NodeId {
+        if let Some(placeholder) = self.insert_placeholder(tag, namespace) {
+            self.push_open(placeholder);
+            return placeholder;
+        }
         let element = self.create_element_for_token(tag, namespace, adjust_foreign);
         self.insert_element_at(element, None);
         self.push_open(element);
         element
+    }
+
+    /// *create an element for a token* mit *will execute script*: beim
+    /// Parsen eines Dokuments mit Pausen an Verbindungen, ohne
+    /// Fragment-Kontext, für ein Start-Tag im HTML-Namensraum, wenn die
+    /// Registry des Dokuments an der Einfügestelle eine Definition hat. Dann
+    /// entsteht nur ein Platzhalter ohne Attribute, noch nicht eingefügt;
+    /// das Element legt der Aufrufer nach dem Token an ([`PendingElement`]).
+    /// Sonst `None`.
+    fn insert_placeholder(&mut self, tag: &Tag, namespace: Namespace) -> Option<NodeId> {
+        if !self.pause_at_connections || self.context.is_some() || namespace != Namespace::Html {
+            return None;
+        }
+        let target = self.current_node()?;
+        let Location { parent, .. } = self.adjusted_location(None)?;
+        let document = self.document.document_of(parent);
+        let is = tag.attribute("is");
+        if !self.document.has_custom_element_definition(
+            document,
+            Some(Namespace::Html),
+            &tag.name,
+            is,
+        ) {
+            return None;
+        }
+        let node =
+            self.document
+                .create_element(Some(Namespace::Html), tag.name.clone(), Vec::new());
+        if let Some(is) = is {
+            self.document.set_is_value(node, Some(is.clone()));
+        }
+        // Wie in [`TreeBuilder::insert_element_at`]: nicht in
+        // Template-Inhalten; einen Fragment-Kontext gibt es hier nicht.
+        let form = self.form.filter(|_| !self.parsing_template_contents());
+        let attributes = tag
+            .attributes
+            .iter()
+            .map(|attribute| dom::Attribute::new(attribute.name.clone(), attribute.value.clone()))
+            .collect();
+        self.placeholders.push_back(Placeholder {
+            element: PendingElement {
+                document,
+                parser_document: self.document_node,
+                local_name: tag.name.clone(),
+                is: is.cloned(),
+                attributes,
+            },
+            node,
+            target,
+            foster_parenting: self.foster_parenting,
+            form,
+        });
+        Some(node)
+    }
+
+    /// Setzt alle wartenden Platzhalter ohne Konstruktor ein.
+    fn place_all(&mut self) {
+        while !self.placeholders.is_empty() {
+            self.place_next(None);
+        }
+    }
+
+    /// Setzt `element` für den ersten wartenden Platzhalter ein, ohne
+    /// Element den Platzhalter selbst mit den Attributen des Tokens
+    /// ([`DocumentParser::place_custom_element`]). Eingefügt wird nach
+    /// *insert an element at the adjusted insertion location*, mit dem Ort
+    /// neu bestimmt, weil der Konstruktor den Baum ändern konnte.
+    fn place_next(&mut self, element: Option<NodeId>) {
+        let Some(Placeholder {
+            element: pending,
+            node: stand_in,
+            target,
+            foster_parenting,
+            form,
+        }) = self.placeholders.pop_front()
+        else {
+            return;
+        };
+        let node = match element {
+            Some(element) => {
+                self.replace_placeholder(stand_in, element);
+                element
+            }
+            None => {
+                for attribute in pending.attributes {
+                    let units =
+                        dom::attribute_units(&attribute).saturating_add(dom::ATTRIBUTE_UNITS);
+                    self.document.append_attribute(stand_in, attribute);
+                    let bytes = u64::try_from(units).unwrap_or(u64::MAX).saturating_mul(2);
+                    self.created = self.created.saturating_add(bytes);
+                    self.grown = self.grown.saturating_add(units);
+                }
+                stand_in
+            }
+        };
+        let target = self.replaced.get(&target).copied().unwrap_or(target);
+        let location = self
+            .appropriate_place_for(target, foster_parenting)
+            .and_then(|location| self.adjusted_location(Some(location)));
+        if let Some(Location { parent, before }) = location
+            && self.document.parent(node).is_none()
+            && !self
+                .document
+                .is_host_including_inclusive_ancestor(node, parent)
+            && !self.is_document_with_element(parent)
+            && before.is_none_or(|before| self.document.parent(before) == Some(parent))
+        {
+            if let Some(form) = form {
+                let form = self.replaced.get(&form).copied().unwrap_or(form);
+                self.document.set_parser_form_owner(node, form, parent);
+            }
+            let inserted = self.document.insert_before(parent, node, before);
+            debug_assert!(inserted.is_ok(), "Einfügen nach den Prüfungen gültig");
+        }
+        // Was im Platzhalter entstand, etwa Text nach dem Wiederherstellen
+        // der Formatierungselemente, kommt danach ins Element.
+        if node != stand_in {
+            while let Some(child) = self.document.first_child(stand_in) {
+                if self.document.append(node, child).is_err() {
+                    break;
+                }
+            }
+        }
+        if self.placeholders.is_empty() {
+            self.replaced.clear();
+        }
+    }
+
+    /// Das Element `element` tritt an die Stelle des Platzhalters
+    /// `placeholder`: im Stapel, in der Liste aktiver
+    /// Formatierungselemente, in den Zeigern auf `head` und `form` und in
+    /// den Umleitungen.
+    fn replace_placeholder(&mut self, placeholder: NodeId, element: NodeId) {
+        while let Some(index) = self.open_position(placeholder) {
+            self.replace_open_at(index, element);
+        }
+        while let Some(index) = self.formatting_index(placeholder)
+            && let Some(Formatting::Element { tag, .. }) = self.formatting.get(index).cloned()
+        {
+            self.formatting_replace(index, Formatting::Element { node: element, tag });
+        }
+        if self.head == Some(placeholder) {
+            self.head = Some(element);
+        }
+        if self.form == Some(placeholder) {
+            self.form = Some(element);
+        }
+        if let Some(location) = self.redirects.remove(&placeholder) {
+            self.redirects.insert(element, location);
+        }
+        for location in self.redirects.values_mut() {
+            if location.parent == placeholder {
+                location.parent = element;
+            }
+            if location.before == Some(placeholder) {
+                location.before = Some(element);
+            }
+        }
+        self.replaced.insert(placeholder, element);
     }
 
     /// „Insert an HTML element“

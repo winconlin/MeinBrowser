@@ -390,7 +390,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 158 | 3.285 von 4.030 | 81,5 % |
+| `custom-elements` | 194 | 159 | 3.302 von 4.032 | 81,8 % |
 | `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
 | `dom/nodes` | 390 | 372 | 10.174 von 11.384 | 89,3 % |
 | `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
@@ -401,14 +401,14 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/semantics/forms` | 508 | 484 | 3.570 von 5.026 | 71,0 % |
 | `html/semantics/scripting-1` | 504 | 417 | 1.948 von 3.308 | 58,8 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 31 | 48 von 119 | 40,3 % |
-| `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 268 von 354 | 75,7 % |
+| `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 269 von 354 | 75,9 % |
 | `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
-| `shadow-dom` | 298 | 272 | 9.164 von 9.722 | 94,2 % |
+| `shadow-dom` | 298 | 273 | 9.163 von 9.723 | 94,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.068 | 1.231.857 von 1.242.068 | 99,1 % |
+| **alle** | 3.559 | 3.070 | 1.231.874 von 1.242.071 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -585,6 +585,42 @@ synchronen Anlegen im Parser (22c-2b) als solche an
 und `setHTMLUnsafe-CEReactions.html` ganz, keine Datei weniger. Ohne
 `encoding` und die Reflexionstests bestehen nach 22c-2a 31.623 von
 40.902 Untertests (77,3 %).
+
+Seit 22c-2b legt der HTML-Parser Custom Elements mit Definition selbst
+an, synchron mit ihrem Konstruktor, und `document.write()`, `open()` und
+`close()` werfen währenddessen (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#custom-elements-22c)). In
+`custom-elements/` bestehen jetzt 3.302 von 4.032 Untertests, Harness OK
+in 159 Dateien; 9 Dateien bestehen mehr, keine weniger. Ganz bestehen
+`parser-constructs-custom-element-synchronously.html`,
+`parser-constructs-custom-element-in-document-write.html`,
+`parser-fallsback-to-unknown-element.html`,
+`parser-sets-attributes-and-children.html`,
+`parser-uses-constructed-element.html` (vorher ERROR) und
+`reactions/ShadowRoot.html`, außerhalb
+`opening-the-input-stream/custom-element.window.js`. Die beiden
+`throw-on-dynamic-markup-insertion-counter-*.html` bestehen je 2 von 11
+statt keinem Fall; der dritte wartet weiter auf `window.open`.
+`microtasks-and-constructors.html` (1 von 5) und die beiden
+`parser-sets-attributes-after-*-constructor.html` (ERROR) brauchen
+`MutationObserver`, `parser-custom-element-in-foreign-content.html` die
+Schnittstelle `SVGElement` und der letzte Fall von
+`parser-uses-registry-of-owner-document.html` (9 von 10)
+`XMLHttpRequest`. Die Fassungen für den XML-Parser laden ihre Seiten
+über `URL.createObjectURL()`, das es noch nicht gibt; synchron legt der
+XML-Parser Custom Elements ohnehin noch nicht an.
+`declarative-with-disabled-shadow.html` endet mit Harness OK statt
+ERROR, besteht aber nicht: Der Parser hängt den deklarativen Shadow Root
+an, obwohl die Definition *disable shadow* setzt.
+`slotchange-customelements.html` besteht nicht mehr (0 von 1 statt 1 von
+1): Der Parser fügt die Kinder jetzt in Hosts ein, die ihren Slot schon
+im Konstruktor oder im `connectedCallback` bekamen. Den Slot meldet er
+ohne Skript, und `slotchange` kommt erst im Checkpoint nach dem nächsten
+Skript; der Standard verlangt einen Microtask-Checkpoint vor dem Skript
+(*tree construction*, „text“, `</script>`). Diese Abweichung aus 22b-1
+bleibt vorerst, der Test `slots_filled_by_the_parser_signal_after_the_next_script`
+hält sie fest. Ohne `encoding` und die Reflexionstests bestehen nach
+22c-2b 31.640 von 40.905 Untertests (77,3 %).
 
 Seit 21d liest der XML-Parser Frames und Seiten aus `.xml`, `.xhtml`,
 `.xht` und `.svg`, und Skripte in XHTML laufen. Der Läufer nimmt darum

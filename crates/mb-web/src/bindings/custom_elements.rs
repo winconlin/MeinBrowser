@@ -55,11 +55,20 @@
 //! [CEReactions]. Elemente des Parsers kommen so an seiner nächsten Pause
 //! dran, in einer eigenen *element queue* ([`run_post_connection`]).
 //!
-//! Abweichung bis 22c-2b: Der Parser legt Custom Elements noch nicht selbst
-//! an (*will execute script*); ihre Upgrades und Rückrufe kommen an seiner
-//! nächsten Pause. `formAssociated` und die Formular-Rückrufe liest
-//! `define()`, wie der Standard es vorschreibt, gebraucht werden sie erst
-//! mit 22d.
+//! Der HTML-Parser legt ein Custom Element mit Definition synchron an
+//! (*create an element for a token*, *will execute script*): Er hält nach
+//! dem Token an ([`mb_html::PendingElement`]), dann entsteht das Element
+//! mit dem Konstruktor und den Attributen des Tokens
+//! ([`create_parser_element`]) und kommt an seinen Platz
+//! ([`insert_parser_element`]), jedes Mal mit einer eigenen *element
+//! queue*. Solange das läuft, wirft `document.write()`
+//! (*throw-on-dynamic-markup-insertion counter*, [`count_dynamic_markup`]).
+//! Den Microtask-Checkpoint davor macht die Ereignisschleife. Wo der Parser
+//! ein Element ohne Konstruktor anlegt (siehe `mb_html::tree_builder`),
+//! kommt das Upgrade beim Einfügen ins Dokument.
+//!
+//! `formAssociated` und die Formular-Rückrufe liest `define()`, wie der
+//! Standard es vorschreibt, gebraucht werden sie erst mit 22d.
 //!
 //! Abweichung wie die WPT: `define()` liest `connectedMoveCallback` nicht.
 //! Der Standard liest ihn immer, `CustomElementRegistry.html` erwartet ihn
@@ -71,7 +80,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use mb_base::DomString;
-use mb_dom::{CustomElementEvent, CustomElementState, DomError, Namespace, NodeId};
+use mb_dom::{CustomElementEvent, CustomElementState, Document, DomError, Namespace, NodeId};
+use mb_html::PendingElement;
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Behaviour, Builtin, BuiltinCall};
 use mb_js::compare::same_value;
@@ -212,6 +222,9 @@ pub(crate) struct CustomElements {
     /// *active custom element constructor map*: Konstruktor und das
     /// Dokument seiner Registry.
     active: Vec<(Persistent, NodeId)>,
+    /// *throw-on-dynamic-markup-insertion counter* je Dokument, das einen
+    /// über null hat.
+    dynamic_markup: BTreeMap<NodeId, usize>,
 }
 
 impl CustomElements {
@@ -800,22 +813,160 @@ pub(crate) fn run_post_connection(
     if host.document.borrow().has_custom_element_events() {
         host.custom_elements.borrow_mut().stack.push(Vec::new());
         let result = enqueue_tree_reactions(agent, scope, host);
-        let mut queue = pop_queue(host);
+        let queue = pop_queue(host);
         if let Err(abrupt) = result {
             discard(host, queue);
             return Err(abrupt);
         }
-        while !queue.is_empty() {
-            host.custom_elements.borrow_mut().stack.push(Vec::new());
-            let result = invoke_reactions(agent, host, queue);
-            queue = pop_queue(host);
-            if let Err(abrupt) = result {
-                discard(host, queue);
-                return Err(abrupt);
-            }
-        }
+        invoke_queue(agent, host, queue)?;
     }
     inserted::run_post_connection(agent, scope, host)
+}
+
+/// Arbeitet eine *element queue* außerhalb eines Bindings ab. Während ihre
+/// Reaktionen laufen, liegt eine weitere auf dem Stapel, damit Rückrufe,
+/// die ein Upgrade einreiht, nicht in die *backup element queue* kommen
+/// ([`run_post_connection`]); was dort landet, kommt danach dran.
+fn invoke_queue(
+    agent: &mut Agent,
+    host: &Rc<WindowHost>,
+    mut queue: Vec<NodeId>,
+) -> Completion<()> {
+    while !queue.is_empty() {
+        host.custom_elements.borrow_mut().stack.push(Vec::new());
+        let result = invoke_reactions(agent, host, queue);
+        queue = pop_queue(host);
+        if let Err(abrupt) = result {
+            discard(host, queue);
+            return Err(abrupt);
+        }
+    }
+    Ok(())
+}
+
+// Der HTML-Parser
+
+/// *create an element for a token* (HTML, Abschnitt 13.2.6.1) für ein
+/// Element mit *will execute script*, ohne den Zähler und den
+/// Microtask-Checkpoint davor: in einer eigenen *element queue* das
+/// Element in `pending.document` mit dem Konstruktor (*create an element*
+/// mit *synchronous custom elements flag*), dann die Attribute des Tokens,
+/// dann die Reaktionen der Queue, etwa `attributeChangedCallback`. Ein
+/// Konstruktor, der wirft, ergibt wie bei `createElement()` ein
+/// `HTMLUnknownElement` (oder ein Element ohne Upgrade); abbrechen kann es
+/// nur an Speicher oder Quote.
+pub(crate) fn create_parser_element(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    pending: &PendingElement,
+) -> Completion<NodeId> {
+    // Was mb-dom vorher meldete, gehört nicht in die neue Queue.
+    enqueue_tree_reactions(agent, scope, host)?;
+    host.custom_elements.borrow_mut().stack.push(Vec::new());
+    let result = create_with_attributes(agent, scope, host, pending);
+    let queue = pop_queue(host);
+    match result {
+        Ok(element) => {
+            invoke_queue(agent, host, queue)?;
+            Ok(element)
+        }
+        Err(abrupt) => {
+            discard(host, queue);
+            Err(abrupt)
+        }
+    }
+}
+
+/// Das Element von [`create_parser_element`] mit seinen Attributen; ihre
+/// Reaktionen kommen in die oberste Queue. Ein NotSupportedError, weil
+/// der Konstruktor kein passendes Element gab, entsteht im Realm des
+/// Dokuments.
+fn create_with_attributes(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    pending: &PendingElement,
+) -> Completion<NodeId> {
+    let realm = host.realm_of_document(pending.document);
+    let element = create_element_node(
+        agent,
+        scope,
+        host,
+        realm,
+        pending.document,
+        Some(Namespace::Html),
+        None,
+        pending.local_name.clone(),
+        pending.is.clone(),
+    )?;
+    let units = pending
+        .attributes
+        .iter()
+        .map(|attribute| mb_dom::attribute_units(attribute).saturating_add(mb_dom::ATTRIBUTE_UNITS))
+        .fold(0, usize::saturating_add);
+    host.charge_dom_bytes(u64::try_from(units).unwrap_or(u64::MAX).saturating_mul(2))?;
+    {
+        let mut document = host.document.borrow_mut();
+        for attribute in &pending.attributes {
+            document.append_attribute(element, attribute.clone());
+        }
+    }
+    enqueue_tree_reactions(agent, scope, host)?;
+    Ok(element)
+}
+
+/// *insert an element at the adjusted insertion location* für ein Element
+/// aus [`create_parser_element`]: `place` setzt es im Parser ein
+/// ([`mb_html::DocumentParser::place_custom_element`]); die Reaktionen,
+/// die das Einfügen auslöst (`connectedCallback`), laufen in einer eigenen
+/// *element queue* gleich danach, bevor das Markup danach im Dokument
+/// steht.
+pub(crate) fn insert_parser_element(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    place: impl FnOnce(&mut Document),
+) -> Completion<()> {
+    host.custom_elements.borrow_mut().stack.push(Vec::new());
+    place(&mut host.document.borrow_mut());
+    let result = enqueue_tree_reactions(agent, scope, host);
+    let queue = pop_queue(host);
+    if let Err(abrupt) = result {
+        discard(host, queue);
+        return Err(abrupt);
+    }
+    invoke_queue(agent, host, queue)
+}
+
+/// Zählt den *throw-on-dynamic-markup-insertion counter* des Dokuments
+/// von `pending` und, wenn es ein anderes ist, den des Dokuments des
+/// Parsers hoch (`up`) oder wieder herunter (*create an element for a
+/// token* mit *will execute script*).
+pub(crate) fn count_dynamic_markup(host: &WindowHost, pending: &PendingElement, up: bool) {
+    let parser_document =
+        (pending.parser_document != pending.document).then_some(pending.parser_document);
+    let mut custom = host.custom_elements.borrow_mut();
+    for document in std::iter::once(pending.document).chain(parser_document) {
+        let count = custom.dynamic_markup.entry(document).or_default();
+        *count = if up {
+            count.saturating_add(1)
+        } else {
+            count.saturating_sub(1)
+        };
+        if *count == 0 {
+            custom.dynamic_markup.remove(&document);
+        }
+    }
+}
+
+/// Ob der *throw-on-dynamic-markup-insertion counter* von `document` über
+/// null steht; dann werfen `open()`, `close()` und `write()`.
+pub(crate) fn throws_on_dynamic_markup(host: &WindowHost, document: NodeId) -> bool {
+    host.custom_elements
+        .borrow()
+        .dynamic_markup
+        .contains_key(&document)
 }
 
 // Upgrade und Konstruktion
@@ -1099,6 +1250,30 @@ pub(crate) fn create_element<'s>(
     local_name: DomString,
     is: Option<DomString>,
 ) -> Completion<Local<'s>> {
+    let node = create_element_node(
+        agent, scope, host, call.realm, document, namespace, prefix, local_name, is,
+    )?;
+    wrap(agent, scope, host, node)
+}
+
+/// *create an element* mit *synchronous custom elements flag* für
+/// [`create_element`] und den Parser ([`create_parser_element`]). Ein
+/// NotSupportedError, weil der Konstruktor kein passendes Element gab,
+/// entsteht in `realm`, dem Realm des Aufrufers. Scheitert der Konstruktor
+/// eines autonomen Custom Element, bekommt das Ersatzelement gleich seinen
+/// Wrapper als `HTMLUnknownElement`.
+#[allow(clippy::too_many_arguments)]
+fn create_element_node(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &Rc<WindowHost>,
+    realm: RealmId,
+    document: NodeId,
+    namespace: Option<Namespace>,
+    prefix: Option<DomString>,
+    local_name: DomString,
+    is: Option<DomString>,
+) -> Completion<NodeId> {
     let found =
         host.custom_elements
             .borrow()
@@ -1111,7 +1286,7 @@ pub(crate) fn create_element<'s>(
         });
         // Mit dem Fragment eines `template`.
         host.charge_growth()?;
-        return wrap(agent, scope, host, node);
+        return Ok(node);
     };
     let (autonomous, constructor) = {
         let custom = host.custom_elements.borrow();
@@ -1123,7 +1298,7 @@ pub(crate) fn create_element<'s>(
             local(agent, scope, &found.constructor),
         )
     };
-    let realm = function_realm(agent, constructor, call.realm);
+    let constructor_realm = function_realm(agent, constructor, realm);
     if !autonomous {
         // Ein *customized built-in element*: das Element mit seiner
         // Schnittstelle, dann gleich das Upgrade.
@@ -1136,55 +1311,55 @@ pub(crate) fn create_element<'s>(
         match upgrade(agent, scope, host, node, definition) {
             Ok(()) => {}
             Err(Abrupt::Throw) => {
-                report_exception(agent, scope, host, realm)?;
+                report_exception(agent, scope, host, constructor_realm)?;
                 host.document
                     .borrow_mut()
                     .set_custom_element_state(node, CustomElementState::Failed);
             }
             Err(abrupt) => return Err(abrupt),
         }
-        return wrap(agent, scope, host, node);
+        return Ok(node);
     }
     let previous = set_active(agent, host, constructor, document);
     let result = construct_autonomous(
         agent,
         scope,
-        call,
         host,
         constructor,
-        realm,
+        (constructor_realm, realm),
         (document, &local_name, prefix.as_ref()),
     );
     restore_active(agent, host, constructor, previous);
     match result {
         Ok(element) => Ok(element),
         Err(Abrupt::Throw) => {
-            report_exception(agent, scope, host, realm)?;
+            report_exception(agent, scope, host, constructor_realm)?;
             let node = host.document.borrow_mut().in_document(document, |store| {
                 let node = store.create_element_ns(namespace, prefix, local_name, Vec::new());
                 store.set_custom_element_state(node, CustomElementState::Failed);
                 node
             });
             host.charge_growth()?;
-            wrap_as(agent, scope, host, node, &HTML_UNKNOWN_ELEMENT)
+            wrap_as(agent, scope, host, node, &HTML_UNKNOWN_ELEMENT)?;
+            Ok(node)
         }
         Err(abrupt) => Err(abrupt),
     }
 }
 
-/// *create an element*, Schritt 6.1: `C` konstruieren und prüfen, ob das
-/// Ergebnis ein neues, leeres Element von `document` mit dem Namen
-/// `local_name` ist; dann bekommt es das Präfix.
-fn construct_autonomous<'s>(
+/// *create an element*, Schritt 6.1: `C` im Realm `constructor_realm`
+/// konstruieren und prüfen, ob das Ergebnis ein neues, leeres Element von
+/// `document` mit dem Namen `local_name` ist; dann bekommt es das Präfix.
+/// Ein NotSupportedError entsteht in `caller_realm`.
+fn construct_autonomous(
     agent: &mut Agent,
-    scope: &'s Scope,
-    call: &BuiltinCall<'_, '_>,
+    scope: &Scope,
     host: &Rc<WindowHost>,
     constructor: Local<'_>,
-    realm: RealmId,
+    (constructor_realm, caller_realm): (RealmId, RealmId),
     (document, local_name, prefix): (NodeId, &DomString, Option<&DomString>),
-) -> Completion<Local<'s>> {
-    let result = construct_callback(agent, scope, host, realm, constructor)?;
+) -> Completion<NodeId> {
+    let result = construct_callback(agent, scope, host, constructor_realm, constructor)?;
     let Some(element) = node_of(agent, scope, result) else {
         return Err(throw_type_error(agent));
     };
@@ -1202,14 +1377,14 @@ fn construct_autonomous<'s>(
         return Err(not_supported(
             agent,
             scope,
-            call.realm,
+            caller_realm,
             "Der Konstruktor gab kein neues, leeres Element mit diesem Namen.",
         ));
     }
     let mut store = host.document.borrow_mut();
     store.set_element_prefix(element, prefix.cloned());
     store.set_is_value(element, None);
-    Ok(result)
+    Ok(element)
 }
 
 /// Ob die Definition eines Elements einen Shadow Root verbietet
@@ -1442,11 +1617,14 @@ fn define<'s>(
         found.running = false;
     }
     let read = read?;
-    // Schritte 15 und 16: Die Definition bleibt, solange die Seite lebt.
-    let bytes = read.observed_attributes.iter().map(DomString::len).fold(
-        name.len().saturating_add(local_name.len()),
-        usize::saturating_add,
-    );
+    // Schritte 15 und 16: Die Definition bleibt, solange die Seite lebt,
+    // ihre Namen zweimal: hier und im Spiegel für den Parser.
+    let names = name.len().saturating_add(local_name.len());
+    let bytes = read
+        .observed_attributes
+        .iter()
+        .map(DomString::len)
+        .fold(names.saturating_mul(2), usize::saturating_add);
     let bytes = u64::try_from(bytes)
         .unwrap_or(u64::MAX)
         .saturating_mul(2)
@@ -1478,7 +1656,11 @@ fn define<'s>(
             .insert(name.clone(), index);
         index
     };
-    host.document.borrow_mut().watch_custom_elements();
+    {
+        let mut document = host.document.borrow_mut();
+        document.watch_custom_elements();
+        document.add_custom_element_definition(registry, name.clone(), local_name.clone());
+    }
     // Schritt 17: *upgrade particular elements within a document*.
     let candidates = {
         let document = host.document.borrow();

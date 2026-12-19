@@ -523,6 +523,52 @@ impl Scripts {
         self.run_host_steps(custom_elements::run_post_connection);
     }
 
+    /// Die Custom Elements, die der Parser an dieser Pause anlegen lassen
+    /// will ([`DocumentParser::pending_custom_element`]), außerhalb von
+    /// JavaScript und mit einer eigenen Quote wie
+    /// [`Scripts::run_post_connection`]. Für jedes (*create an element for
+    /// a token* mit *will execute script*): Der Zähler
+    /// *throw-on-dynamic-markup-insertion* steigt, ein Microtask-Checkpoint
+    /// läuft, weil kein Skript läuft, dann entsteht das Element mit
+    /// Konstruktor und Attributen, der Zähler sinkt, und es kommt an seinen
+    /// Platz. Was so nicht entsteht, weil die Quote oder der Speicher
+    /// ausgeht, setzt der Parser ohne Konstruktor ein.
+    pub(crate) fn create_parser_elements(&mut self, parser: &mut DocumentParser) {
+        if parser.pending_custom_element().is_none() {
+            return;
+        }
+        if !self.stopped {
+            self.host.skip_parser_nodes();
+            self.start_budget();
+            self.apply_parsed_handlers();
+        }
+        while !self.stopped
+            && let Some(pending) = parser.pending_custom_element().cloned()
+        {
+            custom_elements::count_dynamic_markup(&self.host, &pending, true);
+            self.checkpoint();
+            let mut created = None;
+            self.run_host_steps(|agent, scope, host| {
+                created = Some(custom_elements::create_parser_element(
+                    agent, scope, host, &pending,
+                )?);
+                Ok(())
+            });
+            custom_elements::count_dynamic_markup(&self.host, &pending, false);
+            let Some(element) = created else {
+                break;
+            };
+            self.run_host_steps(|agent, scope, host| {
+                custom_elements::insert_parser_element(agent, scope, host, |document| {
+                    parser.place_custom_element(document, Some(element));
+                })
+            });
+        }
+        parser.place_custom_elements(&mut self.host.document.borrow_mut());
+        // Der Parser der Seite hat seine eigene Grenze.
+        parser.take_growth();
+    }
+
     /// Die Zeit der Seite in Millisekunden seit dem Zeitursprung.
     pub(crate) fn now(&self) -> f64 {
         self.host.now()

@@ -1096,10 +1096,12 @@ fn adopt_node<'s>(
     }
 }
 
-/// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument.
-/// Einen Parser gibt es nur für Dokumente mit Fenster, auch einem, das
-/// seinen Browsing-Kontext verlor; an den anderen werfen sie
-/// *NotSupportedError*. Sonst das Fenster des Dokuments.
+/// Ein *InvalidStateError* für die Einfügemethoden an einem XML-Dokument
+/// und solange der Parser ein Custom Element anlegt
+/// (*throw-on-dynamic-markup-insertion counter*). Einen Parser gibt es nur
+/// für Dokumente mit Fenster, auch einem, das seinen Browsing-Kontext
+/// verlor; an den anderen werfen sie *NotSupportedError*. Sonst das
+/// Fenster des Dokuments.
 fn require_html(
     agent: &mut Agent,
     scope: &Scope,
@@ -1114,6 +1116,15 @@ fn require_html(
             call.realm,
             "InvalidStateError",
             "Ein XML-Dokument kann nicht geschrieben werden.",
+        ));
+    }
+    if custom_elements::throws_on_dynamic_markup(host, this) {
+        return Err(throw_dom_exception(
+            agent,
+            scope,
+            call.realm,
+            "InvalidStateError",
+            "Der Parser legt gerade ein Custom Element an.",
         ));
     }
     let Some(window) = host.window_of_document(this) else {
@@ -1185,10 +1196,9 @@ fn writeln<'s>(
 }
 
 /// *document write steps*: Die Argumente werden zu einem String
-/// zusammengesetzt, in einem XML-Dokument wirft das einen
-/// *InvalidStateError*, sonst schreibt der Parser ([`parser::write`]). Den
-/// Zähler *throw-on-dynamic-markup-insertion* erhöhen nur Custom Elements,
-/// die es noch nicht gibt.
+/// zusammengesetzt, in einem XML-Dokument und solange der Parser ein Custom
+/// Element anlegt wirft das einen *InvalidStateError* ([`require_html`]),
+/// sonst schreibt der Parser ([`parser::write`]).
 fn document_write<'s>(
     agent: &mut Agent,
     scope: &'s Scope,
