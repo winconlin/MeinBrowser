@@ -355,51 +355,58 @@ impl Document {
     ///
     /// Shadow Trees ziehen mit ihrem Host um (*shadow-including inclusive
     /// descendants*). Ein Template-Inhalt ist kein Nachkomme und bekommt
-    /// sein Dokument in den *adopting steps* des Templates. Verschachtelte
-    /// Inhalte kommen
-    /// auf eine Arbeitsliste statt in eine Rekursion, damit die Tiefe der
+    /// sein Dokument in den *adopting steps* des Templates, also gleich nach
+    /// dem Template und vor dessen Nachfolgern; das bestimmt die Reihenfolge
+    /// von `adoptedCallback`. Verschachtelte Inhalte kommen auf einen
+    /// Arbeitsstapel statt in eine Rekursion, damit die Tiefe der
     /// Verschachtelung den Stapel nicht wachsen lässt.
     pub(crate) fn adopt_detached(&mut self, node: NodeId, document: NodeId) {
-        let mut pending = vec![(node, self.document_of(document))];
-        while let Some((root, document)) = pending.pop() {
-            if self.node_document(root) == Some(document) {
+        let document = self.document_of(document);
+        let mut stack = Vec::new();
+        self.begin_adoption(&mut stack, node, document);
+        while let Some(adoption) = stack.last_mut() {
+            let Some(descendant) = adoption.next else {
+                stack.pop();
                 continue;
+            };
+            let (document, old_document) = (adoption.document, adoption.old_document);
+            adoption.next = self.following_shadow_including(descendant, adoption.root);
+            self.visit(1);
+            self.set_owner(descendant, document);
+            let attrs: Vec<NodeId> = self.attr_nodes_of(descendant).collect();
+            for attr in attrs {
+                self.set_owner(attr, document);
             }
-            // Sammlungen unter `root` fragen je nach Dokument anders.
-            self.tree_version = self.tree_version.wrapping_add(1);
-            // `adoptedCallback` bekommt das alte Dokument.
-            let old_document = self
-                .watch_custom_elements
-                .then(|| self.node_document(root))
-                .flatten();
-            // Erst alle Dokumente setzen, dann die *adopting steps*.
-            let mut templates = Vec::new();
-            let mut current = Some(root);
-            while let Some(descendant) = current {
-                self.visit(1);
-                self.set_owner(descendant, document);
-                if let Some(old_document) = old_document {
-                    self.note_adopted_custom_element(descendant, old_document, document);
-                }
-                let attrs: Vec<NodeId> = self.attr_nodes_of(descendant).collect();
-                for attr in attrs {
-                    self.set_owner(attr, document);
-                }
-                if let Some(contents) = self.template_contents(descendant) {
-                    templates.push(contents);
-                }
-                current = self.following_shadow_including(descendant, root);
+            if let Some(old_document) = old_document {
+                self.note_adopted_custom_element(descendant, old_document, document);
             }
-            if !templates.is_empty() {
+            // Die *adopting steps* eines `template` übernehmen seinen Inhalt.
+            if let Some(contents) = self.template_contents(descendant) {
                 let owner = self.template_contents_owner(document);
-                pending.extend(
-                    templates
-                        .into_iter()
-                        .rev()
-                        .map(|contents| (contents, owner)),
-                );
+                self.begin_adoption(&mut stack, contents, owner);
             }
         }
+    }
+
+    /// Legt das Übernehmen von `root` nach `document` auf den Stapel, wenn
+    /// `root` noch zu einem anderen Dokument gehört.
+    fn begin_adoption(&mut self, stack: &mut Vec<Adoption>, root: NodeId, document: NodeId) {
+        if self.node_document(root) == Some(document) {
+            return;
+        }
+        // Sammlungen unter `root` fragen je nach Dokument anders.
+        self.tree_version = self.tree_version.wrapping_add(1);
+        // `adoptedCallback` bekommt das alte Dokument.
+        let old_document = self
+            .watch_custom_elements
+            .then(|| self.node_document(root))
+            .flatten();
+        stack.push(Adoption {
+            root,
+            document,
+            old_document,
+            next: Some(root),
+        });
     }
 
     fn set_owner(&mut self, node: NodeId, document: NodeId) {
@@ -409,6 +416,16 @@ impl Document {
             *owner = document.index;
         }
     }
+}
+
+/// Ein Baum, den [`Document::adopt_detached`] gerade übernimmt: seine
+/// Wurzel, das neue und (nur mit Custom Elements) das alte Dokument und der
+/// nächste Knoten in *shadow-including tree order*.
+struct Adoption {
+    root: NodeId,
+    document: NodeId,
+    old_document: Option<NodeId>,
+    next: Option<NodeId>,
 }
 
 #[cfg(test)]
