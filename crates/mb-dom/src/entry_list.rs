@@ -12,11 +12,16 @@
 //! Das Ereignis `formdata` mit einem `FormData` aus dieser Liste feuert
 //! mb-web (`bindings/form_data.rs`), denn es braucht Skripte.
 //!
-//! Was noch fehlt: formularzugeordnete Custom Elements und der harte
-//! Zeilenumbruch eines `textarea` mit `wrap=hard`.
+//! Ein formularzugeordnetes Custom Element gibt seinen Wert aus
+//! `setFormValue()` (*entry construction algorithm*): die Einträge eines
+//! `FormData` ohne Rücksicht auf `name`, sonst mit `name` einen Eintrag mit
+//! Text oder Datei, ohne Wert keinen.
+//!
+//! Was noch fehlt: der harte Zeilenumbruch eines `textarea` mit `wrap=hard`.
 
 use mb_base::DomString;
 
+use crate::form_associated::{FormValue, entry_units, file_name_units};
 use crate::input::InputKind;
 use crate::node_api::{Tally, UNITS_PER_NODE};
 use crate::{Document, NodeId};
@@ -87,11 +92,41 @@ impl Document {
             if self.skipped_field(field, submitter, &mut tally)? {
                 continue;
             }
-            let kind = self.input_kind(field);
             let name = self
                 .element(field)
                 .and_then(|data| data.attribute("name"))
                 .filter(|name| !name.is_empty());
+            if self.is_form_associated_custom_element(field) {
+                match self.form_value(field) {
+                    Some(FormValue::Entries(list)) => {
+                        for found in list {
+                            size.take(entry_units(found), &mut tally)?;
+                            entries.push(found.clone());
+                        }
+                    }
+                    Some(FormValue::Text(text)) => {
+                        if let Some(name) = name {
+                            size.take(name.len().saturating_add(text.len()), &mut tally)?;
+                            entries.push(Entry::text(name.to_string_lossy(), text));
+                        }
+                    }
+                    Some(FormValue::File(file)) => {
+                        if let Some(name) = name {
+                            size.take(
+                                name.len().saturating_add(file_name_units(file)),
+                                &mut tally,
+                            )?;
+                            entries.push(Entry {
+                                name: name.to_string_lossy(),
+                                value: EntryValue::File(file.clone()),
+                            });
+                        }
+                    }
+                    None => {}
+                }
+                continue;
+            }
+            let kind = self.input_kind(field);
             if kind == Some(InputKind::Image) {
                 // Nur die Schaltfläche, die absendet, und ihre Koordinate.
                 let prefix = name.map_or_else(String::new, |name| {

@@ -515,6 +515,17 @@ mod tests {
              NotSupportedError,0"
         );
 
+        // Formularzugeordnete Custom Elements: Besitzer beim Parsen,
+        // `setFormValue()` in `FormData`, `form`, `labels`, Abschalten über
+        // das `fieldset`, `reset()`, Entfernen und Einträge aus einem
+        // `FormData` (Schritt 22d-2a).
+        let mut page = seed("form-associated");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "a:f,w,true,1,2,d:true,true,false,d:false,r,a:null,null,a:f,x"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes

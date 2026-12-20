@@ -384,13 +384,13 @@ Erfolge, neue und fehlende Dateien; tauschen in einer Datei ein
 bestandener und ein gescheiterter Untertest die Rollen, sieht er das
 nicht. Zwei Läufe ergeben dieselbe Datei.
 
-### Stand am 19.12.2026
+### Stand am 20.12.2026
 
 | Bereich | Dateien | Harness OK | Untertests bestanden | Anteil |
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 178 | 3.425 von 4.172 | 82,0 % |
+| `custom-elements` | 194 | 179 | 3.491 von 4.172 | 83,6 % |
 | `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
 | `dom/nodes` | 390 | 372 | 10.174 von 11.384 | 89,3 % |
 | `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
@@ -402,13 +402,13 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `html/semantics/scripting-1` | 504 | 417 | 1.948 von 3.308 | 58,8 % |
 | `html/semantics/selectors/pseudo-classes` | 32 | 31 | 48 von 119 | 40,3 % |
 | `html/webappapis/dynamic-markup-insertion` | 159 | 149 | 269 von 354 | 75,9 % |
-| `html/webappapis/scripting` | 113 | 83 | 198 von 307 | 64,4 % |
+| `html/webappapis/scripting` | 113 | 83 | 199 von 307 | 64,8 % |
 | `html/webappapis/timers` | 16 | 15 | 22 von 25 | 88,0 % |
 | `shadow-dom` | 298 | 275 | 9.166 von 9.724 | 94,2 % |
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.090 | 1.232.000 von 1.242.044 | 99,1 % |
+| **alle** | 3.559 | 3.091 | 1.232.067 von 1.242.044 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -621,6 +621,31 @@ vorher. Bestanden hat sie nie, denn alle Fälle erwarten den Zeichensatz
 aus `resources/text-plain-charset.py`, und Python führt der Läufer nicht
 aus. Ohne `encoding` und die Reflexionstests bestehen nach 22d-1 31.766
 von 41.046 Untertests (77,3 %).
+
+Seit 22d-2a gibt es formularzugeordnete Custom Elements (siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#formularzugeordnete-custom-elements-22d-2a)).
+In `custom-elements/` bestehen jetzt 3.491 von 4.172 Untertests, Harness
+OK in 179 Dateien. Ganz bestehen in `form-associated/` jetzt
+`ElementInternals-form.html`,
+`ElementInternals-setFormValue-nullish-value.html`, die drei
+`fieldset-elements*.html`, `focusability.html`,
+`form-associated-callback.html`, `form-disabled-callback.html` (vorher
+ERROR), `form-disabled-legend.html`, `form-elements-namedItem.html` und
+`form-reset-callback.html`, dazu
+`compile-event-handler-lexical-scopes-form-owner.html` in
+`html/webappapis/scripting/` (4 statt 3 von 4).
+`ElementInternals-setFormValue.html` besteht 31 statt 1 von 55; die
+übrigen 24 Fälle schicken `multipart/form-data` an
+`echo-content-escaped.py`, und Python führt der Läufer nicht aus.
+`ElementInternals-labels.html` besteht 2 von 3, weil `label` noch kein
+Aktivierungsverhalten hat; `label-delegatesFocus.html` klickt über
+testdriver. `ElementInternals-validation.html` (0 von 14),
+`ElementInternals-setValidity-normalize-newlines.html` und
+`ElementInternals-NotSupportedError.html` brauchen die Gültigkeit aus
+22d-2b. `ElementInternals-target-element-is-held-strongly.html` bricht
+wie `custom-state-set-strong-ref.html` in `garbageCollect()` ab. Keine
+Datei endet schlechter. Ohne `encoding` und die Reflexionstests bestehen
+nach 22d-2a 31.833 von 41.046 Untertests (77,5 %).
 
 Seit 22c-2b legt der HTML-Parser Custom Elements mit Definition selbst
 an, synchron mit ihrem Konstruktor, und `document.write()`, `open()` und

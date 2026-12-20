@@ -726,12 +726,14 @@ impl Scripts {
     /// Slots, die ohne Skript gemeldet wurden, etwa beim Parsen in einen
     /// Host: Die Mikroaufgabe für `slotchange` kommt jetzt in die
     /// Warteschlange. Skripte reihen sie gleich nach ihrer Änderung ein
-    /// und bezahlen die Zuordnung dabei; was jetzt noch gezählt ist, hat
-    /// der Parser mit seiner Arbeitsgrenze bezahlt.
+    /// und bezahlen die Zuordnung dabei; was jetzt noch gezählt ist, auch
+    /// für formularzugeordnete Custom Elements, hat der Parser mit seiner
+    /// Arbeitsgrenze bezahlt.
     fn queue_unscripted_slot_changes(&mut self) {
         let first = {
             let mut document = self.host.document.borrow_mut();
             document.take_slot_work();
+            document.take_form_associated_work();
             document.queue_mutation_observer_microtask()
         };
         let Some(slot) = first else {

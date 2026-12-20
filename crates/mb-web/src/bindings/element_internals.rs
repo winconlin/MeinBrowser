@@ -1,7 +1,7 @@
 //! `attachInternals()`, `ElementInternals` und `CustomStateSet` (HTML
 //! Standard, Abschnitte *Element internals* und *Custom state
-//! pseudo-class*) ohne die Mitglieder für Formulare, die mit 22d-2 kommen,
-//! dazu ARIAMixin an `ElementInternals` (WAI-ARIA):
+//! pseudo-class*) ohne die Mitglieder für die Gültigkeit, die mit 22d-2b
+//! kommen, dazu ARIAMixin an `ElementInternals` (WAI-ARIA):
 //!
 //! ```webidl
 //! partial interface HTMLElement {
@@ -12,6 +12,11 @@
 //! interface ElementInternals {
 //!   // Shadow root access
 //!   readonly attribute ShadowRoot? shadowRoot;
+//!   // Form-associated custom elements
+//!   undefined setFormValue((File or USVString or FormData)? value,
+//!                          optional (File or USVString or FormData)? state);
+//!   readonly attribute HTMLFormElement? form;
+//!   readonly attribute NodeList labels;
 //!   // Custom state pseudo-class
 //!   [SameObject] readonly attribute CustomStateSet states;
 //! };
@@ -60,30 +65,54 @@
 //! `[]`. Die vorläufigen Attribute `ariaColIndexText`, `ariaDescription` und
 //! `ariaRowIndexText` (nur in `ElementInternals-accessibility.tentative.html`)
 //! fehlen, ebenso ARIAMixin an `Element`.
+//!
+//! Formulare (seit 22d-2a): `setFormValue()`, `form` und `labels` werfen
+//! `NotSupportedError`, wenn das Element kein formularzugeordnetes Custom
+//! Element ist (`mb_dom::form_associated`). Den Wert für das Absenden hält
+//! mb-dom: einen Text, eine Datei mit ihren Bytes oder die Einträge eines
+//! `FormData`, die Bytes jeder Datei kopiert; das zählt gegen
+//! [`crate::DOM_BYTES`], ein ersetzter Wert gibt seinen Teil zurück. Den
+//! Zustand (*state*) wandelt `setFormValue()` nur um, denn ohne
+//! Wiederherstellung von Formularen liest ihn niemand. `labels` ist dieselbe
+//! lebende Sammlung wie `labels` eines `input`, immer dasselbe Objekt.
+//!
+//! Abweichung wie die WPT und die Browser: `setFormValue()`, `form` und
+//! `labels` gehen schon im Konstruktor eines Upgrades (Zustand
+//! *precustomized*), wenn die Definition formularzugeordnet ist. Nach dem
+//! Standard ist das Element dann noch kein *custom element*; der Konstruktor
+//! von `form-disabled-callback.html` ruft aber `setFormValue()`, und der
+//! Wert soll danach abgesendet werden. Zu den Kategorien der
+//! Formularelemente gehört es erst als *custom*.
 
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
 
 use mb_base::DomString;
-use mb_dom::{CustomElementState, DomError, NodeId};
-use mb_js::agent::{Agent, Completion};
+use mb_dom::entry_list::FileEntry;
+use mb_dom::{CustomElementState, DomError, ElementFilter, FormValue, NodeId};
+use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
 use mb_js::heap::{Local, Scope};
 use mb_js::platform::{
     Attribute, Interface, SetChange, Setlike, create_frozen_array, create_set_entries, idl,
     illegal_constructor, implements, slot, throw_dom_exception, throw_type_error,
 };
+use mb_js::realm::RealmId;
 
 use super::associated::{Associated, associated, owner_of, this_associated};
+use super::collections::{self, Members};
 use super::custom_elements::internals_refusal;
 use super::element::{ELEMENT, HTML_ELEMENT};
+use super::file_api::{self, FILE};
+use super::form_data::{FORM_DATA, form_data_entries};
 use super::node::{charge_data_change, node_of, this_node, wrap, wrap_option};
 use super::{
     cell_get, cell_set, entry, interface_object, measure, new_cell, null, nullable_string,
-    to_nullable_dom_string,
+    require_arguments, to_nullable_dom_string,
 };
 use crate::script::host::{WindowHost, window_host};
+use crate::script::submission::MAX_PLANNED_BYTES;
 
 /// So viele Listen von Elementen hat ARIAMixin.
 const LISTS: usize = 7;
@@ -180,18 +209,25 @@ pub(crate) fn attach_internals<'s>(
 static INTERNALS_OBJECT: Builtin = interface_object("ElementInternals", 0, illegal_constructor);
 
 static SHADOW_ROOT_GETTER: Builtin = entry("get shadowRoot", 0, get_shadow_root);
+static FORM_GETTER: Builtin = entry("get form", 0, get_form);
+static LABELS_GETTER: Builtin = entry("get labels", 0, get_labels);
 static STATES_GETTER: Builtin = entry("get states", 0, get_states);
 
-static INTERNALS_ATTRIBUTES: [Attribute; 2] = [
+static INTERNALS_ATTRIBUTES: [Attribute; 4] = [
     Attribute::readonly("shadowRoot", &SHADOW_ROOT_GETTER),
+    Attribute::readonly("form", &FORM_GETTER),
+    Attribute::readonly("labels", &LABELS_GETTER),
     Attribute::readonly("states", &STATES_GETTER),
 ];
+
+static INTERNALS_OPERATIONS: [Builtin; 1] = [entry("setFormValue", 1, set_form_value)];
 
 static INTERNALS_MIXINS: [&[Attribute]; 1] = [&ARIA_ATTRIBUTES];
 
 /// Die Schnittstelle `ElementInternals`.
 pub(crate) static ELEMENT_INTERNALS: Interface = Interface {
     attributes: &INTERNALS_ATTRIBUTES,
+    operations: &INTERNALS_OPERATIONS,
     mixin_attributes: &INTERNALS_MIXINS,
     ..Interface::new("ElementInternals", &INTERNALS_OBJECT)
 };
@@ -213,6 +249,146 @@ fn get_shadow_root<'s>(
         })
     };
     wrap_option(agent, scope, &host, shadow)
+}
+
+// Formulare
+
+/// Wirft `NotSupportedError`, wenn `element` kein formularzugeordnetes
+/// Custom Element ist, auch nicht im Konstruktor eines Upgrades (siehe
+/// oben).
+fn require_form_associated(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    host: &WindowHost,
+    element: NodeId,
+) -> Completion<()> {
+    let allowed = {
+        let document = host.document.borrow();
+        document.has_form_associated_definition(element)
+            && matches!(
+                document.custom_element_state(element),
+                Some(CustomElementState::Precustomized | CustomElementState::Custom)
+            )
+    };
+    if allowed {
+        return Ok(());
+    }
+    Err(throw_dom_exception(
+        agent,
+        scope,
+        realm,
+        DomError::NotSupported.name(),
+        "Das Element ist kein formularzugeordnetes Custom Element.",
+    ))
+}
+
+/// `form`: der Formularbesitzer des Elements oder *null*.
+fn get_form<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    let owner = {
+        let document = host.document.borrow();
+        measure(agent, |work| document.form_owner(element, work))?
+    };
+    wrap_option(agent, scope, &host, owner)
+}
+
+/// `labels`: die `label` des Elements als lebendes `NodeList`.
+fn get_labels<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    collections::collection(
+        agent,
+        scope,
+        &host,
+        element,
+        Members::ElementNodes(ElementFilter::Labels),
+    )
+}
+
+/// Ein Wert vom Typ `(File or USVString or FormData)?` nach WebIDL.
+enum Submitted<'s> {
+    Null,
+    File(Local<'s>),
+    FormData(Local<'s>),
+    Text(Local<'s>),
+}
+
+fn submitted_argument<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    value: Local<'s>,
+) -> Completion<Submitted<'s>> {
+    let heap = agent.heap();
+    if heap.get(value).is_undefined() || heap.get(value).is_null() {
+        return Ok(Submitted::Null);
+    }
+    if implements(agent, value, &FILE) {
+        return Ok(Submitted::File(value));
+    }
+    if implements(agent, value, &FORM_DATA) {
+        return Ok(Submitted::FormData(value));
+    }
+    Ok(Submitted::Text(idl::to_usv_string(agent, scope, value)?))
+}
+
+/// `setFormValue(value, state)`
+fn set_form_value<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_arguments(agent, call, 1)?;
+    let value = call.argument(agent, scope, 0);
+    let value = submitted_argument(agent, scope, value)?;
+    // Ein fehlender Zustand und *undefined* sind dasselbe; umgewandelt wird
+    // er nur, weil die Umwandlung Skripte aufrufen kann.
+    let state = call.argument(agent, scope, 1);
+    if !agent.heap().get(state).is_undefined() {
+        submitted_argument(agent, scope, state)?;
+    }
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    let value = match value {
+        Submitted::Null => None,
+        Submitted::Text(text) => {
+            let units = idl::string_units_charged(agent, text)?;
+            Some(FormValue::Text(DomString::from_code_units(&units)))
+        }
+        Submitted::File(file) => Some(FormValue::File(file_entry(agent, scope, file)?)),
+        Submitted::FormData(form_data) => Some(FormValue::Entries(form_data_entries(
+            agent, scope, form_data, true,
+        )?)),
+    };
+    charge_data_change(&host, 0, value.as_ref().map_or(0, FormValue::units))?;
+    let old = host.document.borrow_mut().set_form_value(element, value);
+    charge_data_change(&host, old.unwrap_or(0), 0)?;
+    Ok(idl::undefined(agent, scope))
+}
+
+/// Ein `File` mit seinen Bytes; größer als [`MAX_PLANNED_BYTES`] darf es
+/// nicht sein, wie die Dateien eines `FormData` beim Absenden.
+fn file_entry(agent: &mut Agent, scope: &Scope, file: Local<'_>) -> Completion<FileEntry> {
+    let limit = f64::from(u32::try_from(MAX_PLANNED_BYTES).unwrap_or(u32::MAX));
+    if file_api::blob_size(agent, scope, file) > limit {
+        return Err(Abrupt::OutOfMemory);
+    }
+    let (content_type, name) = file_api::blob_type_and_name(agent, scope, file)?;
+    let bytes = file_api::blob_bytes(agent, scope, file)?;
+    Ok(FileEntry {
+        name,
+        content_type,
+        bytes,
+    })
 }
 
 /// `states`: immer dasselbe `CustomStateSet` ([SameObject]), beim ersten

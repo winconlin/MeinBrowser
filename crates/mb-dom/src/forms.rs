@@ -1,7 +1,9 @@
 //! Formulare (HTML, Abschnitte 4.10.2, 4.10.3, 4.10.4 und 4.10.17.3): die
 //! Kategorien der Formularelemente, der Formularbesitzer (*form owner*),
 //! die Elemente eines Formulars mit seiner *past names map*, die Labels
-//! und welche Elemente ein Formular zurücksetzt.
+//! und welche Elemente ein Formular zurücksetzt. Die formularzugeordneten
+//! Custom Elements gehören zu den Kategorien *listed*, *labelable*,
+//! *submittable* und *resettable* (`form_associated.rs`).
 //!
 //! Den Formularbesitzer rechnet das Dokument aus, wenn jemand ihn
 //! braucht, statt ihn bei jeder Änderung neu zu setzen (*reset the form
@@ -55,8 +57,8 @@ impl Document {
     // Kategorien
 
     /// *form-associated element*: `button`, `fieldset`, `input`, `object`,
-    /// `output`, `select`, `textarea` und `img`. Custom Elements gibt es
-    /// noch nicht.
+    /// `output`, `select`, `textarea`, `img` und die formularzugeordneten
+    /// Custom Elements.
     pub fn is_form_associated(&self, node: NodeId) -> bool {
         self.is_listed(node) || self.html_name(node) == Some("img")
     }
@@ -66,32 +68,35 @@ impl Document {
         matches!(
             self.html_name(node),
             Some("button" | "fieldset" | "input" | "object" | "output" | "select" | "textarea")
-        )
+        ) || self.is_form_associated_custom_element(node)
     }
 
-    /// *submittable*: `button`, `input`, `select` und `textarea`.
+    /// *submittable*: `button`, `input`, `select`, `textarea` und die
+    /// formularzugeordneten Custom Elements.
     pub fn is_submittable(&self, node: NodeId) -> bool {
         matches!(
             self.html_name(node),
             Some("button" | "input" | "select" | "textarea")
-        )
+        ) || self.is_form_associated_custom_element(node)
     }
 
-    /// *resettable*: `input`, `output`, `select` und `textarea`.
+    /// *resettable*: `input`, `output`, `select`, `textarea` und die
+    /// formularzugeordneten Custom Elements.
     pub fn is_resettable(&self, node: NodeId) -> bool {
         matches!(
             self.html_name(node),
             Some("input" | "output" | "select" | "textarea")
-        )
+        ) || self.is_form_associated_custom_element(node)
     }
 
     /// *labelable*: `button`, `meter`, `output`, `progress`, `select`,
-    /// `textarea` und `input`, das nicht „hidden“ ist.
+    /// `textarea`, `input`, das nicht „hidden“ ist, und die
+    /// formularzugeordneten Custom Elements.
     pub fn is_labelable(&self, node: NodeId) -> bool {
         match self.html_name(node) {
             Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => true,
             Some("input") => !self.is_input_of_type(node, "hidden"),
-            _ => false,
+            _ => self.is_form_associated_custom_element(node),
         }
     }
 
@@ -152,11 +157,13 @@ impl Document {
     /// (*intendedParent*), dem `form` zu, auf das sein Zeiger zeigt, und
     /// setzt das *parser inserted flag*. Der Aufrufer prüft, dass er weder
     /// Template-Inhalte noch ein Fragment liest; hier, dass `element`
-    /// formularzugeordnet ist, als *listed* kein Attribut `form` hat und
-    /// `parent` im selben Baum wie `form` liegt. Die Wege zu den Wurzeln
-    /// zählen in [`Document::visits`].
+    /// formularzugeordnet, aber kein formularzugeordnetes Custom Element
+    /// ist, als *listed* kein Attribut `form` hat und `parent` im selben
+    /// Baum wie `form` liegt. Die Wege zu den Wurzeln zählen in
+    /// [`Document::visits`].
     pub fn set_parser_form_owner(&mut self, element: NodeId, form: NodeId, parent: NodeId) {
         if !self.is_form_associated(element)
+            || self.is_form_associated_custom_element(element)
             || self.html_name(form) != Some("form")
             || (self.is_listed(element) && self.has_attribute(element, "form"))
             || self.root_counted(parent) != self.root_counted(form)
