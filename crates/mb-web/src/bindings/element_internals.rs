@@ -70,7 +70,9 @@
 //! `NotSupportedError`, wenn das Element kein formularzugeordnetes Custom
 //! Element ist (`mb_dom::form_associated`). Den Wert für das Absenden hält
 //! mb-dom: einen Text, eine Datei mit ihren Bytes oder die Einträge eines
-//! `FormData`, die Bytes jeder Datei kopiert; das zählt gegen
+//! `FormData`, die Bytes jeder Datei kopiert; eine Datei behält Name, Typ
+//! und `lastModified`, aus ihr wird aber in der Eintragsliste ein neues
+//! `File` statt desselben Objekts wie im Standard. Das zählt gegen
 //! [`crate::DOM_BYTES`], ein ersetzter Wert gibt seinen Teil zurück. Den
 //! Zustand (*state*) wandelt `setFormValue()` nur um, denn ohne
 //! Wiederherstellung von Formularen liest ihn niemand. `labels` ist dieselbe
@@ -375,8 +377,9 @@ fn set_form_value<'s>(
     Ok(idl::undefined(agent, scope))
 }
 
-/// Ein `File` mit seinen Bytes; größer als [`MAX_PLANNED_BYTES`] darf es
-/// nicht sein, wie die Dateien eines `FormData` beim Absenden.
+/// Ein `File` mit seinen Bytes und `lastModified`; größer als
+/// [`MAX_PLANNED_BYTES`] darf es nicht sein, wie die Dateien eines
+/// `FormData` beim Absenden.
 fn file_entry(agent: &mut Agent, scope: &Scope, file: Local<'_>) -> Completion<FileEntry> {
     let limit = f64::from(u32::try_from(MAX_PLANNED_BYTES).unwrap_or(u32::MAX));
     if file_api::blob_size(agent, scope, file) > limit {
@@ -388,6 +391,7 @@ fn file_entry(agent: &mut Agent, scope: &Scope, file: Local<'_>) -> Completion<F
         name,
         content_type,
         bytes,
+        last_modified: file_api::file_last_modified(agent, scope, file),
     })
 }
 

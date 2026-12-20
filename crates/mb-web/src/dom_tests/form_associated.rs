@@ -89,6 +89,19 @@ fn form_associated_elements_join_the_form_categories() {
                  customElements.define('x-late', XL); [during.join(), fs2.elements.length].join()",
                 "0,1",
             ),
+            // Ein *customized built-in element* bleibt auch mit
+            // `formAssociated` das eingebaute Element.
+            (
+                "class XI extends HTMLInputElement { static formAssociated = true; \
+                 formAssociatedCallback() { log.push('falsch'); } } \
+                 customElements.define('x-in', XI, { extends: 'input' }); \
+                 var gf = document.createElement('form'); \
+                 gf.innerHTML = '<input is=x-in name=q value=1>'; document.body.append(gf); \
+                 var ni = new XI(); ni.name = 'r'; ni.value = '2'; gf.append(ni); \
+                 var gd = new FormData(gf); \
+                 [gd.get('q'), gd.get('r'), gf.elements.length, log.length].join()",
+                "1,2,2,0",
+            ),
         ],
     );
     assert_eq!(reports(&page), []);
@@ -204,6 +217,15 @@ fn set_form_value_gives_the_entries_of_the_form() {
                  [[...d.keys()].join(' '), d.get('t'), d.get('datei').name, \
                  d.get('datei').size, d.get('m2') instanceof File, d.get('blob')].join()",
                 "a t datei m1 m2 blob,wert 1,d.txt,6,true,[object Blob]",
+            ),
+            // Dateien behalten `lastModified`, auch in einem `FormData`.
+            (
+                "x[2].i.setFormValue(new File(['inhalt'], 'd.txt', { lastModified: 42 })); \
+                 var fl = new FormData(); fl.append('m1', 'v1'); \
+                 fl.append('m2', new File(['z'], 'z.txt', { lastModified: 7 })); \
+                 x[3].i.setFormValue(fl); var dl = new FormData(form); \
+                 [dl.get('datei').lastModified, dl.get('m2').lastModified].join()",
+                "42,7",
             ),
             // `undefined` ist *null*; ohne Argument wirft es.
             (

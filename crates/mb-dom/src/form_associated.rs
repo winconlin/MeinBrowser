@@ -569,6 +569,7 @@ mod tests {
             name: "ä.txt".to_owned(),
             content_type: "text/plain".to_owned(),
             bytes: vec![0; 5],
+            last_modified: Some(42.0),
         };
         assert_eq!(FormValue::Text(DomString::from("abc")).units(), 3);
         assert_eq!(FormValue::File(file.clone()).units(), 5 + 10 + 3);

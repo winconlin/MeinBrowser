@@ -477,7 +477,10 @@ fn entry_list_steps<'s>(
         let value = match &found.value {
             EntryValue::Text(text) => str_value(agent, scope, text)?,
             EntryValue::File(file) => {
-                let now = file_time(agent)?;
+                let time = match file.last_modified {
+                    Some(time) => time,
+                    None => file_time(agent)?,
+                };
                 file_api::create_file(
                     agent,
                     scope,
@@ -485,7 +488,7 @@ fn entry_list_steps<'s>(
                     &file.bytes,
                     &file.content_type,
                     &file.name,
-                    now,
+                    time,
                 )?
             }
         };
@@ -507,7 +510,7 @@ fn entry_list_steps<'s>(
     Ok(form_data)
 }
 
-/// `lastModified` eines neuen `File` des Browsers: jetzt.
+/// `lastModified` eines neuen `File` des Browsers ohne eigene Zeit: jetzt.
 fn file_time(agent: &mut Agent) -> Completion<f64> {
     use mb_js::host::Host;
     Ok(window_host(agent)?.current_time().floor())
@@ -551,6 +554,7 @@ pub(crate) fn form_data_entries(
                 name: file_name,
                 content_type,
                 bytes: file_bytes,
+                last_modified: file_api::file_last_modified(agent, scope, value),
             })
         } else {
             let text = idl::string_units_charged(agent, value)?;

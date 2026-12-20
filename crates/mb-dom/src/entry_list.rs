@@ -34,12 +34,29 @@ pub enum EntryValue {
 }
 
 /// Eine Datei in der Eintragsliste.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct FileEntry {
     pub name: String,
     pub content_type: String,
     pub bytes: Vec<u8>,
+    /// `lastModified` des `File`, aus dem sie stammt; *None* für eine neue
+    /// Datei des Browsers, die beim Anlegen des `File` die aktuelle Zeit
+    /// bekommt.
+    pub last_modified: Option<f64>,
 }
+
+/// Gleich sind zwei Dateien, wenn alle Teile gleich sind, die Zeit Bit für
+/// Bit.
+impl PartialEq for FileEntry {
+    fn eq(&self, other: &FileEntry) -> bool {
+        self.name == other.name
+            && self.content_type == other.content_type
+            && self.bytes == other.bytes
+            && self.last_modified.map(f64::to_bits) == other.last_modified.map(f64::to_bits)
+    }
+}
+
+impl Eq for FileEntry {}
 
 /// Ein Eintrag (*entry*).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +184,7 @@ impl Document {
                             name: String::new(),
                             content_type: "application/octet-stream".to_owned(),
                             bytes: Vec::new(),
+                            last_modified: None,
                         }),
                     });
                 }

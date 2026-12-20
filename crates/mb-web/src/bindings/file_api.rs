@@ -380,6 +380,15 @@ pub(crate) fn blob_type_and_name(
     ))
 }
 
+/// `lastModified` des Blob `blob`, wenn er ein File ist.
+pub(crate) fn file_last_modified(agent: &mut Agent, scope: &Scope, blob: Local<'_>) -> Option<f64> {
+    if !implements(agent, blob, &FILE) {
+        return None;
+    }
+    let record = slot(agent, scope, blob, RECORD);
+    cell_number(agent, record, LAST_MODIFIED)
+}
+
 /// Die Länge des Blob `blob` in Bytes.
 pub(crate) fn blob_size(agent: &mut Agent, scope: &Scope, blob: Local<'_>) -> f64 {
     let record = slot(agent, scope, blob, RECORD);

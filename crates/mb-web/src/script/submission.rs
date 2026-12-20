@@ -519,6 +519,7 @@ mod tests {
                     name: "a\"b".to_owned(),
                     content_type: String::new(),
                     bytes: b"x".to_vec(),
+                    last_modified: None,
                 }),
             },
             text("b", "----MeinBrowserFormBoundary0000000000000000"),

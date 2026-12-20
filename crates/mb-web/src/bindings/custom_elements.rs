@@ -68,8 +68,8 @@
 //! kommt das Upgrade beim Einfügen ins Dokument.
 //!
 //! Formularzugeordnete Custom Elements (seit 22d-2a): `define()` liest
-//! `formAssociated` und dann die Formular-Rückrufe. Jedes Element einer
-//! solchen Definition meldet mb-web an mb-dom
+//! `formAssociated` und dann die Formular-Rückrufe. Jedes autonome Element
+//! einer solchen Definition meldet mb-web an mb-dom
 //! ([`mb_dom::Document::make_form_associated`]), beim Upgrade vor dem
 //! Konstruktor, sonst gleich nach dem Anlegen; mb-dom meldet, wenn sich
 //! Formularbesitzer oder Abschaltung ändern, daraus werden
@@ -195,6 +195,15 @@ struct Definition {
     form_associated: bool,
     disable_internals: bool,
     disable_shadow: bool,
+}
+
+impl Definition {
+    /// Ob ihre Elemente formularzugeordnet werden: nur *autonomous custom
+    /// elements* (HTML 4.13.1), ein *customized built-in element* bleibt
+    /// auch mit `formAssociated` das eingebaute Element.
+    fn makes_form_associated(&self) -> bool {
+        self.form_associated && self.name == self.local_name
+    }
 }
 
 /// Ein Argument eines Rückrufs.
@@ -1061,7 +1070,7 @@ fn upgrade(
         if custom
             .definitions
             .get(definition)
-            .is_some_and(|found| found.form_associated)
+            .is_some_and(Definition::makes_form_associated)
         {
             document.make_form_associated(element);
         }
@@ -1270,7 +1279,7 @@ pub(crate) fn html_constructor<'s>(
             found.name.clone(),
             found.local_name.clone(),
             found.construction_stack.is_empty(),
-            found.form_associated,
+            found.makes_form_associated(),
         )
     };
     let is = if name == local_name {

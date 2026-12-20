@@ -1675,10 +1675,12 @@ siehe den nächsten Abschnitt.
 ## Formularzugeordnete Custom Elements (22d-2a)
 
 Seit 22d-2a gibt es *form-associated custom elements* (HTML, Abschnitte
-4.13.1 und *Element internals*): Ein Custom Element, dessen Definition
-`static formAssociated = true` hat, ist ein Formularelement, sobald es
-*custom* ist (mb-dom `form_associated.rs`, mb-web
-`bindings/custom_elements.rs` und `bindings/element_internals.rs`).
+4.13.1 und *Element internals*): Ein autonomes Custom Element, dessen
+Definition `static formAssociated = true` hat, ist ein Formularelement,
+sobald es *custom* ist (mb-dom `form_associated.rs`, mb-web
+`bindings/custom_elements.rs` und `bindings/element_internals.rs`). Ein
+*customized built-in element* bleibt auch mit `formAssociated` das
+eingebaute Element.
 
 - **Kategorien.** Es ist *listed*, *labelable*, *submittable* und
   *resettable*: Es steht in `form.elements` mit benanntem Zugriff, in
@@ -1704,6 +1706,9 @@ Seit 22d-2a gibt es *form-associated custom elements* (HTML, Abschnitte
 - **`ElementInternals`.** `setFormValue(value, state)` setzt den Wert für
   das Absenden: *null*, einen Text (USVString), ein `File` oder die
   Einträge eines `FormData` als Kopie. Den Zustand wandelt es nur um.
+  Eine Datei behält Name, Typ, Bytes und `lastModified`; abweichend vom
+  Standard gibt `new FormData(form)` aber ein neues `File` statt
+  desselben Objekts.
   `form` gibt den Formularbesitzer, `labels` die `label` als lebendes
   `NodeList`, immer dasselbe. Alle drei werfen `NotSupportedError`, wenn
   das Element kein formularzugeordnetes Custom Element ist. Abweichung wie
