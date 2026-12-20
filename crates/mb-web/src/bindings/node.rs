@@ -398,6 +398,12 @@ pub(crate) fn finish_mutation(
         drop(host.document.borrow_mut().take_post_connection());
         return Err(abrupt);
     }
+    // Was das Nachrechnen formularzugeordneter Custom Elements besuchte.
+    let work = host.document.borrow().take_form_associated_work();
+    if let Err(abrupt) = spend_nodes(agent, usize::try_from(work).unwrap_or(usize::MAX)) {
+        drop(host.document.borrow_mut().take_post_connection());
+        return Err(abrupt);
+    }
     run_post_connection(agent, scope, host)
 }
 

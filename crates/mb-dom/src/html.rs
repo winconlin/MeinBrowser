@@ -476,8 +476,8 @@ impl Document {
         matches!(self.state(input), Some(State::Input { checked: true, .. }))
     }
 
-    /// Ob das Element *actually disabled* ist („Disabled elements“).
-    /// Formularzugeordnete Custom Elements gibt es noch nicht.
+    /// Ob das Element *actually disabled* ist („Disabled elements“), auch
+    /// ein formularzugeordnetes Custom Element.
     pub fn is_actually_disabled(&self, element: NodeId) -> bool {
         let select_disabled = || {
             self.nearest_ancestor_select(element)
@@ -491,6 +491,9 @@ impl Document {
             }
             Some("optgroup") => self.has_attribute(element, "disabled") || select_disabled(),
             Some("option") => self.option_is_disabled(element) || select_disabled(),
+            _ if self.is_form_associated_custom_element(element) => {
+                self.form_control_disabled(element)
+            }
             _ => false,
         }
     }
@@ -498,7 +501,7 @@ impl Document {
     /// Ob ein Formularsteuerelement *disabled* ist: Es hat das Attribut
     /// `disabled`, oder es liegt in einem `fieldset` mit diesem Attribut, aber
     /// nicht im ersten `legend`-Kind dieses `fieldset`.
-    fn form_control_disabled(&self, element: NodeId) -> bool {
+    pub(crate) fn form_control_disabled(&self, element: NodeId) -> bool {
         if self.has_attribute(element, "disabled") {
             return true;
         }
@@ -595,6 +598,20 @@ impl Document {
             }
             _ => {}
         }
+        self.form_associated_steps(node);
+    }
+
+    /// Die Schritte für formularzugeordnete Custom Elements beim Einfügen
+    /// und Entfernen von `node`: sein Besitzer und seine Abschaltung, und
+    /// hat es eine ID, die der Elemente mit einem Attribut `form`.
+    fn form_associated_steps(&mut self, node: NodeId) {
+        if self.form_associated.is_empty() {
+            return;
+        }
+        self.refresh_form_associated(node);
+        if let Some(id) = self.element_id(node).cloned() {
+            self.refresh_form_attribute_owners(Some(&id));
+        }
     }
 
     /// Ob es für den Knoten *post-connection steps* gibt.
@@ -656,6 +673,7 @@ impl Document {
             Some("iframe") => self.removed_frames.push(node),
             _ => {}
         }
+        self.form_associated_steps(node);
     }
 
     /// Die Schritte, wenn ein Attribut ohne Namensraum gesetzt wird oder
@@ -679,6 +697,19 @@ impl Document {
             self.unset_parser_inserted(element);
             self.settle_radio_group(element);
             self.recheck_past_names(element);
+            self.refresh_form_associated(element);
+        }
+        // Formularzugeordnete Custom Elements melden, wenn sich ihre
+        // Abschaltung oder, über eine ID, ihr Besitzer ändert.
+        if *local_name == *"disabled" {
+            if self.html_name(element) == Some("fieldset") {
+                self.refresh_form_associated_below(element);
+            } else {
+                self.refresh_form_associated(element);
+            }
+        }
+        if *local_name == *"id" {
+            self.refresh_form_attribute_owners(None);
         }
         match (self.html_name(element), local_name.as_ascii()) {
             // `src` zählt nur, wenn es gesetzt wird, `srcdoc` und `name`

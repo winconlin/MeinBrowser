@@ -137,6 +137,7 @@ use mb_js::platform::{
 
 use super::attributes::{attribute_value, set_attribute_value};
 use super::collections::{self, Members};
+use super::custom_elements;
 use super::element::HTML_ELEMENT;
 use super::event;
 use super::event_target::{dispatch, fire_event};
@@ -644,13 +645,21 @@ fn reset_steps(
 }
 
 /// Der *reset algorithm* eines Elements; ein `output` ersetzt seinen
-/// Inhalt durch den Vorgabewert (*string replace all*).
+/// Inhalt durch den Vorgabewert (*string replace all*), ein
+/// formularzugeordnetes Custom Element reiht `formResetCallback` ein.
 fn reset_element(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,
     element: NodeId,
 ) -> Completion<()> {
+    if host
+        .document
+        .borrow()
+        .is_form_associated_custom_element(element)
+    {
+        return custom_elements::enqueue_form_reset(agent, scope, host, element);
+    }
     let name = host
         .document
         .borrow()

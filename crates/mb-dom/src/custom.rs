@@ -29,7 +29,10 @@
 //! - `adoptedCallback` für die *custom* Elemente, die *adopt* in ein anderes
 //!   Dokument bringt (Schritt 3.1);
 //! - `attributeChangedCallback` für jede Änderung eines Attributs an einem
-//!   *custom* Element (*handle attribute changes*, Schritt 2).
+//!   *custom* Element (*handle attribute changes*, Schritt 2);
+//! - `formAssociatedCallback` und `formDisabledCallback`, wenn sich
+//!   Formularbesitzer oder Abschaltung eines formularzugeordneten Custom
+//!   Element ändern (`form_associated.rs`).
 //!
 //! Weil dabei kein JavaScript läuft, ist es dasselbe, wenn mb-web die
 //! Meldungen gleich danach in die Reaktionen umsetzt. Ob eine Definition den
@@ -85,6 +88,13 @@ pub enum CustomElementEvent {
         new_value: Option<DomString>,
         namespace: Option<Namespace>,
     },
+    /// `formAssociatedCallback` mit dem neuen Formularbesitzer oder *null*.
+    FormAssociated {
+        element: NodeId,
+        form: Option<NodeId>,
+    },
+    /// `formDisabledCallback` mit der neuen Abschaltung.
+    FormDisabled { element: NodeId, disabled: bool },
 }
 
 /// Der Zustand eines Elements (HTML: *custom element state*).
