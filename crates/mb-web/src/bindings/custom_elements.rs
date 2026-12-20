@@ -67,8 +67,17 @@
 //! ein Element ohne Konstruktor anlegt (siehe `mb_html::tree_builder`),
 //! kommt das Upgrade beim Einfügen ins Dokument.
 //!
-//! `formAssociated` und die Formular-Rückrufe liest `define()`, wie der
-//! Standard es vorschreibt, gebraucht werden sie erst mit 22d-2.
+//! Formularzugeordnete Custom Elements (seit 22d-2a): `define()` liest
+//! `formAssociated` und dann die Formular-Rückrufe. Jedes autonome Element
+//! einer solchen Definition meldet mb-web an mb-dom
+//! ([`mb_dom::Document::make_form_associated`]), beim Upgrade vor dem
+//! Konstruktor, sonst gleich nach dem Anlegen; mb-dom meldet, wenn sich
+//! Formularbesitzer oder Abschaltung ändern, daraus werden
+//! `formAssociatedCallback` und `formDisabledCallback`. Nach dem Upgrade
+//! reiht mb-web sie selbst ein, mit einem Besitzer und abgeschaltet.
+//! `formResetCallback` reiht der *reset algorithm* ein
+//! ([`enqueue_form_reset`]); `formStateRestoreCallback` ruft nichts, denn
+//! Formulare werden nicht wiederhergestellt.
 //! `disabledFeatures` setzt *disable shadow* und *disable internals*; die
 //! Definitionen mit *disable shadow* kennt auch der Spiegel in mb-dom, damit
 //! der Parser keinen deklarativen Shadow Root an ihre Elemente hängt.
@@ -105,11 +114,11 @@ use super::element::HTML_ELEMENT;
 use super::event_handlers;
 use super::event_target::clean_up_after_callback;
 use super::html_element::{HTML_UNKNOWN_ELEMENT, html_interface, is_valid_custom_element_name};
-use super::node::{node_argument, node_of, wrap, wrap_as, wrap_new};
+use super::node::{charge_data_change, node_argument, node_of, wrap, wrap_as, wrap_new};
 use super::window::this_window;
 use super::{
-    dom_string_value, entry, interface_object, is_object, measure, null, require_arguments,
-    spend_nodes, spend_units, to_dom_string,
+    boolean, dom_string_value, entry, interface_object, is_object, measure, null,
+    require_arguments, spend_nodes, spend_units, to_dom_string,
 };
 use crate::script::host::{WindowHost, report_exception, window_host};
 use crate::script::inserted;
@@ -142,6 +151,16 @@ const ADOPTED: usize = 2;
 /// Die Nummer von `attributeChangedCallback` in [`CALLBACK_NAMES`].
 const ATTRIBUTE_CHANGED: usize = 3;
 
+/// So viele Rückrufe kann eine Definition haben: die aus
+/// [`CALLBACK_NAMES`], dahinter die aus [`FORM_CALLBACK_NAMES`].
+const CALLBACKS: usize = 8;
+/// Die Nummer von `formAssociatedCallback` unter den Rückrufen.
+const FORM_ASSOCIATED: usize = 4;
+/// Die Nummer von `formResetCallback` unter den Rückrufen.
+const FORM_RESET: usize = 5;
+/// Die Nummer von `formDisabledCallback` unter den Rückrufen.
+const FORM_DISABLED: usize = 6;
+
 /// So viele Bytes zählt eine Definition ohne ihre Namen gegen
 /// [`crate::DOM_BYTES`]: der Eintrag mit seinen Handles, großzügig
 /// gerundet. Ebenso viel ein Promise aus `whenDefined()`. Festgelegt von
@@ -168,20 +187,34 @@ struct Definition {
     local_name: DomString,
     constructor: Persistent,
     observed_attributes: BTreeSet<DomString>,
-    /// Die Rückrufe nach [`CALLBACK_NAMES`].
-    callbacks: [Option<Persistent>; 4],
+    /// Die Rückrufe nach [`CALLBACK_NAMES`] und [`FORM_CALLBACK_NAMES`].
+    callbacks: [Option<Persistent>; CALLBACKS],
     /// *construction stack*; `None` ist der *already constructed marker*.
     construction_stack: Vec<Option<NodeId>>,
+    /// *form-associated*
+    form_associated: bool,
     disable_internals: bool,
     disable_shadow: bool,
+}
+
+impl Definition {
+    /// Ob ihre Elemente formularzugeordnet werden: nur *autonomous custom
+    /// elements* (HTML 4.13.1), ein *customized built-in element* bleibt
+    /// auch mit `formAssociated` das eingebaute Element.
+    fn makes_form_associated(&self) -> bool {
+        self.form_associated && self.name == self.local_name
+    }
 }
 
 /// Ein Argument eines Rückrufs.
 enum Argument {
     Text(DomString),
     Null,
-    /// Ein Knoten, für `adoptedCallback` die Dokumente.
+    /// Ein Knoten, für `adoptedCallback` die Dokumente, für
+    /// `formAssociatedCallback` das Formular.
     Node(NodeId),
+    /// Für `formDisabledCallback`.
+    Bool(bool),
 }
 
 impl Argument {
@@ -194,7 +227,7 @@ impl Argument {
     fn units(&self) -> usize {
         match self {
             Argument::Text(text) => text.len(),
-            Argument::Null | Argument::Node(_) => 0,
+            Argument::Null | Argument::Node(_) | Argument::Bool(_) => 0,
         }
     }
 }
@@ -593,6 +626,7 @@ fn run_reaction(
                     Argument::Text(text) => dom_string_value(agent, scope, text)?,
                     Argument::Null => null(agent, scope),
                     Argument::Node(node) => wrap(agent, scope, host, *node)?,
+                    Argument::Bool(value) => boolean(agent, scope, *value),
                 });
             }
             let realm = function_realm(agent, function, host.node_realm(element));
@@ -768,9 +802,28 @@ pub(crate) fn enqueue_tree_reactions(
                 spend_units(agent, units)?;
                 enqueue_callback(agent, scope, host, element, ATTRIBUTE_CHANGED, arguments)?;
             }
+            CustomElementEvent::FormAssociated { element, form } => {
+                let argument = form.map_or(Argument::Null, Argument::Node);
+                enqueue_callback(agent, scope, host, element, FORM_ASSOCIATED, vec![argument])?;
+            }
+            CustomElementEvent::FormDisabled { element, disabled } => {
+                let argument = Argument::Bool(disabled);
+                enqueue_callback(agent, scope, host, element, FORM_DISABLED, vec![argument])?;
+            }
         }
     }
     Ok(())
+}
+
+/// Der *reset algorithm* eines formularzugeordneten Custom Element:
+/// `formResetCallback` ohne Argumente.
+pub(crate) fn enqueue_form_reset(
+    agent: &mut Agent,
+    scope: &Scope,
+    host: &WindowHost,
+    element: NodeId,
+) -> Completion<()> {
+    enqueue_callback(agent, scope, host, element, FORM_RESET, Vec::new())
 }
 
 /// *try to upgrade an element*
@@ -1012,6 +1065,15 @@ fn upgrade(
         document.set_custom_element_definition(element, u32::try_from(definition).ok());
         document.set_custom_element_state(element, CustomElementState::Failed);
         let custom = host.custom_elements.borrow();
+        // Schon im Konstruktor darf `setFormValue()` einen Wert setzen
+        // (siehe `element_internals.rs`).
+        if custom
+            .definitions
+            .get(definition)
+            .is_some_and(Definition::makes_form_associated)
+        {
+            document.make_form_associated(element);
+        }
         let observed = custom
             .definitions
             .get(definition)
@@ -1084,15 +1146,31 @@ fn upgrade(
         found.construction_stack.pop();
     }
     if let Err(abrupt) = result {
-        host.document
-            .borrow_mut()
-            .set_custom_element_definition(element, None);
+        let freed = {
+            let mut document = host.document.borrow_mut();
+            document.set_custom_element_definition(element, None);
+            document.forget_form_associated(element)
+        };
+        charge_data_change(host, freed, 0)?;
         host.custom_elements.borrow_mut().reactions.remove(&element);
         return Err(abrupt);
     }
-    host.document
-        .borrow_mut()
-        .set_custom_element_state(element, CustomElementState::Custom);
+    // Schritte 10 und 11; der Besitzer folgt erst aus dem Zustand *custom*.
+    let (owner, disabled, work) = {
+        let mut document = host.document.borrow_mut();
+        document.set_custom_element_state(element, CustomElementState::Custom);
+        let (owner, disabled) = document.settle_form_associated(element);
+        (owner, disabled, document.take_form_associated_work())
+    };
+    spend_nodes(agent, usize::try_from(work).unwrap_or(usize::MAX))?;
+    if let Some(form) = owner {
+        let arguments = vec![Argument::Node(form)];
+        enqueue_callback(agent, scope, host, element, FORM_ASSOCIATED, arguments)?;
+    }
+    if disabled {
+        let arguments = vec![Argument::Bool(true)];
+        enqueue_callback(agent, scope, host, element, FORM_DISABLED, arguments)?;
+    }
     Ok(())
 }
 
@@ -1192,7 +1270,7 @@ pub(crate) fn html_constructor<'s>(
         return Err(throw_type_error(agent));
     };
     // Schritte 4 und 5.
-    let (name, local_name, empty) = {
+    let (name, local_name, empty, form_associated) = {
         let custom = host.custom_elements.borrow();
         let Some(found) = custom.definitions.get(definition) else {
             return Err(throw_type_error(agent));
@@ -1201,6 +1279,7 @@ pub(crate) fn html_constructor<'s>(
             found.name.clone(),
             found.local_name.clone(),
             found.construction_stack.is_empty(),
+            found.makes_form_associated(),
         )
     };
     let is = if name == local_name {
@@ -1225,6 +1304,11 @@ pub(crate) fn html_constructor<'s>(
             store.set_custom_element_state(node, CustomElementState::Custom);
             store.set_custom_element_definition(node, u32::try_from(definition).ok());
             store.set_is_value(node, is);
+            // Neu, ohne Eltern und Attribute: ohne Besitzer, nicht
+            // abgeschaltet.
+            if form_associated {
+                store.make_form_associated(node);
+            }
             node
         };
         host.charge_growth()?;
@@ -1505,12 +1589,13 @@ fn get_custom_elements<'s>(
 }
 
 /// Was `define()` vom Konstruktor liest: die Rückrufe, die beobachteten
-/// Attribute, *disable internals* und *disable shadow*.
+/// Attribute, *disable internals*, *disable shadow* und *form-associated*.
 struct Read<'s> {
-    callbacks: [Option<Local<'s>>; 4],
+    callbacks: [Option<Local<'s>>; CALLBACKS],
     observed_attributes: Vec<DomString>,
     disable_internals: bool,
     disable_shadow: bool,
+    form_associated: bool,
 }
 
 /// `define()`, Schritt 14.6 bis 14.10: liest Prototyp, Rückrufe,
@@ -1525,7 +1610,7 @@ fn read_definition<'s>(
     if !is_object(agent, prototype) {
         return Err(throw_type_error(agent));
     }
-    let mut callbacks = [None; 4];
+    let mut callbacks = [None; CALLBACKS];
     for (slot, name) in callbacks.iter_mut().zip(CALLBACK_NAMES) {
         let value = get_named(agent, scope, prototype, name)?;
         if !is_undefined(agent, value) {
@@ -1551,11 +1636,13 @@ fn read_definition<'s>(
     let disable_internals = features.iter().any(|feature| *feature == "internals");
     let disable_shadow = features.iter().any(|feature| *feature == "shadow");
     let form_associated = get_named(agent, scope, constructor, "formAssociated")?;
-    if idl::to_boolean(agent, form_associated) {
-        for name in FORM_CALLBACK_NAMES {
+    let form_associated = idl::to_boolean(agent, form_associated);
+    if form_associated {
+        let form_slots = callbacks.iter_mut().skip(CALLBACK_NAMES.len());
+        for (slot, name) in form_slots.zip(FORM_CALLBACK_NAMES) {
             let value = get_named(agent, scope, prototype, name)?;
             if !is_undefined(agent, value) {
-                idl::to_callback_function(agent, scope, value, false)?;
+                *slot = idl::to_callback_function(agent, scope, value, false)?;
             }
         }
     }
@@ -1564,6 +1651,7 @@ fn read_definition<'s>(
         observed_attributes,
         disable_internals,
         disable_shadow,
+        form_associated,
     })
 }
 
@@ -1695,6 +1783,7 @@ fn define<'s>(
             observed_attributes: read.observed_attributes.into_iter().collect(),
             callbacks,
             construction_stack: Vec::new(),
+            form_associated: read.form_associated,
             disable_internals: read.disable_internals,
             disable_shadow: read.disable_shadow,
         });

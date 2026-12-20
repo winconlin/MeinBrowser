@@ -728,12 +728,14 @@ impl<'c, 'd> Matcher<'c, 'd> {
                 let language = self.language(node).unwrap_or(&unknown);
                 ranges.iter().any(|range| lang::matches(language, range))
             }
+            // Dazu die formularzugeordneten Custom Elements.
             PseudoClass::Enabled => {
-                [
+                ([
                     "button", "input", "select", "textarea", "optgroup", "option", "fieldset",
                 ]
                 .iter()
                 .any(|name| element.is_html(name))
+                    || self.document.is_form_associated_custom_element(node))
                     && !self.document.is_actually_disabled(node)
             }
             PseudoClass::Disabled => self.document.is_actually_disabled(node),

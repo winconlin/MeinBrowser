@@ -69,7 +69,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
 | `TextEncoder`, `TextDecoder` | seit 21b alle Mitglieder ([TextEncoder und TextDecoder](#textencoder-und-textdecoder-21b)) |
 | `ValidityState` | seit 21c alle Mitglieder ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
-| `ElementInternals`, `CustomStateSet` | seit 22d-1 `shadowRoot`, `states` und ARIAMixin ohne die vorläufigen Attribute, `CustomStateSet` mit `setlike<DOMString>`; `attachInternals()` an `HTMLElement` ([ElementInternals](#elementinternals-22d-1)) |
+| `ElementInternals`, `CustomStateSet` | seit 22d-1 `shadowRoot`, `states` und ARIAMixin ohne die vorläufigen Attribute, `CustomStateSet` mit `setlike<DOMString>`; `attachInternals()` an `HTMLElement` ([ElementInternals](#elementinternals-22d-1)); seit 22d-2a `setFormValue()`, `form` und `labels` ([Formularzugeordnete Custom Elements](#formularzugeordnete-custom-elements-22d-2a)) |
 
 ## Wrapper
 
@@ -1626,8 +1626,9 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
 
 Seit 22d-1 gibt es `attachInternals()` an `HTMLElement` mit
 `ElementInternals` und `CustomStateSet` (HTML, Abschnitte *Element
-internals* und *Custom state pseudo-class*), noch ohne die Mitglieder für
-Formulare, die mit 22d-2 kommen (`bindings/element_internals.rs`).
+internals* und *Custom state pseudo-class*), zunächst ohne die Mitglieder
+für Formulare (`bindings/element_internals.rs`); die kamen mit 22d-2a,
+siehe den nächsten Abschnitt.
 
 - **`attachInternals()`** wirft `NotSupportedError` für ein Element mit
   *is value*, ohne Definition in der Registry seines Dokuments, mit
@@ -1670,6 +1671,58 @@ Formulare, die mit 22d-2 kommen (`bindings/element_internals.rs`).
   ersetzt oder gelöscht wird, gibt seinen Teil zurück. Die Getter der
   Referenzen bezahlen den Weg nach oben für das Element und jede
   Referenz.
+
+## Formularzugeordnete Custom Elements (22d-2a)
+
+Seit 22d-2a gibt es *form-associated custom elements* (HTML, Abschnitte
+4.13.1 und *Element internals*): Ein autonomes Custom Element, dessen
+Definition `static formAssociated = true` hat, ist ein Formularelement,
+sobald es *custom* ist (mb-dom `form_associated.rs`, mb-web
+`bindings/custom_elements.rs` und `bindings/element_internals.rs`). Ein
+*customized built-in element* bleibt auch mit `formAssociated` das
+eingebaute Element.
+
+- **Kategorien.** Es ist *listed*, *labelable*, *submittable* und
+  *resettable*: Es steht in `form.elements` mit benanntem Zugriff, in
+  `fieldset.elements`, ein `label` beschriftet es (`control`), `:enabled`
+  und `:disabled` passen, und abgeschaltet ist es nicht fokussierbar. Im
+  Konstruktor eines Upgrades gehört es noch nicht dazu
+  (`fieldset-elements-during-construction.html`).
+- **Formularbesitzer.** Er folgt wie bei den anderen Elementen aus dem
+  Baum und dem Attribut `form`; der Zeiger des HTML-Parsers auf das offene
+  `form` gilt für diese Elemente nicht. Ändert er sich, kommt
+  `formAssociatedCallback` mit dem Formular oder *null*: beim Einfügen und
+  Entfernen, wenn sich `form` am Element ändert und wenn ein Element mit
+  ID kommt, geht oder seine ID ändert. Nach dem Upgrade kommt er, wenn es
+  einen Besitzer hat.
+- **Abschaltung.** `formDisabledCallback` kommt, wenn sich die
+  Abschaltung ändert: `disabled` am Element, `disabled` an einem
+  `fieldset` darüber, das erste `legend` eines `fieldset`, Einfügen und
+  Entfernen, auch außerhalb des Dokuments. Nach dem Upgrade kommt er mit
+  *true*, wenn es abgeschaltet ist.
+- **Zurücksetzen.** Der *reset algorithm* reiht `formResetCallback` ein:
+  Nach `form.reset()` läuft er am Ende, nach den eingebauten Elementen,
+  nach einer Schaltfläche in einer Mikroaufgabe.
+- **`ElementInternals`.** `setFormValue(value, state)` setzt den Wert für
+  das Absenden: *null*, einen Text (USVString), ein `File` oder die
+  Einträge eines `FormData` als Kopie. Den Zustand wandelt es nur um.
+  Eine Datei behält Name, Typ, Bytes und `lastModified`; abweichend vom
+  Standard gibt `new FormData(form)` aber ein neues `File` statt
+  desselben Objekts.
+  `form` gibt den Formularbesitzer, `labels` die `label` als lebendes
+  `NodeList`, immer dasselbe. Alle drei werfen `NotSupportedError`, wenn
+  das Element kein formularzugeordnetes Custom Element ist. Abweichung wie
+  die WPT und die Browser: Im Konstruktor eines Upgrades gehen sie schon
+  (`form-disabled-callback.html` ruft dort `setFormValue()`).
+- **Absenden.** In der Eintragsliste gibt das Element die Einträge seines
+  `FormData` ohne Rücksicht auf `name`, sonst mit nicht leerem `name`
+  einen Eintrag mit dem Text oder der Datei; abgeschaltet oder ohne Wert
+  keinen. `new FormData(form)` und das Absenden sehen dasselbe.
+- **Kosten.** Der Wert zählt gegen `Scripting::dom_bytes`: Texte mit 2
+  Bytes je Codeeinheit, die Bytes einer Datei einmal, dazu Namen und
+  Typen; ein ersetzter Wert gibt seinen Teil zurück. Eine Datei darf wie
+  beim Absenden höchstens 64 MiB haben. Was mb-dom beim Nachrechnen von
+  Besitzer und Abschaltung besucht, bezahlt das Skript nach der Änderung.
 
 ## Selektoren
 
@@ -1938,23 +1991,27 @@ Später oder auf anderen Spuren:
   `prependHTMLUnsafe()`, die Methoden für Streams und für Nachbarn
   (`beforeHTML()` und Verwandte), `shadowrootcustomelementregistry`
   und das Patchen mit `<template for>`
-- Aus 22c (zum Teil in 22d-2 und 22e): `connectedMoveCallback` mit
+- Aus 22c (zum Teil in 22e): `connectedMoveCallback` mit
   `moveBefore()`, das synchrone Anlegen im XML-Parser und für `html`,
   `script`, `template` und die Elemente der *adoption agency* im
-  HTML-Parser, eigene Registries und Custom Elements in Formularen;
+  HTML-Parser, eigene Registries;
   [CEReactions] an Bindings, die es noch nicht gibt (die Setter für
   Indizes an `select` und `options`, die Methoden von `table`, `width`
   und `height` an `img`, `Range`, `innerText`, `draggable`,
   `spellcheck`, `contentEditable`, ARIA an `Element`, `style`)
 - Aus 22d-1: ARIAMixin an `Element` mit den Inhaltsattributen `role`
-  und `aria-*`, die vorläufigen ARIA-Attribute, die Formular-Mitglieder
-  von `ElementInternals` (22d-2) und `:state()` in Stylesheets, solange
-  es noch kein Layout gibt
+  und `aria-*`, die vorläufigen ARIA-Attribute und `:state()` in
+  Stylesheets, solange es noch kein Layout gibt
+- Aus 22d-2a: die Gültigkeit formularzugeordneter Custom Elements
+  (`setValidity()`, `willValidate`, `validity`, `validationMessage`,
+  `checkValidity()`, `reportValidity()`, `readonly`; 22d-2b),
+  `formStateRestoreCallback` und der Zustand aus `setFormValue()`, denn
+  Formulare werden nicht wiederhergestellt
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei
   `reportValidity()` und vor dem Absenden, `tooLong`, `tooShort` und
-  `badInput` (Eingaben des Nutzers), Custom Elements in Formularen
+  `badInput` (Eingaben des Nutzers)
 
 ## Prüfung
 

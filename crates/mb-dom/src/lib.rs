@@ -29,6 +29,7 @@ pub mod dataset;
 mod directionality;
 mod documents;
 pub mod entry_list;
+mod form_associated;
 mod forms;
 mod html;
 pub mod input;
@@ -44,6 +45,7 @@ pub use attributes::{ATTRIBUTE_UNITS, attribute_units};
 pub use custom::{CustomElementEvent, CustomElementState};
 pub use directionality::Direction;
 pub use documents::ContentType;
+pub use form_associated::FormValue;
 pub use forms::FormNamed;
 pub use html::{FrameAttribute, ScriptFlags};
 pub use shadow::{
@@ -379,6 +381,11 @@ pub struct Document {
     /// Definitionen mit dem lokalen Namen und *disable shadow*, als Spiegel
     /// für den Parser ([`Document::has_custom_element_definition`]).
     custom_element_definitions: BTreeMap<NodeId, BTreeMap<DomString, custom::MirroredDefinition>>,
+    /// Die Elemente mit formularzugeordneter Definition
+    /// (`form_associated.rs`) und die Knoten, die ihr Nachrechnen besucht
+    /// hat ([`Document::take_form_associated_work`]).
+    form_associated: form_associated::FormAssociatedElements,
+    form_work: Cell<u64>,
 }
 
 impl Default for Document {
@@ -438,6 +445,8 @@ impl Document {
             watch_custom_elements: false,
             custom_element_events: Vec::new(),
             custom_element_definitions: BTreeMap::new(),
+            form_associated: BTreeMap::new(),
+            form_work: Cell::new(0),
         };
         let mut data = documents::DocumentData::new(true, ContentType::TextHtml, false);
         data.allow_declarative_shadow_roots = true;
@@ -997,6 +1006,11 @@ impl Document {
             for element in named {
                 self.recheck_past_names(element);
             }
+            // Ein neues `legend` kann das erste seines `fieldset` sein.
+            if self.html_name(node) == Some("legend") && self.html_name(parent) == Some("fieldset")
+            {
+                self.refresh_form_associated_below(parent);
+            }
         }
         // Die Slot-Schritte (7.3 bis 7.5) für alle Knoten zusammen; sie
         // ändern den Baum nicht. Ein Slot in einem Shadow Tree unter den
@@ -1093,6 +1107,9 @@ impl Document {
         }
         for element in named {
             self.recheck_past_names(element);
+        }
+        if self.html_name(node) == Some("legend") && self.html_name(parent) == Some("fieldset") {
+            self.refresh_form_associated_below(parent);
         }
         self.slots_after_removal(node, parent, held_slots);
         self.children_changed_steps(parent);

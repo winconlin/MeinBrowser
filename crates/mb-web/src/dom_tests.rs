@@ -13,6 +13,7 @@ mod documents;
 mod dom_parsing;
 mod element_internals;
 mod encodings;
+mod form_associated;
 mod form_data;
 mod forms;
 mod frames;
