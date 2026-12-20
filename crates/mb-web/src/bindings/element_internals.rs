@@ -1,7 +1,6 @@
 //! `attachInternals()`, `ElementInternals` und `CustomStateSet` (HTML
 //! Standard, Abschnitte *Element internals* und *Custom state
-//! pseudo-class*) ohne die Mitglieder für die Gültigkeit, die mit 22d-2b
-//! kommen, dazu ARIAMixin an `ElementInternals` (WAI-ARIA):
+//! pseudo-class*), dazu ARIAMixin an `ElementInternals` (WAI-ARIA):
 //!
 //! ```webidl
 //! partial interface HTMLElement {
@@ -16,11 +15,32 @@
 //!   undefined setFormValue((File or USVString or FormData)? value,
 //!                          optional (File or USVString or FormData)? state);
 //!   readonly attribute HTMLFormElement? form;
+//!   undefined setValidity(optional ValidityStateFlags flags = {},
+//!                         optional DOMString message,
+//!                         optional HTMLElement anchor);
+//!   readonly attribute boolean willValidate;
+//!   readonly attribute ValidityState validity;
+//!   readonly attribute DOMString validationMessage;
+//!   boolean checkValidity();
+//!   boolean reportValidity();
 //!   readonly attribute NodeList labels;
 //!   // Custom state pseudo-class
 //!   [SameObject] readonly attribute CustomStateSet states;
 //! };
 //! ElementInternals includes ARIAMixin;
+//!
+//! dictionary ValidityStateFlags {
+//!   boolean valueMissing = false;
+//!   boolean typeMismatch = false;
+//!   boolean patternMismatch = false;
+//!   boolean tooLong = false;
+//!   boolean tooShort = false;
+//!   boolean rangeUnderflow = false;
+//!   boolean rangeOverflow = false;
+//!   boolean stepMismatch = false;
+//!   boolean badInput = false;
+//!   boolean customError = false;
+//! };
 //!
 //! [Exposed=Window]
 //! interface CustomStateSet {
@@ -66,9 +86,10 @@
 //! `ariaRowIndexText` (nur in `ElementInternals-accessibility.tentative.html`)
 //! fehlen, ebenso ARIAMixin an `Element`.
 //!
-//! Formulare (seit 22d-2a): `setFormValue()`, `form` und `labels` werfen
-//! `NotSupportedError`, wenn das Element kein formularzugeordnetes Custom
-//! Element ist (`mb_dom::form_associated`). Den Wert für das Absenden hält
+//! Formulare (seit 22d-2a): `setFormValue()`, `form`, `labels` und die
+//! Mitglieder der Gültigkeit (seit 22d-2b) werfen `NotSupportedError`, wenn
+//! das Element kein formularzugeordnetes Custom Element ist
+//! (`mb_dom::form_associated`). Den Wert für das Absenden hält
 //! mb-dom: einen Text, eine Datei mit ihren Bytes oder die Einträge eines
 //! `FormData`, die Bytes jeder Datei kopiert; eine Datei behält Name, Typ
 //! und `lastModified`, aus ihr wird aber in der Eintragsliste ein neues
@@ -78,8 +99,17 @@
 //! Wiederherstellung von Formularen liest ihn niemand. `labels` ist dieselbe
 //! lebende Sammlung wie `labels` eines `input`, immer dasselbe Objekt.
 //!
-//! Abweichung wie die WPT und die Browser: `setFormValue()`, `form` und
-//! `labels` gehen schon im Konstruktor eines Upgrades (Zustand
+//! Die Gültigkeit (seit 22d-2b): `setValidity()` gibt mb-dom die Flaggen,
+//! die Meldung mit normalisierten Zeilenumbrüchen und mit *customError*
+//! dieselbe als eigene Meldung; beide zählen gegen [`crate::DOM_BYTES`].
+//! Den Anker prüft es, hält ihn aber nicht, denn ohne Oberfläche zeigt
+//! niemand eine Meldung an ihm. `willValidate`, `validity`,
+//! `checkValidity()` und `reportValidity()` gehen über dieselben Schritte
+//! wie an den eingebauten Elementen (`validation.rs`); `validity` ist
+//! derselbe lebende `ValidityState`, `reportValidity()` zeigt nichts.
+//!
+//! Abweichung wie die WPT und die Browser: Die Formularmitglieder gehen
+//! schon im Konstruktor eines Upgrades (Zustand
 //! *precustomized*), wenn die Definition formularzugeordnet ist. Nach dem
 //! Standard ist das Element dann noch kein *custom element*; der Konstruktor
 //! von `form-disabled-callback.html` ruft aber `setFormValue()`, und der
@@ -92,6 +122,8 @@ use std::collections::BTreeMap;
 
 use mb_base::DomString;
 use mb_dom::entry_list::FileEntry;
+use mb_dom::input::normalize_newlines;
+use mb_dom::validity::Validity;
 use mb_dom::{CustomElementState, DomError, ElementFilter, FormValue, NodeId};
 use mb_js::agent::{Abrupt, Agent, Completion};
 use mb_js::builtin::{Builtin, BuiltinCall};
@@ -109,9 +141,10 @@ use super::element::{ELEMENT, HTML_ELEMENT};
 use super::file_api::{self, FILE};
 use super::form_data::{FORM_DATA, form_data_entries};
 use super::node::{charge_data_change, node_of, this_node, wrap, wrap_option};
+use super::validation;
 use super::{
-    cell_get, cell_set, entry, interface_object, measure, new_cell, null, nullable_string,
-    require_arguments, to_nullable_dom_string,
+    boolean, cell_get, cell_set, dom_string_value, entry, interface_object, measure, new_cell,
+    null, nullable_string, require_arguments, spend_units, to_dom_string, to_nullable_dom_string,
 };
 use crate::script::host::{WindowHost, window_host};
 use crate::script::submission::MAX_PLANNED_BYTES;
@@ -212,17 +245,45 @@ static INTERNALS_OBJECT: Builtin = interface_object("ElementInternals", 0, illeg
 
 static SHADOW_ROOT_GETTER: Builtin = entry("get shadowRoot", 0, get_shadow_root);
 static FORM_GETTER: Builtin = entry("get form", 0, get_form);
+static WILL_VALIDATE_GETTER: Builtin = entry("get willValidate", 0, get_will_validate);
+static VALIDITY_GETTER: Builtin = entry("get validity", 0, get_validity);
+static VALIDATION_MESSAGE_GETTER: Builtin =
+    entry("get validationMessage", 0, get_validation_message);
 static LABELS_GETTER: Builtin = entry("get labels", 0, get_labels);
 static STATES_GETTER: Builtin = entry("get states", 0, get_states);
 
-static INTERNALS_ATTRIBUTES: [Attribute; 4] = [
+static INTERNALS_ATTRIBUTES: [Attribute; 7] = [
     Attribute::readonly("shadowRoot", &SHADOW_ROOT_GETTER),
     Attribute::readonly("form", &FORM_GETTER),
+    Attribute::readonly("willValidate", &WILL_VALIDATE_GETTER),
+    Attribute::readonly("validity", &VALIDITY_GETTER),
+    Attribute::readonly("validationMessage", &VALIDATION_MESSAGE_GETTER),
     Attribute::readonly("labels", &LABELS_GETTER),
     Attribute::readonly("states", &STATES_GETTER),
 ];
 
-static INTERNALS_OPERATIONS: [Builtin; 1] = [entry("setFormValue", 1, set_form_value)];
+static INTERNALS_OPERATIONS: [Builtin; 4] = [
+    entry("setFormValue", 1, set_form_value),
+    entry("setValidity", 0, set_validity),
+    // Ohne Oberfläche sind beide gleich.
+    entry("checkValidity", 0, check_validity),
+    entry("reportValidity", 0, check_validity),
+];
+
+/// Die Mitglieder von `ValidityStateFlags` in lexikographischer
+/// Reihenfolge, wie WebIDL sie liest, je mit ihrem Zustand.
+const VALIDITY_FLAGS: [(&str, Validity); 10] = [
+    ("badInput", Validity::BAD_INPUT),
+    ("customError", Validity::CUSTOM_ERROR),
+    ("patternMismatch", Validity::PATTERN_MISMATCH),
+    ("rangeOverflow", Validity::RANGE_OVERFLOW),
+    ("rangeUnderflow", Validity::RANGE_UNDERFLOW),
+    ("stepMismatch", Validity::STEP_MISMATCH),
+    ("tooLong", Validity::TOO_LONG),
+    ("tooShort", Validity::TOO_SHORT),
+    ("typeMismatch", Validity::TYPE_MISMATCH),
+    ("valueMissing", Validity::VALUE_MISSING),
+];
 
 static INTERNALS_MIXINS: [&[Attribute]; 1] = [&ARIA_ATTRIBUTES];
 
@@ -315,6 +376,124 @@ fn get_labels<'s>(
         element,
         Members::ElementNodes(ElementFilter::Labels),
     )
+}
+
+/// `setValidity(flags, message, anchor)`: erst die Argumente nach WebIDL,
+/// dann die Schritte des Standards; die Flaggen gelten schon, bevor ein
+/// falscher Anker `NotFoundError` wirft.
+fn set_validity<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    let dictionary = call.argument(agent, scope, 0);
+    let mut flags = Validity::default();
+    for (name, flag) in VALIDITY_FLAGS {
+        if let Some(member) = idl::dictionary_member(agent, scope, dictionary, name)?
+            && idl::to_boolean(agent, member)
+        {
+            flags = flags.union(flag);
+        }
+    }
+    let message = call.argument(agent, scope, 1);
+    let message = if agent.heap().get(message).is_undefined() {
+        DomString::new()
+    } else {
+        to_dom_string(agent, scope, message)?
+    };
+    let anchor = call.argument(agent, scope, 2);
+    let anchor = if agent.heap().get(anchor).is_undefined() {
+        None
+    } else {
+        if !implements(agent, anchor, &HTML_ELEMENT) {
+            return Err(throw_type_error(agent));
+        }
+        Some(node_of(agent, scope, anchor).ok_or_else(|| throw_type_error(agent))?)
+    };
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    if !flags.is_valid() && message.is_empty() {
+        return Err(throw_type_error(agent));
+    }
+    let message = normalize_newlines(&message);
+    spend_units(agent, message.len())?;
+    let old = host
+        .document
+        .borrow_mut()
+        .set_form_validity(element, flags, message);
+    let new = host.document.borrow().form_validity_units(element);
+    charge_data_change(&host, old.unwrap_or(0), new)?;
+    if let Some(anchor) = anchor {
+        let inside = {
+            let document = host.document.borrow();
+            measure(agent, |work| document.measure_ancestors(anchor, work))?;
+            document.is_shadow_including_inclusive_ancestor(element, anchor)
+        };
+        if !inside {
+            return Err(throw_dom_exception(
+                agent,
+                scope,
+                call.realm,
+                DomError::NotFound.name(),
+                "Der Anker liegt nicht im Element.",
+            ));
+        }
+    }
+    Ok(idl::undefined(agent, scope))
+}
+
+/// `willValidate`: ob das Element geprüft wird.
+fn get_will_validate<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    let candidate = validation::will_validate(agent, &host, element)?;
+    Ok(boolean(agent, scope, candidate))
+}
+
+/// `validity`: der lebende `ValidityState` des Elements.
+fn get_validity<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    validation::validity_state(agent, scope, &host, element)
+}
+
+/// `validationMessage`: die *validation message* aus `setValidity()`,
+/// auch wenn das Element nicht geprüft wird.
+fn get_validation_message<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    let message = host
+        .document
+        .borrow()
+        .form_validation_message(element)
+        .cloned()
+        .unwrap_or_default();
+    dom_string_value(agent, scope, &message)
+}
+
+/// `checkValidity()` und `reportValidity()`: *check validity* des
+/// Elements.
+fn check_validity<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let (host, _, element) = this_associated(agent, scope, call, &ELEMENT_INTERNALS)?;
+    require_form_associated(agent, scope, call.realm, &host, element)?;
+    let valid = validation::check_element(agent, scope, &host, element)?;
+    Ok(boolean(agent, scope, valid))
 }
 
 /// Ein Wert vom Typ `(File or USVString or FormData)?` nach WebIDL.

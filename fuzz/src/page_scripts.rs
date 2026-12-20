@@ -526,6 +526,17 @@ mod tests {
             "a:f,w,true,1,2,d:true,true,false,d:false,r,a:null,null,a:f,x"
         );
 
+        // Die Gültigkeit formularzugeordneter Custom Elements:
+        // `setValidity()` mit Anker, `checkValidity()` am Element und am
+        // Formular, `:invalid`, `readonly` und die Schaltfläche, die erst
+        // ohne Fehler absendet (Schritt 22d-2b).
+        let mut page = seed("form-validity");
+        assert_eq!(kinds(&page), []);
+        assert_eq!(
+            evaluate(&mut page, "log.join()"),
+            "true,true,i,i,true,\"m\\n\",false,false,true,true,i,false,true,true,s"
+        );
+
         // XML-Dokumente in Frames: Skripte in XHTML mit Entität,
         // `document.write`, externem `<script/>`, einem `iframe` davor und
         // einem Skript, das das offene `body` herausnimmt; ein kaputtes
