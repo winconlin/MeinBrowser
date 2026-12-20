@@ -87,6 +87,10 @@ pub(crate) use function::HAS_INSTANCE as FUNCTION_PROTOTYPE_HAS_INSTANCE;
 pub(crate) use function::PROTOTYPE as FUNCTION_PROTOTYPE;
 pub(crate) use math::random_seed;
 pub(crate) use regexp::regexp_create as create_regexp;
+pub(crate) use set::{
+    set_entries_add, set_entries_clear, set_entries_create, set_entries_delete,
+    set_entries_for_each, set_entries_has, set_entries_iterator, set_entries_size,
+};
 pub(crate) use weak_ref::cleanup_finalization_registry;
 
 fn units(text: &str) -> Vec<u16> {

@@ -25,6 +25,7 @@ Quellstand wie beim [Parser](m2-webidl-parser.md).
 | `idl` | `platform/idl.rs` | Umwandlungen nach Abschnitt 3.2 |
 | `DOM_EXCEPTION` | `platform/dom_exception.rs` | DOMException als gewöhnliche Schnittstelle der Laufzeit |
 | `PairGetter`, Iteratoren | `platform.rs`, `platform/pair_iterator.rs` | `iterable<K, V>` mit seinen Iteratoren (seit 20d-2b) |
+| `Setlike`, `create_set_entries` | `platform.rs`, `platform/setlike.rs` | `setlike<T>` und `readonly setlike<T>` mit den Einträgen als Set (seit 22d-1) |
 | Puffer und Promises | `platform/buffer_source.rs` | `BufferSource` annehmen, `ArrayBuffer` und `Uint8Array` anlegen, Promises als Ergebnis (seit 20d-2b); `AllowSharedBufferSource` und `[AllowShared] Uint8Array` (seit 21b) |
 
 Eine Schnittstelle ist eine `static`-Tabelle wie die eingebauten Funktionen
@@ -248,6 +249,8 @@ pub static SAMMLUNG: Interface = Interface {
   `HTMLSelectElement`.
 - `pair_iterable: Some(paare)` ist `iterable<K, V>` (seit 20d-2b, siehe
   unten).
+- `setlike: Some(&einträge)` ist `setlike<T>` (seit 22d-1, siehe
+  unten).
 - Woher die Werte kommen, entscheidet der Host über die Plätze. mb-web
   legt für ein lebendes `NodeList` Wurzel und Filter ab, für ein festes
   (`querySelectorAll`) eine interne Zelle des Heaps mit den Nummern der
@@ -307,6 +310,32 @@ Daraus macht die Laufzeit (`platform/pair_iterator.rs`):
   3.2.24, *a promise resolved with*); das Letzte wandelt eine Ausnahme in
   ein abgelehntes Promise, wie es eine Operation mit `Promise<T>`
   verlangt.
+
+## Setlike (seit 22d-1)
+
+Eine Schnittstelle mit `setlike<T>` (Abschnitt 3.7.12) nennt in
+`setlike` eine feste Tabelle `Setlike`: den Platz, der die Einträge hält
+(*set entries*), ob sie beschreibbar ist (ohne `readonly`), die
+Umwandlung eines Werts nach `T` (`SetConvert`, etwa
+`idl::to_dom_string`) und wahlweise eine Meldung `changed`
+(`SetChanged`). Daraus macht die Laufzeit (`platform/setlike.rs`):
+
+- `size` als Accessor, `entries`, `values`, `forEach` und `has` am
+  Prototyp, `keys` und @@iterator als dieselbe Funktion wie `values`;
+  beschreibbar dazu `add`, `delete` und `clear`, außer die Schnittstelle
+  hat schon eine eigene Operation dieses Namens. Die Funktionen sind
+  Closures, die die Nummer der Schnittstelle einfangen, wie bei den
+  Paar-Iteratoren.
+- Die Einträge sind ein gewöhnliches Set von ECMAScript in einem Platz
+  des Objekts; der Host legt es mit `create_set_entries` an, wenn er das
+  Objekt erzeugt. So kommen die Iteratoren von %SetIteratorPrototype%
+  und sehen Änderungen während des Laufs wie bei einem Set, was die WPT
+  erwarten (`ElementInternals-states.html`). `forEach` ruft den Callback
+  mit Wert, Wert und Objekt und bezahlt jeden Schritt.
+- `changed` kommt nach jeder echten Änderung mit `SetChange::Added`,
+  `Deleted` oder `Cleared`; damit spiegelt mb-web die Einträge von
+  `CustomStateSet` in mb-dom. Scheitert die Meldung nach `add`, nimmt die
+  Laufzeit den Wert wieder heraus und gibt den Fehler weiter.
 
 ## Das globale Objekt
 
@@ -491,7 +520,7 @@ Name und Nachricht. Es fehlt die Eigenschaft `stack` aus dem Vorschlag
 - Operationen mit [LegacyUnforgeable] (nur Attribute gehen; `Location`
   hat ihre Operationen deshalb seit 19c am Prototyp)
 - Overloads in der Tabelle (siehe oben)
-- `async iterable`, `maplike` und `setlike`
+- `async iterable` und `maplike`
 - Setter und Deleter für Indizes (für Namen gibt es sie seit 19b, siehe
   `Named::setter` und `Named::deleter`) und `document.all`
 - Ein Realm, dessen globale Prototypkette veränderlich ist (*is global

@@ -70,6 +70,7 @@ pub(crate) mod document_type;
 pub(crate) mod dom_implementation;
 pub(crate) mod dom_parsing;
 pub(crate) mod element;
+pub(crate) mod element_internals;
 pub(crate) mod encoding;
 pub(crate) mod event;
 pub(crate) mod event_handlers;

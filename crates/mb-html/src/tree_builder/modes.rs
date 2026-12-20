@@ -467,7 +467,11 @@ impl TreeBuilder {
     /// Host, hängt er einen Shadow Root mit den Einstellungen aus den
     /// Attributen an (*attach a shadow root*) und macht ihn zum Inhalt des
     /// `template`. Gibt zurück, ob das geschah; sonst kommt das `template`
-    /// in den Baum, auch wenn *attach a shadow root* wirft.
+    /// in den Baum, auch wenn *attach a shadow root* wirft, etwa weil die
+    /// Definition des Hosts Shadow Roots verbietet (*disable shadow*). Die
+    /// Registry des Hosts ist die seines Dokuments; ihre Definitionen kennt
+    /// der Spiegel
+    /// ([`mb_dom::Document::custom_element_shadow_disabled`]).
     fn attach_declarative_shadow_root(&mut self, host: NodeId, template: NodeId) -> bool {
         let Some(element) = self.document.element(template) else {
             return false;
@@ -495,6 +499,7 @@ impl TreeBuilder {
         if !self.allows_declarative_shadow_roots()
             || self.redirects.contains_key(&host)
             || self.document.is_shadow_host(host)
+            || self.shadow_disabled(host)
         {
             return false;
         }
@@ -507,6 +512,20 @@ impl TreeBuilder {
         });
         self.document.set_template_contents(template, shadow);
         true
+    }
+
+    /// *attach a shadow root*, Schritt 3: ob die Definition von `host` in
+    /// der Registry seines Dokuments Shadow Roots verbietet.
+    fn shadow_disabled(&self, host: NodeId) -> bool {
+        let Some(element) = self.document.element(host) else {
+            return false;
+        };
+        self.document.custom_element_shadow_disabled(
+            self.document.document_of(host),
+            element.namespace,
+            &element.local_name,
+            self.document.is_value(host),
+        )
     }
 
     /// „An end tag whose tag name is "template"“ in „in head“.

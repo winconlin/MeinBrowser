@@ -2001,3 +2001,232 @@ fn buffer_sources_copy_and_create_buffers() {
     agent.run_jobs().expect("Jobs");
     check(&mut agent, realm, &["log.join() === '5,true,6'"]);
 }
+
+// Setlike-Deklarationen
+
+static TAGS_OBJECT: Builtin = Builtin {
+    name: "Tags",
+    length: 0,
+    constructor: true,
+    behaviour: construct_tags,
+};
+static TAGS_STATIC: [Builtin; 1] = [entry("log", 1, tags_log)];
+static TAGS_SETLIKE: Setlike = Setlike {
+    slot: 1,
+    writable: true,
+    convert: idl::to_dom_string,
+    changed: Some(tags_changed),
+};
+
+/// `Tags` mit `setlike<DOMString>`: Platz 0 hält ein Array, in das die
+/// Meldungen der Änderungen kommen, Platz 1 die Einträge. Der Wert
+/// „refuse“ lässt die Meldung scheitern.
+static TAGS: Interface = Interface {
+    static_operations: &TAGS_STATIC,
+    setlike: Some(&TAGS_SETLIKE),
+    ..Interface::new("Tags", &TAGS_OBJECT)
+};
+
+static FIXED_TAGS_OBJECT: Builtin = Builtin {
+    name: "FixedTags",
+    length: 0,
+    constructor: true,
+    behaviour: construct_fixed_tags,
+};
+static FIXED_TAGS_SETLIKE: Setlike = Setlike {
+    slot: 1,
+    writable: false,
+    convert: idl::to_dom_string,
+    changed: None,
+};
+
+/// `FixedTags` mit `readonly setlike<DOMString>`.
+static FIXED_TAGS: Interface = Interface {
+    setlike: Some(&FIXED_TAGS_SETLIKE),
+    ..Interface::new("FixedTags", &FIXED_TAGS_OBJECT)
+};
+
+static OWN_ADD_OBJECT: Builtin = Builtin {
+    name: "OwnAdd",
+    length: 0,
+    constructor: true,
+    behaviour: construct_own_add,
+};
+static OWN_ADD_OPERATIONS: [Builtin; 1] = [entry("add", 1, own_add)];
+
+/// `OwnAdd` mit eigener Operation `add` und `setlike<DOMString>`.
+static OWN_ADD: Interface = Interface {
+    operations: &OWN_ADD_OPERATIONS,
+    setlike: Some(&FIXED_TAGS_SETLIKE_WRITABLE),
+    ..Interface::new("OwnAdd", &OWN_ADD_OBJECT)
+};
+static FIXED_TAGS_SETLIKE_WRITABLE: Setlike = Setlike {
+    slot: 1,
+    writable: true,
+    convert: idl::to_dom_string,
+    changed: None,
+};
+
+/// Ein neues Objekt von `interface` mit einem leeren Log und leeren
+/// Einträgen.
+fn construct_with_entries<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+    interface: &'static Interface,
+) -> Completion<Local<'s>> {
+    require_new_target(agent, call)?;
+    let log = crate::operations::create_array_from_list(agent, scope, call.realm, &[])?;
+    let entries = create_set_entries(agent, scope, call.realm)?;
+    create_platform_object_for(agent, scope, call, interface, &[log, entries])
+}
+
+fn construct_tags<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    construct_with_entries(agent, scope, call, &TAGS)
+}
+
+fn construct_fixed_tags<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    construct_with_entries(agent, scope, call, &FIXED_TAGS)
+}
+
+fn construct_own_add<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    construct_with_entries(agent, scope, call, &OWN_ADD)
+}
+
+/// `add()` von `OwnAdd`: „own“.
+fn own_add<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    _: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    Ok(agent.heap_mut().alloc_string(scope, &units("own"))?)
+}
+
+/// `static DOMString log(Tags tags)`: die Meldungen, mit Komma getrennt.
+fn tags_log<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    call: &BuiltinCall<'_, '_>,
+) -> Completion<Local<'s>> {
+    let tags = call.argument(agent, scope, 0);
+    if !implements(agent, tags, &TAGS) {
+        return Err(throw_type_error(agent));
+    }
+    let log = slot(agent, scope, tags, 0);
+    let key = agent.key_from_units(scope, &units("join"))?;
+    let join = get(agent, scope, log, key)?;
+    crate::operations::call(agent, scope, join, log, &[])
+}
+
+/// Schreibt die Änderung als „+wert“, „-wert“ oder „clear“ ins Log.
+fn tags_changed(
+    agent: &mut Agent,
+    scope: &Scope,
+    object: Local<'_>,
+    change: SetChange<'_>,
+) -> Completion<()> {
+    let (sign, value) = match change {
+        SetChange::Added(value) => ("+", Some(value)),
+        SetChange::Deleted(value) => ("-", Some(value)),
+        SetChange::Cleared => ("clear", None),
+    };
+    let mut entry = units(sign);
+    if let Some(value) = value {
+        let text = idl::string_units(agent, value);
+        if text == units("refuse") {
+            return Err(throw_type_error(agent));
+        }
+        entry.extend(text);
+    }
+    let entry = agent.heap_mut().alloc_string(scope, &entry)?;
+    let log = slot(agent, scope, object, 0);
+    let length = array_length(agent, scope, log)?;
+    let key = agent.key_from_units(scope, &units(&length.to_string()))?;
+    crate::operations::create_data_property_or_throw(agent, scope, log, key, entry)?;
+    Ok(())
+}
+
+/// Ein Host mit `Tags`, `FixedTags` und `OwnAdd`.
+struct SetPlatform;
+
+impl Host for SetPlatform {
+    fn define_global_properties(
+        &self,
+        agent: &mut Agent,
+        scope: &Scope,
+        realm: RealmId,
+    ) -> Completion<()> {
+        for interface in [&TAGS, &FIXED_TAGS, &OWN_ADD] {
+            define_interface(agent, scope, realm, interface)?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn setlike_declarations_follow_webidl() {
+    let (mut agent, realm) = agent_with(Rc::new(SetPlatform), false);
+    check(
+        &mut agent,
+        realm,
+        &[
+            // Die Eigenschaften am Prototyp.
+            "Tags.prototype[Symbol.iterator] === Tags.prototype.values && \
+             Tags.prototype.keys === Tags.prototype.values",
+            "var d = Object.getOwnPropertyDescriptor(Tags.prototype, 'size'); \
+             d.enumerable && d.configurable && d.set === undefined && d.get.name === 'get size' \
+             && d.get.length === 0",
+            "[['entries', 0], ['values', 0], ['forEach', 1], ['has', 1], ['add', 1], \
+              ['delete', 1], ['clear', 0]].every(([name, length]) => { \
+               var d = Object.getOwnPropertyDescriptor(Tags.prototype, name); \
+               return d.writable && d.enumerable && d.configurable \
+                 && d.value.name === name && d.value.length === length; })",
+            "var d = Object.getOwnPropertyDescriptor(Tags.prototype, Symbol.iterator); \
+             d.writable && !d.enumerable && d.configurable",
+            "!('add' in FixedTags.prototype) && !('delete' in FixedTags.prototype) && \
+             !('clear' in FixedTags.prototype) && 'has' in FixedTags.prototype",
+            "var o = new OwnAdd(); o.add('x') === 'own' && o.size === 0 && \
+             typeof OwnAdd.prototype.delete === 'function'",
+            // Werte werden Zeichenketten; `add` gibt das Objekt zurück.
+            "var t = new Tags(); t.add(1) === t && t.has('1') && t.has(1) && t.size === 1 \
+             && !t.has('2')",
+            "t.add('b'); t.add('1'); [...t].join() === '1,b' && \
+             [...t.entries()].map(e => e.join(':')).join() === '1:1,b:b'",
+            "Object.getPrototypeOf(t.values()) === Object.getPrototypeOf(new Set().values())",
+            // Ändern während des Laufs wie bei einem Set.
+            "t.add('c'); var it = t.values(); it.next(); t.delete('b'); \
+             var n = it.next(); n.value === 'c' && !n.done && it.next().done",
+            "var seen = []; var self = {}; t.forEach(function (v, k, o) { \
+             seen.push(v + k + (o === t) + (this === self)); if (v === '1') t.add('d'); }, self); \
+             seen.join() === '11truetrue,cctruetrue,ddtruetrue'",
+            "t.delete('zz') === false && t.delete('d') === true && t.size === 2",
+            "t.clear(); t.size === 0 && [...t].length === 0",
+            // Die Meldungen nur für echte Änderungen; eine gescheiterte
+            // Meldung nimmt den Wert wieder heraus.
+            "Tags.log(t) === '+1,+b,+c,-b,+d,-d,clear'",
+            "try { t.add('refuse'); false } catch (e) { e instanceof TypeError && !t.has('refuse') \
+             && t.size === 0 }",
+            // Die Marke von `this`.
+            "try { Tags.prototype.has.call(new Set(['a']), 'a'); false } \
+             catch (e) { e instanceof TypeError }",
+            "try { Tags.prototype.values.call(new FixedTags()); false } \
+             catch (e) { e instanceof TypeError }",
+            "try { Object.getOwnPropertyDescriptor(Tags.prototype, 'size').get.call({}); false } \
+             catch (e) { e instanceof TypeError }",
+            "try { t.forEach(5); false } catch (e) { e instanceof TypeError }",
+            "try { t.add(Symbol()); false } catch (e) { e instanceof TypeError }",
+        ],
+    );
+}

@@ -579,3 +579,135 @@ fn is_superset_of<'s>(
     }
     Ok(agent.heap().local(scope, Value::boolean(missing.is_none())))
 }
+
+// Die *set entries* der Plattform
+
+/// Ein neues, leeres Set mit %Set.prototype% aus `realm` für die *set
+/// entries* eines Plattformobjekts mit `setlike<T>` (WebIDL, Abschnitt
+/// 3.7.12, `platform/setlike.rs`). Es liegt in einem Platz des Objekts,
+/// Skripte sehen es nie; so laufen Iteratoren über die Einträge wie über
+/// ein Set, auch wenn sich die Einträge dabei ändern.
+pub(crate) fn set_entries_create<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+) -> Completion<Local<'s>> {
+    let table = table_create(agent, scope)?;
+    set_create(agent, scope, realm, table)
+}
+
+/// Wie viele Einträge ein solches Set hat; ein TypeError, wenn `set` keins
+/// ist.
+pub(crate) fn set_entries_size(
+    agent: &mut Agent,
+    scope: &Scope,
+    set: Local<'_>,
+) -> Completion<usize> {
+    let table = this_table(agent, scope, set, SET)?;
+    Ok(size(agent, table))
+}
+
+/// Ob ein solches Set `value` enthält; -0 gilt als +0.
+pub(crate) fn set_entries_has(
+    agent: &mut Agent,
+    scope: &Scope,
+    set: Local<'_>,
+    value: Local<'_>,
+) -> Completion<bool> {
+    let table = this_table(agent, scope, set, SET)?;
+    let value = canonicalize(agent, scope, value);
+    Ok(find(agent, table, value).is_some())
+}
+
+/// Hängt `value` an, wenn es noch fehlt (*append* an ein *ordered set*);
+/// ob es neu ist.
+pub(crate) fn set_entries_add(
+    agent: &mut Agent,
+    scope: &Scope,
+    set: Local<'_>,
+    value: Local<'_>,
+) -> Completion<bool> {
+    let table = this_table(agent, scope, set, SET)?;
+    let value = canonicalize(agent, scope, value);
+    if find(agent, table, value).is_some() {
+        return Ok(false);
+    }
+    append(agent, scope, table, value, value)?;
+    Ok(true)
+}
+
+/// Entfernt `value`; ob es enthalten war.
+pub(crate) fn set_entries_delete(
+    agent: &mut Agent,
+    scope: &Scope,
+    set: Local<'_>,
+    value: Local<'_>,
+) -> Completion<bool> {
+    let table = this_table(agent, scope, set, SET)?;
+    let value = canonicalize(agent, scope, value);
+    Ok(delete(agent, table, value))
+}
+
+/// Leert ein solches Set; laufende Iteratoren bleiben daran.
+pub(crate) fn set_entries_clear(
+    agent: &mut Agent,
+    scope: &Scope,
+    set: Local<'_>,
+) -> Completion<()> {
+    let table = this_table(agent, scope, set, SET)?;
+    clear(agent, table);
+    Ok(())
+}
+
+/// Ein Iterator über die Einträge mit %SetIteratorPrototype% aus `realm`
+/// (*create a set iterator*): mit `pairs` je Eintrag ein Array aus Wert
+/// und Wert (*key+value*), sonst der Wert.
+pub(crate) fn set_entries_iterator<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    realm: RealmId,
+    set: Local<'_>,
+    pairs: bool,
+) -> Completion<Local<'s>> {
+    let kind = if pairs { SET_ENTRIES } else { SET_VALUES };
+    create_iterator(agent, scope, realm, set, kind)
+}
+
+/// `forEach` eines Plattformobjekts mit `setlike<T>`: ruft `callback` mit
+/// `this_argument` für jeden Eintrag mit Wert, Wert und `object` auf. Wie
+/// bei `Set.prototype.forEach` sieht der Lauf, was der Callback ändert.
+pub(crate) fn set_entries_for_each(
+    agent: &mut Agent,
+    scope: &Scope,
+    realm: RealmId,
+    set: Local<'_>,
+    (callback, this_argument): (Local<'_>, Local<'_>),
+    object: Local<'_>,
+) -> Completion<()> {
+    let table = this_table(agent, scope, set, SET)?;
+    let cursor = cursor(agent, scope, table, realm)?;
+    let result = loop {
+        let done = agent.scope(|agent, inner| -> Completion<bool> {
+            agent.spend_execution_steps(1)?;
+            let Some(index) = step(agent, table, cursor) else {
+                return Ok(true);
+            };
+            let value = key_at(agent, inner, table, index);
+            call(
+                agent,
+                inner,
+                callback,
+                this_argument,
+                &[value, value, object],
+            )?;
+            Ok(false)
+        });
+        match done {
+            Ok(false) => {}
+            Ok(true) => break Ok(()),
+            Err(abrupt) => break Err(abrupt),
+        }
+    };
+    detach(agent, cursor);
+    result
+}

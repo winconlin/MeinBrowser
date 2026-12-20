@@ -12,15 +12,17 @@
 //! ihres `template` ([`Document::set_template_contents`]); ob er das darf,
 //! sagt das Dokument ([`Document::allows_declarative_shadow_roots`]). Den
 //! Schritt von *attach a shadow root*, der nach einer Definition fragt
-//! (*disable shadow*), prüft mb-web vorher; eigene Registries kommen mit
-//! 22e.
+//! (*disable shadow*), prüfen mb-web vor `attachShadow()` und der Parser
+//! mit dem Spiegel der Definitionen
+//! ([`Document::custom_element_shadow_disabled`]); eigene Registries kommen
+//! mit 22e.
 
 use std::collections::BTreeSet;
 
 use mb_base::DomString;
 
 use crate::node_api::is_valid_element_local_name;
-use crate::{Document, DomError, Namespace, NodeId, Payload};
+use crate::{CustomElementState, Document, DomError, Namespace, NodeId, Payload};
 
 /// Der Modus eines Shadow Root (DOM: *mode*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,11 +174,14 @@ impl Document {
     }
 
     /// *attach a shadow root* (DOM §4.9) an `element` mit den Daten aus
-    /// `init`, ohne die Schritte für Custom Elements. Hat das Element schon
-    /// einen deklarativen Shadow Root mit demselben Modus, verliert der
-    /// seine Kinder und gilt nicht mehr als deklarativ; den gibt es dann
-    /// zurück. Sonst `NotSupportedError`, auch für Elemente, die keinen
-    /// haben dürfen.
+    /// `init`, ohne den Schritt, der nach der Definition fragt (*disable
+    /// shadow*, siehe oben). Hat das Element schon einen deklarativen Shadow
+    /// Root mit demselben Modus, verliert der seine Kinder und gilt nicht
+    /// mehr als deklarativ; den gibt es dann zurück. Sonst
+    /// `NotSupportedError`, auch für Elemente, die keinen haben dürfen. Ein
+    /// neuer Shadow Root ist *available to element internals*, wenn das
+    /// Element *precustomized* oder *custom* ist; sonst nicht, was immer
+    /// `init` sagt.
     pub fn attach_shadow(&mut self, element: NodeId, init: ShadowRoot) -> Result<NodeId, DomError> {
         let data = self.element(element).ok_or(DomError::NotSupported)?;
         if data.namespace != Some(Namespace::Html) || !is_valid_shadow_host_name(&data.local_name) {
@@ -193,6 +198,14 @@ impl Document {
             self.update_shadow_root(current, |shadow| shadow.declarative = false);
             return Ok(current);
         }
+        let available = matches!(
+            self.custom_element_state(element),
+            Some(CustomElementState::Precustomized | CustomElementState::Custom)
+        );
+        let init = ShadowRoot {
+            available_to_element_internals: available,
+            ..init
+        };
         let owner = self.document_of(element);
         let shadow = self.push_owned(
             Payload::Fragment {
@@ -248,6 +261,24 @@ impl Document {
             current = self.parent(node).or_else(|| self.shadow_host(node));
         }
         false
+    }
+
+    /// Ob `node` ein *descendant* eines der *shadow-including ancestors*
+    /// von `element` ist (HTML, Element-Referenzen spiegeln, etwa
+    /// `ariaLabelledByElements`). Das gilt genau dann, wenn `node` nicht
+    /// selbst die Wurzel seines Baums ist und diese Wurzel ein echter
+    /// *shadow-including ancestor* von `element`: Jeder Vorfahr von `node`
+    /// liegt in dessen Baum, und dessen Wurzel ist Vorfahr aller übrigen
+    /// Knoten darin.
+    pub fn is_descendant_of_shadow_including_ancestor(
+        &self,
+        node: NodeId,
+        element: NodeId,
+    ) -> bool {
+        let root = self.root_of(node);
+        root != node
+            && root != element
+            && self.is_shadow_including_inclusive_ancestor(root, element)
     }
 
     /// *retarget* `a` gegen `b` (DOM §4.8.1): Solange `a` in einem Shadow
@@ -659,5 +690,74 @@ mod tests {
         document.remove(host);
         assert_eq!(document.focused(), None);
         assert!(!document.is_focusable_area(input));
+    }
+
+    #[test]
+    fn only_custom_hosts_make_shadow_roots_available_to_element_internals() {
+        let mut document = Document::new();
+        let asked = ShadowRoot {
+            available_to_element_internals: true,
+            ..open()
+        };
+        for (name, state, available) in [
+            ("div", None, false),
+            ("my-el", Some(CustomElementState::Undefined), false),
+            ("my-el", Some(CustomElementState::Failed), false),
+            ("my-el", Some(CustomElementState::Precustomized), true),
+            ("my-el", Some(CustomElementState::Custom), true),
+            ("div", Some(CustomElementState::Custom), true),
+        ] {
+            let host = element(&mut document, name);
+            if let Some(state) = state {
+                document.set_custom_element_state(host, state);
+            }
+            let shadow = document.attach_shadow(host, asked).unwrap();
+            let data = document.shadow_root_data(shadow).expect("Daten");
+            assert_eq!(
+                data.available_to_element_internals, available,
+                "{name} {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn descendants_of_shadow_including_ancestors() {
+        let mut document = Document::new();
+        let body = page(&mut document);
+        let host = element(&mut document, "div");
+        let sibling = element(&mut document, "p");
+        let child = element(&mut document, "span");
+        document.append(body, host).unwrap();
+        document.append(body, sibling).unwrap();
+        document.append(host, child).unwrap();
+        let shadow = document.attach_shadow(host, open()).unwrap();
+        let inner = element(&mut document, "b");
+        let deeper = element(&mut document, "i");
+        document.append(shadow, inner).unwrap();
+        document.append(inner, deeper).unwrap();
+        let top = element(&mut document, "div");
+        let below = element(&mut document, "em");
+        document.append(top, below).unwrap();
+        let check =
+            |node, element| document.is_descendant_of_shadow_including_ancestor(node, element);
+        // Aus dem Shadow Tree reicht der Blick in den Baum des Hosts.
+        assert!(check(sibling, inner));
+        assert!(check(host, inner));
+        assert!(check(body, deeper));
+        assert!(check(deeper, inner));
+        assert!(check(inner, deeper));
+        // Aus dem Dokument aber nicht in den Shadow Tree.
+        assert!(!check(inner, sibling));
+        assert!(!check(deeper, host));
+        // Das Element selbst und seine Kinder liegen unter dem Dokument.
+        assert!(check(child, host));
+        assert!(check(host, host));
+        // Wurzeln sind nie Nachfahren, und ohne gemeinsamen Baum gilt es
+        // nicht.
+        assert!(!check(document.root(), host));
+        assert!(!check(shadow, inner));
+        assert!(!check(below, top));
+        assert!(!check(top, host));
+        assert!(!check(host, below));
     }
 }

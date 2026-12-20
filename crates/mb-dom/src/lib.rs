@@ -376,9 +376,9 @@ pub struct Document {
     watch_custom_elements: bool,
     custom_element_events: Vec<CustomElementEvent>,
     /// Je Registry (das Dokument ihres Fensters) die Namen ihrer
-    /// Definitionen mit dem lokalen Namen, als Spiegel für den Parser
-    /// ([`Document::has_custom_element_definition`]).
-    custom_element_definitions: BTreeMap<NodeId, BTreeMap<DomString, DomString>>,
+    /// Definitionen mit dem lokalen Namen und *disable shadow*, als Spiegel
+    /// für den Parser ([`Document::has_custom_element_definition`]).
+    custom_element_definitions: BTreeMap<NodeId, BTreeMap<DomString, custom::MirroredDefinition>>,
 }
 
 impl Default for Document {

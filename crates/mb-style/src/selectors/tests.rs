@@ -68,6 +68,7 @@ fn specificity() {
         (":nth-child(2n of #a, .b)", (1, 1, 0)),
         (":has(> #a, b)", (1, 0, 0)),
         ("::before", (0, 0, 1)),
+        ("x-a:state(open)", (0, 1, 1)),
         ("a:hover::before:hover", (0, 2, 2)),
         ("::slotted(.a)", (0, 1, 1)),
         (":host", (0, 1, 0)),
@@ -114,6 +115,11 @@ fn validity() {
         ":host(::before)",
         ":host-context(div)",
         "::before:host",
+        ":state()",
+        ":state(1)",
+        ":state('a')",
+        ":state(a b)",
+        ":state(a, b)",
     ] {
         assert!(parse(selector).is_err(), "gültig: {selector}");
     }
@@ -135,6 +141,9 @@ fn validity() {
         ":host",
         ":HOST(.a:not(.b))",
         ":host > a",
+        ":state(foo)",
+        "x-a:STATE( --x )",
+        ":state(a",
     ] {
         assert!(parse(selector).is_ok(), "ungültig: {selector}");
     }
@@ -383,6 +392,26 @@ fn defined() {
         .expect("x-b");
     document.set_custom_element_state(b, mb_dom::CustomElementState::Custom);
     assert_eq!(select(&document, ":defined[id]"), ["a", "b", "d"]);
+}
+
+#[test]
+fn custom_states() {
+    let mut document = document("<x-a id=a></x-a><x-b id=b></x-b><p id=c></p>");
+    let body = document.body(document.root()).expect("body");
+    let element = |index| document.children(body).nth(index).expect("Element");
+    let (a, b) = (element(0), element(1));
+    document.add_custom_state(a, DomString::from("open"));
+    document.add_custom_state(b, DomString::from("Open"));
+    document.add_custom_state(b, DomString::from("--x"));
+    // Genau verglichen, auch in Groß- und Kleinschreibung.
+    assert_eq!(select(&document, ":state(open)"), ["a"]);
+    assert_eq!(select(&document, ":state(Open)"), ["b"]);
+    assert_eq!(select(&document, ":state(OPEN)"), Vec::<String>::new());
+    assert_eq!(select(&document, ":state(\\6f pen)"), ["a"]);
+    assert_eq!(select(&document, "x-b:state(--x)"), ["b"]);
+    assert_eq!(select(&document, ":not(:state(open))[id]"), ["b", "c"]);
+    document.remove_custom_state(a, &DomString::from("open"));
+    assert_eq!(select(&document, ":state(open)"), Vec::<String>::new());
 }
 
 #[test]
