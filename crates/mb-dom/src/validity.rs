@@ -84,6 +84,12 @@ impl Validity {
         self.0 == 0
     }
 
+    /// Die Zustände aus beiden.
+    #[must_use]
+    pub const fn union(self, other: Validity) -> Validity {
+        Validity(self.0 | other.0)
+    }
+
     fn insert(&mut self, flag: Validity) {
         self.0 |= flag.0;
     }
@@ -356,8 +362,9 @@ impl Document {
     /// Für `:valid` und `:invalid`: `Some(true)` für ein gültiges Element,
     /// `Some(false)` für ein ungültiges, `None`, wenn keine der beiden
     /// zutrifft. Ein `form` ist ungültig, wenn eines seiner Elemente es
-    /// ist, ein `fieldset`, wenn einer seiner Nachkommen es ist; die
-    /// übrigen Elemente nur, wenn sie geprüft werden.
+    /// ist, ein `fieldset`, wenn einer seiner Nachkommen es ist; `button`,
+    /// `input`, `select`, `textarea` und die formularzugeordneten Custom
+    /// Elements nur, wenn sie geprüft werden.
     pub fn validity_match(
         &self,
         element: NodeId,
@@ -391,7 +398,11 @@ impl Document {
                 }
                 Some(valid)
             }
-            Some("button" | "input" | "select" | "textarea") => {
+            _ if matches!(
+                self.html_name(element),
+                Some("button" | "input" | "select" | "textarea")
+            ) || self.is_form_associated_custom_element(element) =>
+            {
                 if self.is_candidate(element, &mut tally)? {
                     Some(self.validity_counted(element, &mut tally)?.is_valid())
                 } else {
@@ -461,8 +472,9 @@ impl Document {
     /// Ob `element` geprüft wird. Ausgeschlossen (*barred from constraint
     /// validation*) sind die `input` in den Zuständen *Hidden*, *Reset
     /// Button* und *Button* und alle mit `readonly`, die `button`, die
-    /// nicht absenden, `textarea` mit `readonly`, abgeschaltete Elemente
-    /// und Elemente in einer `datalist`.
+    /// nicht absenden, `textarea` und formularzugeordnete Custom Elements
+    /// mit `readonly`, abgeschaltete Elemente und Elemente in einer
+    /// `datalist`.
     fn is_candidate(&self, element: NodeId, tally: &mut Tally<'_>) -> Option<bool> {
         let barred = match self.html_name(element) {
             Some("input") => {
@@ -474,6 +486,9 @@ impl Document {
             Some("button") => !self.is_submit_button(element),
             Some("select") => false,
             Some("textarea") => self.has_attribute(element, "readonly"),
+            _ if self.is_form_associated_custom_element(element) => {
+                self.has_attribute(element, "readonly")
+            }
             _ => return Some(false),
         };
         if barred {
@@ -516,7 +531,13 @@ impl Document {
                     }
                 }
             }
-            _ => {}
+            // Ein formularzugeordnetes Custom Element hat die Flaggen aus
+            // `setValidity()`, auch schon im Konstruktor eines Upgrades.
+            _ => {
+                if let Some(flags) = self.form_validity_flags(element) {
+                    validity = flags;
+                }
+            }
         }
         if self.custom_validity.contains_key(&element) {
             validity.insert(Validity::CUSTOM_ERROR);

@@ -12,8 +12,14 @@
 //! erwartet es im Konstruktor noch nicht in `fieldset.elements`.
 //!
 //! Je Element merkt sich das Dokument den Formularbesitzer und ob es
-//! abgeschaltet ist (*disabled*), wie es sie zuletzt gemeldet hat, und
-//! seinen Wert für das Absenden (*submission value*). Den Besitzer rechnet
+//! abgeschaltet ist (*disabled*), wie es sie zuletzt gemeldet hat, seinen
+//! Wert für das Absenden (*submission value*) und seit 22d-2b die
+//! Gültigkeit aus `setValidity()`: die Flaggen (*validity flags*) und die
+//! *validation message*; mit *customError* steht dieselbe Meldung auch als
+//! eigene Meldung (*custom validity error message*, `validity.rs`). Geprüft
+//! wird es wie die anderen Formularelemente (`validity.rs`), außer mit
+//! `readonly`. Den *validation anchor* hält es nicht, denn ohne Oberfläche
+//! zeigt niemand eine Meldung an ihm. Den Besitzer rechnet
 //! [`Document::form_owner`] wie für alle Elemente aus dem Baum aus; nach
 //! jeder Änderung, nach der der Standard ihn neu setzt (*reset the form
 //! owner*) oder nach der sich die Abschaltung ändern kann, vergleicht das
@@ -42,6 +48,7 @@ use mb_base::DomString;
 
 use crate::custom::{CustomElementEvent, CustomElementState};
 use crate::entry_list::{ENTRY_UNITS, Entry, EntryValue, FileEntry};
+use crate::validity::Validity;
 use crate::{Document, NodeId};
 
 /// `DOCUMENT_POSITION_FOLLOWING` aus `compareDocumentPosition()`.
@@ -116,6 +123,10 @@ pub(crate) struct FormAssociated {
     disabled: bool,
     /// *submission value*; `None` ist *null*.
     value: Option<FormValue>,
+    /// Die *validity flags* aus `setValidity()`.
+    validity: Validity,
+    /// *validation message*; leer, wenn keine Flagge gilt.
+    message: DomString,
 }
 
 /// Die Einträge der Tabelle (für [`Document`]).
@@ -146,13 +157,17 @@ impl Document {
     }
 
     /// Ein Upgrade warf, `element` hat keine Definition mehr. Gibt die
-    /// Codeeinheiten zurück, die sein Wert zählte.
+    /// Codeeinheiten zurück, die sein Wert und seine Meldungen zählten.
     pub fn forget_form_associated(&mut self, element: NodeId) -> usize {
+        let messages = self.form_validity_units(element);
         let Some(data) = self.form_associated.remove(&element) else {
             return 0;
         };
+        self.custom_validity.remove(&element);
         self.tree_version = self.tree_version.wrapping_add(1);
-        data.value.map_or(0, |value| value.units())
+        data.value
+            .map_or(0, |value| value.units())
+            .saturating_add(messages)
     }
 
     /// *upgrade an element*, Schritt 10, wenn `element` schon *custom* ist:
@@ -184,6 +199,58 @@ impl Document {
     /// Der Wert von `element` für das Absenden; `None` ist *null*.
     pub fn form_value(&self, element: NodeId) -> Option<&FormValue> {
         self.form_associated.get(&element)?.value.as_ref()
+    }
+
+    /// `setValidity()` nach der Prüfung der Argumente (Schritte 5 bis 7):
+    /// setzt die Flaggen, die *validation message* (leer, wenn keine Flagge
+    /// gilt) und die eigene Meldung, die nur mit *customError* bleibt.
+    /// `message` ist schon normalisiert. Gibt die Codeeinheiten der alten
+    /// Meldungen zurück; `None`, wenn `element` keine formularzugeordnete
+    /// Definition hat.
+    pub fn set_form_validity(
+        &mut self,
+        element: NodeId,
+        validity: Validity,
+        message: DomString,
+    ) -> Option<usize> {
+        let old = self.form_validity_units(element);
+        let data = self.form_associated.get_mut(&element)?;
+        data.validity = validity;
+        data.message = if validity.is_valid() {
+            DomString::new()
+        } else {
+            message
+        };
+        let custom = if validity.contains(Validity::CUSTOM_ERROR) {
+            data.message.clone()
+        } else {
+            DomString::new()
+        };
+        self.set_custom_validity(element, custom);
+        Some(old)
+    }
+
+    /// Die *validation message* von `element`; `None` ohne
+    /// formularzugeordnete Definition.
+    pub fn form_validation_message(&self, element: NodeId) -> Option<&DomString> {
+        Some(&self.form_associated.get(&element)?.message)
+    }
+
+    /// So viele Codeeinheiten zählen die Meldungen von `element` gegen den
+    /// Speicher der Seite: die *validation message* und die eigene Meldung.
+    pub fn form_validity_units(&self, element: NodeId) -> usize {
+        let message = self
+            .form_associated
+            .get(&element)
+            .map_or(0, |data| data.message.len());
+        let custom = self.custom_validity(element).map_or(0, DomString::len);
+        message.saturating_add(custom)
+    }
+
+    /// Die Flaggen aus `setValidity()`; `None` ohne formularzugeordnete
+    /// Definition.
+    pub(crate) fn form_validity_flags(&self, element: NodeId) -> Option<Validity> {
+        Some(self.form_associated.get(&element)?.validity)
     }
 
     /// Die Knoten, die das Nachrechnen seit dem letzten Aufruf besucht hat;
@@ -586,6 +653,85 @@ mod tests {
         assert_eq!(
             FormValue::Entries(entries).units(),
             (1 + 4 + ENTRY_UNITS) + (1 + 15 + 3 + ENTRY_UNITS)
+        );
+    }
+
+    #[test]
+    fn set_validity_feeds_the_constraint_validation() {
+        let mut document = Document::new();
+        let root = document.root();
+        let html = element(&mut document, "html");
+        document.append(root, html).unwrap();
+        let form = element(&mut document, "form");
+        document.append(html, form).unwrap();
+        let face = custom(&mut document);
+        document.append(form, face).unwrap();
+        assert_eq!(document.will_validate(face, &mut |_| true), Some(true));
+        assert_eq!(
+            document.validity_match(face, &mut |_| true),
+            Some(Some(true))
+        );
+        // Flaggen und Meldung; mit *customError* auch die eigene Meldung.
+        let flags = Validity::TYPE_MISMATCH.union(Validity::CUSTOM_ERROR);
+        assert_eq!(
+            document.set_form_validity(face, flags, DomString::from("falsch")),
+            Some(0)
+        );
+        assert_eq!(document.validity(face, &mut |_| true), Some(flags));
+        assert_eq!(
+            document.form_validation_message(face),
+            Some(&DomString::from("falsch"))
+        );
+        assert_eq!(
+            document.custom_validity(face),
+            Some(&DomString::from("falsch"))
+        );
+        assert_eq!(document.form_validity_units(face), 12);
+        assert_eq!(
+            document.invalid_controls(form, &mut |_| true),
+            Some(vec![face])
+        );
+        assert_eq!(
+            document.validity_match(form, &mut |_| true),
+            Some(Some(false))
+        );
+        assert_eq!(
+            document.validity_match(face, &mut |_| true),
+            Some(Some(false))
+        );
+        // `readonly` schließt es von der Prüfung aus.
+        set(&mut document, face, "readonly", "");
+        assert_eq!(document.will_validate(face, &mut |_| true), Some(false));
+        assert_eq!(document.validity_match(face, &mut |_| true), Some(None));
+        assert_eq!(document.invalid_controls(form, &mut |_| true), Some(vec![]));
+        remove(&mut document, face, "readonly");
+        // Ohne *customError* keine eigene Meldung, ohne Flaggen keine.
+        assert_eq!(
+            document.set_form_validity(face, Validity::VALUE_MISSING, DomString::from("leer")),
+            Some(12)
+        );
+        assert_eq!(document.custom_validity(face), None);
+        assert_eq!(document.form_validity_units(face), 4);
+        assert_eq!(
+            document.set_form_validity(face, Validity::default(), DomString::from("egal")),
+            Some(4)
+        );
+        assert_eq!(
+            document.form_validation_message(face),
+            Some(&DomString::new())
+        );
+        assert_eq!(
+            document.validity(face, &mut |_| true),
+            Some(Validity::default())
+        );
+        // Ein Upgrade, das warf, gibt auch die Meldungen zurück.
+        document.set_form_validity(face, Validity::CUSTOM_ERROR, DomString::from("abc"));
+        assert_eq!(document.forget_form_associated(face), 6);
+        assert_eq!(document.custom_validity(face), None);
+        let other = element(&mut document, "x-o");
+        assert_eq!(
+            document.set_form_validity(other, Validity::CUSTOM_ERROR, DomString::from("x")),
+            None
         );
     }
 }
