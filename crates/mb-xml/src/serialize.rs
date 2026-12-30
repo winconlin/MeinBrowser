@@ -468,11 +468,17 @@ impl<'d, 'w> Serializer<'d, 'w> {
     /// Ein Bezeichner des Doctype in `"`, auch wenn `"` darin steht (DOM
     /// Parsing, *XML serializing a DocumentType node*, Schritte 6 und 8). So
     /// erwarten es die WPT (`domparsing/xml-serialization.xhtml`) und
-    /// Chrome; Firefox nähme dann `'`.
+    /// Chrome; Firefox nähme dann `'`. Mit *require well-formed* nimmt es
+    /// das auch, denn mit `"` ließe sich das Ergebnis nicht wieder lesen.
     fn push_id(&mut self, id: &DomString) -> Result<()> {
-        self.push_str("\"")?;
+        let quote = if self.well_formed && contains(id, "\"") {
+            "'"
+        } else {
+            "\""
+        };
+        self.push_str(quote)?;
         self.push(id)?;
-        self.push_str("\"")
+        self.push_str(quote)
     }
 
     /// *XML serializing an Element node*.
@@ -749,6 +755,26 @@ mod tests {
             markup(&document, document.root(), true).unwrap(),
             "<!DOCTYPE r SYSTEM \"x.dtd\"><r/>"
         );
+    }
+
+    #[test]
+    fn doctype_identifiers_with_quotes_stay_readable() {
+        // Mit *require well-formed* lässt sich das Ergebnis wieder lesen;
+        // ohne bleibt es bei `"`, wie die WPT es festhalten.
+        for (text, loose) in [
+            (
+                "<!DOCTYPE r SYSTEM 'a\"b'><r/>",
+                "<!DOCTYPE r SYSTEM \"a\"b\"><r/>",
+            ),
+            (
+                "<!DOCTYPE r PUBLIC \"p'\" 's\"'><r/>",
+                "<!DOCTYPE r PUBLIC \"p'\" \"s\"\"><r/>",
+            ),
+        ] {
+            let (document, _) = parsed(text);
+            assert_eq!(markup(&document, document.root(), true).unwrap(), text);
+            assert_eq!(markup(&document, document.root(), false).unwrap(), loose);
+        }
     }
 
     #[test]
