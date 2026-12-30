@@ -38,7 +38,7 @@ use mb_platform::{Capture, Event, Key, KeyEvent, NamedKey, ScrollDelta, Window, 
 use mb_raster::{Canvas, Color, PROBES, probe_position, test_image};
 use mb_scene::{Rect, Scene};
 use mb_text::FontLibrary;
-use mb_web::{Fetch, PAGE_BYTES, Page, Scripting, Viewport};
+use mb_web::{Fetch, PAGE_BYTES, Page, ReportKind, ScriptReport, Scripting, Viewport};
 
 #[cfg(test)]
 mod tests;
@@ -193,7 +193,7 @@ impl Renderer {
             .name("Seite".into())
             .stack_size(STACK)
             .spawn(move || render_page(url, fetch, loaded_sender, requests, results))
-            .map_err(|err| format!("Faden: {err}"))?;
+            .map_err(|err| format!("{name}: lässt sich nicht laden: {err}"))?;
         Ok(Renderer {
             jobs,
             frames,
@@ -305,7 +305,7 @@ impl Renderer {
 }
 
 fn stopped() -> String {
-    "der Faden der Seite ist beendet".to_owned()
+    "die Seite wurde unerwartet beendet".to_owned()
 }
 
 /// Der Faden eines [`Renderer`]: lädt die Seite mit `fetch` und ihren
@@ -380,12 +380,28 @@ fn until(milliseconds: f64) -> Duration {
 fn print_reports(page: &Page, printed: usize) -> usize {
     let (reports, _) = page.script_reports();
     for report in reports.get(printed..).unwrap_or_default() {
-        eprintln!("Skript: {:?}: {}", report.kind, report.message);
+        eprintln!("{}", report_line(report));
     }
     if reports.len() == mb_web::MAX_REPORTS && printed < mb_web::MAX_REPORTS {
-        eprintln!("Skript: weitere Berichte werden nur gezählt");
+        eprintln!("Weitere Fehler der Seite werden nicht angezeigt.");
     }
     reports.len()
+}
+
+/// Ein Bericht als Zeile für die Standardfehlerausgabe, ohne die Namen aus
+/// [`ReportKind`].
+fn report_line(report: &ScriptReport) -> String {
+    let message = &report.message;
+    match report.kind {
+        ReportKind::Exception => format!("Fehler im Skript: {message}"),
+        ReportKind::UnhandledRejection => format!("Promise ohne Handler abgelehnt: {message}"),
+        ReportKind::Exhausted | ReportKind::OutOfMemory => {
+            format!("Skript abgebrochen: {message}")
+        }
+        ReportKind::Unsupported => format!("Nicht ausgeführt: {message}"),
+        // Diese Meldungen sagen selbst, was nicht geladen ist.
+        ReportKind::LoadFailed => message.clone(),
+    }
 }
 
 /// Das Layout für eine Größe und Skalierung. Ein zu teures bleibt als
@@ -428,8 +444,8 @@ fn draw_page(
     }
     let tree = match laid_out.as_ref().map(|laid_out| &laid_out.tree) {
         Some(Ok(tree)) => tree,
-        Some(Err(err)) => return Err(format!("Stil und Layout: {err}")),
-        None => return Err(format!("Stil und Layout: {}", Exhausted::Cancelled)),
+        Some(Err(_)) => return Err("die Seite ist zu aufwendig zum Darstellen".to_owned()),
+        None => return Err(Exhausted::Cancelled.to_string()),
     };
     let size = tree.scroll_size();
     let max = (

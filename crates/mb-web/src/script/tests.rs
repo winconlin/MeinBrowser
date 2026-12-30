@@ -223,7 +223,10 @@ fn broken_import_maps_are_reported() {
                 ReportKind::Exception,
                 "TypeError: imports muss ein Objekt sein"
             ),
-            report(ReportKind::LoadFailed, "Importmap mit src"),
+            report(
+                ReportKind::LoadFailed,
+                "Skript nicht geladen: Importmap mit src"
+            ),
         ]
     );
     assert_eq!(log(&mut page), "");
@@ -375,10 +378,16 @@ fn scripts_that_cannot_load_are_reported() {
     assert_eq!(
         reports(&page),
         [
-            report(ReportKind::LoadFailed, "src ist leer"),
+            report(ReportKind::LoadFailed, "Skript nicht geladen: src ist leer"),
             missing.clone(),
-            report(ReportKind::LoadFailed, "Importmap mit src"),
-            report(ReportKind::LoadFailed, "src ist keine URL: http://[x"),
+            report(
+                ReportKind::LoadFailed,
+                "Skript nicht geladen: Importmap mit src"
+            ),
+            report(
+                ReportKind::LoadFailed,
+                "Skript nicht geladen: src ist keine URL: http://[x"
+            ),
             missing.clone(),
             missing,
         ]

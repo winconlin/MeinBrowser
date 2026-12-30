@@ -2161,7 +2161,7 @@ fn inserted_scripts_from_templates_and_files() {
     assert_eq!(
         reports(&page),
         [
-            report(ReportKind::LoadFailed, "src ist leer"),
+            report(ReportKind::LoadFailed, "Skript nicht geladen: src ist leer"),
             report(
                 ReportKind::LoadFailed,
                 "Skript nicht geladen: file:///t/fehlt.js"
