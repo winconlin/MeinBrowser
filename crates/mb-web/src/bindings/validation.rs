@@ -32,6 +32,9 @@
 //!   boolean reportValidity();
 //! ```
 //!
+//! Dieselben Schritte nutzt `ElementInternals` für formularzugeordnete
+//! Custom Elements (`element_internals.rs`).
+//!
 //! Die Zustände rechnet mb-dom aus ([`mb_dom::validity`]). Ein
 //! `ValidityState` gehört zu einem Element ([`associated`]) und liest bei
 //! jedem Zugriff neu. `reportValidity()` zeigt keine Meldung, denn eine
@@ -140,7 +143,8 @@ fn get_will_validate<'s>(
     Ok(boolean(agent, scope, candidate))
 }
 
-fn will_validate(agent: &Agent, host: &WindowHost, element: NodeId) -> Completion<bool> {
+/// Ob `element` geprüft wird (*candidate for constraint validation*).
+pub(crate) fn will_validate(agent: &Agent, host: &WindowHost, element: NodeId) -> Completion<bool> {
     let document = host.document.borrow();
     measure(agent, |work| document.will_validate(element, work))
 }
@@ -153,10 +157,21 @@ fn get_validity<'s>(
     interface: &'static Interface,
 ) -> Completion<Local<'s>> {
     let (host, element) = this_node(agent, scope, call, interface)?;
+    validity_state(agent, scope, &host, element)
+}
+
+/// Der `ValidityState` von `element`, für jedes Element immer derselbe;
+/// auch für `validity` an `ElementInternals`.
+pub(crate) fn validity_state<'s>(
+    agent: &mut Agent,
+    scope: &'s Scope,
+    host: &Rc<WindowHost>,
+    element: NodeId,
+) -> Completion<Local<'s>> {
     associated(
         agent,
         scope,
-        &host,
+        host,
         element,
         Associated::Validity,
         &VALIDITY_STATE,
@@ -232,8 +247,8 @@ fn check_validity<'s>(
 
 /// *check validity* eines Elements: Wird es geprüft und erfüllt seine
 /// Einschränkungen nicht, feuert es `invalid` (absagbar, ohne Wirkung)
-/// und schlägt fehl.
-fn check_element(
+/// und schlägt fehl. Ohne Oberfläche auch *report validity*.
+pub(crate) fn check_element(
     agent: &mut Agent,
     scope: &Scope,
     host: &Rc<WindowHost>,

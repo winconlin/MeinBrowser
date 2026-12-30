@@ -390,7 +390,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 |---|---:|---:|---:|---:|
 | `FileAPI/blob` | 14 | 13 | 270 von 295 | 91,5 % |
 | `FileAPI/file` | 15 | 14 | 63 von 173 | 36,4 % |
-| `custom-elements` | 194 | 179 | 3.491 von 4.172 | 83,6 % |
+| `custom-elements` | 194 | 179 | 3.508 von 4.172 | 84,0 % |
 | `dom/events` | 178 | 139 | 574 von 797 | 72,0 % |
 | `dom/nodes` | 390 | 372 | 10.174 von 11.384 | 89,3 % |
 | `domparsing` | 90 | 75 | 449 von 2.161 | 20,7 % |
@@ -408,7 +408,7 @@ nicht. Zwei Läufe ergeben dieselbe Datei.
 | `url` | 34 | 32 | 478 von 565 | 84,6 % |
 | `webidl/ecmascript-binding` | 44 | 41 | 224 von 294 | 76,1 % |
 | `xhr/formdata` | 18 | 18 | 79 von 81 | 97,5 % |
-| **alle** | 3.559 | 3.091 | 1.232.067 von 1.242.044 | 99,1 % |
+| **alle** | 3.559 | 3.091 | 1.232.084 von 1.242.044 | 99,1 % |
 
 Seit 22a gibt es Shadow Trees (siehe
 [m2-dom-bindings.md](m2-dom-bindings.md#shadow-trees-22a)). Der Läufer
@@ -646,6 +646,20 @@ testdriver. `ElementInternals-validation.html` (0 von 14),
 wie `custom-state-set-strong-ref.html` in `garbageCollect()` ab. Keine
 Datei endet schlechter. Ohne `encoding` und die Reflexionstests bestehen
 nach 22d-2a 31.833 von 41.046 Untertests (77,5 %).
+
+Seit 22d-2b prüfen Formulare auch formularzugeordnete Custom Elements
+(`setValidity()` und die übrigen Mitglieder der Gültigkeit an
+`ElementInternals`, siehe
+[m2-dom-bindings.md](m2-dom-bindings.md#gültigkeit-formularzugeordneter-custom-elements-22d-2b)).
+In `custom-elements/` bestehen jetzt 3.508 von 4.172 Untertests. Ganz
+bestehen `ElementInternals-validation.html` (14 statt 0 von 14),
+`ElementInternals-setValidity-normalize-newlines.html` und
+`ElementInternals-NotSupportedError.html`. Keine Datei endet schlechter.
+In `form-associated/` fehlen danach noch die 24 Fälle von
+`ElementInternals-setFormValue.html` mit dem Python-Handler, der Klick
+auf ein `label`, testdriver, `garbageCollect()` und die drei vorläufigen
+`*.tentative.html`. Ohne `encoding` und die Reflexionstests bestehen nach
+22d-2b 31.850 von 41.046 Untertests (77,5 %).
 
 Seit 22c-2b legt der HTML-Parser Custom Elements mit Definition selbst
 an, synchron mit ihrem Konstruktor, und `document.write()`, `open()` und

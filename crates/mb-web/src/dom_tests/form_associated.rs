@@ -1,7 +1,8 @@
-//! Formularzugeordnete Custom Elements (Schritt 22d-2a): die Kategorien,
-//! der Formularbesitzer mit `formAssociatedCallback`, die Abschaltung mit
-//! `formDisabledCallback`, `formResetCallback`, `form`, `labels` und
-//! `setFormValue()` an `ElementInternals` und der Wert beim Absenden.
+//! Formularzugeordnete Custom Elements (Schritte 22d-2a und 22d-2b): die
+//! Kategorien, der Formularbesitzer mit `formAssociatedCallback`, die
+//! Abschaltung mit `formDisabledCallback`, `formResetCallback`, `form`,
+//! `labels` und `setFormValue()` an `ElementInternals`, der Wert beim
+//! Absenden und die Gültigkeit mit `setValidity()`.
 
 use super::{
     ReportKind, Scripting, VIRTUAL, check, eval, load_files, loaded, loaded_http, log, report,
@@ -307,4 +308,128 @@ fn form_values_cost_memory() {
             "{value}"
         );
     }
+}
+
+#[test]
+fn set_validity_joins_the_constraint_validation() {
+    let mut page = loaded(&format!(
+        "<!DOCTYPE html><body><script>var log = []; {CONTROL}</script>\
+         <form id=v><fieldset id=vf><x-c id=g></x-c></fieldset><input type=submit></form>"
+    ));
+    check(
+        &mut page,
+        &[
+            (
+                "var v = document.getElementById('v'); var vf = document.getElementById('vf'); \
+                 var g = document.getElementById('g'); var s = g.i.validity; \
+                 g.addEventListener('invalid', e => log.push('invalid:' + e.cancelable)); \
+                 [g.i.willValidate, s.valid, g.i.validationMessage === '', g.i.checkValidity(), \
+                 v.checkValidity(), g.matches(':valid'), v.matches(':valid'), \
+                 vf.matches(':valid'), s === g.i.validity, s instanceof ValidityState].join()",
+                "true,true,true,true,true,true,true,true,true,true",
+            ),
+            // Flaggen mit Meldung, deren Zeilenumbrüche normalisiert sind.
+            (
+                "g.i.setValidity({ typeMismatch: 1, customError: true }, 'a\\r\\nb'); \
+                 [s.typeMismatch, s.customError, s.valid, JSON.stringify(g.i.validationMessage), \
+                 g.i.checkValidity(), g.i.reportValidity(), v.checkValidity(), \
+                 g.matches(':invalid'), v.matches(':invalid'), vf.matches(':invalid'), \
+                 log.join(' ')].join()",
+                "true,true,false,\"a\\nb\",false,false,false,true,true,true,\
+                 invalid:true invalid:true invalid:true",
+            ),
+            // `readonly`, ein abgeschaltetes `fieldset` und `datalist`
+            // schließen es aus; die Meldung bleibt.
+            (
+                "log = []; var seen = []; g.setAttribute('readonly', ''); \
+                 seen.push(g.i.willValidate, g.matches(':invalid'), v.checkValidity()); \
+                 g.removeAttribute('readonly'); vf.disabled = true; seen.push(g.i.willValidate); \
+                 vf.disabled = false; var dl = document.createElement('datalist'); dl.append(g); \
+                 seen.push(g.i.willValidate, g.i.validationMessage); vf.append(g); \
+                 [seen.join(), log.length].join()",
+                "false,false,true,false,false,a\nb,0",
+            ),
+            (
+                "var errors = []; for (const f of [() => g.i.setValidity({ valueMissing: true }), \
+                 () => g.i.setValidity({ valueMissing: true }, ''), \
+                 () => g.i.setValidity({}, 'x', document.body), \
+                 () => g.i.setValidity({}, 'x', document.createElementNS('urn:x', 'y')), \
+                 () => g.i.setValidity(5)]) { \
+                 try { f(); errors.push('ok'); } catch (e) { errors.push(e.name); } } \
+                 [errors.join(), s.valid, g.i.validationMessage === ''].join()",
+                "TypeError,TypeError,NotFoundError,TypeError,TypeError,true,true",
+            ),
+            // Der Anker: das Element, ein Nachfahr, auch in Shadow Trees.
+            (
+                "var inner = document.createElement('span'); g.append(inner); \
+                 var sh = g.attachShadow({ mode: 'closed' }); var deep = document.createElement('b'); \
+                 sh.append(deep); g.i.setValidity({ badInput: true }, 'm', inner); \
+                 g.i.setValidity({ badInput: true }, 'm', deep); \
+                 g.i.setValidity({ badInput: true }, 'm', g); \
+                 [s.badInput, s.customError, g.i.validationMessage, g.i.validity.valid].join()",
+                "true,false,m,false",
+            ),
+            // Die Mitglieder des Dictionary in lexikographischer Reihenfolge.
+            (
+                "var order = []; g.i.setValidity(new Proxy({}, { get(t, k) { \
+                 order.push(String(k)); return undefined; } })); [order.join(' '), s.valid].join()",
+                "badInput customError patternMismatch rangeOverflow rangeUnderflow stepMismatch \
+                 tooLong tooShort typeMismatch valueMissing,true",
+            ),
+            (
+                "var pi = new XP().attachInternals(); [() => pi.setValidity({}), \
+                 () => pi.willValidate, () => pi.validity, () => pi.validationMessage, \
+                 () => pi.checkValidity(), () => pi.reportValidity()].map(f => { \
+                 try { f(); return 'nein'; } catch (e) { return e.name; } }).join()",
+                "NotSupportedError,NotSupportedError,NotSupportedError,NotSupportedError,\
+                 NotSupportedError,NotSupportedError",
+            ),
+            // Die Schaltfläche sendet nicht ab.
+            (
+                "log = []; g.i.setValidity({ valueMissing: true }, 'leer'); \
+                 v.addEventListener('submit', e => { log.push('submit'); e.preventDefault(); }); \
+                 v.querySelector('[type=submit]').click(); log.join(' ')",
+                "invalid:true",
+            ),
+        ],
+    );
+    assert_eq!(reports(&page), []);
+}
+
+#[test]
+fn validity_messages_cost_memory() {
+    let small = Scripting {
+        dom_bytes: 1 << 20,
+        ..VIRTUAL
+    };
+    // Ersetzte Meldungen geben ihren Speicher zurück.
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = ['an']; {CONTROL} \
+         var e = new XC(); var v = 'x'.repeat(100000);</script>\
+         <script>for (var n = 0; n < 30; n++) {{ \
+         e.i.setValidity({{ customError: true }}, v + n); }} e.i.setValidity({{}}); \
+         log.push('fertig');</script>"
+    );
+    let mut page = load_files(&[("a.html", html.as_bytes())], small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "an,fertig");
+    assert_eq!(reports(&page), []);
+    // Was bleibt, zählt, mit *customError* doppelt.
+    let html = format!(
+        "<!DOCTYPE html><body><script>var log = ['an']; {CONTROL} \
+         var v = 'x'.repeat(100000);</script>\
+         <script>var keep = []; for (;;) {{ var k = new XC(); \
+         k.i.setValidity({{ customError: true }}, v); keep.push(k); }}</script>\
+         <script>log.push('nie')</script>"
+    );
+    let mut page = load_files(&[("a.html", html.as_bytes())], small);
+    assert_eq!(page.run_until_idle(f64::INFINITY), None);
+    assert_eq!(log(&mut page), "an");
+    assert_eq!(
+        reports(&page),
+        [report(
+            ReportKind::OutOfMemory,
+            "Speicher der Seite erschöpft"
+        )]
+    );
 }

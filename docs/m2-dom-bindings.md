@@ -69,7 +69,7 @@ beschreibt; sobald Codex' Generator sie ausgibt, ersetzt er sie.
 | `URL`, `URLSearchParams` | seit 21a alle Mitglieder außer `createObjectURL` und `revokeObjectURL`, `webkitURL` als anderer Name für `URL` ([URL und URLSearchParams](#url-und-urlsearchparams-21a)) |
 | `TextEncoder`, `TextDecoder` | seit 21b alle Mitglieder ([TextEncoder und TextDecoder](#textencoder-und-textdecoder-21b)) |
 | `ValidityState` | seit 21c alle Mitglieder ([Prüfung von Formularen](#prüfung-von-formularen-21c)) |
-| `ElementInternals`, `CustomStateSet` | seit 22d-1 `shadowRoot`, `states` und ARIAMixin ohne die vorläufigen Attribute, `CustomStateSet` mit `setlike<DOMString>`; `attachInternals()` an `HTMLElement` ([ElementInternals](#elementinternals-22d-1)); seit 22d-2a `setFormValue()`, `form` und `labels` ([Formularzugeordnete Custom Elements](#formularzugeordnete-custom-elements-22d-2a)) |
+| `ElementInternals`, `CustomStateSet` | seit 22d-1 `shadowRoot`, `states` und ARIAMixin ohne die vorläufigen Attribute, `CustomStateSet` mit `setlike<DOMString>`; `attachInternals()` an `HTMLElement` ([ElementInternals](#elementinternals-22d-1)); seit 22d-2a `setFormValue()`, `form` und `labels` ([Formularzugeordnete Custom Elements](#formularzugeordnete-custom-elements-22d-2a)); seit 22d-2b `setValidity()`, `willValidate`, `validity`, `validationMessage`, `checkValidity()` und `reportValidity()` ([Gültigkeit](#gültigkeit-formularzugeordneter-custom-elements-22d-2b)) |
 
 ## Wrapper
 
@@ -1627,8 +1627,8 @@ aus JavaScript der Host (`bindings/custom_elements.rs`).
 Seit 22d-1 gibt es `attachInternals()` an `HTMLElement` mit
 `ElementInternals` und `CustomStateSet` (HTML, Abschnitte *Element
 internals* und *Custom state pseudo-class*), zunächst ohne die Mitglieder
-für Formulare (`bindings/element_internals.rs`); die kamen mit 22d-2a,
-siehe den nächsten Abschnitt.
+für Formulare (`bindings/element_internals.rs`); die kamen mit 22d-2a
+und 22d-2b, siehe die nächsten Abschnitte.
 
 - **`attachInternals()`** wirft `NotSupportedError` für ein Element mit
   *is value*, ohne Definition in der Registry seines Dokuments, mit
@@ -1723,6 +1723,38 @@ eingebaute Element.
   Typen; ein ersetzter Wert gibt seinen Teil zurück. Eine Datei darf wie
   beim Absenden höchstens 64 MiB haben. Was mb-dom beim Nachrechnen von
   Besitzer und Abschaltung besucht, bezahlt das Skript nach der Änderung.
+
+## Gültigkeit formularzugeordneter Custom Elements (22d-2b)
+
+Seit 22d-2b prüfen Formulare auch formularzugeordnete Custom Elements
+(HTML, Abschnitte *Element internals* und 4.10.20 *Constraints*; mb-dom
+`form_associated.rs` und `validity.rs`, mb-web
+`bindings/element_internals.rs` und `bindings/validation.rs`).
+
+- **`setValidity(flags, message, anchor)`** wandelt erst die Argumente
+  um (die Mitglieder von `ValidityStateFlags` in lexikographischer
+  Reihenfolge, ein Anker, der kein `HTMLElement` ist, gibt TypeError) und
+  wirft dann `NotSupportedError` für ein Element, das nicht
+  formularzugeordnet ist. Gilt eine Flagge ohne Meldung, wirft es
+  TypeError. Sonst setzt es die Flaggen und die Meldung mit
+  normalisierten Zeilenumbrüchen, leer, wenn keine Flagge gilt; mit
+  *customError* ist sie auch die eigene Meldung. Erst danach wirft ein
+  Anker außerhalb des Elements und seiner Shadow Trees
+  `NotFoundError`, wie im Standard. Den Anker hält es nicht, denn ohne
+  Oberfläche zeigt niemand eine Meldung an ihm.
+- **Prüfen.** Ein formularzugeordnetes Custom Element wird geprüft,
+  außer mit `readonly`, abgeschaltet oder in einer `datalist`.
+  `willValidate`, `validity` (derselbe lebende `ValidityState`),
+  `checkValidity()` und `reportValidity()` gehen wie an den eingebauten
+  Elementen; `reportValidity()` zeigt nichts. `validationMessage` gibt die
+  Meldung aus `setValidity()`, auch wenn das Element nicht geprüft wird.
+  Alle werfen `NotSupportedError` wie die übrigen Formularmitglieder und
+  gehen schon im Konstruktor eines Upgrades.
+- **Formular.** `form.checkValidity()`, `reportValidity()`, das Absenden
+  mit Prüfung und `:valid`/`:invalid` an Element, `form` und `fieldset`
+  sehen die Flaggen.
+- **Kosten.** Die Meldung zählt gegen `Scripting::dom_bytes`, mit
+  *customError* doppelt; eine ersetzte gibt ihren Teil zurück.
 
 ## Selektoren
 
@@ -2002,11 +2034,10 @@ Später oder auf anderen Spuren:
 - Aus 22d-1: ARIAMixin an `Element` mit den Inhaltsattributen `role`
   und `aria-*`, die vorläufigen ARIA-Attribute und `:state()` in
   Stylesheets, solange es noch kein Layout gibt
-- Aus 22d-2a: die Gültigkeit formularzugeordneter Custom Elements
-  (`setValidity()`, `willValidate`, `validity`, `validationMessage`,
-  `checkValidity()`, `reportValidity()`, `readonly`; 22d-2b),
-  `formStateRestoreCallback` und der Zustand aus `setFormValue()`, denn
-  Formulare werden nicht wiederhergestellt
+- Aus 22d-2a: `formStateRestoreCallback` und der Zustand aus
+  `setFormValue()`, denn Formulare werden nicht wiederhergestellt
+- Aus 22d-2b: der *validation anchor*, solange keine Oberfläche Meldungen
+  zeigt
 - Aus 21c: *user validity* mit `:user-valid` und `:user-invalid`,
   `:read-only`, `:read-write`, `:default`, `:indeterminate` und
   `:placeholder-shown`, eine sichtbare Meldung und der Fokus bei

@@ -6,10 +6,10 @@
 # Bei einer Abweichung schreibt `testrunner --testharness --dokument
 # --pruefen` die neue Fassung nach
 # target/testrunner/testharness-dokument-erwartet.txt.
-# 3559 Dateien, Harness OK in 3091; bestanden 1232067 von 1242044 Untertests
+# 3559 Dateien, Harness OK in 3091; bestanden 1232084 von 1242044 Untertests
 # FileAPI/blob	14	13	270	295
 # FileAPI/file	15	14	63	173
-# custom-elements	194	179	3491	4172
+# custom-elements	194	179	3508	4172
 # dom/events	178	139	574	797
 # dom/nodes	390	372	10174	11384
 # domparsing	90	75	449	2161
@@ -88,17 +88,17 @@ custom-elements/element-internals-aria-element-reflection.html	OK	7	9
 custom-elements/element-internals-behaviors.tentative.html	OK	1	15
 custom-elements/element-internals-shadowroot.html	OK	7	7
 custom-elements/enqueue-custom-element-callback-reactions-inside-another-callback.html	OK	8	8
-custom-elements/form-associated/ElementInternals-NotSupportedError.html	OK	0	1
+custom-elements/form-associated/ElementInternals-NotSupportedError.html	OK	1	1
 custom-elements/form-associated/ElementInternals-behavior-accessibility.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-form.html	OK	2	2
 custom-elements/form-associated/ElementInternals-labels.html	OK	2	3
 custom-elements/form-associated/ElementInternals-setFormValue-nullish-value.html	OK	2	2
 custom-elements/form-associated/ElementInternals-setFormValue.html	OK	31	55
-custom-elements/form-associated/ElementInternals-setValidity-normalize-newlines.html	OK	0	2
+custom-elements/form-associated/ElementInternals-setValidity-normalize-newlines.html	OK	2	2
 custom-elements/form-associated/ElementInternals-submit-behavior-dialog.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-submit-behavior.tentative.html	ERROR	0	0
 custom-elements/form-associated/ElementInternals-target-element-is-held-strongly.html	OK	0	1
-custom-elements/form-associated/ElementInternals-validation.html	OK	0	14
+custom-elements/form-associated/ElementInternals-validation.html	OK	14	14
 custom-elements/form-associated/disabled-delegatesFocus.html	OK	1	1
 custom-elements/form-associated/fieldset-elements-after-upgrade.html	OK	1	1
 custom-elements/form-associated/fieldset-elements-during-construction.html	OK	1	1
