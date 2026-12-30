@@ -178,14 +178,14 @@ pub(crate) fn prepare(
     // Mit `src`.
     if let Some(src) = src {
         if kind == ScriptType::ImportMap {
-            return Prepared::Error("Importmap mit src".to_owned());
+            return Prepared::Error("Skript nicht geladen: Importmap mit src".to_owned());
         }
         let src = src.to_string_lossy();
         if src.is_empty() {
-            return Prepared::Error("src ist leer".to_owned());
+            return Prepared::Error("Skript nicht geladen: src ist leer".to_owned());
         }
         let Ok(url) = Url::parse(&src, Some(base)) else {
-            return Prepared::Error(format!("src ist keine URL: {src}"));
+            return Prepared::Error(format!("Skript nicht geladen: src ist keine URL: {src}"));
         };
         if kind == ScriptType::Module {
             return Prepared::Module {

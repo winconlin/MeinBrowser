@@ -1,6 +1,8 @@
 use mb_platform::{Key, KeyEvent, Modifiers, NamedKey, ScrollDelta};
 
-use super::{Limits, Renderer, View, key_scroll, wheel_scroll};
+use mb_web::{ReportKind, ScriptReport};
+
+use super::{Limits, Renderer, View, key_scroll, report_line, wheel_scroll};
 
 #[test]
 fn renderer_draws_a_local_file() {
@@ -47,6 +49,37 @@ fn missing_files_are_reported() {
     let path = std::env::temp_dir().join(format!("meinbrowser-{}-fehlt.html", std::process::id()));
     let error = Renderer::start(&path).err().unwrap();
     assert!(error.ends_with("lässt sich nicht laden"), "{error}");
+}
+
+#[test]
+fn reports_are_printed_without_internal_names() {
+    let line = |kind, message: &str| {
+        report_line(&ScriptReport {
+            kind,
+            message: message.to_owned(),
+        })
+    };
+    assert_eq!(
+        line(ReportKind::Exception, "Error: x"),
+        "Fehler im Skript: Error: x"
+    );
+    assert_eq!(
+        line(ReportKind::UnhandledRejection, "Error: x"),
+        "Promise ohne Handler abgelehnt: Error: x"
+    );
+    assert_eq!(
+        line(ReportKind::OutOfMemory, "Speicher der Seite erschöpft"),
+        "Skript abgebrochen: Speicher der Seite erschöpft"
+    );
+    assert_eq!(
+        line(ReportKind::Unsupported, "Navigation in ein neues Fenster"),
+        "Nicht ausgeführt: Navigation in ein neues Fenster"
+    );
+    // Was nicht geladen ist, steht schon in der Meldung.
+    assert_eq!(
+        line(ReportKind::LoadFailed, "Skript nicht geladen: x.js"),
+        "Skript nicht geladen: x.js"
+    );
 }
 
 #[test]
