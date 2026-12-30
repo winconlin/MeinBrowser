@@ -728,7 +728,7 @@ fn replaced_size(
     let natural = image.map_or((0.0, 0.0), |image| {
         (f64::from(image.width()), f64::from(image.height()))
     });
-    let ratio = (natural.0 > 0.0 && natural.1 > 0.0).then(|| natural.0 / natural.1);
+    let ratio = (natural.0 > 0.0 && natural.1 > 0.0).then_some(natural.0 / natural.1);
     match (width, height) {
         (None, None) => match ratio {
             Some(_) => constrain(
